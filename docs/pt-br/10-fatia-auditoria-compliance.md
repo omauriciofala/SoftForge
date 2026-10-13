@@ -92,3 +92,27 @@ await log_audit_event(
     request=request,  # Extrai IP e User-Agent automaticamente
 )
 ```
+
+---
+
+## 5. Flight Recorder & Gestão de Incidentes Técnicos
+
+O **Flight Recorder** (`src/core/flight_recorder.py`) opera como uma "caixa preta" de aeronave para a API FastAPI. Sob condições normais (2xx e 3xx), o sistema emite apenas uma linha resumida de log e mantém os eventos granulares apenas na memória volátil, com overhead de I/O zero.
+
+### Triggers de Despejo Automático
+O ring buffer circular em memória (`capacity=50`) é descarregado e persistido na tabela `system_incidents` exclusivamente quando:
+1. **Erro Fatal 500 (`EXCEPTION_500`):** Qualquer exceção não tratada ou resposta HTTP 500.
+2. **Latência Anômala (`SLOW_REQUEST`):** Requisições cuja duração total ultrapasse **1.000ms**, permitindo diagnosticar gargalos de banco ou integrações externas.
+
+> [!NOTE]
+> Erros operacionais comuns (4xx como 404 Not Found ou 422 Validation Error) **não** geram incidentes, evitando poluição da base técnica.
+
+### Sanitização Estrita (OWASP & LGPD)
+Todo evento registrado no ring buffer passa pela função recursiva `sanitize_data`, garantindo que:
+- Chaves sensíveis (`password`, `token`, `secret`, `api_key`, `cvv`, etc.) tenham seus valores substituídos por `[REDACTED]`.
+- Tokens em cabeçalhos HTTP (`Authorization: Bearer ...`) sejam automaticamente mascarados.
+
+### Endpoints de Incidentes
+- **`GET /api/v1/workspaces/{workspace_id}/incidents`**: Lista incidentes técnicos com filtros por tipo e status code (RBAC Admin/Owner).
+- **`GET /api/v1/workspaces/{workspace_id}/incidents/{incident_id}`**: Retorna os detalhes completos do incidente, incluindo stack trace e a sequência cronológica dos logs em memória prévios à falha.
+

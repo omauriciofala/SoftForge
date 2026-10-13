@@ -189,3 +189,77 @@ def register_exception_handlers(app: FastAPI) -> None:
                 **({"X-Request-ID": request_id} if request_id else {}),
             },
         )
+
+    @app.exception_handler(Exception)
+    async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", None)
+        locale = getattr(request.state, "locale", None) or get_current_locale()
+        incident_id = getattr(request.state, "incident_id", None)
+
+        if not incident_id:
+            import traceback
+
+            from src.core.flight_recorder import generate_incident_id, get_current_flight_recorder
+            from src.slices.audit.service import record_incident_async
+
+            incident_id = generate_incident_id()
+            request.state.incident_id = incident_id
+            recorder = get_current_flight_recorder()
+            flight_logs = recorder.get_records() if recorder else []
+
+            ip_address = (
+                request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+                or (request.client.host if request.client else None)
+            )
+
+            incident_data = {
+                "incident_id": incident_id,
+                "request_id": request_id,
+                "incident_type": "EXCEPTION_500",
+                "status_code": 500,
+                "duration_ms": 0.0,
+                "method": request.method,
+                "path": request.url.path,
+                "error_type": exc.__class__.__name__,
+                "error_message": str(exc),
+                "traceback": traceback.format_exc(),
+                "flight_logs": flight_logs,
+                "workspace_id": getattr(request.state, "workspace_id", None),
+                "user_id": getattr(request.state, "user_id", None),
+                "user_email": getattr(request.state, "user_email", None),
+                "ip_address": ip_address,
+                "user_agent": request.headers.get("user-agent"),
+            }
+            try:
+                await record_incident_async(incident_data)
+            except Exception as err:
+                logger.error(f"[FlightRecorder] Falha ao registrar incidente global: {err}")
+
+        logger.error(
+            f"Erro não tratado (500) na rota {request.method} {request.url.path}: {exc} "
+            f"[incident_id={incident_id}] [request_id={request_id}]"
+        )
+
+        msg = (
+            "Erro interno do servidor. O incidente técnico foi registrado para diagnóstico."
+            if locale == "pt-BR"
+            else "Internal server error. The technical incident has been recorded for diagnosis."
+        )
+
+        headers = {
+            "Content-Language": locale,
+            "X-Incident-ID": incident_id,
+        }
+        if request_id:
+            headers["X-Request-ID"] = request_id
+
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "error": "INTERNAL_SERVER_ERROR",
+                "message": msg,
+                "incident_id": incident_id,
+                "request_id": request_id,
+            },
+            headers=headers,
+        )

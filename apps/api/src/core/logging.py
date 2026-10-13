@@ -1,5 +1,6 @@
 import logging
 import sys
+from typing import Any
 
 from loguru import logger
 
@@ -55,6 +56,22 @@ def setup_logging() -> None:
             backtrace=True,
             diagnose=True,
         )
+
+    # Sink em memória para o Flight Recorder (captura por requisição isolada)
+    def flight_recorder_sink(message: Any) -> None:
+        from src.core.flight_recorder import get_current_flight_recorder
+
+        recorder = get_current_flight_recorder()
+        if recorder is not None:
+            record = message.record
+            recorder.record(
+                level=record["level"].name,
+                message=record["message"],
+                module=record["name"],
+                line=record["line"],
+            )
+
+    logger.add(flight_recorder_sink, level="DEBUG")
 
     # Redireciona logs de uvicorn e fastapi
     logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)

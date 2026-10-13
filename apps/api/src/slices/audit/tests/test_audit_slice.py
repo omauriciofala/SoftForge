@@ -5,9 +5,15 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from conftest import TestingSessionLocal
+from src.core.flight_recorder import FlightRecorder, generate_incident_id
 from src.core.queue.client import get_fake_queue
 from src.core.queue.tasks import record_audit_log_task
-from src.slices.audit.service import list_audit_logs
+from src.slices.audit.service import (
+    create_system_incident,
+    get_system_incident,
+    list_audit_logs,
+    list_system_incidents,
+)
 
 
 @pytest.mark.asyncio
@@ -137,3 +143,162 @@ async def test_audit_logs_rbac_and_api(client: AsyncClient) -> None:
         headers=stranger_headers,
     )
     assert forbidden_res.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_flight_recorder_buffer_and_sanitization() -> None:
+    """Verifica isolamento, capacidade circular e sanitização do Flight Recorder."""
+    recorder = FlightRecorder(request_id="req-test-123", capacity=3)
+
+    # 1. Registro de logs com dados sensíveis
+    recorder.record("INFO", "Iniciando processamento")
+    recorder.record("DEBUG", "Payload contém Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secret")
+    recorder.record("WARNING", "Chave api_key com valor confidencial")
+
+    records = recorder.get_records()
+    assert len(records) == 3
+    # Verifica sanitização do token Bearer
+    assert "Bearer [REDACTED]" in records[1]["message"]
+
+    # 2. Testa estouro da capacidade máxima (ring buffer circular descarta o mais antigo)
+    recorder.record("ERROR", "Erro crítico final")
+    records = recorder.get_records()
+    assert len(records) == 3
+    assert records[0]["message"] == "Payload contém Authorization: Bearer [REDACTED]"
+    assert records[2]["message"] == "Erro crítico final"
+
+    # 3. Limpeza do buffer
+    recorder.clear()
+    assert len(recorder.get_records()) == 0
+
+
+@pytest.mark.asyncio
+async def test_system_incident_creation_and_retrieval(db_session: AsyncSession) -> None:
+    """Verifica criação, persistência e sanitização de incidentes no banco de dados."""
+    workspace_id = uuid.uuid4()
+    incident_id = generate_incident_id()
+
+    raw_logs = [
+        {"timestamp": "2026-10-13T12:00:00Z", "level": "DEBUG", "message": "Iniciando com token Bearer abc123def456"},
+        {"timestamp": "2026-10-13T12:00:01Z", "level": "ERROR", "message": "Falha de conexão com secret: s3cr3t!"},
+    ]
+
+    incident = await create_system_incident(
+        session=db_session,
+        incident_id=incident_id,
+        incident_type="EXCEPTION_500",
+        status_code=500,
+        duration_ms=125.4,
+        method="POST",
+        path="/api/v1/workspaces/test/deploy",
+        flight_logs=raw_logs,
+        error_type="ValueError",
+        error_message="Erro com password e Bearer mytoken999",
+        workspace_id=workspace_id,
+    )
+
+    assert incident.incident_id == incident_id
+    assert incident.incident_type == "EXCEPTION_500"
+    assert incident.status_code == 500
+    assert "Bearer [REDACTED]" in incident.error_message
+    assert "Bearer [REDACTED]" in incident.flight_logs[0]["message"]
+
+    # Busca por ID e listagem
+    fetched = await get_system_incident(db_session, incident_id=incident_id, workspace_id=workspace_id)
+    assert fetched is not None
+    assert fetched.incident_id == incident_id
+
+    items, total = await list_system_incidents(db_session, workspace_id=workspace_id)
+    assert total == 1
+    assert items[0].incident_id == incident_id
+
+
+@pytest.mark.asyncio
+async def test_system_incidents_api_rbac(client: AsyncClient, db_session: AsyncSession) -> None:
+    """Verifica consulta de incidentes via API protegida por RBAC (Admin/Owner)."""
+    # 1. Usuário cria workspace (Owner)
+    owner_email = f"owner_inc_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": owner_email, "password": "Password123!", "full_name": "Incident Owner"},
+    )
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": owner_email, "password": "Password123!"},
+    )
+    owner_token = login_res.json()["access_token"]
+    owner_headers = {"Authorization": f"Bearer {owner_token}"}
+
+    ws_res = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Incidents Workspace", "slug": f"incidents-{uuid.uuid4().hex[:6]}"},
+        headers=owner_headers,
+    )
+    workspace_id = ws_res.json()["id"]
+
+    # 2. Cria 2 incidentes no workspace
+    inc1 = generate_incident_id()
+    inc2 = generate_incident_id()
+    await create_system_incident(
+        session=db_session,
+        incident_id=inc1,
+        incident_type="EXCEPTION_500",
+        status_code=500,
+        duration_ms=45.2,
+        method="POST",
+        path="/api/v1/projects",
+        flight_logs=[{"level": "ERROR", "message": "Crash"}],
+        workspace_id=uuid.UUID(workspace_id),
+    )
+    await create_system_incident(
+        session=db_session,
+        incident_id=inc2,
+        incident_type="SLOW_REQUEST",
+        status_code=200,
+        duration_ms=1450.8,
+        method="GET",
+        path="/api/v1/dashboard",
+        flight_logs=[{"level": "WARNING", "message": "Slow query"}],
+        workspace_id=uuid.UUID(workspace_id),
+    )
+
+    # 3. Owner consulta lista de incidentes
+    res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/incidents",
+        headers=owner_headers,
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total"] == 2
+    assert len(data["items"]) == 2
+
+    # 4. Owner consulta detalhes do incidente inc1
+    detail_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/incidents/{inc1}",
+        headers=owner_headers,
+    )
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["incident_id"] == inc1
+    assert detail["incident_type"] == "EXCEPTION_500"
+    assert len(detail["flight_logs"]) == 1
+
+    # 5. Outro usuário não membro é rejeitado com 403 Forbidden
+    stranger_email = f"stranger_inc_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": stranger_email, "password": "Password123!", "full_name": "Stranger"},
+    )
+    stranger_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": stranger_email, "password": "Password123!"},
+    )
+    stranger_token = stranger_login.json()["access_token"]
+    stranger_headers = {"Authorization": f"Bearer {stranger_token}"}
+
+    forbidden_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/incidents",
+        headers=stranger_headers,
+    )
+    assert forbidden_res.status_code == 403
+

@@ -11,6 +11,7 @@ from src.core.queue.tasks import (
     dispatch_webhook_task,
     process_subscription_renewal,
     record_audit_log_task,
+    record_system_incident_task,
     send_transactional_email,
 )
 
@@ -32,6 +33,7 @@ class WorkerSettings:
         process_subscription_renewal,
         cleanup_revoked_tokens,
         record_audit_log_task,
+        record_system_incident_task,
         dispatch_webhook_task,
     ]
 
