@@ -49,6 +49,9 @@ dist-ssr/
 # Database
 *.sqlite3
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 pgdata/
 
 # IDE / OS
@@ -60,6 +63,8 @@ Thumbs.db
 !.vscode/settings.json
 *.swp
 *.swo
+*.exe
+*.exe~
 
 # Generated Specs & Local artifacts
 apps/api/openapi.json
@@ -67,6 +72,8 @@ apps/web/src/api/generated/
 docs/.vitepress/cache
 uploads/
 apps/api/uploads/
+services/whatsapp-gateway/media/
+.locks/
 
 # Staging & Reverse Engineering Quarantine (Sistemas Externos em Analise)
 staging/*
