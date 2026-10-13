@@ -1,10 +1,19 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "@/core/theme";
-import { Check, CheckCircle2, Code2, Palette } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Cpu,
+  Palette,
+  Square,
+} from "lucide-react";
 
 const COLOR_PRESETS = [
   { name: "Blue (Oficial)", color: "#2563eb" },
@@ -15,6 +24,21 @@ const COLOR_PRESETS = [
   { name: "Orange", color: "#ea580c" },
 ];
 
+function parseRadiusToPx(radiusStr: string | undefined | null): number {
+  if (!radiusStr) return 8;
+  const trimmed = radiusStr.trim().toLowerCase();
+  if (trimmed.endsWith("px")) {
+    const val = parseFloat(trimmed);
+    return isNaN(val) ? 8 : Math.round(val);
+  }
+  if (trimmed.endsWith("rem")) {
+    const val = parseFloat(trimmed);
+    return isNaN(val) ? 8 : Math.round(val * 16);
+  }
+  const val = parseFloat(trimmed);
+  return isNaN(val) ? 8 : Math.round(val);
+}
+
 export const ThemesView: React.FC = () => {
   const { activeTheme, systemThemes, updateTheme } = useTheme();
 
@@ -24,21 +48,59 @@ export const ThemesView: React.FC = () => {
       activeTheme?.css_variables["--sf-color-primary"] ||
       "#2563eb"
   );
+  const [radiusPx, setRadiusPx] = useState<number>(() => {
+    const r =
+      activeTheme?.tokens_override?.geometry?.border_radius ||
+      activeTheme?.tokens?.geometry?.border_radius ||
+      activeTheme?.css_variables?.["--sf-radius"];
+    return parseRadiusToPx(r);
+  });
   const [logoUrl, setLogoUrl] = useState(activeTheme?.custom_logo_url || "");
   const [customCss, setCustomCss] = useState(activeTheme?.custom_css || "");
+  const [showEngineDetails, setShowEngineDetails] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    if (activeTheme) {
+      setSelectedSlug(activeTheme.theme_slug || "default-react");
+      setPrimaryColor(
+        activeTheme.custom_primary_color ||
+          activeTheme.css_variables["--sf-color-primary"] ||
+          "#2563eb"
+      );
+      setLogoUrl(activeTheme.custom_logo_url || "");
+      setCustomCss(activeTheme.custom_css || "");
+      const r =
+        activeTheme.tokens_override?.geometry?.border_radius ||
+        activeTheme.tokens?.geometry?.border_radius ||
+        activeTheme.css_variables?.["--sf-radius"];
+      if (r !== undefined && r !== null) {
+        setRadiusPx(parseRadiusToPx(r));
+      }
+    }
+  }, [activeTheme]);
 
   const handleSaveTheme = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
     setSavedSuccess(false);
     try {
+      const existingGeometry = activeTheme?.tokens_override?.geometry || {};
+      const updatedTokensOverride = {
+        ...(activeTheme?.tokens_override || {}),
+        geometry: {
+          ...existingGeometry,
+          border_radius: `${radiusPx}px`,
+        },
+      };
+
       await updateTheme({
         theme_slug: selectedSlug,
         custom_primary_color: primaryColor,
         custom_logo_url: logoUrl || null,
         custom_css: customCss || null,
+        tokens_override: updatedTokensOverride,
       });
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
@@ -52,6 +114,8 @@ export const ThemesView: React.FC = () => {
   const handleSwitchThemeSlug = (slug: string) => {
     setSelectedSlug(slug);
   };
+
+  const currentEngine = systemThemes.find((t) => t.slug === selectedSlug) || systemThemes[0];
 
   return (
     <div className="space-y-6">
@@ -72,48 +136,84 @@ export const ThemesView: React.FC = () => {
         </div>
       )}
 
-      {/* Catálogo de Temas Instalados */}
-      <div>
-        <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3">
-          Motores & Temas Disponíveis no Sistema ({systemThemes.length})
-        </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {systemThemes.map((theme) => {
-            const isSelected = selectedSlug === theme.slug;
-            return (
-              <Card
-                key={theme.slug}
-                onClick={() => handleSwitchThemeSlug(theme.slug)}
-                className={`cursor-pointer transition-all hover:border-primary/60 ${
-                  isSelected ? "border-primary ring-1 ring-primary bg-primary/5 shadow-sm" : ""
-                }`}
-              >
-                <CardHeader className="pb-2">
+      {/* Barra Compacta de Motores & Temas */}
+      <div className="bg-card border border-border rounded-lg p-3 px-4 shadow-2xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center space-x-3">
+            <div className="p-2 rounded-md bg-primary/10 text-primary">
+              <Cpu className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center space-x-2">
+                <span className="text-xs font-semibold text-foreground">
+                  {currentEngine?.name || "SoftForge Default React"}
+                </span>
+                <Badge className="bg-emerald-600/90 text-white text-[10px] h-4.5 px-1.5 font-normal">
+                  Ativo
+                </Badge>
+                <Badge variant="outline" className="font-mono text-[10px] h-4.5 px-1.5 uppercase">
+                  {currentEngine?.engine || "react"}
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-0.5">
+                <code>{currentEngine?.slug || selectedSlug}</code> • v{currentEngine?.version || "1.0.0"} • {currentEngine?.description || "Motor oficial padrão em React 18, Vite e Tailwind CSS"}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowEngineDetails(!showEngineDetails)}
+            className="text-xs h-8 gap-1.5 self-start sm:self-center shrink-0"
+          >
+            <span>{showEngineDetails ? "Ocultar Motores" : "Alternar Motor"}</span>
+            {showEngineDetails ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </div>
+
+        {/* Detalhes expandidos sob demanda */}
+        {showEngineDetails && (
+          <div className="pt-3 border-t border-border/60 grid grid-cols-1 md:grid-cols-2 gap-3 animate-in fade-in duration-200">
+            {systemThemes.map((theme) => {
+              const isSelected = selectedSlug === theme.slug;
+              return (
+                <div
+                  key={theme.slug}
+                  onClick={() => handleSwitchThemeSlug(theme.slug)}
+                  className={`cursor-pointer p-3 rounded-lg border text-xs transition-all flex flex-col justify-between ${
+                    isSelected
+                      ? "border-primary ring-1 ring-primary bg-primary/5 shadow-2xs"
+                      : "border-border hover:border-primary/50 bg-background"
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <CardTitle className="text-base flex items-center gap-2">
+                      <div className="font-semibold text-foreground flex items-center gap-1.5">
                         {theme.name}
-                        {isSelected && <Badge className="bg-primary text-[10px]">Ativo</Badge>}
-                      </CardTitle>
-                      <CardDescription className="text-xs mt-1">
-                        <code>{theme.slug}</code> • v{theme.version}
-                      </CardDescription>
+                        {isSelected && <Badge className="bg-primary text-[9px] px-1 py-0">Ativo</Badge>}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
+                        {theme.slug} • v{theme.version}
+                      </div>
                     </div>
-                    <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                    <Badge variant="outline" className="font-mono text-[9px] uppercase">
                       {theme.engine}
                     </Badge>
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-2 text-xs text-muted-foreground">
-                  <p>{theme.description || "Sem descrição informada no manifesto."}</p>
-                  <div className="flex items-center gap-2 text-[11px] pt-1">
-                    <span>Autor: {theme.author || "SoftForge Community"}</span>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+                  <p className="text-[11px] text-muted-foreground mt-2 line-clamp-2">
+                    {theme.description || "Sem descrição informada no manifesto."}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Customização de White-Labeling */}
@@ -121,7 +221,7 @@ export const ThemesView: React.FC = () => {
         <CardHeader>
           <CardTitle className="text-lg">Customização de Identidade Visual (Tenant)</CardTitle>
           <CardDescription className="text-xs">
-            Ajuste a cor primária e a marca. Os Design Tokens Universais (<code>--sf-*</code>) serão atualizados em tempo real.
+            Ajuste a cor primária, o arredondamento dos cantos e a marca. Os Design Tokens Universais (<code>--sf-*</code>) serão atualizados em tempo real.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -164,6 +264,68 @@ export const ThemesView: React.FC = () => {
               </div>
             </div>
 
+            {/* Intensidade do Arredondamento dos Cantos */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1.5">
+                  <Square className="h-4 w-4" />
+                  Intensidade do Arredondamento dos Cantos (Border Radius)
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground font-mono">Valor:</span>
+                  <div className="flex items-center">
+                    <input
+                      type="number"
+                      min={0}
+                      max={24}
+                      value={radiusPx}
+                      onChange={(e) => {
+                        const val = Math.min(24, Math.max(0, parseInt(e.target.value) || 0));
+                        setRadiusPx(val);
+                      }}
+                      className="w-14 h-8 px-2 text-center text-xs font-mono font-semibold rounded border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                    />
+                    <span className="text-xs font-mono text-muted-foreground ml-1">px</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4 bg-muted/20 p-3 rounded-lg border border-border/60">
+                <div className="flex-1 space-y-1">
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    step={1}
+                    value={radiusPx}
+                    onChange={(e) => setRadiusPx(parseInt(e.target.value))}
+                    className="w-full accent-primary h-2 bg-muted rounded-lg cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
+                    <span>0px (Quadrado)</span>
+                    <span>4px</span>
+                    <span>8px (Padrão)</span>
+                    <span>16px</span>
+                    <span>24px (Máximo)</span>
+                  </div>
+                </div>
+
+                {/* Mini preview do canto */}
+                <div className="flex flex-col items-center gap-1 pl-3 border-l border-border/60">
+                  <div
+                    className="w-10 h-10 bg-primary/20 border-2 border-primary flex items-center justify-center transition-all duration-150"
+                    style={{ borderRadius: `${radiusPx}px` }}
+                  >
+                    <div className="w-2.5 h-2.5 bg-primary rounded-full opacity-60" />
+                  </div>
+                  <span className="text-[10px] font-mono text-muted-foreground">{radiusPx}px</span>
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Controla o arredondamento dos elementos no site inteiro (cards, botões, inputs, modais e abas). Ao selecionar <code>0px</code>, todos os cantos ficam 100% quadrados.
+              </p>
+            </div>
+
             {/* URL do Logotipo */}
             <div className="space-y-2">
               <label className="text-xs font-semibold uppercase text-muted-foreground block">
@@ -187,8 +349,8 @@ export const ThemesView: React.FC = () => {
                 CSS Personalizado Injetado
               </label>
               <textarea
-                rows={4}
-                placeholder="/* Adicione regras CSS específicas para este workspace */&#10;:root { --radius: 0.75rem; }"
+                rows={3}
+                placeholder="/* Adicione regras CSS específicas para este workspace */"
                 value={customCss}
                 onChange={(e) => setCustomCss(e.target.value)}
                 className="w-full bg-background border rounded-md p-3 font-mono text-xs focus:ring-1 focus:ring-primary focus:outline-none"

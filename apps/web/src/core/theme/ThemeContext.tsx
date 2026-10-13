@@ -113,8 +113,9 @@ function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
     root.style.setProperty("--primary", hsl);
   }
 
-  if (themeData.css_variables["--sf-radius"]) {
-    root.style.setProperty("--radius", themeData.css_variables["--sf-radius"]);
+  const sfRadius = themeData.css_variables?.["--sf-radius"];
+  if (sfRadius !== undefined && sfRadius !== null && sfRadius !== "") {
+    root.style.setProperty("--radius", sfRadius);
   }
 
   // 3. Injetar CSS customizado do tenant se existir
