@@ -25,6 +25,7 @@ from src.slices.projects.router import router as projects_router
 from src.slices.storage.router import router as storage_router
 from src.slices.themes.router import router as themes_router
 from src.slices.webhooks.router import router as webhooks_router
+from src.slices.whatsapp.router import router as whatsapp_router
 from src.slices.workspaces.router import router as workspaces_router
 
 
@@ -85,6 +86,7 @@ app.include_router(storage_router, prefix=settings.API_V1_STR)
 app.include_router(feature_flags_router, prefix=settings.API_V1_STR)
 app.include_router(themes_router, prefix=settings.API_V1_STR)
 app.include_router(dev_tasks_router, prefix=settings.API_V1_STR)
+app.include_router(whatsapp_router, prefix=settings.API_V1_STR)
 
 
 @app.get("/health", tags=["Sistema"])

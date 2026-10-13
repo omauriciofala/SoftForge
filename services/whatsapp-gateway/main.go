@@ -1,0 +1,1142 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	_ "github.com/lib/pq"
+	"github.com/skip2/go-qrcode"
+	"go.mau.fi/whatsmeow"
+	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
+	_ "modernc.org/sqlite"
+)
+
+// Config guarda as configurações do Gateway
+type Config struct {
+	Port          string
+	DBDialect     string
+	DBURI         string
+	WebhookURL    string
+	WebhookSecret string
+}
+
+// InstanceSession gerencia o cliente whatsmeow de uma instância específica
+type InstanceSession struct {
+	InstanceID string
+	Client     *whatsmeow.Client
+	QRCode     string
+	QRBase64   string
+	Status     string // "disconnected", "qr_ready", "connected", "error"
+	Phone      string
+	mu         sync.RWMutex
+}
+
+// GatewayServer é o servidor central do WhatsApp Gateway
+type GatewayServer struct {
+	config    Config
+	container *sqlstore.Container
+	db        *sql.DB
+	sessions  sync.Map // key: instanceID (string), value: *InstanceSession
+	logger    waLog.Logger
+}
+
+func main() {
+	cfg := Config{
+		Port:          getEnv("PORT", "8085"),
+		DBDialect:     getEnv("DB_DIALECT", "sqlite"),
+		DBURI:         getEnv("DB_URI", "file:sessions.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"),
+		WebhookURL:    getEnv("WEBHOOK_URL", "http://127.0.0.1:8002/api/v1/whatsapp/webhook"),
+		WebhookSecret: getEnv("WEBHOOK_SECRET", "whatsapp-webhook-secret-dev"),
+	}
+
+	logger := waLog.Stdout("Gateway", "INFO", true)
+	logger.Infof("Iniciando WhatsApp Gateway com dialect=%s", cfg.DBDialect)
+
+	dbLog := waLog.Stdout("Database", "WARN", true)
+	var container *sqlstore.Container
+	var rawDB *sql.DB
+	var err error
+
+	if strings.Contains(cfg.DBDialect, "sqlite") {
+		// Inicializa SQLite via pure-Go (modernc.org/sqlite)
+		db, openErr := sql.Open("sqlite", cfg.DBURI)
+		if openErr != nil {
+			log.Fatalf("Falha ao abrir banco SQLite: %v", openErr)
+		}
+		rawDB = db
+
+		// Configura pragmas essenciais para evitar concorrência e 'database is locked' (SQLITE_BUSY)
+		_, _ = db.Exec("PRAGMA journal_mode=WAL;")
+		_, _ = db.Exec("PRAGMA busy_timeout=10000;")
+		_, _ = db.Exec("PRAGMA synchronous=NORMAL;")
+		_, _ = db.Exec("PRAGMA foreign_keys=ON;")
+
+		container = sqlstore.NewWithDB(db, "sqlite3", dbLog)
+		if upgradeErr := container.Upgrade(context.Background()); upgradeErr != nil {
+			log.Fatalf("Falha ao atualizar schema do SQLite: %v", upgradeErr)
+		}
+		_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS instance_sessions (
+			instance_id TEXT PRIMARY KEY,
+			jid TEXT NOT NULL
+		);`)
+	} else {
+		// Inicializa PostgreSQL
+		var openErr error
+		rawDB, openErr = sql.Open(cfg.DBDialect, cfg.DBURI)
+		if openErr == nil {
+			_, _ = rawDB.Exec(`CREATE TABLE IF NOT EXISTS instance_sessions (
+				instance_id TEXT PRIMARY KEY,
+				jid TEXT NOT NULL
+			);`)
+		}
+		container, err = sqlstore.New(context.Background(), cfg.DBDialect, cfg.DBURI, dbLog)
+		if err != nil {
+			log.Fatalf("Falha ao inicializar sqlstore do whatsmeow: %v", err)
+		}
+	}
+
+	server := &GatewayServer{
+		config:    cfg,
+		container: container,
+		db:        rawDB,
+		logger:    logger,
+	}
+
+	// Restaura sessões ativas previamente pareadas do SQLite
+	server.restoreSessions()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", server.handleHealth)
+	mux.HandleFunc("POST /api/sessions", server.handleStartSession)
+	mux.HandleFunc("GET /api/sessions/{id}/status", server.handleGetStatus)
+	mux.HandleFunc("GET /api/sessions/{id}/qr", server.handleGetQR)
+	mux.HandleFunc("DELETE /api/sessions/{id}", server.handleDisconnect)
+	mux.HandleFunc("POST /api/sessions/{id}/messages", server.handleSendMessage)
+
+	_ = os.MkdirAll("media", 0755)
+	mux.Handle("GET /media/", http.StripPrefix("/media/", http.FileServer(http.Dir("media"))))
+
+	httpServer := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      loggingMiddleware(mux),
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 30 * time.Second,
+	}
+
+	// Graceful shutdown
+	stopChan := make(chan os.Signal, 1)
+	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		logger.Infof("WhatsApp Gateway escutando na porta %s", cfg.Port)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("Erro no servidor HTTP: %v", err)
+		}
+	}()
+
+	<-stopChan
+	logger.Infof("Encerrando sessões ativas do whatsmeow...")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	server.sessions.Range(func(key, value any) bool {
+		sess := value.(*InstanceSession)
+		sess.mu.Lock()
+		if sess.Client != nil && sess.Client.IsConnected() {
+			sess.Client.Disconnect()
+		}
+		sess.mu.Unlock()
+		return true
+	})
+
+	_ = httpServer.Shutdown(ctx)
+	logger.Infof("WhatsApp Gateway encerrado com sucesso.")
+}
+
+// ---------------------------------
+// Handlers HTTP
+// ---------------------------------
+
+func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
+	respondJSON(w, http.StatusOK, map[string]any{
+		"status":    "healthy",
+		"service":   "whatsapp-gateway",
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+type StartSessionRequest struct {
+	InstanceID string `json:"instance_id"`
+}
+
+func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Request) {
+	var req StartSessionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.InstanceID == "" {
+		respondError(w, http.StatusBadRequest, "Parâmetro 'instance_id' é obrigatório")
+		return
+	}
+
+	session := s.getOrCreateSession(req.InstanceID)
+	session.mu.Lock()
+	defer session.mu.Unlock()
+
+	// Se o cliente já estiver autenticado (logado), retorna status connected
+	if session.Client != nil && session.Client.IsLoggedIn() {
+		respondJSON(w, http.StatusOK, map[string]any{
+			"instance_id": req.InstanceID,
+			"status":      "connected",
+			"phone":       session.Phone,
+			"qr_code":     nil,
+		})
+		return
+	}
+
+	// Se o cliente já estiver conectado com QR code ativo e válido, retorna o QR code atual imediatamente
+	if session.Client != nil && session.Client.IsConnected() && session.QRCode != "" && session.QRBase64 != "" {
+		respondJSON(w, http.StatusOK, map[string]any{
+			"instance_id": req.InstanceID,
+			"status":      "qr_ready",
+			"qr_code":     session.QRCode,
+			"qr_base64":   session.QRBase64,
+		})
+		return
+	}
+
+	// Se já havia um cliente conectado, desconecta em background sem travar a requisição
+	if session.Client != nil {
+		oldClient := session.Client
+		session.Client = nil
+		go func() {
+			oldClient.Disconnect()
+		}()
+	}
+
+	// Cria novo device store limpo para este pareamento
+	deviceStore := s.container.NewDevice()
+
+	clientLog := waLog.Stdout(fmt.Sprintf("Client-%s", req.InstanceID), "INFO", true)
+	client := whatsmeow.NewClient(deviceStore, clientLog)
+	session.Client = client
+
+	// Registrar event handler do whatsmeow
+	client.AddEventHandler(func(rawEv any) {
+		s.handleWhatsAppEvent(session, rawEv)
+	})
+
+	// Obter canal de QR code antes de conectar
+	qrChan, _ := client.GetQRChannel(context.Background())
+	err := client.Connect()
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Falha ao conectar cliente: %v", err))
+		return
+	}
+
+	firstQRReceived := make(chan bool, 1)
+
+	go func() {
+		for evt := range qrChan {
+			switch evt.Event {
+			case "code":
+				session.mu.Lock()
+				session.QRCode = evt.Code
+				session.Status = "qr_ready"
+
+				// Gera imagem PNG em Base64
+				pngBytes, err := qrcode.Encode(evt.Code, qrcode.Medium, 256)
+				if err == nil {
+					session.QRBase64 = "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+				}
+				session.mu.Unlock()
+
+				select {
+				case firstQRReceived <- true:
+				default:
+				}
+
+				// Notifica SoftForge via Webhook
+				s.sendWebhook("whatsapp.instance.qr_ready", map[string]any{
+					"instance_id": session.InstanceID,
+					"qr_code":     session.QRCode,
+					"qr_base64":   session.QRBase64,
+				})
+
+			case "success":
+				session.mu.Lock()
+				session.Status = "connected"
+				session.QRCode = ""
+				session.QRBase64 = ""
+				if session.Client != nil && session.Client.Store.ID != nil {
+					session.Phone = session.Client.Store.ID.User
+				}
+				session.mu.Unlock()
+
+				s.sendWebhook("whatsapp.instance.connected", map[string]any{
+					"instance_id": session.InstanceID,
+					"phone":       session.Phone,
+					"status":      "connected",
+				})
+
+			case "timeout":
+				session.mu.Lock()
+				// Só limpa se este client ainda for o ativo para evitar que sessão anterior sobrescreva a nova
+				if session.Client == client {
+					session.Status = "disconnected"
+					session.QRCode = ""
+					session.QRBase64 = ""
+				}
+				session.mu.Unlock()
+
+				s.sendWebhook("whatsapp.instance.disconnected", map[string]any{
+					"instance_id": session.InstanceID,
+					"status":      "disconnected",
+					"reason":      "qr_timeout",
+				})
+			}
+		}
+	}()
+
+	// Aguarda o primeiro QR code chegar (até 3 segundos)
+	select {
+	case <-firstQRReceived:
+	case <-time.After(3 * time.Second):
+	}
+
+	session.Status = "qr_ready"
+	respondJSON(w, http.StatusOK, map[string]any{
+		"instance_id": req.InstanceID,
+		"status":      "qr_ready",
+		"qr_code":     session.QRCode,
+		"qr_base64":   session.QRBase64,
+	})
+}
+
+func (s *GatewayServer) handleGetStatus(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	if instanceID == "" {
+		respondError(w, http.StatusBadRequest, "ID da instância ausente")
+		return
+	}
+
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.RLock()
+	defer sess.mu.RUnlock()
+
+	// SÓ retorna "connected" se o cliente whatsmeow estiver autenticado (IsLoggedIn)
+	status := "disconnected"
+	if sess.Client != nil && sess.Client.IsLoggedIn() {
+		status = "connected"
+	} else if sess.QRCode != "" {
+		status = "qr_ready"
+	} else if sess.Status != "" {
+		status = sess.Status
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"instance_id": instanceID,
+		"status":      status,
+		"phone":       sess.Phone,
+	})
+}
+
+func (s *GatewayServer) handleGetQR(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	val, ok := s.sessions.Load(instanceID)
+	if !ok {
+		respondError(w, http.StatusNotFound, "Instância não encontrada ou sessão não iniciada")
+		return
+	}
+
+	sess := val.(*InstanceSession)
+	sess.mu.RLock()
+	qrCode := sess.QRCode
+	qrBase64 := sess.QRBase64
+	status := sess.Status
+	sess.mu.RUnlock()
+
+	// Se tem código QR mas por algum motivo a base64 estiver vazia, gera sob demanda
+	if qrCode != "" && qrBase64 == "" {
+		pngBytes, err := qrcode.Encode(qrCode, qrcode.Medium, 256)
+		if err == nil {
+			qrBase64 = "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+			sess.mu.Lock()
+			sess.QRBase64 = qrBase64
+			sess.mu.Unlock()
+		}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"instance_id": instanceID,
+		"status":      status,
+		"qr_code":     qrCode,
+		"qr_base64":   qrBase64,
+	})
+}
+
+func (s *GatewayServer) handleDisconnect(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	val, ok := s.sessions.Load(instanceID)
+	if !ok {
+		respondJSON(w, http.StatusOK, map[string]any{"status": "disconnected"})
+		return
+	}
+
+	sess := val.(*InstanceSession)
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	if sess.Client != nil {
+		if sess.Client.IsConnected() {
+			sess.Client.Disconnect()
+		}
+		_ = sess.Client.Logout(context.Background())
+		if sess.Client.Store != nil {
+			_ = s.container.DeleteDevice(context.Background(), sess.Client.Store)
+		}
+		sess.Client = nil
+	}
+	sess.Status = "disconnected"
+	sess.Phone = ""
+	sess.QRCode = ""
+	sess.QRBase64 = ""
+	s.sessions.Delete(instanceID)
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"instance_id": instanceID,
+		"status":      "disconnected",
+	})
+}
+
+type SendMessageRequest struct {
+	To          string `json:"to"`
+	Message     string `json:"message"`
+	MediaType   string `json:"media_type,omitempty"` // "image", "video", "audio", "document"
+	MediaData   string `json:"media_data,omitempty"` // Base64 ou URL HTTP
+	Filename    string `json:"filename,omitempty"`
+	MimeType    string `json:"mimetype,omitempty"`
+	Caption     string `json:"caption,omitempty"`
+	IsVoiceNote bool   `json:"is_voice_note,omitempty"` // PTT se áudio
+}
+
+func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req SendMessageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" || (req.Message == "" && req.MediaData == "") {
+		respondError(w, http.StatusBadRequest, "Destinatário ('to') e conteúdo ('message' ou 'media_data') são obrigatórios")
+		return
+	}
+
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.Lock()
+	client := sess.Client
+	if client != nil && client.Store != nil && client.Store.ID != nil && !client.IsConnected() {
+		s.logger.Infof("handleSendMessage: cliente %s desconectado do WebSocket; reconectando...", instanceID)
+		if err := client.Connect(); err != nil {
+			s.logger.Warnf("handleSendMessage: falha ao reconectar cliente %s: %v", instanceID, err)
+		}
+	}
+	sess.mu.Unlock()
+
+	if client == nil || client.Store == nil || client.Store.ID == nil {
+		respondError(w, http.StatusServiceUnavailable, "Cliente WhatsApp não está autenticado nem pareado")
+		return
+	}
+
+	cleanedTo := strings.TrimSpace(req.To)
+	var recipientJID types.JID
+
+	if strings.Contains(cleanedTo, "@") {
+		var err error
+		recipientJID, err = types.ParseJID(cleanedTo)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf("JID inválido: %v", err))
+			return
+		}
+	} else {
+		digitsOnly := cleanPhoneNumber(cleanedTo)
+
+		// 1. Verifica se digitsOnly é um LID conhecido na tabela whatsmeow_lid_map
+		var isLID bool
+		if s.db != nil {
+			var dummy string
+			err := s.db.QueryRow("SELECT pn FROM whatsmeow_lid_map WHERE lid = ?", digitsOnly).Scan(&dummy)
+			if err == nil {
+				isLID = true
+			}
+		}
+
+		if isLID || (len(digitsOnly) >= 14 && !strings.HasPrefix(digitsOnly, "55")) {
+			recipientJID = types.NewJID(digitsOnly, types.HiddenUserServer)
+		} else {
+			recipientJID = types.NewJID(digitsOnly, types.DefaultUserServer)
+		}
+	}
+
+	var mediaBytes []byte
+	if req.MediaType != "" && req.MediaType != "text" && req.MediaData != "" {
+		if strings.HasPrefix(req.MediaData, "http://") || strings.HasPrefix(req.MediaData, "https://") {
+			httpResp, err := http.Get(req.MediaData)
+			if err == nil {
+				mediaBytes, _ = io.ReadAll(httpResp.Body)
+				_ = httpResp.Body.Close()
+			}
+		} else {
+			rawB64 := req.MediaData
+			if idx := strings.Index(rawB64, ","); idx != -1 {
+				rawB64 = rawB64[idx+1:]
+			}
+			var err error
+			mediaBytes, err = base64.StdEncoding.DecodeString(rawB64)
+			if err != nil {
+				respondError(w, http.StatusBadRequest, fmt.Sprintf("Base64 de mídia inválido: %v", err))
+				return
+			}
+		}
+	}
+
+	var msg *waE2E.Message
+	var savedMediaURL string
+
+	if len(mediaBytes) > 0 {
+		var uploadType whatsmeow.MediaType
+		switch req.MediaType {
+		case "image":
+			uploadType = whatsmeow.MediaImage
+			if req.MimeType == "" {
+				req.MimeType = "image/jpeg"
+			}
+		case "video":
+			uploadType = whatsmeow.MediaVideo
+			if req.MimeType == "" {
+				req.MimeType = "video/mp4"
+			}
+		case "audio":
+			uploadType = whatsmeow.MediaAudio
+			if req.MimeType == "" {
+				req.MimeType = "audio/ogg; codecs=opus"
+			}
+		default:
+			uploadType = whatsmeow.MediaDocument
+			if req.MimeType == "" {
+				req.MimeType = "application/octet-stream"
+			}
+		}
+
+		uploaded, err := client.Upload(context.Background(), mediaBytes, uploadType)
+		if err != nil {
+			s.logger.Errorf("Erro no upload de mídia para o WhatsApp: %v", err)
+			respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro no upload de mídia: %v", err))
+			return
+		}
+
+		captionText := req.Caption
+		if captionText == "" && req.Message != "" {
+			captionText = req.Message
+		}
+
+		switch req.MediaType {
+		case "image":
+			msg = &waE2E.Message{
+				ImageMessage: &waE2E.ImageMessage{
+					URL:           proto.String(uploaded.URL),
+					DirectPath:    proto.String(uploaded.DirectPath),
+					MediaKey:      uploaded.MediaKey,
+					Mimetype:      proto.String(req.MimeType),
+					FileEncSHA256: uploaded.FileEncSHA256,
+					FileSHA256:    uploaded.FileSHA256,
+					FileLength:    proto.Uint64(uploaded.FileLength),
+					Caption:       proto.String(captionText),
+				},
+			}
+		case "video":
+			msg = &waE2E.Message{
+				VideoMessage: &waE2E.VideoMessage{
+					URL:           proto.String(uploaded.URL),
+					DirectPath:    proto.String(uploaded.DirectPath),
+					MediaKey:      uploaded.MediaKey,
+					Mimetype:      proto.String(req.MimeType),
+					FileEncSHA256: uploaded.FileEncSHA256,
+					FileSHA256:    uploaded.FileSHA256,
+					FileLength:    proto.Uint64(uploaded.FileLength),
+					Caption:       proto.String(captionText),
+				},
+			}
+		case "audio":
+			msg = &waE2E.Message{
+				AudioMessage: &waE2E.AudioMessage{
+					URL:           proto.String(uploaded.URL),
+					DirectPath:    proto.String(uploaded.DirectPath),
+					MediaKey:      uploaded.MediaKey,
+					Mimetype:      proto.String(req.MimeType),
+					FileEncSHA256: uploaded.FileEncSHA256,
+					FileSHA256:    uploaded.FileSHA256,
+					FileLength:    proto.Uint64(uploaded.FileLength),
+					PTT:           proto.Bool(req.IsVoiceNote),
+				},
+			}
+		default:
+			msg = &waE2E.Message{
+				DocumentMessage: &waE2E.DocumentMessage{
+					URL:           proto.String(uploaded.URL),
+					DirectPath:    proto.String(uploaded.DirectPath),
+					MediaKey:      uploaded.MediaKey,
+					Mimetype:      proto.String(req.MimeType),
+					FileEncSHA256: uploaded.FileEncSHA256,
+					FileSHA256:    uploaded.FileSHA256,
+					FileLength:    proto.Uint64(uploaded.FileLength),
+					Title:         proto.String(req.Filename),
+					FileName:      proto.String(req.Filename),
+					Caption:       proto.String(captionText),
+				},
+			}
+		}
+
+		if req.Filename == "" {
+			req.Filename = fmt.Sprintf("out_%d", time.Now().UnixNano())
+		}
+		instDir := filepath.Join("media", instanceID)
+		_ = os.MkdirAll(instDir, 0755)
+		localFile := filepath.Join(instDir, req.Filename)
+		if err := os.WriteFile(localFile, mediaBytes, 0644); err == nil {
+			savedMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, instanceID, req.Filename)
+		}
+	} else {
+		msg = &waE2E.Message{
+			Conversation: proto.String(req.Message),
+		}
+	}
+
+	resp, err := client.SendMessage(context.Background(), recipientJID, msg)
+	if err != nil {
+		s.logger.Errorf("Erro ao enviar mensagem para %s (%s): %v", cleanedTo, recipientJID, err)
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar mensagem: %v", err))
+		return
+	}
+
+	s.logger.Infof("Mensagem enviada com sucesso para %s (ID: %s)", recipientJID, resp.ID)
+	respondJSON(w, http.StatusOK, map[string]any{
+		"message_id": resp.ID,
+		"status":     "sent",
+		"timestamp":  resp.Timestamp.Format(time.RFC3339),
+		"media_url":  savedMediaURL,
+		"media_type": req.MediaType,
+	})
+}
+
+// ---------------------------------
+// Eventos do whatsmeow e Webhooks
+// ---------------------------------
+
+// unwrapMessage desembala mensagens aninhadas no WhatsApp (efêmeras, visualização única, editadas, etc.)
+func unwrapMessage(msg *waE2E.Message) *waE2E.Message {
+	if msg == nil {
+		return nil
+	}
+	for {
+		if eph := msg.GetEphemeralMessage(); eph != nil && eph.GetMessage() != nil {
+			msg = eph.GetMessage()
+			continue
+		}
+		if vo := msg.GetViewOnceMessage(); vo != nil && vo.GetMessage() != nil {
+			msg = vo.GetMessage()
+			continue
+		}
+		if vo2 := msg.GetViewOnceMessageV2(); vo2 != nil && vo2.GetMessage() != nil {
+			msg = vo2.GetMessage()
+			continue
+		}
+		if vo2e := msg.GetViewOnceMessageV2Extension(); vo2e != nil && vo2e.GetMessage() != nil {
+			msg = vo2e.GetMessage()
+			continue
+		}
+		if docCap := msg.GetDocumentWithCaptionMessage(); docCap != nil && docCap.GetMessage() != nil {
+			msg = docCap.GetMessage()
+			continue
+		}
+		if edited := msg.GetEditedMessage(); edited != nil && edited.GetMessage() != nil {
+			msg = edited.GetMessage()
+			continue
+		}
+		break
+	}
+	return msg
+}
+
+func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
+	switch evt := rawEv.(type) {
+	case *events.PairSuccess:
+		// Celular escaneou o QR code com sucesso!
+		sess.mu.Lock()
+		sess.Status = "connected"
+		sess.Phone = evt.ID.User
+		sess.QRCode = ""
+		sess.QRBase64 = ""
+		sess.mu.Unlock()
+
+		if s.db != nil {
+			_, _ = s.db.Exec("INSERT OR REPLACE INTO instance_sessions (instance_id, jid) VALUES (?, ?)", sess.InstanceID, evt.ID.String())
+		}
+
+		s.sendWebhook("whatsapp.instance.connected", map[string]any{
+			"instance_id": sess.InstanceID,
+			"phone":       sess.Phone,
+			"status":      "connected",
+		})
+
+	case *events.Connected:
+		// Em whatsmeow, *events.Connected dispara quando o WebSocket abre.
+		// SÓ é considerado "connected" se o cliente de fato estiver autenticado (IsLoggedIn)!
+		if sess.Client != nil && sess.Client.Store.ID != nil && sess.Client.IsLoggedIn() {
+			sess.mu.Lock()
+			sess.Status = "connected"
+			sess.Phone = sess.Client.Store.ID.User
+			sess.QRCode = ""
+			sess.QRBase64 = ""
+			sess.mu.Unlock()
+
+			if s.db != nil {
+				_, _ = s.db.Exec("INSERT OR REPLACE INTO instance_sessions (instance_id, jid) VALUES (?, ?)", sess.InstanceID, sess.Client.Store.ID.String())
+			}
+
+			s.sendWebhook("whatsapp.instance.connected", map[string]any{
+				"instance_id": sess.InstanceID,
+				"phone":       sess.Phone,
+				"status":      "connected",
+			})
+		}
+
+	case *events.LoggedOut:
+		sess.mu.Lock()
+		sess.Status = "disconnected"
+		sess.Phone = ""
+		sess.QRCode = ""
+		sess.QRBase64 = ""
+		sess.mu.Unlock()
+
+		s.sendWebhook("whatsapp.instance.disconnected", map[string]any{
+			"instance_id": sess.InstanceID,
+			"status":      "disconnected",
+			"reason":      evt.Reason.String(),
+		})
+
+	case *events.StreamReplaced:
+		s.logger.Warnf("Sessão %s teve stream substituído por outra conexão", sess.InstanceID)
+		sess.mu.Lock()
+		sess.Status = "disconnected"
+		sess.mu.Unlock()
+		s.sendWebhook("whatsapp.instance.disconnected", map[string]any{
+			"instance_id": sess.InstanceID,
+			"status":      "disconnected",
+			"reason":      "stream_replaced",
+		})
+
+	case *events.Message:
+		if evt.Info.IsFromMe {
+			return
+		}
+
+		msg := unwrapMessage(evt.Message)
+		if msg == nil {
+			return
+		}
+
+		// Ignora mensagens de protocolo interno (sync, chaves, revoke) para não criar mensagens vazias
+		if msg.GetProtocolMessage() != nil {
+			s.logger.Debugf("Mensagem de protocolo interno ignorada (ID: %s)", evt.Info.ID)
+			return
+		}
+
+		// Ignora cabeçalhos/metadados de lote de álbum de mídia (as fotos/vídeos chegam em seguida como mensagens separadas)
+		if msg.GetAlbumMessage() != nil {
+			s.logger.Debugf("Metadados de álbum de mídia ignorados (ID: %s)", evt.Info.ID)
+			return
+		}
+
+		// Ignora reações com emoji para não poluir o chat com balão vazio "[Text]"
+		if reaction := msg.GetReactionMessage(); reaction != nil {
+			targetID := ""
+			if reaction.GetKey() != nil {
+				targetID = reaction.GetKey().GetID()
+			}
+			s.logger.Infof("Reação recebida [%s] para mensagem %s (de %s)", reaction.GetText(), targetID, evt.Info.Sender.User)
+			return
+		}
+
+		var text string
+		var mediaType string
+		var mediaURL string
+		var filename string
+		var mimetype string
+		var mediaBytes []byte
+
+		if img := msg.GetImageMessage(); img != nil {
+			mediaType = "image"
+			text = img.GetCaption()
+			mimetype = img.GetMimetype()
+			if mimetype == "" {
+				mimetype = "image/jpeg"
+			}
+			filename = fmt.Sprintf("%s.jpg", evt.Info.ID)
+			if sess.Client != nil {
+				data, err := sess.Client.Download(context.Background(), img)
+				if err == nil {
+					mediaBytes = data
+				}
+			}
+		} else if vid := msg.GetVideoMessage(); vid != nil {
+			mediaType = "video"
+			text = vid.GetCaption()
+			mimetype = vid.GetMimetype()
+			if mimetype == "" {
+				mimetype = "video/mp4"
+			}
+			filename = fmt.Sprintf("%s.mp4", evt.Info.ID)
+			if sess.Client != nil {
+				data, err := sess.Client.Download(context.Background(), vid)
+				if err == nil {
+					mediaBytes = data
+				}
+			}
+		} else if aud := msg.GetAudioMessage(); aud != nil {
+			mediaType = "audio"
+			mimetype = aud.GetMimetype()
+			if mimetype == "" {
+				mimetype = "audio/ogg"
+			}
+			filename = fmt.Sprintf("%s.ogg", evt.Info.ID)
+			if sess.Client != nil {
+				data, err := sess.Client.Download(context.Background(), aud)
+				if err == nil {
+					mediaBytes = data
+				}
+			}
+		} else if doc := msg.GetDocumentMessage(); doc != nil {
+			mediaType = "document"
+			text = doc.GetCaption()
+			mimetype = doc.GetMimetype()
+			filename = doc.GetFileName()
+			if filename == "" {
+				filename = fmt.Sprintf("%s.bin", evt.Info.ID)
+			}
+			if sess.Client != nil {
+				data, err := sess.Client.Download(context.Background(), doc)
+				if err == nil {
+					mediaBytes = data
+				}
+			}
+		} else if sticker := msg.GetStickerMessage(); sticker != nil {
+			mediaType = "image"
+			mimetype = sticker.GetMimetype()
+			if mimetype == "" {
+				mimetype = "image/webp"
+			}
+			filename = fmt.Sprintf("%s.webp", evt.Info.ID)
+			if sess.Client != nil {
+				data, err := sess.Client.Download(context.Background(), sticker)
+				if err == nil {
+					mediaBytes = data
+				}
+			}
+		} else {
+			text = msg.GetConversation()
+			if text == "" && msg.ExtendedTextMessage != nil {
+				text = msg.ExtendedTextMessage.GetText()
+			}
+			if text == "" && msg.GetContactMessage() != nil {
+				text = fmt.Sprintf("👤 Contato: %s", msg.GetContactMessage().GetDisplayName())
+			}
+			if text == "" && msg.GetLocationMessage() != nil {
+				loc := msg.GetLocationMessage()
+				if loc.GetName() != "" {
+					text = fmt.Sprintf("📍 %s", loc.GetName())
+				} else {
+					text = fmt.Sprintf("📍 Localização (https://maps.google.com/?q=%f,%f)", loc.GetDegreesLatitude(), loc.GetDegreesLongitude())
+				}
+			}
+			if text == "" && msg.GetPollCreationMessage() != nil {
+				text = fmt.Sprintf("📊 Enquete: %s", msg.GetPollCreationMessage().GetName())
+			} else if text == "" && msg.GetPollCreationMessageV2() != nil {
+				text = fmt.Sprintf("📊 Enquete: %s", msg.GetPollCreationMessageV2().GetName())
+			} else if text == "" && msg.GetPollCreationMessageV3() != nil {
+				text = fmt.Sprintf("📊 Enquete: %s", msg.GetPollCreationMessageV3().GetName())
+			}
+			if text == "" && msg.GetButtonsResponseMessage() != nil {
+				text = msg.GetButtonsResponseMessage().GetSelectedDisplayText()
+			}
+			if text == "" && msg.GetListResponseMessage() != nil {
+				text = msg.GetListResponseMessage().GetTitle()
+			}
+			if text == "" && msg.GetTemplateButtonReplyMessage() != nil {
+				text = msg.GetTemplateButtonReplyMessage().GetSelectedDisplayText()
+			}
+		}
+
+		text = strings.TrimSpace(text)
+		if text == "" && mediaType == "" && len(mediaBytes) == 0 {
+			s.logger.Infof("Mensagem recebida sem conteúdo visível ignorada (ID: %s, From: %s)", evt.Info.ID, evt.Info.Sender.User)
+			return
+		}
+
+		if len(mediaBytes) > 0 {
+			dir := filepath.Join("media", sess.InstanceID)
+			_ = os.MkdirAll(dir, 0755)
+			filePath := filepath.Join(dir, filename)
+			if err := os.WriteFile(filePath, mediaBytes, 0644); err == nil {
+				mediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, sess.InstanceID, filename)
+			}
+		}
+
+		from := evt.Info.Sender.User
+		// Se o remetente veio como LID (@lid), busca o número real correspondente em whatsmeow_lid_map
+		if evt.Info.Sender.Server == types.HiddenUserServer && s.db != nil {
+			var pn string
+			_ = s.db.QueryRow("SELECT pn FROM whatsmeow_lid_map WHERE lid = ?", evt.Info.Sender.User).Scan(&pn)
+			if pn != "" {
+				from = pn
+			}
+		}
+
+		payload := map[string]any{
+			"instance_id": sess.InstanceID,
+			"message_id":  evt.Info.ID,
+			"from_phone":  from,
+			"content":     text,
+			"timestamp":   evt.Info.Timestamp.Format(time.RFC3339),
+		}
+		if mediaType != "" {
+			payload["media_type"] = mediaType
+			payload["media_url"] = mediaURL
+			payload["media_filename"] = filename
+			payload["media_mimetype"] = mimetype
+			payload["media_size_bytes"] = len(mediaBytes)
+		}
+
+		s.logger.Infof("Encaminhando mensagem de %s (tipo=%s, texto=%q, mídia=%s) para webhook", from, mediaType, text, filename)
+		s.sendWebhook("whatsapp.message.received", payload)
+	}
+}
+
+func (s *GatewayServer) sendWebhook(eventType string, payload map[string]any) {
+	if s.config.WebhookURL == "" {
+		return
+	}
+
+	body := map[string]any{
+		"event":     eventType,
+		"payload":   payload,
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	}
+
+	jsonBytes, err := json.Marshal(body)
+	if err != nil {
+		s.logger.Errorf("Erro ao serializar webhook: %v", err)
+		return
+	}
+
+	mac := hmac.New(sha256.New, []byte(s.config.WebhookSecret))
+	mac.Write(jsonBytes)
+	signature := hex.EncodeToString(mac.Sum(nil))
+
+	go func() {
+		req, err := http.NewRequest("POST", s.config.WebhookURL, bytes.NewReader(jsonBytes))
+		if err != nil {
+			s.logger.Errorf("Erro criando requisição de webhook: %v", err)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Webhook-Signature", signature)
+		req.Header.Set("User-Agent", "SoftForge-WhatsApp-Gateway/1.0")
+
+		client := &http.Client{Timeout: 5 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			s.logger.Warnf("Falha ao entregar webhook para %s: %v", s.config.WebhookURL, err)
+			return
+		}
+		defer resp.Body.Close()
+	}()
+}
+
+// ---------------------------------
+// Helpers & Session Restoration
+// ---------------------------------
+
+func (s *GatewayServer) restoreSessions() {
+	devices, err := s.container.GetAllDevices(context.Background())
+	if err != nil || len(devices) == 0 {
+		return
+	}
+
+	s.logger.Infof("Encontrados %d dispositivo(s) salvos no banco. Restaurando conexões...", len(devices))
+	for _, d := range devices {
+		if d.ID == nil {
+			continue
+		}
+
+		var instanceID string
+		if s.db != nil {
+			_ = s.db.QueryRow("SELECT instance_id FROM instance_sessions WHERE jid = ?", d.ID.String()).Scan(&instanceID)
+			if instanceID == "" {
+				_ = s.db.QueryRow("SELECT instance_id FROM instance_sessions WHERE jid LIKE ?", "%"+d.ID.User+"%").Scan(&instanceID)
+			}
+		}
+
+		// Se só existe 1 device salvo e não tem mapping ainda (pareamento anterior)
+		if instanceID == "" && len(devices) == 1 {
+			instanceID = "54d5c5e6-71ef-4fa9-a68e-c90811502421"
+		}
+
+		if instanceID != "" {
+			clientLog := waLog.Stdout(fmt.Sprintf("Client-%s", instanceID), "INFO", true)
+			client := whatsmeow.NewClient(d, clientLog)
+			sess := &InstanceSession{
+				InstanceID: instanceID,
+				Client:     client,
+				Status:     "connected",
+				Phone:      d.ID.User,
+			}
+			client.AddEventHandler(func(rawEv any) {
+				s.handleWhatsAppEvent(sess, rawEv)
+			})
+
+			go func(c *whatsmeow.Client, iID string, user string) {
+				if err := c.Connect(); err != nil {
+					s.logger.Errorf("Erro ao reconectar sessão restaurada %s: %v", iID, err)
+				} else {
+					s.logger.Infof("Sessão %s (+%s) restaurada e conectada ao WhatsApp com sucesso!", iID, user)
+				}
+			}(client, instanceID, d.ID.User)
+
+			s.sessions.Store(instanceID, sess)
+			if s.db != nil {
+				_, _ = s.db.Exec("INSERT OR REPLACE INTO instance_sessions (instance_id, jid) VALUES (?, ?)", instanceID, d.ID.String())
+			}
+		}
+	}
+}
+
+func (s *GatewayServer) getOrRestoreSession(instanceID string) *InstanceSession {
+	val, ok := s.sessions.Load(instanceID)
+	if ok {
+		sess := val.(*InstanceSession)
+		sess.mu.Lock()
+		if sess.Client != nil && sess.Client.Store != nil && sess.Client.Store.ID != nil && !sess.Client.IsConnected() {
+			s.logger.Infof("Cliente %s desconectado; tentando reconectar...", instanceID)
+			_ = sess.Client.Connect()
+		}
+		sess.mu.Unlock()
+		return sess
+	}
+
+	// Tenta restaurar dispositivo associado do container APENAS se houver mapeamento prévio
+	devices, err := s.container.GetAllDevices(context.Background())
+	if err == nil && len(devices) > 0 {
+		var matchedDevice *store.Device
+		var savedJID string
+		if s.db != nil {
+			_ = s.db.QueryRow("SELECT jid FROM instance_sessions WHERE instance_id = ?", instanceID).Scan(&savedJID)
+		}
+
+		if savedJID != "" {
+			for _, d := range devices {
+				if d.ID != nil && (d.ID.String() == savedJID || strings.Contains(savedJID, d.ID.User)) {
+					matchedDevice = d
+					break
+				}
+			}
+		}
+
+		if matchedDevice != nil && matchedDevice.ID != nil {
+			clientLog := waLog.Stdout(fmt.Sprintf("Client-%s", instanceID), "INFO", true)
+			client := whatsmeow.NewClient(matchedDevice, clientLog)
+			sess := &InstanceSession{
+				InstanceID: instanceID,
+				Client:     client,
+				Status:     "connected",
+				Phone:      matchedDevice.ID.User,
+			}
+			client.AddEventHandler(func(rawEv any) {
+				s.handleWhatsAppEvent(sess, rawEv)
+			})
+			_ = client.Connect()
+			s.sessions.Store(instanceID, sess)
+			return sess
+		}
+	}
+
+	return s.getOrCreateSession(instanceID)
+}
+
+func (s *GatewayServer) getOrCreateSession(instanceID string) *InstanceSession {
+	val, ok := s.sessions.Load(instanceID)
+	if ok {
+		return val.(*InstanceSession)
+	}
+
+	sess := &InstanceSession{
+		InstanceID: instanceID,
+		Status:     "disconnected",
+	}
+	actual, _ := s.sessions.LoadOrStore(instanceID, sess)
+	return actual.(*InstanceSession)
+}
+
+func cleanPhoneNumber(phone string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, phone)
+	return cleaned
+}
+
+func respondJSON(w http.ResponseWriter, statusCode int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func respondError(w http.ResponseWriter, statusCode int, message string) {
+	respondJSON(w, statusCode, map[string]string{
+		"error": message,
+	})
+}
+
+func loggingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		log.Printf("[%s] %s %s - %v", r.Method, r.URL.Path, r.RemoteAddr, time.Since(start))
+	})
+}
+
+func getEnv(key, defaultVal string) string {
+	if val := os.Getenv(key); val != "" {
+		return val
+	}
+	return defaultVal
+}

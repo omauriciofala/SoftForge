@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     # Temas & Multi-Frontends
     THEMES_DIR: str = "themes"
 
+    # WhatsApp Gateway (whatsmeow microservice)
+    WHATSAPP_GATEWAY_URL: str = "http://127.0.0.1:8085"
+    WHATSAPP_WEBHOOK_SECRET: str = "whatsapp-webhook-secret-dev"
+
     # Logging
     LOG_LEVEL: str = "DEBUG"
     LOG_FORMAT: Literal["colored", "json"] = "colored"

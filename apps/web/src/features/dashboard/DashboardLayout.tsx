@@ -21,10 +21,12 @@ import { ThemesView } from "@/features/themes/ThemesView";
 import { WebhooksView } from "@/features/webhooks/WebhooksView";
 import { MembersView } from "@/features/members/MembersView";
 import { DevTasksView } from "@/features/dev_tasks/DevTasksView";
+import { WhatsAppView } from "@/features/whatsapp/WhatsAppView";
 
 // Icones oficiais do Tabler
 import {
   IconBook,
+  IconBrandWhatsapp,
   IconChevronRight,
   IconCreditCard,
   IconDatabase,
@@ -45,6 +47,7 @@ import {
 export type DashboardTab =
   | "projects"
   | "dev_tasks"
+  | "whatsapp"
   | "billing"
   | "notifications"
   | "audit"
@@ -98,6 +101,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   const navItems = [
     { id: "projects", label: "Projetos", icon: IconFolders },
     { id: "dev_tasks", label: "Tarefas de IA", icon: IconRobot },
+    { id: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp },
     { id: "billing", label: "Billing & Pix", icon: IconCreditCard },
     { id: "audit", label: "Auditoria", icon: IconShieldCheck },
     { id: "webhooks", label: "Webhooks", icon: IconWebhook },
@@ -113,6 +117,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         return <ProjectsView />;
       case "dev_tasks":
         return <DevTasksView />;
+      case "whatsapp":
+        return <WhatsAppView />;
       case "billing":
         return <BillingView />;
       case "notifications":

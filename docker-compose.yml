@@ -50,8 +50,27 @@ services:
       redis:
         condition: service_healthy
 
+  whatsapp-gateway:
+    build:
+      context: ./services/whatsapp-gateway
+      dockerfile: Dockerfile
+    container_name: softforge-whatsapp-gateway
+    restart: unless-stopped
+    ports:
+      - "8085:8085"
+    environment:
+      PORT: 8085
+      DB_DIALECT: sqlite3
+      DB_URI: "file:/app/data/sessions.db?_foreign_keys=on"
+      WEBHOOK_URL: http://api:8000/api/v1/whatsapp/webhook
+      WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+    volumes:
+      - whatsapp_data:/app/data
+
 volumes:
   pgdata:
     driver: local
   redisdata:
+    driver: local
+  whatsapp_data:
     driver: local
