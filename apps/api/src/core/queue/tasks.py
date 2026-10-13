@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 
@@ -181,5 +182,43 @@ async def dispatch_webhook_task(
             await session.commit()
 
         return {"status": "failed", "delivery_id": delivery_id, "attempt": attempt}
+
+
+async def record_system_incident_task(
+    ctx: dict[str, Any],
+    incident_data: dict[str, Any],
+) -> dict[str, Any]:
+    """Tarefa assíncrona para persistir incidente técnico e despejo de logs do Flight Recorder."""
+    from src.slices.audit.service import create_system_incident
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        ws_id = incident_data.get("workspace_id")
+        u_id = incident_data.get("user_id")
+        incident = await create_system_incident(
+            session=session,
+            incident_id=incident_data["incident_id"],
+            incident_type=incident_data["incident_type"],
+            status_code=incident_data["status_code"],
+            duration_ms=incident_data["duration_ms"],
+            method=incident_data["method"],
+            path=incident_data["path"],
+            flight_logs=incident_data.get("flight_logs", []),
+            request_id=incident_data.get("request_id"),
+            error_type=incident_data.get("error_type"),
+            error_message=incident_data.get("error_message"),
+            traceback=incident_data.get("traceback"),
+            workspace_id=uuid.UUID(str(ws_id)) if ws_id else None,
+            user_id=uuid.UUID(str(u_id)) if u_id else None,
+            user_email=incident_data.get("user_email"),
+            ip_address=incident_data.get("ip_address"),
+            user_agent=incident_data.get("user_agent"),
+        )
+        logger.info(
+            f"[Task:record_system_incident_task] Incidente {incident.incident_id} ({incident.incident_type}) "
+            f"persistido com sucesso [request_id={incident.request_id}]"
+        )
+        return {"status": "persisted", "incident_id": incident.incident_id}
+
 
 

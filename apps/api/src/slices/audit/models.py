@@ -1,13 +1,14 @@
 import uuid
+from typing import Any
 
-from sqlalchemy import ForeignKey, String, Uuid
+from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
 
 
 class AuditLog(Base):
-    """Trilha de auditoria imutável de eventos operacionais e de segurança."""
+    """Trilha de auditoria imutável de eventos operacionais e de compliance."""
 
     __tablename__ = "audit_logs"
 
@@ -27,5 +28,39 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     resource_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     resource_id: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    ip_address: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class SystemIncident(Base):
+    """Registro de incidente técnico capturado pelo Flight Recorder (erros 500 ou requisições lentas >1s)."""
+
+    __tablename__ = "system_incidents"
+
+    incident_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    incident_type: Mapped[str] = mapped_column(String(50), index=True, nullable=False)  # EXCEPTION_500 | SLOW_REQUEST
+    status_code: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    duration_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    method: Mapped[str] = mapped_column(String(10), nullable=False)
+    path: Mapped[str] = mapped_column(String(500), index=True, nullable=False)
+    error_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    traceback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    flight_logs: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    user_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(50), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
