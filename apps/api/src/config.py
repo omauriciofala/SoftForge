@@ -1,7 +1,15 @@
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import computed_field
+from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Valores públicos (defaults, .env.example) que nunca podem chegar à produção.
+_KNOWN_INSECURE_SECRETS = {
+    "dev-insecure-secret-key-32-chars-minimum!",
+    "change-this-ultra-secure-secret-key-in-production-min-32-chars",
+    "whatsapp-webhook-secret-dev",
+}
+_MIN_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -9,6 +17,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     # Ambiente
@@ -76,6 +85,34 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @model_validator(mode="after")
+    def _reject_insecure_production_config(self) -> Self:
+        """Impede a inicialização em produção com configuração conhecida como insegura."""
+        if not self.is_production:
+            return self
+
+        problems: list[str] = []
+        for name in ("SECRET_KEY", "WHATSAPP_WEBHOOK_SECRET"):
+            value: str = getattr(self, name)
+            if value in _KNOWN_INSECURE_SECRETS or "insecure" in value.lower():
+                problems.append(f"{name} usa um valor público/de desenvolvimento")
+            elif len(value) < _MIN_SECRET_LENGTH:
+                problems.append(f"{name} tem menos de {_MIN_SECRET_LENGTH} caracteres")
+        if self.DEBUG:
+            problems.append("DEBUG deve ser false")
+        if self.LOG_LEVEL.upper() == "DEBUG":
+            problems.append("LOG_LEVEL não pode ser DEBUG")
+        if ":softforge_secret@" in self.DATABASE_URL:
+            problems.append("DATABASE_URL usa a senha padrão do Postgres")
+
+        if problems:
+            raise ValueError(
+                "Configuração insegura para ENVIRONMENT=production: "
+                + "; ".join(problems)
+                + ". Gere segredos com: openssl rand -hex 32"
+            )
+        return self
 
 
 settings = Settings()
