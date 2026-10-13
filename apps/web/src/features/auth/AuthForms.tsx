@@ -123,19 +123,21 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
             </Button>
 
             <div className="text-center pt-2 space-y-2">
-              <button
-                type="button"
-                className="text-xs text-emerald-600 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 rounded-md py-1.5 px-3 w-full font-medium transition-colors flex items-center justify-center gap-1.5"
-                onClick={() => {
-                  setIsRegister(false);
-                  setEmail("dev@softforge.com");
-                  setPassword("Password123!");
-                  setError(null);
-                }}
-              >
-                <span>⚡</span>
-                <span>Preencher Dev (dev@softforge.com)</span>
-              </button>
+              {import.meta.env.DEV && (
+                <button
+                  type="button"
+                  className="text-xs text-emerald-600 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 rounded-md py-1.5 px-3 w-full font-medium transition-colors flex items-center justify-center gap-1.5"
+                  onClick={() => {
+                    setIsRegister(false);
+                    setEmail("dev@softforge.com");
+                    setPassword("Password123!");
+                    setError(null);
+                  }}
+                >
+                  <span>⚡</span>
+                  <span>Preencher Dev (dev@softforge.com)</span>
+                </button>
+              )}
 
               <button
                 type="button"
