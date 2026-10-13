@@ -1,0 +1,7 @@
+# Sessões pareadas (chaves Signal), mídia de usuários e binários locais nunca entram no build.
+*.db
+*.db-wal
+*.db-shm
+media/
+*.exe
+*.exe~

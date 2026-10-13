@@ -1,3 +1,15 @@
+# Desenvolvimento: docker compose up -d
+# Produção:        ver docker-compose.prod.yml
+#
+# Ambiente compartilhado por api e worker. Os valores são interpolados do .env (dev)
+# ou do arquivo passado em --env-file .env.prod (produção).
+x-app-env: &app-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@postgres:5432/${POSTGRES_DB:-softforge_db}
+  REDIS_URL: redis://redis:6379/0
+  WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085
+  WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -34,16 +46,29 @@ services:
   worker:
     build:
       context: ./apps/api
-      dockerfile: Dockerfile
+      target: dev
     container_name: softforge-worker
     restart: unless-stopped
     command: ["arq", "src.core.queue.worker.WorkerSettings"]
-    environment:
-      ENVIRONMENT: production
-      DATABASE_URL: postgresql+asyncpg://softforge:softforge_secret@postgres:5432/softforge_db
-      REDIS_URL: redis://redis:6379/0
-      LOG_LEVEL: INFO
-      LOG_FORMAT: json
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ./apps/api
+      target: dev
+    container_name: softforge-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment: *app-env
+    volumes:
+      - ./apps/api:/app
+      - ./themes:/app/themes:ro
     depends_on:
       postgres:
         condition: service_healthy

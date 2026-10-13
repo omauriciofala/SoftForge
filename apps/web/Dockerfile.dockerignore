@@ -1,0 +1,22 @@
+# Ignore específico do apps/web/Dockerfile (BuildKit), cujo contexto é a raiz do repositório.
+# Envia só o necessário: apps/api (para gerar o OpenAPI), apps/web e o script de export.
+*
+!apps/api/
+!apps/web/
+!tools/scripts/export_openapi.py
+
+# Mesmo dentro das pastas permitidas: nada de segredos, bancos, venvs ou artefatos.
+**/.env
+**/.env.*
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/node_modules/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+apps/api/uploads/
+apps/api/openapi.json
+apps/web/dist/
+apps/web/src/api/generated/
