@@ -1,0 +1,28 @@
+# SoftForge: proxy reverso de produção.
+# DOMAIN vem do .env.prod (ex.: app.redepronta.com). O Caddy emite e renova o TLS sozinho
+# (Let's Encrypt), desde que o DNS aponte para o VPS e as portas 80/443 estejam abertas.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# API (inclui WebSocket de notificações em /api/v1/notifications/ws)
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle /health {
+		reverse_proxy api:8000
+	}
+
+	# SPA: arquivos estáticos com fallback para index.html (rotas do React)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}
