@@ -131,3 +131,18 @@ Abra apps/api/src/slices/projects/.
 Adicione um campo 'priority' com valores 'low', 'medium' e 'high' no schema e model de tarefas.
 Atualize os testes correspondentes e certifique-se de que export_openapi.py e verify.py passem sem erros.
 ```
+
+---
+
+## 7. Protocolo de Concorrência e Lock de Arquivos para Multi-Agentes
+
+Quando múltiplos agentes de IA ou engenheiros trabalham simultaneamente no repositório, o SoftForge estabelece um protocolo estrito de locking baseado em arquivos em `.locks/`:
+
+### Regras Centrais:
+1. **Verificação Prévia:** Antes de editar qualquer arquivo, o agente executa `python tools/scripts/file_lock.py check <arquivo>`. Se houver lock ativo, escolhe outra tarefa ou aguarda.
+2. **Aquisição Antecipada:** Ao iniciar a edição, adquire o lock imediatamente (`python tools/scripts/file_lock.py acquire <arquivo>`).
+3. **Lock Único por Agente:** Um agente nunca mantém mais de um lock ativo simultaneamente. Deve liberar o lock atual antes de editar o próximo arquivo.
+4. **Liberação Imediata:** Ao concluir a edição ou se a tarefa falhar/for abortada, o lock deve ser liberado imediatamente (`python tools/scripts/file_lock.py release <arquivo>`).
+5. **Normalização Canônica:** Caminhos são normalizados para minúsculas, padrão relativo à raiz POSIX e separadores substituídos por duplo hífen `--` (ex: `apps/api/src/main.py` -> `.locks/apps--api--src--main.py.lock`).
+6. **Recuperação de Locks Travados (Stale):** Locks inativos por mais de 10 minutos (600s) são considerados travados por falha/interrupção e podem ser assumidos com override seguro.
+7. **Isolamento por Fatias:** A arquitetura em fatias verticais (`apps/api/src/slices/`) minimiza dependências e previne contenção de locks em arquivos compartilhados.
