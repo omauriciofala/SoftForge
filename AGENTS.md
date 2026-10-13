@@ -72,6 +72,14 @@ Todo agente operando no SoftForge deve consultar e aplicar as habilidades especi
    - O SoftForge é operado por humanos e Agentes de IA. O que não estiver documentado, para a IA não existe.
    - Toda implementação de código, novo slice ou alteração de arquitetura DEVE atualizar a documentação (`docs/pt-br/` e `docs/en/`) e regras concomitante e bilinguemente.
 
+6. **Protocolo de Lock de Arquivos (Multi-Agentes):**
+   - Antes de editar qualquer arquivo, verificar se existe lock ativo em `.locks/<caminho-normalizado>.lock` (`python tools/scripts/file_lock.py check <arquivo>`).
+   - Criar o lock antes de qualquer alteração (`python tools/scripts/file_lock.py acquire <arquivo>`).
+   - Um agente NUNCA mantém mais de um lock simultaneamente; libere o atual antes de solicitar outro.
+   - Liberar o lock imediatamente após terminar a edição ou abortar a tarefa (`python tools/scripts/file_lock.py release <arquivo>`).
+   - Locks sem atividade por mais de 10 minutos (timeout) são considerados *stale* e podem ser assumidos com override seguro.
+   - Detalhes canônicos em [.agents/rules/file-locking.md](.agents/rules/file-locking.md).
+
 ---
 
 ## 3. Anatomia de uma Fatia Vertical (`apps/api/src/slices/<feature>/`)

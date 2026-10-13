@@ -129,3 +129,18 @@ Navigate to apps/api/src/slices/projects/.
 Add a 'priority' field ('low', 'medium', 'high') to tasks schema and model.
 Update corresponding integration tests and ensure export_openapi.py and verify.py pass.
 ```
+
+---
+
+## 7. Multi-Agent Concurrency and File Locking Protocol
+
+When multiple AI agents or engineers operate concurrently on the repository, SoftForge enforces a strict file-based locking protocol in `.locks/`:
+
+### Core Rules:
+1. **Pre-edit Check:** Before modifying any file, the agent verifies lock status via `python tools/scripts/file_lock.py check <file>`. If an active lock exists, select another task or wait.
+2. **Pre-edit Acquisition:** Upon starting an edit, acquire the lock immediately (`python tools/scripts/file_lock.py acquire <file>`).
+3. **Single Lock Invariant:** An agent must never hold more than one active lock simultaneously. It must release its current lock before requesting a new one.
+4. **Immediate Release:** Upon completing the edit or when aborting/failing a task, release the lock immediately (`python tools/scripts/file_lock.py release <file>`).
+5. **Canonical Normalization:** Paths are normalized to lowercase, repository-relative POSIX paths with directory separators converted to double hyphens `--` (e.g., `apps/api/src/main.py` -> `.locks/apps--api--src--main.py.lock`).
+6. **Stale Lock Recovery (Timeout):** Locks inactive for more than 10 minutes (600s) are deemed stale/abandoned due to crash or interruption and can be safely overridden.
+7. **Vertical Slice Isolation:** Vertical slice modularity (`apps/api/src/slices/`) naturally minimizes cross-agent file contention on shared resources.

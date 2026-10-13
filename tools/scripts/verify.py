@@ -71,6 +71,10 @@ def main() -> None:
     if not run_step("Backend Integration Tests", [py_exec, "-m", "pytest", "-v"], cwd=api_dir):
         success = False
 
+    # 2.1 Testes das ferramentas de desenvolvimento (tools/tests)
+    if not run_step("Tooling Tests", [py_exec, "-m", "pytest", "tools/tests", "-q", "-p", "no:cacheprovider"], cwd=root_dir):
+        success = False
+
     # 3. Validação de Migrações do Banco de Dados (Alembic SQL DDL Check)
     migrate_script = root_dir / "tools" / "scripts" / "migrate.py"
     if not run_step("Database Migrations Validation", [py_exec, str(migrate_script), "sql"]):

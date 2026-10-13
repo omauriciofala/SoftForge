@@ -18,3 +18,6 @@ Ao gerar código ou sugerir alterações neste repositório, o GitHub Copilot de
 3. **Multi-Tenancy e Segurança:**
    - Sempre isole dados por `workspace_id`.
    - Sempre proteja rotas com `require_workspace_role(...)`.
+
+4. **Protocolo de Lock de Arquivos (Multi-Agente):**
+   - Antes de sugerir ou editar arquivos em pipelines autônomos, respeite o protocolo de `.locks/<caminho-normalizado>.lock` (`.agents/rules/file-locking.md`).

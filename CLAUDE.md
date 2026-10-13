@@ -58,6 +58,13 @@ Every change in SoftForge must adhere to these 4 principles:
   ```bash
   powershell -ExecutionPolicy Bypass -File docs.ps1
   ```
+- **File Locking (Multi-Agent Safe Collaboration):**
+  ```bash
+  python tools/scripts/file_lock.py check <filepath>
+  python tools/scripts/file_lock.py acquire <filepath> --agent <agent_id>
+  python tools/scripts/file_lock.py release <filepath> --agent <agent_id>
+  python tools/scripts/file_lock.py list
+  ```
 
 ---
 
@@ -68,3 +75,4 @@ Every change in SoftForge must adhere to these 4 principles:
 - **ORM / DTO Separation:** SQLAlchemy models (`models.py`) inherit from `src.core.database.Base`. Pydantic models (`schemas.py`) handle serialization. Never expose raw ORM models directly without validation.
 - **Multi-Tenancy & RBAC:** Every workspace-scoped query and endpoint must be secured by `workspace_id` and `require_workspace_role(...)`.
 - **Documentation-First:** Always update documentation in `docs/pt-br/` and `docs/en/` when introducing features, schemas, or architectural patterns.
+- **File Locking Protocol (Multi-Agents):** Always check and acquire lock in `.locks/<normalized>.lock` before editing any file. Never hold more than 1 lock simultaneously. Release immediately upon finishing or aborting. Stale timeout is 10 minutes (600s). See `.agents/rules/file-locking.md`.
