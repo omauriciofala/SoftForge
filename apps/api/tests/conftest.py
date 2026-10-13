@@ -4,7 +4,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from src.core.database import Base, get_db
+from src.core.database import Base, discover_and_import_models, get_db
 from src.main import app
 
 # Importa todos os models para que o Base.metadata reconheça todas as tabelas
@@ -33,6 +33,7 @@ TestingSessionLocal = async_sessionmaker(
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def setup_test_database() -> AsyncGenerator[None, Any]:
     """Cria o schema completo do banco em memória antes dos testes e destrói após a execução."""
+    discover_and_import_models()
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield

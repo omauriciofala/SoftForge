@@ -1,0 +1,295 @@
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Header, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.database import get_db
+from src.slices.whatsapp.schemas import (
+    WhatsAppConversationResponse,
+    WhatsAppInstanceCreate,
+    WhatsAppInstanceResponse,
+    WhatsAppInstanceUpdate,
+    WhatsAppMediaSendRequest,
+    WhatsAppMessageResponse,
+    WhatsAppMessageSendRequest,
+    WhatsAppQRCodeResponse,
+    WhatsAppStatusResponse,
+    WhatsAppWebhookPayload,
+)
+from src.slices.whatsapp.service import (
+    create_instance,
+    delete_instance,
+    disconnect_session,
+    get_instance,
+    get_qr_code,
+    get_status,
+    handle_webhook_event,
+    list_conversation_media,
+    list_conversations,
+    list_instances,
+    list_messages,
+    send_media_message,
+    send_message,
+    start_session,
+    update_instance,
+)
+from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+router = APIRouter(tags=["WhatsApp"])
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances",
+    response_model=WhatsAppInstanceResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar instância do WhatsApp",
+)
+async def create(
+    workspace_id: uuid.UUID,
+    req: WhatsAppInstanceCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceResponse:
+    _ = membership
+    item = await create_instance(session, workspace_id, req)
+    return WhatsAppInstanceResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances",
+    response_model=list[WhatsAppInstanceResponse],
+    summary="Listar instâncias do WhatsApp do workspace",
+)
+async def list_all(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[WhatsAppInstanceResponse]:
+    _ = membership
+    items = await list_instances(session, workspace_id)
+    return [WhatsAppInstanceResponse.model_validate(i) for i in items]
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}",
+    response_model=WhatsAppInstanceResponse,
+    summary="Obter detalhes de uma instância do WhatsApp",
+)
+async def get_by_id(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceResponse:
+    _ = membership
+    item = await get_instance(session, workspace_id, instance_id)
+    return WhatsAppInstanceResponse.model_validate(item)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}",
+    response_model=WhatsAppInstanceResponse,
+    summary="Atualizar informações da instância",
+)
+async def update(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    req: WhatsAppInstanceUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceResponse:
+    _ = membership
+    item = await update_instance(session, workspace_id, instance_id, req)
+    return WhatsAppInstanceResponse.model_validate(item)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover instância do WhatsApp",
+)
+async def delete(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_instance(session, workspace_id, instance_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/start",
+    response_model=WhatsAppQRCodeResponse,
+    summary="Iniciar pareamento e gerar QR Code no whatsmeow",
+)
+async def start(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppQRCodeResponse:
+    _ = membership
+    return await start_session(session, workspace_id, instance_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/qr",
+    response_model=WhatsAppQRCodeResponse,
+    summary="Consultar QR Code atual da instância",
+)
+async def get_instance_qr(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppQRCodeResponse:
+    _ = membership
+    return await get_qr_code(session, workspace_id, instance_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/status",
+    response_model=WhatsAppStatusResponse,
+    summary="Consultar status de conexão da instância",
+)
+async def get_instance_status(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppStatusResponse:
+    _ = membership
+    return await get_status(session, workspace_id, instance_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/disconnect",
+    response_model=WhatsAppInstanceResponse,
+    summary="Desconectar sessão do WhatsApp",
+)
+async def disconnect(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceResponse:
+    _ = membership
+    item = await disconnect_session(session, workspace_id, instance_id)
+    return WhatsAppInstanceResponse.model_validate(item)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/messages",
+    response_model=WhatsAppMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Enviar mensagem de texto via WhatsApp",
+)
+async def send_whatsapp_message(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    req: WhatsAppMessageSendRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppMessageResponse:
+    _ = membership
+    item = await send_message(session, workspace_id, instance_id, req)
+    return WhatsAppMessageResponse.model_validate(item)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/messages/media",
+    response_model=WhatsAppMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Enviar anexo de mídia (foto, vídeo, áudio PTT ou documento) via WhatsApp",
+)
+async def send_whatsapp_media(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    req: WhatsAppMediaSendRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppMessageResponse:
+    _ = membership
+    item = await send_media_message(session, workspace_id, instance_id, req)
+    return WhatsAppMessageResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/conversations",
+    response_model=list[WhatsAppConversationResponse],
+    summary="Listar conversas da instância identificadas por código #xxxx",
+)
+async def list_instance_conversations(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 50,
+) -> list[WhatsAppConversationResponse]:
+    _ = membership
+    return await list_conversations(session, workspace_id, instance_id, limit=limit)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/conversations/{conversation_id}/media",
+    response_model=list[WhatsAppMessageResponse],
+    summary="Listar arquivos e anexos de mídia da conversa específica #xxxx",
+)
+async def list_conversation_media_items(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    media_type: str | None = None,
+    limit: int = 100,
+) -> list[WhatsAppMessageResponse]:
+    _ = membership
+    items = await list_conversation_media(
+        session, workspace_id, instance_id, conversation_id, media_type=media_type, limit=limit
+    )
+    return [WhatsAppMessageResponse.model_validate(m) for m in items]
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/messages",
+    response_model=list[WhatsAppMessageResponse],
+    summary="Listar histórico de mensagens da instância com filtros opcionais",
+)
+async def list_instance_messages(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    conversation_id: uuid.UUID | None = None,
+    phone: str | None = None,
+    limit: int = 50,
+) -> list[WhatsAppMessageResponse]:
+    _ = membership
+    items = await list_messages(
+        session, workspace_id, instance_id, conversation_id=conversation_id, phone=phone, limit=limit
+    )
+    return [WhatsAppMessageResponse.model_validate(m) for m in items]
+
+
+@router.post(
+    "/whatsapp/webhook",
+    summary="Webhook receiver para eventos do gateway whatsmeow",
+    status_code=status.HTTP_200_OK,
+)
+async def receive_webhook(
+    request: Request,
+    payload: WhatsAppWebhookPayload,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    x_webhook_signature: Annotated[str | None, Header(alias="X-Webhook-Signature")] = None,
+) -> dict[str, Any]:
+    raw_body = await request.body()
+    return await handle_webhook_event(
+        session=session,
+        event_payload=payload,
+        signature=x_webhook_signature,
+        raw_body=raw_body,
+    )
