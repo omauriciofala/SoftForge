@@ -1,0 +1,55 @@
+"""Auto-descoberta de slices: framework (src/slices) + produto (src/app_slices)."""
+
+from pathlib import Path
+
+import pytest
+
+from src.core.discovery import BASE_DIR, discover_routers
+from src.main import app
+
+
+def _write_slice(root: Path, package: str, name: str, prefix: str) -> None:
+    slice_dir = root.joinpath(*package.split("."), name)
+    slice_dir.mkdir(parents=True)
+    for pkg_dir in [root.joinpath(*package.split(".")[: i + 1]) for i in range(len(package.split(".")))]:
+        (pkg_dir / "__init__.py").touch()
+    (slice_dir / "__init__.py").touch()
+    (slice_dir / "router.py").write_text(
+        "from fastapi import APIRouter\n"
+        f"router = APIRouter(prefix='/{prefix}')\n"
+        "@router.get('/ping')\n"
+        "def ping() -> dict[str, str]:\n"
+        f"    return {{'slice': '{name}'}}\n",
+        encoding="utf-8",
+    )
+
+
+def test_every_framework_slice_router_is_registered() -> None:
+    slice_routers = sorted(p.parent.name for p in (BASE_DIR / "src" / "slices").glob("*/router.py"))
+    registered = {route.path for router in discover_routers() for route in router.routes}
+    openapi_paths = set(app.openapi()["paths"])
+
+    assert len(discover_routers()) == len(slice_routers)
+    for path in registered:
+        assert f"/api/v1{path}" in openapi_paths or path.endswith("/ws")
+
+
+def test_product_slices_are_discovered_after_framework(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_slice(tmp_path, "disc_fw.slices", "billing", "fw-billing")
+    _write_slice(tmp_path, "disc_app.app_slices", "invoices", "invoices")
+
+    routers = discover_routers(packages=("disc_fw.slices", "disc_app.app_slices"), base_dir=tmp_path)
+
+    assert [r.prefix for r in routers] == ["/fw-billing", "/invoices"]
+
+
+def test_slice_name_collision_between_framework_and_product_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_slice(tmp_path, "coll_fw.slices", "billing", "a")
+    _write_slice(tmp_path, "coll_app.app_slices", "billing", "b")
+
+    with pytest.raises(RuntimeError, match="Slice 'billing' existe"):
+        discover_routers(packages=("coll_fw.slices", "coll_app.app_slices"), base_dir=tmp_path)
