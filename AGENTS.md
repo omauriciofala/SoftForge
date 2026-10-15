@@ -146,9 +146,9 @@ python tools/scripts/export_openapi.py
 ### Passo 6: Atualizar Documentação
 - Documente a nova fatia ou alteração nos guias correspondentes (`docs/pt-br/` e `docs/en/`).
 - Atualize `AGENTS.md` ou `.agents/rules/` caso novas regras arquiteturais tenham sido introduzidas.
-- Recompile a documentação estática:
+- Valide o build de preview da documentação (gera em `docs/.vitepress/preview-dist/`, ignorado pelo Git; `docs/dist/` só é atualizado em commits de release via `release.py`):
 ```bash
-powershell -ExecutionPolicy Bypass -File docs.ps1
+powershell -ExecutionPolicy Bypass -File docs.ps1 -BuildOnly
 ```
 
 ### Passo 7: Verificação de Qualidade

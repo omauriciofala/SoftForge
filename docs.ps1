@@ -1,4 +1,7 @@
 # SoftForge - Inicializador da Documentacao Offline
+param(
+    [switch]$BuildOnly
+)
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DocsDir = Join-Path $ScriptDir "docs"
@@ -9,19 +12,23 @@ Write-Host "======================================================" -ForegroundC
 Write-Host ""
 
 Set-Location $DocsDir
+$env:VITEPRESS_OUT_DIR = "./.vitepress/preview-dist"
 
 if (-not (Test-Path "node_modules")) {
     Write-Host "[*] Instalando dependencias do VitePress..." -ForegroundColor Yellow
     npm.cmd install
 }
 
-if (-not (Test-Path "dist")) {
-    Write-Host "[*] Gerando arquivos HTML estaticos com VitePress..." -ForegroundColor Yellow
-    npx.cmd vitepress build
+Write-Host "[*] Gerando arquivos HTML de preview em docs\.vitepress\preview-dist..." -ForegroundColor Yellow
+npx.cmd vitepress build
+
+if ($BuildOnly) {
+    Write-Host "[OK] Build de preview da documentacao concluido!" -ForegroundColor Green
+    exit 0
 }
 
 Write-Host "[*] Abrindo documentacao em: http://localhost:5174" -ForegroundColor Green
 Start-Process "http://localhost:5174"
 
-Write-Host "[*] Servindo arquivos HTML estaticos da pasta docs\dist..." -ForegroundColor Green
+Write-Host "[*] Servindo arquivos HTML estaticos de preview..." -ForegroundColor Green
 npx.cmd vitepress preview --port 5174
