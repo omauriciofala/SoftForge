@@ -84,9 +84,13 @@ def main() -> None:
     if not run_step("Backend Linter (Ruff)", [py_exec, "-m", "ruff", "check", "src"], cwd=api_dir):
         success = False
 
-    # 4. Validação do Frontend (se dependências estiverem instaladas completamente)
+    # 5. Validação do Frontend (Typecheck, Linter e Testes Vitest)
     if (web_dir / "node_modules" / ".bin").exists():
         if not run_step("Frontend Typecheck", ["npm", "run", "typecheck"], cwd=web_dir):
+            success = False
+        if not run_step("Frontend Linter (ESLint)", ["npm", "run", "lint"], cwd=web_dir):
+            success = False
+        if not run_step("Frontend Tests (Vitest)", ["npm", "test"], cwd=web_dir):
             success = False
 
     print("\n" + "=" * 60)

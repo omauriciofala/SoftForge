@@ -45,6 +45,8 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 apps/web/dist/
+!apps/web/src/lib/
+!apps/web/src/lib/**
 !docs/dist/
 dist-ssr/
 *.local
@@ -73,6 +75,7 @@ Thumbs.db
 apps/api/openapi.json
 apps/web/src/api/generated/
 docs/.vitepress/cache
+docs/.vitepress/preview-dist/
 uploads/
 apps/api/uploads/
 services/whatsapp-gateway/media/
