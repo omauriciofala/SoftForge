@@ -119,4 +119,4 @@ tasks = session.scalars(stmt).all()
 - [ ] Todas as Foreign Keys possuem índice correspondente (`index=True`)?
 - [ ] Consultas com relacionamentos utilizam `selectinload` ou `joinedload`?
 - [ ] Nenhuma migração contém alterações destrutivas sem plano de reversão (`downgrade()`)?
-- [ ] O comando de verificação `python tools/scripts/verify.py` executou `alembic upgrade head --sql` com sucesso?
+- [ ] O comando de verificação `python tools/scripts/verify.py` executou `alembic upgrade heads --sql` com sucesso?
