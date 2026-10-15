@@ -5,8 +5,9 @@ Facilita o gerenciamento de migrações assíncronas no PostgreSQL para
 desenvolvedores humanos e Agentes Autônomos de IA.
 
 Uso:
-    python tools/scripts/migrate.py makemigrations "descricao_da_migracao"
-    python tools/scripts/migrate.py upgrade
+    python tools/scripts/migrate.py makemigrations "descricao_da_migracao"         # trilha softforge (framework)
+    python tools/scripts/migrate.py makemigrations "descricao_da_migracao" --app   # trilha app (produto)
+    python tools/scripts/migrate.py upgrade          # aplica as duas trilhas (alembic upgrade heads)
     python tools/scripts/migrate.py downgrade -1
     python tools/scripts/migrate.py current
     python tools/scripts/migrate.py history
@@ -59,6 +60,51 @@ def run_alembic_command(args: list[str]) -> int:
     return result.returncode
 
 
+def revision_args(
+    message: str,
+    app: bool,
+    app_track_exists: bool,
+    framework_head: str | None,
+    app_version_path: str = "alembic/versions_app",
+) -> list[str]:
+    """Monta os argumentos de `alembic revision` para a trilha correta.
+
+    - framework (upstream): encadeia em `softforge@head`, em alembic/versions
+    - produto (downstream): encadeia em `app@head`, em alembic/versions_app; a primeira
+      revisão cria o branch "app" dependendo do head atual do framework (FKs para users/workspaces)
+    """
+    base = ["revision", "--autogenerate", "-m", message]
+    if not app:
+        return [*base, "--head", "softforge@head"]
+    if app_track_exists:
+        return [*base, "--head", "app@head"]
+    if not framework_head:
+        raise ValueError("Head da trilha softforge não encontrado para ancorar a trilha app.")
+    return [
+        *base,
+        "--head", "base",
+        "--branch-label", "app",
+        "--version-path", app_version_path,
+        "--depends-on", framework_head,
+    ]
+
+
+def get_framework_head() -> str | None:
+    """Revisão atual do head da trilha softforge (via API do Alembic no Python do venv)."""
+    _, api_dir, alembic_ini, python_bin = get_paths()
+    code = (
+        "from alembic.config import Config; from alembic.script import ScriptDirectory; "
+        f"print(ScriptDirectory.from_config(Config(r'{alembic_ini}')).get_revision('softforge@head').revision)"
+    )
+    result = subprocess.run([str(python_bin), "-c", code], cwd=str(api_dir), capture_output=True, text=True)
+    return result.stdout.strip() or None
+
+
+def app_track_exists() -> bool:
+    _, api_dir, _, _ = get_paths()
+    return any((api_dir / "alembic" / "versions_app").glob("*.py"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="SoftForge Database Migration Helper (Alembic + PostgreSQL)",
@@ -73,13 +119,18 @@ def main() -> int:
         help="Gera uma nova revisão de migração baseada nas alterações dos models.py das fatias",
     )
     make_parser.add_argument("message", help="Descrição sucinta das alterações de schema")
+    make_parser.add_argument(
+        "--app",
+        action="store_true",
+        help="Cria a revisão na trilha do PRODUTO (alembic/versions_app) em vez da trilha do framework",
+    )
 
     # upgrade
     upgrade_parser = subparsers.add_parser(
         "upgrade",
-        help="Aplica as migrações pendentes no banco de dados até a revisão especificada (padrão: head)",
+        help="Aplica as migrações pendentes das duas trilhas (padrão: heads)",
     )
-    upgrade_parser.add_argument("revision", nargs="?", default="head", help="Revisão alvo (padrão: head)")
+    upgrade_parser.add_argument("revision", nargs="?", default="heads", help="Revisão alvo (padrão: heads)")
 
     # downgrade
     downgrade_parser = subparsers.add_parser(
@@ -109,7 +160,18 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "makemigrations":
-        return run_alembic_command(["revision", "--autogenerate", "-m", args.message])
+        has_app_track = app_track_exists()
+        framework_head = get_framework_head() if args.app and not has_app_track else None
+        _, api_dir, _, _ = get_paths()
+        return run_alembic_command(
+            revision_args(
+                args.message,
+                app=args.app,
+                app_track_exists=has_app_track,
+                framework_head=framework_head,
+                app_version_path=str(api_dir / "alembic" / "versions_app"),
+            )
+        )
     elif args.command == "upgrade":
         return run_alembic_command(["upgrade", args.revision])
     elif args.command == "downgrade":
@@ -119,7 +181,7 @@ def main() -> int:
     elif args.command == "history":
         return run_alembic_command(["history"])
     elif args.command == "sql":
-        return run_alembic_command(["upgrade", "head", "--sql"])
+        return run_alembic_command(["upgrade", "heads", "--sql"])
 
     return 0
 

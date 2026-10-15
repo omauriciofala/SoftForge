@@ -20,7 +20,7 @@ build: ## Reconstrói as imagens Docker
 	docker compose build
 
 migrate: ## Executa as migrações do Alembic no backend
-	docker compose exec api alembic upgrade head
+	docker compose exec api alembic upgrade heads
 
 export-spec: ## Exporta openapi.json a frio da API
 	docker compose exec api python -m tools.scripts.export_openapi

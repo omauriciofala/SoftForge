@@ -2,7 +2,7 @@
 #
 #   cp .env.prod.example .env.prod && chmod 600 .env.prod   # preencha os segredos
 #   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-#   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml run --rm api alembic upgrade head
+#   docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml run --rm api alembic upgrade heads
 #
 # Diferenças em relação ao compose de desenvolvimento:
 #   - api/worker usam o stage "prod" (sem --reload, sem deps de dev, usuário não-root)

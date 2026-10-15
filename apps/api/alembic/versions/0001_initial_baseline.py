@@ -13,7 +13,8 @@ from alembic import op
 # revision identifiers, used by Alembic.
 revision: str = "0001_initial_baseline"
 down_revision: str | None = None
-branch_labels: str | Sequence[str] | None = None
+# Trilha do framework SoftForge. O produto usa a trilha "app" em alembic/versions_app.
+branch_labels: str | Sequence[str] | None = ("softforge",)
 depends_on: str | Sequence[str] | None = None
 
 

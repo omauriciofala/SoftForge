@@ -39,7 +39,7 @@ cp .env.prod.example .env.prod && chmod 600 .env.prod
 
 alias dc='docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml'
 dc up -d --build
-dc run --rm api alembic upgrade head
+dc run --rm api alembic upgrade heads
 ```
 
 Pré-requisitos: o DNS de `DOMAIN` aponta para a VPS e as portas 80/443 estão abertas no firewall.
@@ -49,7 +49,7 @@ Pré-requisitos: o DNS de `DOMAIN` aponta para a VPS e as portas 80/443 estão a
 ```bash
 git pull
 dc up -d --build
-dc run --rm api alembic upgrade head
+dc run --rm api alembic upgrade heads
 ```
 
 ---
