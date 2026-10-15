@@ -61,7 +61,7 @@ class WorkspaceMember(Base):
         nullable=False,
     )
     role: Mapped[WorkspaceRole] = mapped_column(
-        SQLEnum(WorkspaceRole, native_enum=False),
+        SQLEnum(WorkspaceRole, native_enum=False, length=50),
         default=WorkspaceRole.MEMBER,
         nullable=False,
     )
@@ -89,7 +89,7 @@ class WorkspaceInvite(Base):
     )
     email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     role: Mapped[WorkspaceRole] = mapped_column(
-        SQLEnum(WorkspaceRole, native_enum=False),
+        SQLEnum(WorkspaceRole, native_enum=False, length=20),
         default=WorkspaceRole.MEMBER,
         nullable=False,
     )

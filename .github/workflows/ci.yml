@@ -12,8 +12,22 @@ concurrency:
 
 jobs:
   quality-gate:
-    name: Guardrails & Quality Gate (verify.py)
+    name: Guardrails & Quality Gate (verify.py + Postgres 16 + Go)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: softforge_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d softforge_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -32,6 +46,12 @@ jobs:
           cache: "npm"
           cache-dependency-path: "apps/web/package-lock.json"
 
+      - name: Setup Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: "services/whatsapp-gateway/go.sum"
+
       - name: Install Backend Dependencies
         run: |
           python -m pip install --upgrade pip
@@ -45,6 +65,28 @@ jobs:
       - name: Run Unified AI Guardrails (verify.py)
         run: |
           python tools/scripts/verify.py
+
+      - name: Validate Alembic Migrations & Zero Drift on PostgreSQL 16
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/softforge_test
+        run: |
+          python tools/scripts/migrate.py upgrade
+          cd apps/api
+          alembic check
+
+      - name: Run Backend Integration Suite against PostgreSQL 16
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/softforge_test
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/softforge_test
+        run: |
+          cd apps/api
+          pytest -v
+
+      - name: Vet & Build WhatsApp Gateway (Go)
+        run: |
+          cd services/whatsapp-gateway
+          go vet ./...
+          CGO_ENABLED=1 go build -o /dev/null ./...
 
       - name: Verify Frontend Production Build
         run: |

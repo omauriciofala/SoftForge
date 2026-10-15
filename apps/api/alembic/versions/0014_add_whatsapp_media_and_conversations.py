@@ -53,6 +53,15 @@ def upgrade() -> None:
         "whatsapp_messages",
         sa.Column("conversation_id", sa.Uuid(as_uuid=True), nullable=True),
     )
+    if op.get_bind().dialect.name != "sqlite":
+        op.create_foreign_key(
+            op.f("fk_whatsapp_messages_conversation_id_whatsapp_conversations"),
+            "whatsapp_messages",
+            "whatsapp_conversations",
+            ["conversation_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
     op.add_column(
         "whatsapp_messages",
         sa.Column("media_type", sa.String(length=20), server_default="text", nullable=True),
@@ -84,6 +93,12 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_whatsapp_messages_media_type", table_name="whatsapp_messages")
     op.drop_index("ix_whatsapp_messages_conversation_id", table_name="whatsapp_messages")
+    if op.get_bind().dialect.name != "sqlite":
+        op.drop_constraint(
+            op.f("fk_whatsapp_messages_conversation_id_whatsapp_conversations"),
+            "whatsapp_messages",
+            type_="foreignkey",
+        )
     op.drop_column("whatsapp_messages", "caption")
     op.drop_column("whatsapp_messages", "media_size_bytes")
     op.drop_column("whatsapp_messages", "media_mimetype")

@@ -1,8 +1,10 @@
 from collections.abc import AsyncGenerator
+import os
 from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from src.core.database import Base, discover_and_import_models, get_db
 from src.main import app
@@ -10,13 +12,20 @@ from src.main import app
 # Descobre e importa dinamicamente todos os models de todas as fatias
 discover_and_import_models()
 
-# Banco de dados SQLite in-memory para testes assíncronos ultrarrápidos e isolados
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+# Banco de dados SQLite in-memory por padrão para testes locais ultrarrápidos;
+# permite override via TEST_DATABASE_URL (ex: PostgreSQL 16 real no CI).
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+
+_engine_kwargs: dict[str, Any] = {
+    "echo": False,
+    "future": True,
+}
+if not TEST_DATABASE_URL.startswith("sqlite"):
+    _engine_kwargs["poolclass"] = pool.NullPool
 
 test_engine = create_async_engine(
     TEST_DATABASE_URL,
-    echo=False,
-    future=True,
+    **_engine_kwargs,
 )
 
 TestingSessionLocal = async_sessionmaker(

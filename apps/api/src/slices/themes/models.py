@@ -1,7 +1,7 @@
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, ForeignKey, String, Text, Uuid
+from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -14,6 +14,7 @@ class WorkspaceTheme(Base):
     """Configurações visuais, motor de frontend e personalizações de marca (White-labeling) por Workspace."""
 
     __tablename__ = "workspace_themes"
+    __table_args__ = (UniqueConstraint("workspace_id", name="uq_workspace_themes_workspace_id"),)
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
