@@ -83,7 +83,8 @@ python tools/scripts/release.py --version 1.0.0 --tag -m "Lançamento oficial GA
 1. **Validação de Guardrails:** Executa `python tools/scripts/verify.py`. Se qualquer teste, contrato ou linter falhar, o processo é abortado imediatamente.
 2. **Sincronização de Versões:** Atualiza `apps/api/pyproject.toml`, `apps/web/package.json` e `docs/package.json`.
 3. **Geração do Changelog:** Analisa os commits Git recentes (Conventional Commits) e adiciona a nova seção no topo do `CHANGELOG.md`.
-4. **Git Commit e Tag:** Realiza o commit com mensagem `chore(release): release vX.Y.Z` e cria a tag anotada `vX.Y.Z`.
+4. **Compilação Exclusiva de `docs/dist/`:** Recompila o bundle HTML estático do VitePress em `docs/dist/` (enquanto previews locais via `docs.ps1`/`docs.bat` usam `docs/.vitepress/preview-dist/` sem sujar a árvore Git em commits comuns).
+5. **Git Commit e Tag:** Realiza o commit com mensagem `chore(release): release vX.Y.Z` e cria a tag anotada `vX.Y.Z`.
 
 ---
 

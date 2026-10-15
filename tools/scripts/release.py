@@ -176,6 +176,26 @@ def update_changelog(
     print(f"  [+] CHANGELOG.md atualizado com a versão v{new_version} {'(dry-run)' if dry_run else ''}")
 
 
+def build_docs(root_dir: Path, dry_run: bool = False) -> None:
+    docs_dir = root_dir / "docs"
+    if not docs_dir.exists():
+        return
+    if dry_run:
+        print("  [+] docs/dist seria recompilado com VitePress (dry-run)")
+        return
+
+    npx_cmd = "npx.cmd" if sys.platform == "win32" else "npx"
+    res = subprocess.run(
+        [npx_cmd, "vitepress", "build"],
+        cwd=str(docs_dir),
+        check=False,
+    )
+    if res.returncode != 0:
+        print("\n[ERRO] Falha ao compilar documentação estática (docs/dist) para a release!")
+        sys.exit(1)
+    print("  [+] docs/dist recompilado com sucesso!")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Automação unificada de release e versionamento para o SoftForge")
     group = parser.add_mutually_exclusive_group(required=True)
@@ -183,6 +203,7 @@ def main() -> None:
     group.add_argument("--version", help="Versão explícita (ex: 1.0.0)")
 
     parser.add_argument("--skip-verify", action="store_true", help="Ignora a execução prévia do pipeline verify.py")
+    parser.add_argument("--skip-docs", action="store_true", help="Ignora a recompilação de docs/dist/")
     parser.add_argument("--dry-run", action="store_true", help="Simula o lançamento sem modificar arquivos ou Git")
     parser.add_argument("--tag", action="store_true", help="Cria a tag Git vX.Y.Z e comita automaticamente")
     parser.add_argument("-m", "--message", help="Mensagem ou descrição destacada da versão para o Changelog")
@@ -225,6 +246,11 @@ def main() -> None:
     print("\n[*] Gerando notas de versão no CHANGELOG.md:")
     commits = get_git_commits_since_last_tag()
     update_changelog(root_dir, new_ver, commits, custom_notes=args.message, dry_run=args.dry_run)
+
+    # 3.1 Recompilação de docs/dist/ exclusivamente na release
+    if not args.skip_docs:
+        print("\n[*] Compilando documentação estática (docs/dist) para a release:")
+        build_docs(root_dir, dry_run=args.dry_run)
 
     # 4. Git Commit & Tag
     if args.tag and not args.dry_run:

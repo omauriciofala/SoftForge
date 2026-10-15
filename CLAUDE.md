@@ -49,14 +49,16 @@ Every change in SoftForge must adhere to these 4 principles:
   ```bash
   python tools/scripts/migrate.py sql
   ```
-- **Frontend Typecheck & Build:**
+- **Frontend Typecheck, Lint, Tests & Build:**
   ```bash
   cd apps/web && npm run typecheck
+  cd apps/web && npm run lint
+  cd apps/web && npm test
   cd apps/web && npm run build
   ```
-- **Documentation Build:**
+- **Documentation Preview Build (`docs/dist/` is regenerated only on releases via `release.py`):**
   ```bash
-  powershell -ExecutionPolicy Bypass -File docs.ps1
+  powershell -ExecutionPolicy Bypass -File docs.ps1 -BuildOnly
   ```
 - **File Locking (Multi-Agent Safe Collaboration):**
   ```bash

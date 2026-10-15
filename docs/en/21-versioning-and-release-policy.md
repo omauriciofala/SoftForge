@@ -83,7 +83,8 @@ python tools/scripts/release.py --version 1.0.0 --tag -m "Official GA Release"
 1. **Guardrails Gate:** Executes `python tools/scripts/verify.py`. If any check fails, the release halts immediately.
 2. **Version Synchronization:** Updates `apps/api/pyproject.toml`, `apps/web/package.json`, and `docs/package.json`.
 3. **Changelog Generation:** Inspects recent Conventional Commits and prepends the new version block to `CHANGELOG.md`.
-4. **Git Commit and Tag:** Commits with `chore(release): release vX.Y.Z` and tags `vX.Y.Z`.
+4. **Release-Only `docs/dist/` Build:** Rebuilds the static VitePress HTML bundle in `docs/dist/` (whereas local previews via `docs.ps1`/`docs.bat` build into `docs/.vitepress/preview-dist/` without dirtying the working tree during regular commits).
+5. **Git Commit and Tag:** Commits with `chore(release): release vX.Y.Z` and tags `vX.Y.Z`.
 
 ---
 

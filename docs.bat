@@ -1,6 +1,7 @@
 @echo off
 title SoftForge - Documentacao Offline
 cd /d "%~dp0docs"
+set VITEPRESS_OUT_DIR=./.vitepress/preview-dist
 
 echo ======================================================
 echo    SoftForge - Servidor de Documentacao Offline (HTML)
@@ -12,14 +13,12 @@ if not exist "node_modules" (
     call npm install
 )
 
-if not exist "dist" (
-    echo [*] Gerando arquivos HTML estaticos com VitePress...
-    call npx vitepress build
-)
+echo [*] Gerando arquivos HTML de preview em docs\.vitepress\preview-dist...
+call npx vitepress build
 
 echo [*] Abrindo documentacao em: http://localhost:5174
 start http://localhost:5174
 
-echo [*] Servindo arquivos HTML estaticos da pasta docs\dist...
+echo [*] Servindo arquivos HTML estaticos de preview...
 call npx vitepress preview --port 5174
 pause
