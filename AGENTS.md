@@ -80,6 +80,12 @@ Todo agente operando no SoftForge deve consultar e aplicar as habilidades especi
    - Locks sem atividade por mais de 10 minutos (timeout) são considerados *stale* e podem ser assumidos com override seguro.
    - Detalhes canônicos em [.agents/rules/file-locking.md](.agents/rules/file-locking.md).
 
+7. **Template Upstream × Produto Downstream:**
+   - Rotas e models são descobertos automaticamente (`src/core/discovery.py`). NUNCA registre routers manualmente em `main.py`.
+   - **No repositório do SoftForge (framework):** slices em `src/slices/`, migrações em `alembic/versions/` (trilha `softforge`). NUNCA crie arquivos em `src/app_slices/` ou `alembic/versions_app/`.
+   - **No repositório de um produto:** slices novos em `src/app_slices/` (`slice_scaffold.py --app`) e migrações em `alembic/versions_app/` (`migrate.py makemigrations ... --app`). NUNCA edite `src/slices/`, `src/core/` ou `alembic/versions/`: mudanças no framework são feitas no upstream e chegam via `git merge`.
+   - Migrações sempre com `upgrade heads` (plural). Detalhes em `docs/pt-br/26-template-upstream-e-produto.md`.
+
 ---
 
 ## 3. Anatomia de uma Fatia Vertical (`apps/api/src/slices/<feature>/`)
@@ -115,8 +121,10 @@ graph TD
 ### Passo 1: Scaffold
 Execute o gerador automático para criar o esqueleto da nova fatia:
 ```bash
-python tools/scripts/slice_scaffold.py --name <nome_da_fatia>
+python tools/scripts/slice_scaffold.py --name <nome_da_fatia>          # framework (src/slices)
+python tools/scripts/slice_scaffold.py --name <nome_da_fatia> --app    # repositório de produto (src/app_slices)
 ```
+O router e os models são registrados automaticamente; não edite `main.py`.
 
 ### Passo 2: Contratos & Modelos
 - No arquivo `schemas.py`, declare as estruturas de entrada e saída com tipos primitivos estritos, `Field(description=...)` e validações do Pydantic.
