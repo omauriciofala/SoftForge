@@ -1,8 +1,6 @@
-import importlib
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import DateTime, MetaData, Uuid
@@ -69,14 +67,12 @@ def discover_and_import_models() -> None:
 
     Permite que o Alembic (env.py) e a suíte de testes (conftest.py) reconheçam
     todas as tabelas do Base.metadata sem necessidade de imports manuais.
+    Cobre os slices do framework (`src/slices`) e do produto (`src/app_slices`).
     """
-    slices_dir = Path(__file__).resolve().parent.parent / "slices"
-    if not slices_dir.exists():
-        return
-    for item in slices_dir.iterdir():
-        if item.is_dir() and (item / "models.py").exists():
-            module_name = f"src.slices.{item.name}.models"
-            importlib.import_module(module_name)
+    from src.core.discovery import iter_slice_modules
+
+    for _ in iter_slice_modules("models"):
+        pass
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, Any]:

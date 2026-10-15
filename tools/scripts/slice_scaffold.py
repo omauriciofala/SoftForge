@@ -57,8 +57,8 @@ class {cap_singular}Response(BaseModel):
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.errors import NotFoundException
-from src.slices.{name}.models import {cap_singular}
-from src.slices.{name}.schemas import {cap_singular}Create, {cap_singular}Update
+from src.{package}.{name}.models import {cap_singular}
+from src.{package}.{name}.schemas import {cap_singular}Create, {cap_singular}Update
 
 
 async def create_{singular}(
@@ -140,12 +140,12 @@ import uuid
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import get_db
-from src.slices.{name}.schemas import (
+from src.{package}.{name}.schemas import (
     {cap_singular}Create,
     {cap_singular}Response,
     {cap_singular}Update,
 )
-from src.slices.{name}.service import (
+from src.{package}.{name}.service import (
     create_{singular},
     delete_{singular},
     get_{singular},
@@ -219,18 +219,25 @@ async def delete(
 }
 
 
-def scaffold_slice(name: str) -> None:
+def scaffold_slice(name: str, app: bool = False) -> None:
     name = name.lower().strip()
     singular = name[:-1] if name.endswith("s") else name
     cap_name = name.capitalize()
     cap_singular = singular.capitalize()
 
+    # Framework (upstream) -> src/slices; produto (downstream) -> src/app_slices
+    package = "app_slices" if app else "slices"
+    other_package = "slices" if app else "app_slices"
     root_dir = Path(__file__).resolve().parent.parent.parent
-    slice_dir = root_dir / "apps" / "api" / "src" / "slices" / name
+    src_dir = root_dir / "apps" / "api" / "src"
+    slice_dir = src_dir / package / name
     tests_dir = slice_dir / "tests"
 
     if slice_dir.exists():
         print(f"⚠️ A fatia '{name}' já existe em {slice_dir}")
+        return
+    if (src_dir / other_package / name).exists():
+        print(f"⚠️ Já existe uma fatia '{name}' em src/{other_package}/. Escolha outro nome (colisão de rotas/tabelas).")
         return
 
     os.makedirs(tests_dir, exist_ok=True)
@@ -240,6 +247,7 @@ def scaffold_slice(name: str) -> None:
         "singular": singular,
         "cap_name": cap_name,
         "cap_singular": cap_singular,
+        "package": package,
     }
 
     for filename, tmpl in TEMPLATES.items():
@@ -290,9 +298,9 @@ async def test_{name}_slice_lifecycle(client: AsyncClient) -> None:
         f.write(test_content)
 
     print(f"✨ Fatia vertical '{name}' criada com sucesso em: {slice_dir}")
-    print("👉 Para ativar na API, registre o router em apps/api/src/main.py:")
-    print(f"   from src.slices.{name}.router import router as {name}_router")
-    print(f"   app.include_router({name}_router, prefix=settings.API_V1_STR)")
+    print("👉 O router e os models são registrados automaticamente (src/core/discovery.py). Não edite main.py.")
+    migrate_flag = " --app" if app else ""
+    print(f"👉 Migração: python tools/scripts/migrate.py makemigrations \"add {name}\"{migrate_flag}")
     print("\n💡 Diretriz de Engenharia de IA (Karpathy Guidelines):")
     print("   1. Defina schemas.py e models.py respeitando os tipos estritos.")
     print("   2. Implemente a lógica em service.py e exponha rotas em router.py.")
@@ -303,6 +311,11 @@ async def test_{name}_slice_lifecycle(client: AsyncClient) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Scaffold de nova fatia vertical no SoftForge")
     parser.add_argument("--name", help="Nome da fatia no plural (ex: invoices, customers)")
+    parser.add_argument(
+        "--app",
+        action="store_true",
+        help="Cria a fatia em src/app_slices (slice do PRODUTO/downstream) em vez de src/slices (framework)",
+    )
     parser.add_argument(
         "--init-ai",
         action="store_true",
@@ -319,7 +332,7 @@ if __name__ == "__main__":
         sync_ai_guidelines(root_dir)
 
     if args.name:
-        scaffold_slice(args.name)
+        scaffold_slice(args.name, app=args.app)
     elif not args.init_ai:
         parser.print_help()
         sys.exit(1)

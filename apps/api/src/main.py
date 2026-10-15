@@ -8,25 +8,13 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.config import settings
 from src.core.database import engine
+from src.core.discovery import discover_routers
 from src.core.errors import register_exception_handlers
 from src.core.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, get_translations_catalog, t
 from src.core.logging import logger, setup_logging
 from src.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
 from src.core.queue import close_queue_pool, init_queue_pool
 from src.core.ratelimit import check_rate_limit, get_client_ip
-from src.slices.apikeys.router import router as apikeys_router
-from src.slices.audit.router import router as audit_router
-from src.slices.auth.router import router as auth_router
-from src.slices.billing.router import router as billing_router
-from src.slices.dev_tasks.router import router as dev_tasks_router
-from src.slices.feature_flags.router import router as feature_flags_router
-from src.slices.notifications.router import router as notifications_router
-from src.slices.projects.router import router as projects_router
-from src.slices.storage.router import router as storage_router
-from src.slices.themes.router import router as themes_router
-from src.slices.webhooks.router import router as webhooks_router
-from src.slices.whatsapp.router import router as whatsapp_router
-from src.slices.workspaces.router import router as workspaces_router
 
 
 @asynccontextmanager
@@ -73,20 +61,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Registro de Roteadores das Fatias Verticais
-app.include_router(auth_router, prefix=settings.API_V1_STR)
-app.include_router(workspaces_router, prefix=settings.API_V1_STR)
-app.include_router(projects_router, prefix=settings.API_V1_STR)
-app.include_router(billing_router, prefix=settings.API_V1_STR)
-app.include_router(audit_router, prefix=settings.API_V1_STR)
-app.include_router(notifications_router, prefix=settings.API_V1_STR)
-app.include_router(webhooks_router, prefix=settings.API_V1_STR)
-app.include_router(apikeys_router, prefix=settings.API_V1_STR)
-app.include_router(storage_router, prefix=settings.API_V1_STR)
-app.include_router(feature_flags_router, prefix=settings.API_V1_STR)
-app.include_router(themes_router, prefix=settings.API_V1_STR)
-app.include_router(dev_tasks_router, prefix=settings.API_V1_STR)
-app.include_router(whatsapp_router, prefix=settings.API_V1_STR)
+# Registro automático dos roteadores das fatias verticais (src/slices + src/app_slices).
+# Para adicionar um slice basta criar <pacote>/<slice>/router.py expondo `router`.
+for slice_router in discover_routers():
+    app.include_router(slice_router, prefix=settings.API_V1_STR)
 
 
 @app.get("/health", tags=["Sistema"])
