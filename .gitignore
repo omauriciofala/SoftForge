@@ -50,6 +50,7 @@ apps/web/dist/
 !docs/dist/
 dist-ssr/
 *.local
+docker-compose.agy1.yml
 
 # Database
 *.sqlite3
