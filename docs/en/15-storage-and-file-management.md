@@ -1,47 +1,48 @@
-# Slice: Storage & File Management
+# Slice: Storage & Multi-Module Attachment and Media Hub
 
-> **Binary asset and document storage with hybrid support: local filesystem in offline dev/tests and S3/MinIO compatibility for production.**
+> **Unified multi-module hub for attachments, documents, images, WebP thumbnails, `Ctrl+V` clipboard paste, and interactive image crop/rotation with multi-tenant isolation.**
 
 ---
 
 ## 1. Slice Overview
 
-The `storage` slice (`apps/api/src/slices/storage/`) provides SoftForge's unified binary persistence engine:
+The `storage` slice (`apps/api/src/slices/storage/` and `apps/web/src/features/storage/`) is SoftForge's **Central Attachment and Media Hub**. Business modules (`projects`, `dev_tasks`, `whatsapp`, `knowledge`, or product `app_slices`) never create custom attachment tables; instead, they consume the `storage` slice via API and the pluggable `<EntityAttachments />` React widget:
 
-- **Provider-Agnostic Storage Architecture:** Abstracts physical storage through a standardized interface, allowing developers to run entirely offline on local disk (`uploads/`) while seamlessly switching to AWS S3, Cloudflare R2, or MinIO in production.
-- **100% Offline Development:** During local development and `pytest` execution, files are persisted and retrieved directly from the filesystem without any network dependencies or external cloud credentials.
-- **Multi-Tenant Workspace Isolation:** Files attached to a workspace are enforced by RBAC. Members from foreign workspaces receive HTTP 403 Forbidden when attempting to access private files.
-- **Public vs. Private Assets:** Native support for public files (such as user avatars at `/storage/files/{id}/download`), enabling frictionless browser rendering without Authorization headers.
-- **Multipart Uploads & Quota Limits:** Endpoints are guarded with configurable file size limits (`MAX_UPLOAD_SIZE_MB`), rejecting oversized payloads with HTTP 413 Payload Too Large.
-- **Filename Sanitization & Security:** Filenames are sanitized via regex to prevent path traversal attacks (`../`) and shell injection. File uploads and deletions trigger structured audit logs and outbound webhooks (`file.uploaded`, `file.deleted`).
+- **Polymorphic Multi-Module Binding:** Every `stored_files` record supports `entity_type` (e.g., `project`, `dev_task`, `whatsapp`, `knowledge`, `general`), `entity_id`, `category` (e.g., `evidencia`, `documento`, `contrato`, `relatorio`), `description`, `tags` (JSON), and `metadata_json` (JSON).
+- **Automated Image Pipeline:** When uploading images (`PNG`, `JPEG`, `WebP`, `GIF`), the backend computes the `checksum_sha256` hash, extracts real pixel dimensions (`width` × `height`), and automatically generates an optimized **WebP thumbnail** (`thumbnail_url` at `/api/v1/storage/files/{id}/thumbnail`).
+- **Crop & Rotation Replacement with Cache-Busting:** The `PUT /api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` endpoint atomically replaces edited/cropped image bytes, regenerates the WebP thumbnail, recomputes `checksum_sha256`, and updates `download_url` / `thumbnail_url` with `?v=<sha256[:8]>`.
+- **Complete UI/UX Kit (`AttachmentModal` + `<EntityAttachments />` + `StorageView`):**
+  - Direct clipboard paste via **`Ctrl + V`**, Drag & Drop, and multi-file queue.
+  - Full-bleed Lightbox viewer (`object-contain`), Zoom, Rotation, and **Interactive Free Crop** with high-resolution `<canvas>` export.
+  - Continuous insertion workflow via **"+ Save & Continue"** (preserving module/category fields for sequential `Ctrl+V` pastes) and **"Save & Close"**.
+- **Multi-Tenant Isolation & True Public Access:** Workspace files enforce RBAC (`Viewer` for read, `Member` for write/delete), while `is_public=True` assets (such as user avatars) are served to unauthenticated browsers without requiring cookies or headers.
 
 ---
 
-## 2. Upload & Download Sequence
+## 2. Upload, Image Processing & Crop Sequence
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Client as User / AI Agent
-    participant API as SoftForge API (FastAPI)
-    participant RBAC as Tenant & RBAC Guard
-    participant Service as Storage Service
-    participant Disk as Storage (Local / S3)
+    actor Client as User / Consumer Module
+    participant UI as AttachmentModal / <EntityAttachments />
+    participant API as Storage API (FastAPI)
+    participant Img as Image Pipeline (Pillow / WebP)
+    participant Disk as Storage (/var/repo/uploads or S3)
     participant DB as PostgreSQL (stored_files)
 
-    Client->>API: POST /workspaces/{id}/storage/upload (multipart/form-data)
-    API->>RBAC: Validate membership (minimum Member role)
-    API->>Service: upload_workspace_file(...)
-    Service->>Disk: Write binary data (workspaces/{id}/{uuid}_{filename})
-    Service->>DB: Save record in stored_files
-    API-->>Client: HTTP 201 Created (StoredFileResponse with download_url)
+    Client->>UI: Pastes image (Ctrl+V) or drops file
+    UI->>API: POST /workspaces/{id}/storage/upload (file + entity_type + entity_id + category)
+    API->>Img: Extract (width, height), SHA-256 & generate WebP thumbnail (400x400)
+    API->>Disk: Write original + _thumb.webp
+    API->>DB: Save StoredFile with polymorphic binding
+    API-->>UI: HTTP 201 Created (download_url + thumbnail_url + width/height)
 
-    Note over Client,Disk: Subsequent download
-    Client->>API: GET /api/v1/storage/files/{id}/download
-    API->>DB: Query file metadata
-    API->>RBAC: Validate workspace authorization
-    API->>Disk: Read binary bytes
-    API-->>Client: HTTP 200 OK (Binary stream with Content-Type header)
+    Note over Client,DB: Subsequent Crop / Rotation edit
+    Client->>UI: Adjusts Crop box in Lightbox and clicks Save
+    UI->>API: PUT /workspaces/{id}/storage/files/{file_id}/content
+    API->>Img: Recompute dimensions, new SHA-256 & regenerate WebP thumbnail
+    API-->>UI: HTTP 200 OK (URLs with cache-buster ?v=new_hash)
 ```
 
 ---
@@ -50,36 +51,38 @@ sequenceDiagram
 
 | Method | Route | Description | Minimum Role |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/workspaces/{workspace_id}/storage/upload` | Uploads a file to the workspace | `Member` |
-| `GET` | `/api/v1/workspaces/{workspace_id}/storage/files` | Lists files attached to the workspace | `Viewer` |
-| `DELETE` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Deletes physical file and database record | `Member` |
-| `GET` | `/api/v1/storage/files/{file_id}/download` | Downloads or streams the file | `Public / Authenticated` |
+| `POST` | `/api/v1/workspaces/{workspace_id}/storage/upload` | Uploads a file/image with polymorphic binding (`entity_type`, `entity_id`, `category`, `tags`) | `Member` |
+| `GET` | `/api/v1/workspaces/{workspace_id}/storage/files` | Lists and filters files by `entity_type`, `entity_id`, `category`, `media_group`, and `search` | `Viewer` |
+| `PATCH` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Updates metadata, classification, description, tags, and visibility | `Member` |
+| `PUT` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` | Replaces binary content (post-Crop or Rotation) regenerating thumbnail and SHA-256 | `Member` |
+| `DELETE` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Deletes physical file, WebP thumbnail, and database record | `Member` |
+| `GET` | `/api/v1/storage/files/{file_id}/download` | Downloads or streams the original file | `Public / Authenticated` |
+| `GET` | `/api/v1/storage/files/{file_id}/thumbnail` | Streams the WebP thumbnail for an image | `Public / Authenticated` |
 | `POST` | `/api/v1/users/me/avatar` | Updates the authenticated user's profile avatar | `Authenticated` |
 
 ---
 
-## 4. Environment Configuration
+## 4. Consuming in Other Modules (`<EntityAttachments />` Widget)
 
-```env
-# Storage backend (local | s3 | minio)
-STORAGE_BACKEND=local
-STORAGE_LOCAL_DIR=uploads
-MAX_UPLOAD_SIZE_MB=25
+Any module view in `apps/web/src/features/<module>/` can embed the attachment gallery and `Ctrl+V`/Crop modal in a single line:
 
-# S3 / MinIO credentials (for staging and production)
-S3_BUCKET_NAME=softforge-uploads
-S3_REGION=us-east-1
-S3_ENDPOINT_URL=http://minio:9000
-S3_ACCESS_KEY_ID=minioadmin
-S3_SECRET_ACCESS_KEY=minioadmin
+```tsx
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
+
+<EntityAttachments
+  entityType="project"
+  entityId={project.id}
+  defaultCategory="evidencia"
+  title="Project Attachments & Evidence"
+/>
 ```
 
 ---
 
 ## 5. Automated Verification & Testing
 
-The slice is verified with 100% deterministic Pytest coverage (`test_storage_slice.py`):
-1. **Upload & Byte Parity:** Multipart transmission, database verification, and byte-for-byte fidelity checks.
-2. **Streaming & Headers:** Correct `Content-Type` and `Content-Disposition` header verification.
-3. **Tenant Isolation:** Immediate HTTP 403 Forbidden when accessing files across workspace boundaries.
-4. **Public Avatars:** Updating user profile avatar with public access enabled without authentication headers.
+The slice is verified with comprehensive Pytest coverage (`test_storage_slice.py`):
+1. **Upload, SHA-256 Checksum & Byte Parity.**
+2. **Polymorphic Binding (`entity_type` + `entity_id`), Filtering & `PATCH` Updates.**
+3. **Image Pipeline (`width` × `height`), WebP Thumbnail (`/thumbnail`) & Post-Crop Content Replacement (`PUT .../content`).**
+4. **Tenant Isolation (HTTP 403 Forbidden across workspaces) & True Anonymous Public Access.**

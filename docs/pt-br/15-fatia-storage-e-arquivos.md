@@ -1,47 +1,48 @@
-# Fatia: Storage & Gerenciamento de Arquivos
+# Fatia: Storage & Hub Central de Anexos, Documentos e Mídias
 
-> **Armazenamento de anexos, documentos e avatares com suporte híbrido: sistema local em dev/testes offline e compatibilidade S3/MinIO para produção.**
+> **Hub unificado e multi-módulo para gestão de anexos, imagens, miniaturas WebP, colagem `Ctrl+V` e edição/recorte (`Crop`) com isolamento multi-tenant.**
 
 ---
 
 ## 1. Visão Geral da Fatia
 
-A fatia `storage` (`apps/api/src/slices/storage/`) implementa o subsistema unificado de persistência binária do SoftForge:
+A fatia `storage` (`apps/api/src/slices/storage/` e `apps/web/src/features/storage/`) é a **Central Unificada de Anexos e Mídias** do SoftForge. Nenhum módulo de negócio (`projects`, `dev_tasks`, `whatsapp`, `knowledge` ou `app_slices` de produtos) cria tabelas próprias de anexos: todos consomem o slice `storage` via API e pelo componente React plugável `<EntityAttachments />`:
 
-- **Arquitetura Agnóstica de Provedor:** Abstrai o armazenamento físico através de uma interface padronizada, permitindo operar localmente no disco (`uploads/`) durante o desenvolvimento offline e no AWS S3, Cloudflare R2 ou MinIO em ambientes conteinerizados e produção.
-- **Desenvolvimento 100% Offline:** Em modo de desenvolvimento e na execução da suíte `pytest`, grava e recupera arquivos no sistema de arquivos local sem qualquer dependência de rede ou credenciais em nuvem.
-- **Isolamento Multi-Tenant por Workspace:** Arquivos anexados a um workspace são protegidos pela camada RBAC. Um membro de outro workspace recebe HTTP 403 Forbidden ao tentar baixar ou excluir arquivos privados.
-- **Arquivos Públicos vs. Privados:** Suporte nativo a arquivos públicos (ex: fotos de perfil e avatares de usuários em `/storage/files/{id}/download`), dispensando cabeçalhos de autenticação para renderização rápida em navegadores.
-- **Upload Multipart & Limites de Tamanho:** Endpoints configurados com controle declarativo de quota e tamanho máximo (`MAX_UPLOAD_SIZE_MB`), rejeitando cargas excessivas com HTTP 413 Payload Too Large.
-- **Sanitização de Nomes & Rastreabilidade:** Nomes originais de arquivos passam por higienização regex contra *path traversal* (`../`) e caracteres inseguros. Cada operação emite auditoria e webhooks outbound (`file.uploaded`, `file.deleted`).
+- **Vínculo Polimórfico Multi-Módulo:** Cada registro em `stored_files` suporta `entity_type` (ex.: `project`, `dev_task`, `whatsapp`, `knowledge`, `general`), `entity_id`, `category` (ex.: `evidencia`, `documento`, `contrato`, `relatorio`), `description`, `tags` (JSON) e `metadata_json` (JSON).
+- **Pipeline Automático de Imagens:** Ao receber imagens (`PNG`, `JPEG`, `WebP`, `GIF`), o backend calcula o hash `checksum_sha256`, extrai as dimensões reais (`width` × `height`) e gera automaticamente uma miniatura otimizada em **WebP** (`thumbnail_url` em `/api/v1/storage/files/{id}/thumbnail`).
+- **Recorte (`Crop`) e Rotação com Cache-Busting:** O endpoint `PUT /api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` substitui atomicamente os bytes de uma imagem editada/recortada, regenera a miniatura WebP, recalcula `checksum_sha256` e atualiza `download_url` / `thumbnail_url` com `?v=<sha256[:8]>`.
+- **Kit Completo de UI/UX (`AttachmentModal` + `<EntityAttachments />` + `StorageView`):**
+  - Colagem direta da área de transferência via **`Ctrl + V`**, *Drag & Drop* e fila de múltiplos arquivos.
+  - Visualizador Lightbox com exibição 100% inteira (`object-contain`), Zoom, Rotação e **Ferramenta de Recorte Livre (`Crop`)** com alças redimensionáveis em alta resolução (`<canvas>`).
+  - Fluxo contínuo **"+ Salvar e Continuar"** (mantendo módulo/categoria preenchidos para colar o próximo anexo com `Ctrl+V`) e **"Salvar e Fechar"**.
+- **Isolamento Multi-Tenant & Acesso Público Real:** Arquivos de workspace exigem permissão RBAC (`Viewer` para leitura, `Member` para upload/edição/exclusão), enquanto arquivos marcados com `is_public=True` (como avatares) são servidos sem exigir cabeçalho ou cookie de autenticação.
 
 ---
 
-## 2. Diagrama de Fluxo de Upload e Download
+## 2. Diagrama de Fluxo de Upload, Processamento de Imagem e Crop
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Cliente as Usuário / Agente IA
-    participant API as API SoftForge (FastAPI)
-    participant RBAC as Guarda de Tenant & RBAC
-    participant Service as Storage Service
-    participant Disk as Storage (Local / S3)
+    actor Cliente as Usuário / Módulo Consumidor
+    participant UI as AttachmentModal / <EntityAttachments />
+    participant API as API Storage (FastAPI)
+    participant Img as Image Pipeline (Pillow / WebP)
+    participant Disk as Storage (/var/repo/uploads ou S3)
     participant DB as PostgreSQL (stored_files)
 
-    Cliente->>API: POST /workspaces/{id}/storage/upload (multipart/form-data)
-    API->>RBAC: Valida membership (mínimo Member)
-    API->>Service: upload_workspace_file(...)
-    Service->>Disk: Grava bytes (workspaces/{id}/{uuid}_{filename})
-    Service->>DB: Salva registro em stored_files
-    API-->>Cliente: HTTP 201 Created (StoredFileResponse com download_url)
+    Cliente->>UI: Cola imagem (Ctrl+V) ou arrasta arquivo
+    UI->>API: POST /workspaces/{id}/storage/upload (file + entity_type + entity_id + category)
+    API->>Img: Extrai (width, height), SHA-256 e gera miniatura WebP (400x400)
+    API->>Disk: Persiste original + _thumb.webp
+    API->>DB: Grava StoredFile com vínculo polimórfico
+    API-->>UI: HTTP 201 Created (download_url + thumbnail_url + width/height)
 
-    Note over Cliente,Disk: Download posterior do arquivo
-    Cliente->>API: GET /api/v1/storage/files/{id}/download
-    API->>DB: Consulta metadados do arquivo
-    API->>RBAC: Valida acesso ao workspace proprietário
-    API->>Disk: Lê bytes do storage
-    API-->>Cliente: HTTP 200 OK (Streaming binário com Content-Type)
+    Note over Cliente,DB: Edição / Recorte (Crop) posterior
+    Cliente->>UI: Ajusta caixa de Crop no Lightbox e clica em Salvar
+    UI->>API: PUT /workspaces/{id}/storage/files/{file_id}/content
+    API->>Img: Recalcula dimensões, novo SHA-256 e regenera miniatura WebP
+    API-->>UI: HTTP 200 OK (URLs com cache-buster ?v=novo_hash)
 ```
 
 ---
@@ -50,36 +51,38 @@ sequenceDiagram
 
 | Método | Rota | Descrição | Permissão Mínima |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/workspaces/{workspace_id}/storage/upload` | Faz upload de arquivo para o workspace | `Member` |
-| `GET` | `/api/v1/workspaces/{workspace_id}/storage/files` | Lista arquivos anexados ao workspace | `Viewer` |
-| `DELETE` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Exclui arquivo físico e remove registro | `Member` |
-| `GET` | `/api/v1/storage/files/{file_id}/download` | Faz download/streaming do arquivo | `Público / Autenticado` |
+| `POST` | `/api/v1/workspaces/{workspace_id}/storage/upload` | Upload de arquivo/imagem com vínculo polimórfico (`entity_type`, `entity_id`, `category`, `tags`) | `Member` |
+| `GET` | `/api/v1/workspaces/{workspace_id}/storage/files` | Lista e filtra arquivos por `entity_type`, `entity_id`, `category`, `media_group` e `search` | `Viewer` |
+| `PATCH` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Atualiza metadados, classificação, descrição, tags e visibilidade | `Member` |
+| `PUT` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` | Substitui o conteúdo binário (pós-Crop ou Rotação) regenerando miniatura e SHA-256 | `Member` |
+| `DELETE` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Exclui arquivo físico, miniatura WebP e registro no banco | `Member` |
+| `GET` | `/api/v1/storage/files/{file_id}/download` | Faz download/streaming do arquivo original | `Público / Autenticado` |
+| `GET` | `/api/v1/storage/files/{file_id}/thumbnail` | Faz streaming da miniatura WebP da imagem | `Público / Autenticado` |
 | `POST` | `/api/v1/users/me/avatar` | Atualiza a foto de perfil do usuário logado | `Autenticado` |
 
 ---
 
-## 4. Configuração no `.env`
+## 4. Como Consumir nos Demais Módulos (Widget `<EntityAttachments />`)
 
-```env
-# Backend de armazenamento (local | s3 | minio)
-STORAGE_BACKEND=local
-STORAGE_LOCAL_DIR=uploads
-MAX_UPLOAD_SIZE_MB=25
+Qualquer tela de módulo no frontend (`apps/web/src/features/<modulo>/`) pode incorporar a galeria e o modal de anexos em uma única linha:
 
-# Credenciais S3 / MinIO (para staging e produção)
-S3_BUCKET_NAME=softforge-uploads
-S3_REGION=us-east-1
-S3_ENDPOINT_URL=http://minio:9000
-S3_ACCESS_KEY_ID=minioadmin
-S3_SECRET_ACCESS_KEY=minioadmin
+```tsx
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
+
+<EntityAttachments
+  entityType="project"
+  entityId={project.id}
+  defaultCategory="evidencia"
+  title="Anexos & Evidências do Projeto"
+/>
 ```
 
 ---
 
 ## 5. Validação Automática & Testes
 
-A fatia conta com 100% de cobertura nos testes do Pytest (`test_storage_slice.py`):
-1. **Upload e Integridade de Bytes:** Envio multipart, verificação de metadados no banco e integridade exata dos bytes gravados.
-2. **Streaming e Headers HTTP:** Validação do cabeçalho `Content-Type` e `Content-Disposition`.
-3. **Isolamento de Tenant:** Bloqueio com HTTP 403 Forbidden para tentativas de download cruzado entre workspaces distintos.
-4. **Avatares Públicos:** Upload de avatar atualizando `avatar_url` no perfil `/auth/me` com acesso público sem cabeçalho de autenticação.
+A fatia conta com cobertura de integração completa em `test_storage_slice.py`:
+1. **Upload, Checksum SHA-256 e Integridade de Bytes.**
+2. **Vínculo Polimórfico (`entity_type` + `entity_id`), Filtros e Edição `PATCH`.**
+3. **Pipeline de Imagem (`width` × `height`), Miniatura WebP (`/thumbnail`) e Substituição Pós-Crop (`PUT .../content`).**
+4. **Isolamento Multi-Tenant (HTTP 403 Forbidden entre workspaces) e Acesso Público Anônimo Real.**
