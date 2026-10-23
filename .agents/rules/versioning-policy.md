@@ -1,49 +1,30 @@
-# Regra de Engenharia: Política de Versionamento & Releases (SemVer)
+# Regra de Engenharia: Política de Versionamento & Releases (`Dev-First` no Servidor `agy1`)
 
-> **Referência Canônica:** `CHANGELOG.md` e `docs/pt-br/21-politica-de-versionamento-e-releases.md`  
-> Esta diretriz define como versões, quebras de compatibilidade e deploys são geridos no SoftForge.
+> **Referência Canônica:** `/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/<dominio>/Change-log.md`  
+> Esta diretriz define como versões, homologação em `dev-*` e promoções para produção são geridas no SoftForge e em todos os projetos gerados a partir dele no servidor `agy1`.
 
 ---
 
-## 1. Modelo SemVer Híbrido
+## 1. Fluxo Inegociável `Dev-First + /atualizar-produção`
 
-O SoftForge adota o **Semantic Versioning 2.0.0** (`MAJOR.MINOR.PATCH`) em conjunto com um modelo contínuo no branch `main`:
-
-- **Branch `main` (Rolling Release Contínuo):** O código no branch `main` é sempre deployável, passa 100% pelos guardrails do `verify.py` e serve como base imediata para scaffolds e forks.
-- **Tags & Releases Formais (`vX.Y.Z`):** Marcos estáveis publicados no GitHub Releases acompanhados de notas detalhadas no `CHANGELOG.md`.
+1. **Todo desenvolvimento ocorre em `dev-*`:**
+   - As alterações são implementadas, testadas (`python tools/scripts/verify.py`) e commitadas exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
+   - **NUNCA incremente a versão do projeto a cada commit ou push em `dev`**. Enquanto estiverem em homologação, as entregas ficam listadas em `## 🚧 [Em Homologação — DEV]` no `Change-log.md` da pasta canônica do projeto no Obsidian (`5. Agêntico/Projetos/<dominio>/Change-log.md`).
+2. **Incremento de Patch (`v1.0.x`) Exclusivo no `/atualizar-produção`:**
+   - Somente quando o usuário validar em `https://dev-<dominio>` e enviar explicitamente **`/atualizar-produção`**, o script `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh <dominio>` promove `dev -> main`, incrementa **exclusivamente o último dígito (`vX.Y.z`)**, cria a tag Git correspondente e atualiza o ambiente de produção.
+3. **Promoção de Versão (`v1.1.0`, `v2.0.0`) Exclusiva sob Comando Explícito:**
+   - Quando o usuário solicitar explicitamente uma mudança de versão menor ou maior, execute `/home/mol/Dev/CoreDebian/scripts/promover-versao.sh <dominio> [v1.1.0]`, que congela antes a série anterior na branch de suporte `release/vX.Y.x` no GitHub.
 
 ---
 
 ## 2. Escopo Global Unificado (Monorepo)
 
-O SoftForge não fragmenta versões por pacote. O Backend (`apps/api`), o Frontend (`apps/web`), o Catálogo de Temas (`themes/`), o Scaffolder de IA e os Manuais compartilham exatamente o mesmo número de versão global (ex: `v1.0.0`).
+O Backend (`apps/api`), o Frontend (`apps/web`), o Catálogo de Temas (`themes/`) e os microsserviços compartilham exatamente o mesmo número de versão SemVer do projeto (`vX.Y.Z`).
 
 ---
 
-## 3. Critérios de Incremento
+## 3. Requisitos para Alterações de Banco e Contratos
 
-| Incremento | Quando Aplicar | Exemplos no SoftForge |
-| :--- | :--- | :--- |
-| **`MAJOR` (Quebra de Contrato)** | Mudanças incompatíveis na API pública, banco de dados ou convenções do framework. | Alterações destrutivas no banco sem retrocompatibilidade; remoção de rotas/schemas da OpenAPI; reformulação estrutural do core. |
-| **`MINOR` (Novo Recurso)** | Funcionalidades adicionadas de forma retrocompatível. | Novas fatias verticais (`apps/api/src/slices/`); novos temas no catálogo; novos endpoints; adições não obrigatórias em schemas. |
-| **`PATCH` (Correções)** | Correções de bugs e manutenção sem alteração de contratos. | Correção de lógica em services; ajustes de segurança em dependências; melhorias em documentação e testes. |
-
----
-
-## 4. Política de Breaking Changes
-
-- **Transição Direta em MAJOR:** Mudanças com quebra de contrato podem ser lançadas diretamente na próxima versão `MAJOR`.
-- **Requisitos Obrigatórios para Breaking Changes:**
-  1. Migração Alembic reversível fornecida em `apps/api/alembic/versions/`.
-  2. Guia de migração passo a passo documentado na seção da versão no `CHANGELOG.md`.
-  3. Contratos OpenAPI atualizados via `export_openapi.py`.
-
----
-
-## 5. Ferramenta de Release Automatizada
-
-Toda release deve ser executada obrigatoriamente através do script:
-```bash
-python tools/scripts/release.py --bump [major|minor|patch] --tag -m "Descrição da Release"
-```
-O script executa `verify.py` como pré-requisito inegociável antes de comitar ou gerar tags.
+1. Migração Alembic fornecida em `apps/api/alembic/versions/`.
+2. Contratos OpenAPI atualizados via `python tools/scripts/export_openapi.py`.
+3. Aprovação integral em `python tools/scripts/verify.py`.
