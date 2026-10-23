@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,58 +7,22 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { getRegisteredFeatures } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-// Modulos integrados
-import { ApiKeysView } from "@/features/apikeys/ApiKeysView";
-import { AuditView } from "@/features/audit/AuditView";
-import { BillingView } from "@/features/billing/BillingView";
-import { NotificationBell } from "@/features/notifications/NotificationBell";
-import { NotificationsView } from "@/features/notifications/NotificationsView";
-import { ProjectsView } from "@/features/projects/ProjectsView";
-import { StorageView } from "@/features/storage/StorageView";
-import { ThemesView } from "@/features/themes/ThemesView";
-import { WebhooksView } from "@/features/webhooks/WebhooksView";
-import { MembersView } from "@/features/members/MembersView";
-import { DevTasksView } from "@/features/dev_tasks/DevTasksView";
-import { KnowledgeView } from "@/features/knowledge/KnowledgeView";
-import { WhatsAppView } from "@/features/whatsapp/WhatsAppView";
-
-// Icones oficiais do Tabler
+// Icones oficiais do Tabler (layout shell)
 import {
   IconBook,
-  IconBrain,
-  IconBrandWhatsapp,
   IconChevronRight,
-  IconCreditCard,
-  IconDatabase,
-  IconFolders,
-  IconKey,
   IconLogout,
   IconMoon,
-  IconPalette,
   IconPlus,
-  IconRobot,
   IconSearch,
-  IconShieldCheck,
   IconSun,
-  IconUsers,
-  IconWebhook,
 } from "@tabler/icons-react";
 
-export type DashboardTab =
-  | "projects"
-  | "dev_tasks"
-  | "knowledge"
-  | "whatsapp"
-  | "billing"
-  | "notifications"
-  | "audit"
-  | "webhooks"
-  | "apikeys"
-  | "members"
-  | "storage"
-  | "themes";
+export type DashboardTab = string;
 
 export interface DashboardLayoutProps {
   onOpenDocs?: () => void;
@@ -69,7 +33,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   const { workspaces, activeWorkspace, setActiveWorkspace, createWorkspace } = useWorkspaces();
   const { activeTheme } = useTheme();
 
-  const [activeTab, setActiveTab] = useState<DashboardTab>("projects");
+  const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
+  const navItems = useMemo(
+    () => registeredFeatures.filter((f) => f.showInSidebar !== false),
+    [registeredFeatures]
+  );
+
+  const defaultTab = navItems[0]?.id || "audit";
+  const [activeTab, setActiveTab] = useState<DashboardTab>(defaultTab);
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -101,52 +72,19 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     }
   };
 
-  const navItems = [
-    { id: "projects", label: "Projetos", icon: IconFolders },
-    { id: "dev_tasks", label: "Tarefas de IA", icon: IconRobot },
-    { id: "knowledge", label: "Base & pgvector", icon: IconBrain },
-    { id: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp },
-    { id: "billing", label: "Billing & Pix", icon: IconCreditCard },
-    { id: "audit", label: "Auditoria", icon: IconShieldCheck },
-    { id: "webhooks", label: "Webhooks", icon: IconWebhook },
-    { id: "apikeys", label: "Chaves de API", icon: IconKey },
-    { id: "members", label: "Equipe & RBAC", icon: IconUsers },
-    { id: "storage", label: "Arquivos & Storage", icon: IconDatabase },
-    { id: "themes", label: "Temas & Cores", icon: IconPalette },
-  ];
-
   const renderActiveView = () => {
-    switch (activeTab) {
-      case "projects":
-        return <ProjectsView />;
-      case "dev_tasks":
-        return <DevTasksView />;
-      case "knowledge":
-        return <KnowledgeView />;
-      case "whatsapp":
-        return <WhatsAppView />;
-      case "billing":
-        return <BillingView />;
-      case "notifications":
-        return <NotificationsView />;
-      case "audit":
-        return <AuditView />;
-      case "webhooks":
-        return <WebhooksView />;
-      case "apikeys":
-        return <ApiKeysView />;
-      case "members":
-        return <MembersView />;
-      case "storage":
-        return <StorageView />;
-      case "themes":
-        return <ThemesView />;
-      default:
-        return <ProjectsView />;
+    const matched =
+      registeredFeatures.find((f) => f.id === activeTab) ||
+      registeredFeatures.find((f) => f.id === defaultTab) ||
+      registeredFeatures[0];
+    if (!matched) {
+      return null;
     }
+    const ActiveComponent = matched.Component;
+    return <ActiveComponent />;
   };
 
-  const currentNav = navItems.find((n) => n.id === activeTab);
+  const currentNav = registeredFeatures.find((n) => n.id === activeTab);
   const userInitials = user?.full_name
     ? user.full_name
         .split(" ")

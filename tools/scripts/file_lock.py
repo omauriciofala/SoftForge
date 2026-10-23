@@ -38,7 +38,7 @@ def normalize_file_path(file_path: str | Path, repo_root: Path | None = None) ->
         tuple[str, str]: (caminho_relativo_canonico, nome_do_arquivo_lock)
     """
     root = (repo_root or get_repo_root()).resolve()
-    target = Path(file_path)
+    target = Path(str(file_path).replace("\\", "/"))
 
     if target.is_absolute():
         target_abs = target.resolve()
