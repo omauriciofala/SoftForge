@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import Cookie, Depends, Header
+from fastapi import Cookie, Depends, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -71,6 +71,36 @@ async def get_current_user(
 
     return user
 
+
+
+async def get_optional_current_user(
+    session: Annotated[AsyncSession, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
+    access_token_cookie: Annotated[str | None, Cookie(alias="access_token")] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    query_token: Annotated[str | None, Query(alias="token")] = None,
+) -> User | None:
+    """
+    Retorna o usuário autenticado se credenciais válidas forem fornecidas
+    (Header Authorization, Cookie HttpOnly, X-API-Key ou query ?token=),
+    ou None para requisições anônimas (ex: download de arquivos públicos).
+    """
+    effective_auth = authorization
+    if not effective_auth and not access_token_cookie and not x_api_key and query_token:
+        effective_auth = f"Bearer {query_token}"
+
+    if not effective_auth and not access_token_cookie and not x_api_key:
+        return None
+
+    try:
+        return await get_current_user(
+            session=session,
+            authorization=effective_auth,
+            access_token_cookie=access_token_cookie,
+            x_api_key=x_api_key,
+        )
+    except UnauthorizedException:
+        return None
 
 
 async def get_current_active_superuser(

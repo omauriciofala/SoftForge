@@ -1,0 +1,952 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Check,
+  ClipboardPaste,
+  Copy,
+  Crop,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  RotateCcw,
+  RotateCw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { formatFileSize, isImageContentType, type StoredFileItem, withAuthMediaUrl } from "./types";
+
+interface AttachmentModalProps {
+  open: boolean;
+  onClose: () => void;
+  workspaceId: string;
+  initialFile?: StoredFileItem | null;
+  initialPastedFile?: globalThis.File | null;
+  defaultEntityType?: string;
+  defaultEntityId?: string;
+  defaultCategory?: string;
+  lockEntityBinding?: boolean;
+  onSaved?: (file: StoredFileItem) => void;
+  onDeleted?: (fileId: string) => void;
+}
+
+interface CropRect {
+  x: number; // % (0..100)
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const AttachmentModal: React.FC<AttachmentModalProps> = ({
+  open,
+  onClose,
+  workspaceId,
+  initialFile = null,
+  initialPastedFile = null,
+  defaultEntityType = "general",
+  defaultEntityId = "",
+  defaultCategory = "evidencia",
+  lockEntityBinding = false,
+  onSaved,
+  onDeleted,
+}) => {
+  const isEditExisting = Boolean(initialFile);
+
+  // Fila de arquivos quando em modo de novo anexo
+  const [selectedFile, setSelectedFile] = useState<globalThis.File | null>(null);
+  const [originalBlobBackup, setOriginalBlobBackup] = useState<globalThis.File | null>(null);
+  const [fileQueue, setFileQueue] = useState<globalThis.File[]>([]);
+  const [previewUrl, setPreviewUrl] = useState<string>("");
+
+  // Estado de visualização / recorte de imagem
+  const [zoom, setZoom] = useState<number>(1);
+  const [rotation, setRotation] = useState<number>(0);
+  const [cropMode, setCropMode] = useState<boolean>(false);
+  const [cropRect, setCropRect] = useState<CropRect>({ x: 10, y: 10, w: 80, h: 80 });
+  const [wasCroppedOrEdited, setWasCroppedOrEdited] = useState<boolean>(false);
+  const [editedBlobForExisting, setEditedBlobForExisting] = useState<Blob | null>(null);
+
+  // Metadados e vínculo polimórfico
+  const [filename, setFilename] = useState<string>("");
+  const [entityType, setEntityType] = useState<string>(defaultEntityType);
+  const [entityId, setEntityId] = useState<string>(defaultEntityId);
+  const [category, setCategory] = useState<string>(defaultCategory);
+  const [description, setDescription] = useState<string>("");
+  const [tagsInput, setTagsInput] = useState<string>("");
+  const [isPublic, setIsPublic] = useState<boolean>(false);
+
+  const [saving, setSaving] = useState<boolean>(false);
+  const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
+  const [statusMessage, setStatusMessage] = useState<string>("");
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const cropStageRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    type: "move" | "nw" | "ne" | "sw" | "se" | null;
+    startX: number;
+    startY: number;
+    startRect: CropRect;
+  }>({
+    type: null,
+    startX: 0,
+    startY: 0,
+    startRect: { x: 10, y: 10, w: 80, h: 80 },
+  });
+
+  const loadNewFileIntoStage = useCallback((file: globalThis.File) => {
+    setSelectedFile(file);
+    setOriginalBlobBackup(file);
+    setFilename(file.name);
+    setZoom(1);
+    setRotation(0);
+    setCropMode(false);
+    setWasCroppedOrEdited(false);
+    const objectUrl = URL.createObjectURL(file);
+    setPreviewUrl((prev) => {
+      if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return objectUrl;
+    });
+  }, []);
+
+  // Inicialização ao abrir o modal
+  useEffect(() => {
+    if (!open) return;
+    setStatusMessage("");
+    setZoom(1);
+    setRotation(0);
+    setCropMode(false);
+    setWasCroppedOrEdited(false);
+    setEditedBlobForExisting(null);
+
+    if (initialFile) {
+      setSelectedFile(null);
+      setOriginalBlobBackup(null);
+      setFileQueue([]);
+      setFilename(initialFile.filename);
+      setEntityType(initialFile.entity_type || "general");
+      setEntityId(initialFile.entity_id || "");
+      setCategory(initialFile.category || "evidencia");
+      setDescription(initialFile.description || "");
+      setTagsInput(Array.isArray(initialFile.tags) ? initialFile.tags.join(", ") : "");
+      setIsPublic(Boolean(initialFile.is_public));
+      setPreviewUrl(
+        isImageContentType(initialFile.content_type)
+          ? withAuthMediaUrl(initialFile.download_url)
+          : ""
+      );
+    } else {
+      setEntityType(defaultEntityType || "general");
+      setEntityId(defaultEntityId || "");
+      setCategory(defaultCategory || "evidencia");
+      setDescription("");
+      setTagsInput("");
+      setIsPublic(false);
+      if (initialPastedFile) {
+        loadNewFileIntoStage(initialPastedFile);
+      } else {
+        setSelectedFile(null);
+        setOriginalBlobBackup(null);
+        setFileQueue([]);
+        setFilename("");
+        setPreviewUrl("");
+      }
+    }
+  }, [
+    open,
+    initialFile,
+    initialPastedFile,
+    defaultEntityType,
+    defaultEntityId,
+    defaultCategory,
+    loadNewFileIntoStage,
+  ]);
+
+  // Escuta global de Ctrl + V (Clipboard Paste) quando o modal está aberto
+  useEffect(() => {
+    if (!open) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith("image/") || item.kind === "file") {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            const ext = blob.type.split("/")[1] || "png";
+            const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+            const namedFile = new globalThis.File([blob], `clipboard_${ts}.${ext}`, {
+              type: blob.type || "image/png",
+            });
+            if (isEditExisting) {
+              setEditedBlobForExisting(namedFile);
+              setWasCroppedOrEdited(true);
+              setPreviewUrl(URL.createObjectURL(namedFile));
+            } else {
+              loadNewFileIntoStage(namedFile);
+            }
+            setStatusMessage("Imagem colada da área de transferência (Ctrl+V)!");
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [open, isEditExisting, loadNewFileIntoStage]);
+
+  // Interação de arrasto da caixa de Crop
+  useEffect(() => {
+    if (!cropMode) return;
+    const handleMouseMove = (e: MouseEvent) => {
+      const state = dragStateRef.current;
+      if (!state.type || !cropStageRef.current) return;
+      const bounds = cropStageRef.current.getBoundingClientRect();
+      if (bounds.width <= 0 || bounds.height <= 0) return;
+
+      const dxPct = ((e.clientX - state.startX) / bounds.width) * 100;
+      const dyPct = ((e.clientY - state.startY) / bounds.height) * 100;
+      const s = state.startRect;
+
+      if (state.type === "move") {
+        const nx = Math.max(0, Math.min(100 - s.w, s.x + dxPct));
+        const ny = Math.max(0, Math.min(100 - s.h, s.y + dyPct));
+        setCropRect({ ...s, x: nx, y: ny });
+      } else if (state.type === "se") {
+        const nw = Math.max(10, Math.min(100 - s.x, s.w + dxPct));
+        const nh = Math.max(10, Math.min(100 - s.y, s.h + dyPct));
+        setCropRect({ ...s, w: nw, h: nh });
+      } else if (state.type === "nw") {
+        const nx = Math.max(0, Math.min(s.x + s.w - 10, s.x + dxPct));
+        const ny = Math.max(0, Math.min(s.y + s.h - 10, s.y + dyPct));
+        setCropRect({ x: nx, y: ny, w: s.w - (nx - s.x), h: s.h - (ny - s.y) });
+      } else if (state.type === "ne") {
+        const ny = Math.max(0, Math.min(s.y + s.h - 10, s.y + dyPct));
+        const nw = Math.max(10, Math.min(100 - s.x, s.w + dxPct));
+        setCropRect({ x: s.x, y: ny, w: nw, h: s.h - (ny - s.y) });
+      } else if (state.type === "sw") {
+        const nx = Math.max(0, Math.min(s.x + s.w - 10, s.x + dxPct));
+        const nh = Math.max(10, Math.min(100 - s.y, s.h + dyPct));
+        setCropRect({ x: nx, y: s.y, w: s.w - (nx - s.x), h: nh });
+      }
+    };
+    const handleMouseUp = () => {
+      dragStateRef.current.type = null;
+    };
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [cropMode]);
+
+  if (!open) return null;
+
+  const currentContentType = isEditExisting
+    ? initialFile?.content_type || ""
+    : selectedFile?.type || "";
+  const isImage = isImageContentType(currentContentType) || Boolean(previewUrl);
+
+  const handleFilesSelected = (filesList: FileList | null) => {
+    if (!filesList || filesList.length === 0) return;
+    const arr = Array.from(filesList);
+    loadNewFileIntoStage(arr[0]);
+    if (arr.length > 1) {
+      setFileQueue(arr.slice(1));
+      setStatusMessage(`${arr.length} arquivos selecionados (1/${arr.length} no palco).`);
+    }
+  };
+
+  const applyCropOrRotationToCanvas = async (useCropRect: boolean): Promise<Blob | null> => {
+    const imgEl = imgRef.current;
+    if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null;
+
+    const natW = imgEl.naturalWidth;
+    const natH = imgEl.naturalHeight;
+
+    const sx = useCropRect ? Math.round((cropRect.x / 100) * natW) : 0;
+    const sy = useCropRect ? Math.round((cropRect.y / 100) * natH) : 0;
+    const sw = useCropRect ? Math.max(1, Math.round((cropRect.w / 100) * natW)) : natW;
+    const sh = useCropRect ? Math.max(1, Math.round((cropRect.h / 100) * natH)) : natH;
+
+    const canvas = document.createElement("canvas");
+    const rot = ((rotation % 360) + 360) % 360;
+    if (rot === 90 || rot === 270) {
+      canvas.width = sh;
+      canvas.height = sw;
+    } else {
+      canvas.width = sw;
+      canvas.height = sh;
+    }
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    ctx.drawImage(imgEl, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
+    ctx.restore();
+
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), "image/png", 0.95);
+    });
+  };
+
+  const handleConfirmCrop = async () => {
+    const blob = await applyCropOrRotationToCanvas(true);
+    if (!blob) return;
+    const croppedFile = new globalThis.File(
+      [blob],
+      filename || "imagem_recortada.png",
+      { type: "image/png" }
+    );
+    const newUrl = URL.createObjectURL(croppedFile);
+    setPreviewUrl(newUrl);
+    setRotation(0);
+    setCropMode(false);
+    setWasCroppedOrEdited(true);
+    if (isEditExisting) {
+      setEditedBlobForExisting(croppedFile);
+    } else {
+      setSelectedFile(croppedFile);
+    }
+    setStatusMessage("Recorte aplicado! Clique em Salvar para persistir.");
+  };
+
+  const handleRestoreOriginal = () => {
+    setCropMode(false);
+    setRotation(0);
+    setZoom(1);
+    setWasCroppedOrEdited(false);
+    setEditedBlobForExisting(null);
+    if (isEditExisting && initialFile) {
+      setPreviewUrl(withAuthMediaUrl(initialFile.download_url));
+    } else if (originalBlobBackup) {
+      setSelectedFile(originalBlobBackup);
+      setPreviewUrl(URL.createObjectURL(originalBlobBackup));
+    }
+    setStatusMessage("Imagem original restaurada.");
+  };
+
+  const handleSave = async (keepOpenForNext: boolean) => {
+    if (!workspaceId) return;
+    setSaving(true);
+    setStatusMessage("");
+
+    try {
+      // Se o usuário girou a imagem sem clicar em "Aplicar Recorte", persiste a rotação
+      let finalBlobToUpload: Blob | globalThis.File | null = isEditExisting
+        ? editedBlobForExisting
+        : selectedFile;
+
+      if (isImage && rotation !== 0) {
+        const rotatedBlob = await applyCropOrRotationToCanvas(false);
+        if (rotatedBlob) {
+          finalBlobToUpload = new globalThis.File(
+            [rotatedBlob],
+            filename || "imagem_rotacionada.png",
+            { type: "image/png" }
+          );
+        }
+      }
+
+      if (isEditExisting && initialFile) {
+        let latestFile: StoredFileItem = initialFile;
+
+        // 1. Se a imagem foi recortada/girada/substituída, envia PUT .../content
+        if (finalBlobToUpload) {
+          const contentForm = new FormData();
+          contentForm.append("file", finalBlobToUpload, filename || initialFile.filename);
+          const contentRes = await AXIOS_INSTANCE.put<StoredFileItem>(
+            `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/content`,
+            contentForm,
+            { headers: { "Content-Type": "multipart/form-data" } }
+          );
+          latestFile = contentRes.data;
+        }
+
+        // 2. Atualiza metadados via PATCH
+        const tagsList = tagsInput
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean);
+        const patchRes = await AXIOS_INSTANCE.patch<StoredFileItem>(
+          `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`,
+          {
+            filename: filename.trim() || initialFile.filename,
+            is_public: isPublic,
+            entity_type: entityType.trim() || null,
+            entity_id: entityId.trim() || null,
+            category: category.trim() || null,
+            description: description.trim() || null,
+            tags: tagsList,
+          }
+        );
+        latestFile = patchRes.data;
+        onSaved?.(latestFile);
+        onClose();
+        return;
+      }
+
+      // Modo Novo Upload
+      if (!finalBlobToUpload) return;
+      const formData = new FormData();
+      formData.append("file", finalBlobToUpload, filename || "arquivo_anexo");
+      formData.append("is_public", String(isPublic));
+      if (entityType.trim()) formData.append("entity_type", entityType.trim());
+      if (entityId.trim()) formData.append("entity_id", entityId.trim());
+      if (category.trim()) formData.append("category", category.trim());
+      if (description.trim()) formData.append("description", description.trim());
+      if (tagsInput.trim()) formData.append("tags", tagsInput.trim());
+
+      const uploadRes = await AXIOS_INSTANCE.post<StoredFileItem>(
+        `/api/v1/workspaces/${workspaceId}/storage/upload`,
+        formData,
+        { headers: { "Content-Type": "multipart/form-data" } }
+      );
+      onSaved?.(uploadRes.data);
+
+      if (keepOpenForNext) {
+        setDescription("");
+        if (fileQueue.length > 0) {
+          const [nextFile, ...rest] = fileQueue;
+          setFileQueue(rest);
+          loadNewFileIntoStage(nextFile);
+          setStatusMessage(`Salvo! Próximo arquivo da fila carregado (${rest.length} restante(s)).`);
+        } else {
+          setSelectedFile(null);
+          setOriginalBlobBackup(null);
+          setPreviewUrl("");
+          setFilename("");
+          setWasCroppedOrEdited(false);
+          setRotation(0);
+          setStatusMessage("Salvo com sucesso! Pronto para colar o próximo anexo com Ctrl + V.");
+        }
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      console.error("Erro ao salvar anexo:", err);
+      setStatusMessage("Falha ao salvar o arquivo. Verifique o tamanho ou permissões.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCopyDownloadUrl = () => {
+    if (!initialFile) return;
+    const absoluteUrl = `${window.location.origin}${initialFile.download_url}`;
+    navigator.clipboard.writeText(absoluteUrl);
+    setCopiedUrl(true);
+    setTimeout(() => setCopiedUrl(false), 2000);
+  };
+
+  const handleDeleteCurrent = async () => {
+    if (!initialFile || !workspaceId) return;
+    if (!window.confirm("Tem certeza que deseja excluir permanentemente este anexo?")) return;
+    try {
+      await AXIOS_INSTANCE.delete(
+        `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`
+      );
+      onDeleted?.(initialFile.id);
+      onClose();
+    } catch (err) {
+      console.error("Erro ao excluir anexo:", err);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
+      <div className="relative flex flex-col lg:flex-row w-full max-w-6xl h-[90vh] bg-card border border-border rounded-xl shadow-2xl overflow-hidden">
+        {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP */}
+        <div className="relative flex-1 flex flex-col bg-zinc-950 text-zinc-100 min-w-0 min-h-0">
+          {/* Barra Superior do Visualizador */}
+          <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-900/90 border-b border-zinc-800 text-xs">
+            <div className="flex items-center gap-2 truncate">
+              <ImageIcon className="h-4 w-4 text-primary shrink-0" />
+              <span className="font-medium truncate">
+                {filename || "Novo Anexo (Ctrl+V ou Arrastar e Soltar)"}
+              </span>
+              {initialFile?.width && initialFile?.height && (
+                <Badge variant="outline" className="border-zinc-700 text-zinc-300 font-mono text-[10px]">
+                  {initialFile.width}×{initialFile.height}px
+                </Badge>
+              )}
+              {wasCroppedOrEdited && (
+                <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px]">
+                  Editada
+                </Badge>
+              )}
+            </div>
+
+            {/* Ferramentas de Imagem */}
+            {(selectedFile || isEditExisting) && isImage && (
+              <div className="flex items-center gap-1.5">
+                {!cropMode ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                      className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+                      title="Diminuir Zoom"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </Button>
+                    <span className="font-mono text-[11px] text-zinc-400 w-11 text-center">
+                      {Math.round(zoom * 100)}%
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                      className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+                      title="Aumentar Zoom"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setRotation((r) => (r + 90) % 360)}
+                      className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+                      title="Girar 90°"
+                    >
+                      <RotateCw className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setZoom(1);
+                        setCropRect({ x: 10, y: 10, w: 80, h: 80 });
+                        setCropMode(true);
+                      }}
+                      className="h-7 px-2.5 gap-1.5 border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 text-xs"
+                    >
+                      <Crop className="h-3.5 w-3.5" />
+                      Recortar (Crop)
+                    </Button>
+                    {wasCroppedOrEdited && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRestoreOriginal}
+                        className="h-7 px-2 text-amber-300 hover:bg-zinc-800 gap-1 text-xs"
+                        title="Restaurar Original"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Original
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={handleConfirmCrop}
+                      className="h-7 px-3 gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Aplicar Recorte
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCropMode(false)}
+                      className="h-7 px-2.5 text-zinc-300 hover:bg-zinc-800 text-xs"
+                    >
+                      Cancelar Recorte
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Palco Central */}
+          <div
+            className="relative flex-1 flex items-center justify-center p-6 overflow-auto min-w-0 min-h-0"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleFilesSelected(e.dataTransfer.files);
+            }}
+          >
+            {!selectedFile && !isEditExisting ? (
+              /* Dropzone Ctrl+V */
+              <div className="w-full max-w-xl border-2 border-dashed border-zinc-700 hover:border-primary/70 transition-colors rounded-xl p-8 text-center bg-zinc-900/50 space-y-4">
+                <div className="mx-auto w-14 h-14 rounded-full bg-primary/15 flex items-center justify-center text-primary">
+                  <ClipboardPaste className="h-7 w-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-semibold text-zinc-100">
+                    Cole uma imagem com{" "}
+                    <kbd className="px-2 py-0.5 text-xs font-mono bg-zinc-800 border border-zinc-600 rounded text-primary">
+                      Ctrl + V
+                    </kbd>
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    Ou arraste e solte arquivos aqui, ou pesquise diretamente no seu computador (suporta múltiplos arquivos).
+                  </p>
+                </div>
+                <div className="pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="gap-2 border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Pesquisar no Disco
+                  </Button>
+                </div>
+              </div>
+            ) : isImage && previewUrl ? (
+              /* Visualizador Inteiro (object-contain) + Overlay de Crop */
+              <div
+                ref={cropStageRef}
+                className="relative inline-flex items-center justify-center max-w-full max-h-full min-w-0 min-h-0"
+              >
+                <img
+                  ref={imgRef}
+                  src={previewUrl}
+                  alt={filename}
+                  crossOrigin="anonymous"
+                  style={{
+                    transform: cropMode ? "none" : `scale(${zoom}) rotate(${rotation}deg)`,
+                    transition: cropMode ? "none" : "transform 150ms ease",
+                  }}
+                  className="max-w-full max-h-[72vh] w-auto h-auto object-contain select-none rounded shadow-lg"
+                />
+
+                {cropMode && (
+                  <div className="absolute inset-0 bg-black/55 select-none">
+                    <div
+                      style={{
+                        left: `${cropRect.x}%`,
+                        top: `${cropRect.y}%`,
+                        width: `${cropRect.w}%`,
+                        height: `${cropRect.h}%`,
+                      }}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                        dragStateRef.current = {
+                          type: "move",
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          startRect: { ...cropRect },
+                        };
+                      }}
+                      className="absolute border-2 border-primary bg-primary/10 cursor-move shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+                    >
+                      {/* Alças dos 4 cantos */}
+                      {(["nw", "ne", "sw", "se"] as const).map((corner) => (
+                        <div
+                          key={corner}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            dragStateRef.current = {
+                              type: corner,
+                              startX: e.clientX,
+                              startY: e.clientY,
+                              startRect: { ...cropRect },
+                            };
+                          }}
+                          className={`absolute w-3.5 h-3.5 bg-primary border border-white rounded-sm ${
+                            corner === "nw"
+                              ? "-top-1.5 -left-1.5 cursor-nwse-resize"
+                              : corner === "ne"
+                              ? "-top-1.5 -right-1.5 cursor-nesw-resize"
+                              : corner === "sw"
+                              ? "-bottom-1.5 -left-1.5 cursor-nesw-resize"
+                              : "-bottom-1.5 -right-1.5 cursor-nwse-resize"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Card de Documento Não-Imagem */
+              <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-md">
+                <FileText className="h-14 w-14 text-primary mx-auto" />
+                <p className="font-semibold text-sm break-all">{filename}</p>
+                <p className="text-xs text-zinc-400">
+                  {currentContentType || "Documento binário"} •{" "}
+                  {formatFileSize(
+                    isEditExisting ? initialFile?.file_size_bytes || 0 : selectedFile?.size || 0
+                  )}
+                </p>
+                {isEditExisting && initialFile && (
+                  <a
+                    href={withAuthMediaUrl(initialFile.download_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90"
+                  >
+                    <Download className="h-4 w-4" />
+                    Baixar / Abrir Documento
+                  </a>
+                )}
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple={!isEditExisting}
+              onChange={(e) => handleFilesSelected(e.target.files)}
+              className="hidden"
+            />
+          </div>
+
+          {/* Barra Inferior do Palco */}
+          {(selectedFile || isEditExisting) && (
+            <div className="flex items-center justify-between px-4 py-2 bg-zinc-900/90 border-t border-zinc-800 text-xs text-zinc-400">
+              <div className="flex items-center gap-3">
+                <span>
+                  Tamanho:{" "}
+                  <strong className="text-zinc-200">
+                    {formatFileSize(
+                      isEditExisting ? initialFile?.file_size_bytes || 0 : selectedFile?.size || 0
+                    )}
+                  </strong>
+                </span>
+                {initialFile?.checksum_sha256 && (
+                  <span className="font-mono text-[11px]">
+                    SHA-256: {initialFile.checksum_sha256.slice(0, 12)}…
+                  </span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-7 text-xs text-zinc-300 hover:bg-zinc-800 gap-1.5"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Substituir Arquivo
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* COLUNA DIREITA: CLASSIFICAÇÃO TÉCNICA & AÇÕES (420px) */}
+        <div className="w-full lg:w-[420px] flex flex-col bg-card border-t lg:border-t-0 lg:border-l border-border">
+          {/* Header Lateral */}
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
+            <div>
+              <h3 className="text-sm font-bold">
+                {isEditExisting ? "Detalhes & Classificação do Anexo" : "Classificar Novo Anexo"}
+              </h3>
+              <p className="text-[11px] text-muted-foreground">
+                Vínculo polimórfico de Storage para consumo multi-módulo
+              </p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {/* Formulário de Metadados */}
+          <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+            <div className="space-y-1.5">
+              <label className="font-semibold text-foreground">Nome do Arquivo</label>
+              <Input
+                value={filename}
+                onChange={(e) => setFilename(e.target.value)}
+                placeholder="ex: evidencia_cto_01.png"
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="font-semibold text-foreground">Módulo (`entity_type`)</label>
+                <select
+                  value={entityType}
+                  disabled={lockEntityBinding}
+                  onChange={(e) => setEntityType(e.target.value)}
+                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+                >
+                  <option value="general">Geral (Workspace)</option>
+                  <option value="project">Projetos (project)</option>
+                  <option value="dev_task">DevTasks (dev_task)</option>
+                  <option value="whatsapp">WhatsApp (whatsapp)</option>
+                  <option value="knowledge">Knowledge (knowledge)</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-semibold text-foreground">Categoria (`category`)</label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  <option value="evidencia">Evidência / Foto</option>
+                  <option value="documento">Documento Técnico</option>
+                  <option value="contrato">Contrato / Legal</option>
+                  <option value="relatorio">Relatório / Laudo</option>
+                  <option value="midia">Mídia / Apresentação</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="font-semibold text-foreground">
+                ID da Entidade no Módulo (`entity_id` opcional)
+              </label>
+              <Input
+                value={entityId}
+                disabled={lockEntityBinding}
+                onChange={(e) => setEntityId(e.target.value)}
+                placeholder="UUID ou código do projeto/tarefa..."
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="font-semibold text-foreground">Descrição / Observação Técnica</label>
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                rows={3}
+                placeholder="Descreva o contexto desta imagem, documento ou evidência..."
+                className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="font-semibold text-foreground">Tags (separadas por vírgula)</label>
+              <Input
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder="ex: fibra, cto-12, vistoria, aprovado"
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isPublic}
+                  onChange={(e) => setIsPublic(e.target.checked)}
+                  className="rounded border-input text-primary focus:ring-primary"
+                />
+                <span className="font-medium">Acesso Público (dispensa token no link direto)</span>
+              </label>
+            </div>
+
+            {isEditExisting && initialFile && (
+              <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyDownloadUrl}
+                  className="h-8 text-xs gap-1.5 flex-1"
+                >
+                  {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedUrl ? "Link Copiado!" : "Copiar URL do Arquivo"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleDeleteCurrent}
+                  className="h-8 text-xs text-destructive hover:bg-destructive/10 gap-1.5"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Excluir
+                </Button>
+              </div>
+            )}
+
+            {statusMessage && (
+              <div className="p-2.5 rounded-md bg-primary/10 border border-primary/30 text-primary text-xs font-medium">
+                {statusMessage}
+              </div>
+            )}
+          </div>
+
+          {/* Rodapé Estruturado em Duas Faixas (Zero Transbordo) */}
+          <div className="p-4 border-t border-border bg-muted/30 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <Badge
+                variant="outline"
+                className={`text-[10px] font-mono uppercase ${
+                  selectedFile || isEditExisting
+                    ? "border-emerald-500/40 text-emerald-500 bg-emerald-500/10"
+                    : "border-amber-500/40 text-amber-500 bg-amber-500/10"
+                }`}
+              >
+                {wasCroppedOrEdited
+                  ? "IMAGEM RECORTADA / EDITADA"
+                  : selectedFile || isEditExisting
+                  ? "ARQUIVO CARREGADO"
+                  : "AGUARDANDO ANEXO (CTRL+V)"}
+              </Badge>
+              <Button type="button" variant="ghost" size="sm" onClick={onClose} className="h-7 text-xs">
+                Cancelar
+              </Button>
+            </div>
+
+            {isEditExisting ? (
+              <Button
+                type="button"
+                disabled={saving}
+                onClick={() => handleSave(false)}
+                className="w-full h-9 text-xs font-semibold gap-2"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? "Salvando Alterações..." : "Salvar Alterações"}
+              </Button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!selectedFile || saving}
+                  onClick={() => handleSave(true)}
+                  className="h-9 text-xs font-semibold whitespace-nowrap border-primary/40 text-primary hover:bg-primary/10"
+                >
+                  + Salvar e Continuar
+                </Button>
+                <Button
+                  type="button"
+                  disabled={!selectedFile || saving}
+                  onClick={() => handleSave(false)}
+                  className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Salvar e Fechar
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
