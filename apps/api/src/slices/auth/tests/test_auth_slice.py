@@ -179,3 +179,19 @@ async def test_logout_revokes_refresh_token(client: AsyncClient) -> None:
     assert invalid_ref_resp.status_code == 401
     assert "revogada" in invalid_ref_resp.json()["message"].lower()
 
+
+def test_settings_reconciles_database_url_with_postgres_password() -> None:
+    """Garante que DATABASE_URL com fallback softforge_secret seja reconciliado com POSTGRES_PASSWORD de env_file."""
+    from src.config import Settings
+
+    cfg = Settings(
+        ENVIRONMENT="staging",
+        POSTGRES_PASSWORD="real_secret_password_from_env_prod_48_chars",
+        DATABASE_URL="postgresql+asyncpg://softforge:softforge_secret@postgres:5432/softforge_db",
+    )
+    assert (
+        cfg.DATABASE_URL
+        == "postgresql+asyncpg://softforge:real_secret_password_from_env_prod_48_chars@postgres:5432/softforge_db"
+    )
+
+
