@@ -56,8 +56,8 @@
 ## 5. Sub-Sidebar Contextual do Shell (`<SecondarySidebar />`), Topos e Filtros (`58px` / `60px` / `64px`)
 
 0. **Sidebar Principal & Sub-Sidebar Contextual Responsivas (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
-   - A Sub-Sidebar é posicionada **fora da área de conteúdo (`<main>`)**, entre a Sidebar Principal (`w-60`) e o bloco `[Topbar + Área de Conteúdo]`: `[Sidebar Principal] | [Sub-Sidebar do Módulo] | [Topbar + Conteúdo]`.
-   - **Acomodação Vertical Responsiva (`100vh` sem Scroll):** Tanto a Sidebar Principal (`~510px` de altura total: Brand Header `h-14` + seletor de Workspace em linha única + 13 itens compactos responsivos `[@media(max-height:820px)]:py-1` + rodapé em linha única) quanto a Sub-Sidebar (`~460px`) possuem densidade vertical adaptativa e `sticky top-0 h-screen` para caberem 100% na altura da tela sem barra de rolagem.
+   - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60 sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
+   - **Acomodação Vertical Responsiva Sem Scroll:** Tanto a Sidebar Principal (`~510px` de altura total) quanto a Sub-Sidebar (`~425px` dentro de `calc(100vh-3.5rem)`) possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem.
    - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
 1. **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
    - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (`DashboardLayout`, `Projetos`, `Tarefas IA`, `Auditoria`, `Design.md`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
