@@ -75,8 +75,8 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
                   {codeLang}
                 </span>
               )}
-              <pre className="overflow-x-auto rounded-lg bg-zinc-950 p-4 text-xs font-mono text-zinc-100 border border-zinc-800">
-                <code>{codeBuffer.join("\n")}</code>
+              <pre className="whitespace-pre-wrap break-words rounded-lg bg-zinc-950 p-4 text-xs font-mono text-zinc-100 border border-zinc-800">
+                <code className="whitespace-pre-wrap break-words">{codeBuffer.join("\n")}</code>
               </pre>
             </div>
           );

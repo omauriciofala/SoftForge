@@ -142,10 +142,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     : "U";
 
   return (
-    <div className="flex h-screen bg-background text-foreground overflow-hidden font-sans">
+    <div className="flex min-h-screen bg-background text-foreground font-sans">
       {/* Sidebar Navigation - Estilo Tabler */}
-      <aside className="w-64 border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm z-20">
-        <div className="flex flex-col h-full overflow-hidden">
+      <aside className="w-64 min-h-screen self-stretch border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm z-20">
+        <div className="flex flex-col">
           {/* Brand Header */}
           <div className="h-16 px-4 border-b border-border flex items-center justify-between">
             <a
@@ -243,7 +243,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </div>
 
           {/* Navigation Items - Estilo Tabler (com indicador lateral e links nativos /<slug>) */}
-          <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+          <nav className="px-2 py-3 space-y-1">
             <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
               Navegação
             </div>
@@ -340,7 +340,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0">
         {/* Topbar - Estilo Tabler */}
         <header className="h-16 border-b border-border bg-card px-6 flex items-center justify-between shrink-0 shadow-2xs">
           {/* Breadcrumb / Title */}
@@ -396,7 +396,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         </header>
 
         {/* Dynamic Body */}
-        <main className="flex-1 overflow-y-auto p-6 bg-background">
+        <main className="flex-1 p-6 bg-background">
           <div className="max-w-6xl mx-auto space-y-6">
             {!activeWorkspace ? (
               <Card className="text-center py-16 border-border shadow-sm">
