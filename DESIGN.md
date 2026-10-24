@@ -1,0 +1,91 @@
+# SoftForge — Design System & UI/UX Specification (`DESIGN.md`)
+
+> **Fonte Única de Verdade Visual para Desenvolvedores e Agentes de IA (`Antigravity` & `Hermes`)**  
+> **Vitrine Interativa ao Vivo:** `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`)  
+> **Painel do Operador (White-Labeling por Tenant):** `/temas` (`apps/web/src/features/themes/ThemesView.tsx`)
+
+---
+
+## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
+
+1. **`/temas` (Opções do Tema — Operador do Workspace):**
+   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Logotipo** e **CSS Customizado**.
+   - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--primary`, `--radius`) em todo o DOM.
+2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
+   - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
+   - Todo componente de `@/components/ui/` obedece automaticamente aos tokens definidos em `/temas` (ex.: se o operador escolher `0px` em `/temas`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
+
+---
+
+## 2. Regras Inegociáveis de Tokens e Cores
+
+- **Proibição de Cores Fixas Arbitrárias:** NUNCA utilize cores hardcoded (`bg-blue-600`, `#1abb9c`, `#2A3F54`) para elementos estruturais ou ações primárias. Utilize sempre os tokens semânticos do tema:
+  - `bg-primary text-primary-foreground` (Ação primária do tenant)
+  - `bg-card text-card-foreground border-border` (Superfícies e containers)
+  - `bg-muted text-muted-foreground` (Fundos secundários, cabeçalhos de tabela e estados neutros)
+  - `bg-destructive text-destructive-foreground` (Exclusão e erros críticos)
+- **Badges Semânticos Suaves (`<StatusBadge />`):**
+  - Utilize `<StatusBadge variant="success | warning | danger | info | primary | neutral">` para representar estados de negócio com contraste adequado tanto no modo Claro quanto no modo Escuro.
+
+---
+
+## 3. Formulários, Inputs e Controles de Entrada (`@/components/ui/`)
+
+| Necessidade | Componente Canônico Obrigatório | Regras Estritas de UX/UI |
+| :--- | :--- | :--- |
+| **Busca ou Texto Limpável** | `<ClearableInput />` | Exibe ícone opcional à esquerda e botão rápido `×` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar. |
+| **Datas (`DD/MM/AAAA`)** | `<MaskedInput mask="date" />` | **É proibido usar `<input type="date">` nativo do navegador.** Sempre use máscara `DD/MM/AAAA` (`maxLength={10}`, `font-mono`) ou `mask="datetime"` (`DD/MM/AAAA HH:mm`). |
+| **Documentos, Moeda e Códigos** | `<MaskedInput mask="cpf_cnpj \| phone \| cep \| currency \| lpu" />` | Formatação automática em tempo real; para `currency` (`R$`) e `lpu` (`0.0.00`), aplique alinhamento numérico e tipografia `font-mono`. |
+| **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo/badge por opção. Proibido `<select>` nativo em listas com mais de 7 itens. |
+| **Alternador Booleano** | `<Switch />` | Switch moderno acessível (`role="switch"`, `aria-checked`) com suporte a rótulo e descrição lateral. |
+| **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
+
+---
+
+## 4. Botões, Ações e Menu Kebab (`<ActionMenu />`)
+
+1. **Hierarquia de Botões (`<Button />`):**
+   - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda (`<IconPlus size={16} /> Novo Registro`).
+   - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
+2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
+   - Botão quadrado `32x32px` (`h-8 w-8`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
+   - **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+
+---
+
+## 5. Topos de Página, Barra de Filtros e Cards (`58px` / `60px`)
+
+1. **Topo de Página Geral (`<PageHeader />`) e Topo de Listagem (`<ListingHeader />`):**
+   - Card plano com altura mínima de `60px`, ícone temático em moldura `bg-primary/10 text-primary`, título em destaque, badge opcional de contagem/status, subtítulo descritivo e slot de ações à direita.
+2. **Barra de Filtros de Listagem (`<ListingFilters />`):**
+   - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` (nunca aninhada dentro do card da tabela).
+   - **Lado Esquerdo:** Abas de atalho segmentadas com contador (`Todas (42)`, `Ativas (38)`, `Pendentes (4)`).
+   - **Lado Direito:** `<ClearableInput />` de busca rápida com lupa, filtros complementares e `<ActionMenu />` (Kebab) para ações globais da listagem (Exportar CSV/PDF, Atualizar, Colunas).
+3. **Cabeçalho de Card Operacional (`<CardHeader />`):**
+   - Em painéis de detalhes e widgets lado a lado, mantenha cabeçalhos compactos e alinhados horizontalmente, posicionando barras de progresso ou textos longos dentro do `<CardContent />`.
+
+---
+
+## 6. Tabelas e Grids Canônicas (`<DataTableCard />`)
+
+1. **Coluna de Ações Fixa na Extremidade Esquerda (`w-12` / `50px`):**
+   - A primeira coluna à esquerda (`<th>Ações</th>`) é reservada exclusivamente ao `<ActionMenu />` (Kebab `32x32px`), garantindo posição previsível mesmo em tabelas largas.
+2. **Zebra Striping Suave e Destaque em Amarelo da Linha Ativa (`.row-active`):**
+   - Linhas alternam sutilmente entre `bg-card` e `bg-muted/25`, com hover em `bg-muted/50`.
+   - Quando o operador abre o menu Kebab de uma linha ou seleciona o registro, a linha inteira recebe destaque em **amarelo suave** (`bg-amber-50/90 dark:bg-amber-950/30`), identificando sem ambiguidade qual linha está sendo manipulada.
+3. **Rodapé de Paginação Externo ao Card da Tabela:**
+   - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
+4. **Estado Vazio (`<EmptyState />`):**
+   - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
+
+---
+
+## 7. Checklist Obrigatório para Agentes de IA
+
+Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features/`:
+- [ ] Todos os botões, cards e inputs respeitam `--sf-radius` e `--sf-color-primary` sem cores hardcoded?
+- [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
+- [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
+- [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
+- [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto**?
+- [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?

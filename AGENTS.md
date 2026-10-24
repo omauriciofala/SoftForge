@@ -40,6 +40,8 @@
    - Todo recurso de negócio pertence a um `workspace_id` e exige `require_workspace_role(...)` nas rotas.
 5. **Acervo Persistente em `/var/repo/`:**
    - Arquivos binários, uploads, sessões de WhatsApp e backups residem em `/var/repo/dev-<dominio>/` (dev) e `/var/repo/<dominio>/` (prod).
+6. **Design System Canônico (`DESIGN.md` e `/design-system`):**
+   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) governam os componentes e templates obrigatórios para desenvolvedores e agentes (`ClearableInput`, `MaskedInput` `DD/MM/AAAA`, `SearchableSelect`, `Switch`, `StatusBadge`, `ActionMenu` Kebab 32x32 com ícone+label, `ListingHeader`, `ListingFilters` e `DataTableCard`).
 
 ---
 

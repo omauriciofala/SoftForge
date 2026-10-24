@@ -1,0 +1,265 @@
+export interface DesignSectionMeta {
+  id: string;
+  title: string;
+  badge: string;
+  groupId: "fundamentos" | "formularios" | "componentes" | "governanca";
+  summary: string;
+}
+
+export interface DesignGroupMeta {
+  id: "fundamentos" | "formularios" | "componentes" | "governanca";
+  label: string;
+}
+
+export const DESIGN_GROUPS: DesignGroupMeta[] = [
+  { id: "fundamentos", label: "1. Fundamentos & Tokens" },
+  { id: "formularios", label: "2. Formulários & Inputs" },
+  { id: "componentes", label: "3. Componentes & Templates" },
+  { id: "governanca", label: "4. Governança & Inventário" },
+];
+
+export const DESIGN_SECTIONS: DesignSectionMeta[] = [
+  {
+    id: "design-md",
+    title: "DESIGN.md & Regras IA",
+    badge: "Manifesto",
+    groupId: "fundamentos",
+    summary:
+      "Contrato oficial de UI/UX do SoftForge para desenvolvedores e agentes autônomos, sincronizado com o arquivo DESIGN.md na raiz do projeto.",
+  },
+  {
+    id: "cores-tokens",
+    title: "Cores, Tokens & Status",
+    badge: "--sf-*",
+    groupId: "fundamentos",
+    summary:
+      "Paleta semântica dinâmica (--sf-color-primary, --sf-radius), reflexo em tempo real do módulo /temas e pílulas semânticas <StatusBadge />.",
+  },
+  {
+    id: "tipografia-icones",
+    title: "Tipografia & Ícones",
+    badge: "Tabler",
+    groupId: "fundamentos",
+    summary:
+      "Escala tipográfica Inter + JetBrains Mono, alinhamento numérico para tabelas e catálogo pesquisável de ícones @tabler/icons-react.",
+  },
+  {
+    id: "formularios-inputs",
+    title: "Formulários & Inputs",
+    badge: "Inputs & Máscaras",
+    groupId: "formularios",
+    summary:
+      "Controles de entrada canônicos: <Input />, <ClearableInput /> com botão rápido (×), <MaskedInput /> (DD/MM/AAAA, CPF/CNPJ, Telefone, CEP, R$, LPU) e Textarea.",
+  },
+  {
+    id: "selects-switches",
+    title: "Selects (Lupa) & Switches",
+    badge: "Interativos",
+    groupId: "formularios",
+    summary:
+      "Dropdown pesquisável <SearchableSelect /> com lupa integrada, limpeza rápida e subtítulos, além de <Switch /> moderno acessível e checkboxes.",
+  },
+  {
+    id: "upload-midia",
+    title: "Anexos, Upload & Paste",
+    badge: "Storage",
+    groupId: "formularios",
+    summary:
+      "Padrão de upload polimórfico com colagem direta via Ctrl+V, Drag & Drop, fila múltipla, miniatura WebP e ferramenta de recorte (Crop).",
+  },
+  {
+    id: "botoes-acoes",
+    title: "Botões & Menu Kebab",
+    badge: "Ações",
+    groupId: "componentes",
+    summary:
+      "Variantes de <Button /> (CVA) e o menu contextual canônico <ActionMenu /> (32x32px sem caret) com regra obrigatória de Ícone + Rótulo textual.",
+  },
+  {
+    id: "topos-filtros",
+    title: "Topos & Barra de Filtros",
+    badge: "Headers 60px",
+    groupId: "componentes",
+    summary:
+      "Cabeçalhos canônicos <PageHeader />, <ListingHeader /> e barra <ListingFilters /> com abas segmentadas, contadores, busca com lupa e Kebab global.",
+  },
+  {
+    id: "tabelas-grids",
+    title: "Tabelas & Grids Canônicas",
+    badge: "DataTableCard",
+    groupId: "componentes",
+    summary:
+      "Container <DataTableCard /> com coluna de ações fixa à esquerda (w-12), Zebra Striping suave, linha ativa em amarelo (.row-active), paginação externa e <EmptyState />.",
+  },
+  {
+    id: "modais-feedback",
+    title: "Cards, Alertas & Modais",
+    badge: "Feedback",
+    groupId: "componentes",
+    summary:
+      "Cabeçalhos de cards operacionais padronizados, alertas contextuais fixos sem botão flutuante desalinhado e diálogos modais acessíveis.",
+  },
+  {
+    id: "inventario-telas",
+    title: "Inventário de Fatias & Rotas",
+    badge: "Registry",
+    groupId: "governanca",
+    summary:
+      "Mapeamento automático em tempo real das fatias verticais instaladas via registry.tsx, exibindo slugs canônicos, aliases e classificação Core vs. Addon.",
+  },
+];
+
+export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specification (DESIGN.md)
+
+> **Fonte Única de Verdade Visual para Desenvolvedores e Agentes de IA (\`Antigravity\` & \`Hermes\`)**
+> **Vitrine Interativa ao Vivo:** \`/design-system\` (\`apps/web/src/features/design_system/DesignSystemView.tsx\`)
+> **Painel do Operador (White-Labeling por Tenant):** \`/temas\` (\`apps/web/src/features/themes/ThemesView.tsx\`)
+
+---
+
+## 1. Separação Arquitetural: \`/temas\` (Operador) vs. \`/design-system\` (Engenharia & Agentes)
+
+1. **\`/temas\` (Opções do Tema — Operador do Workspace):**
+   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (\`border-radius\` de \`0px\` a \`24px\`)**, **Logotipo** e **CSS Customizado**.
+   - Propaga instantaneamente as variáveis CSS universais (\`--sf-color-primary\`, \`--sf-radius\`, \`--primary\`, \`--radius\`) em todo o DOM.
+2. **\`/design-system\` (\`DESIGN.md\` — Engenharia, Templates e UX/UI):**
+   - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
+   - Todo componente de \`@/components/ui/\` obedece automaticamente aos tokens definidos em \`/temas\` (ex.: se o operador escolher \`0px\` em \`/temas\`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
+
+---
+
+## 2. Regras Inegociáveis de Tokens e Cores
+
+- **Proibição de Cores Fixas Arbitrárias:** NUNCA utilize cores hardcoded (\`bg-blue-600\`, \`#1abb9c\`, \`#2A3F54\`) para elementos estruturais ou ações primárias. Utilize sempre os tokens semânticos do tema:
+  - \`bg-primary text-primary-foreground\` (Ação primária do tenant)
+  - \`bg-card text-card-foreground border-border\` (Superfícies e containers)
+  - \`bg-muted text-muted-foreground\` (Fundos secundários, cabeçalhos de tabela e estados neutros)
+  - \`bg-destructive text-destructive-foreground\` (Exclusão e erros críticos)
+- **Badges Semânticos Suaves (\`<StatusBadge />\`):**
+  - Utilize \`<StatusBadge variant="success | warning | danger | info | primary | neutral">\` para representar estados de negócio com contraste adequado tanto no modo Claro quanto no modo Escuro.
+
+---
+
+## 3. Formulários, Inputs e Controles de Entrada (\`@/components/ui/\`)
+
+- **Busca ou Texto Limpável (\`<ClearableInput />\`):** Exibe ícone opcional à esquerda e botão rápido \`×\` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar.
+- **Datas (\`<MaskedInput mask="date" />\` — \`DD/MM/AAAA\`):** **É estritamente proibido usar \`<input type="date">\` nativo do navegador.** Sempre utilize máscara \`DD/MM/AAAA\` (\`maxLength={10}\`, \`font-mono\`) ou \`mask="datetime"\` (\`DD/MM/AAAA HH:mm\`).
+- **Documentos, Moeda e Códigos (\`<MaskedInput mask="cpf_cnpj | phone | cep | currency | lpu" />\`):** Formatação automática em tempo real; para \`currency\` (\`R$\`) e \`lpu\` (\`0.0.00\`), aplique alinhamento à direita e tipografia \`font-mono\`.
+- **Select com Busca (\`<SearchableSelect />\`):** Exibe ícone de lupa (\`🔍\`), filtro instantâneo por digitação, botão \`×\` para limpar seleção e suporte a subtítulo/badge por opção.
+- **Alternador Booleano (\`<Switch />\`):** Switch moderno acessível (\`role="switch"\`, \`aria-checked\`) com suporte a rótulo e descrição lateral.
+- **Anexos, Imagens e Paste (\`<EntityAttachments />\` / \`AttachmentModal\`):** Suporte nativo a colagem da área de transferência (\`Ctrl+V\`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado.
+
+---
+
+## 4. Botões, Ações e Menu Kebab (\`<ActionMenu />\`)
+
+- **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
+- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`32x32px\` (\`h-8 w-8\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
+- **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
+
+---
+
+## 5. Topos de Página, Barra de Filtros e Tabelas Canônicas
+
+- **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase, badge e slot de ações.
+- **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
+- **Tabela Canônica (\`<DataTableCard />\`):**
+  1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
+  2. Zebra Striping suave e destaque em **amarelo suave** (\`.row-active\`) quando o menu Kebab da linha está aberto.
+  3. Rodapé de paginação posicionado **do lado de fora** da moldura da tabela.
+`;
+
+export const CODE_SNIPPETS = {
+  clearableAndMasked: `import { ClearableInput } from "@/components/ui/clearable-input";
+import { MaskedInput } from "@/components/ui/masked-input";
+import { IconSearch } from "@tabler/icons-react";
+
+// 1. Busca ou campo limpável com botão (×) automático
+<ClearableInput
+  placeholder="Buscar por nome, protocolo ou tag..."
+  leftIcon={<IconSearch size={14} />}
+  value={search}
+  onChange={(e) => setSearch(e.target.value)}
+  onClear={() => setSearch("")}
+/>
+
+// 2. Data Canônica DD/MM/AAAA (Proibido <input type="date">)
+<MaskedInput mask="date" value={birthDate} onValueChange={(masked) => setBirthDate(masked)} />
+
+// 3. CPF/CNPJ, Moeda R$ e Código LPU (alinhados à direita com font-mono)
+<MaskedInput mask="cpf_cnpj" value={doc} onValueChange={(masked) => setDoc(masked)} />
+<MaskedInput mask="currency" value={price} onValueChange={(masked) => setPrice(masked)} />
+<MaskedInput mask="lpu" value={lpuCode} onValueChange={(masked) => setLpuCode(masked)} />`,
+
+  searchableSelectAndSwitch: `import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Switch } from "@/components/ui/switch";
+
+<SearchableSelect
+  options={[
+    { value: "sp", label: "São Paulo — Matriz", subtitle: "Datacenter Principal", badge: "BR-SP" },
+    { value: "bh", label: "Belo Horizonte — Filial", subtitle: "Operação Minas", badge: "BR-MG" },
+  ]}
+  value={city}
+  onChange={setCity}
+  placeholder="Pesquisar cidade ou unidade..."
+/>
+
+<Switch
+  checked={autoSync}
+  onCheckedChange={setAutoSync}
+  label="Sincronização em Tempo Real"
+  description="Dispara webhooks automaticamente após salvar alterações."
+/>`,
+
+  buttonsAndKebab: `import { Button } from "@/components/ui/button";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
+
+// Botões Canônicos (respeitam --sf-color-primary e --sf-radius)
+<Button size="sm" className="gap-1.5">
+  <IconPlus size={15} /> Novo Registro
+</Button>
+<Button size="sm" variant="outline">Exportar CSV</Button>
+
+// Menu Kebab 32x32px (Regra Pétrea: Ícone + Label Obrigatórios)
+<ActionMenu title="Ações do registro">
+  <ActionMenuItem icon={<IconEye size={14} />} label="Visualizar Detalhes" />
+  <ActionMenuItem icon={<IconEdit size={14} />} label="Editar Registro" />
+  <ActionMenuSeparator />
+  <ActionMenuItem icon={<IconTrash size={14} />} label="Excluir Registro" variant="danger" />
+</ActionMenu>`,
+
+  listingTemplate: `import { ListingHeader, ListingFilters } from "@/components/ui/page-header";
+import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { IconFolders, IconEdit, IconTrash } from "@tabler/icons-react";
+
+<ListingHeader
+  title="Catálogo de Projetos"
+  subtitle="Gerenciamento padronizado com filtros segmentados e grid canônica"
+  icon={<IconFolders size={18} />}
+  badge={<StatusBadge variant="primary">Canônico</StatusBadge>}
+  primaryActionLabel="Novo Projeto"
+  onPrimaryAction={() => {}}
+/>
+
+<ListingFilters
+  tabs={[
+    { id: "all", label: "Todos", count: 24 },
+    { id: "active", label: "Ativos", count: 21 },
+  ]}
+  activeTab={tab}
+  onTabChange={setTab}
+  searchValue={q}
+  onSearchChange={setQ}
+/>
+
+<DataTableCard
+  pagination={{ page: 1, pageSize: 10, totalItems: 24, onPageChange: setPage }}
+>
+  <table className="w-full text-left text-xs">
+    {/* 1ª Coluna fixa w-12 para Ações + Zebra Striping + Linha Ativa Amarela */}
+  </table>
+</DataTableCard>`,
+};

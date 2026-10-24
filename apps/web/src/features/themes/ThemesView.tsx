@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import {
   Check,
@@ -11,6 +12,7 @@ import {
   ChevronUp,
   Code2,
   Cpu,
+  Layout,
   Palette,
   Square,
 } from "lucide-react";
@@ -41,6 +43,7 @@ function parseRadiusToPx(radiusStr: string | undefined | null): number {
 
 export const ThemesView: React.FC = () => {
   const { activeTheme, systemThemes, updateTheme } = useTheme();
+  const { navigate } = useRouter();
 
   const [selectedSlug, setSelectedSlug] = useState(activeTheme?.theme_slug || "default-react");
   const [primaryColor, setPrimaryColor] = useState(
@@ -119,14 +122,27 @@ export const ThemesView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <Palette className="h-6 w-6 text-primary" />
-          Temas & White-Labeling Agnóstico
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <Palette className="h-6 w-6 text-primary" />
+            Temas & White-Labeling Agnóstico
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant.
+          </p>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => navigate("/design-system")}
+          className="text-xs h-8 gap-1.5 shrink-0"
+        >
+          <Layout className="h-3.5 w-3.5 text-primary" />
+          <span>Catálogo Design.md & UI (/design-system)</span>
+        </Button>
       </div>
 
       {savedSuccess && (
