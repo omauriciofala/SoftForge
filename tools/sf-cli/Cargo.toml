@@ -1,0 +1,16 @@
+[package]
+name = "sf-cli"
+version = "1.0.0"
+edition = "2021"
+description = "SoftForge Native CLI — Atomic File Locking, DESIGN.md & Slice Static Auditor, and Guardrail Orchestrator"
+authors = ["SoftForge Engineering"]
+
+[[bin]]
+name = "sf"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
