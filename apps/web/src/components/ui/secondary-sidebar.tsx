@@ -74,16 +74,16 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
     <aside
       aria-label={`Sub-navegação de ${title}`}
       className={cn(
-        "sticky top-0 h-screen border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
+        "sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
         collapsed ? "w-13" : "w-60",
         className
       )}
     >
       <div className="flex flex-col min-h-0">
-        {/* Topo h-14 (56px) alinhado com a Brand Header (esquerda) e Topbar (direita) */}
+        {/* Topo compacto da Sub-Sidebar (limitado no topo pela Topbar existente) */}
         <div
           className={cn(
-            "h-14 border-b border-border bg-card/70 flex items-center shrink-0",
+            "py-2 border-b border-border bg-card/70 flex items-center shrink-0",
             collapsed ? "justify-center px-1" : "justify-between px-3"
           )}
         >
@@ -122,7 +122,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
 
         {/* Busca rápida nas seções (somente quando expandida) */}
         {!collapsed && (
-          <div className="px-2.5 py-2 border-b border-border bg-card/40 shrink-0">
+          <div className="px-2.5 py-1.5 border-b border-border bg-card/40 shrink-0">
             <ClearableInput
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -134,8 +134,8 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
           </div>
         )}
 
-        {/* Lista de Grupos e Sub-rotas compactada responsivamente para caber em 100% da tela */}
-        <nav className="px-2 py-1.5 space-y-2">
+        {/* Lista de Grupos e Sub-rotas compactada responsivamente para caber em calc(100vh-3.5rem) */}
+        <nav className="px-2 py-1.5 space-y-1.5">
           {filteredGroups.map((group) => (
             <div key={group.id} className="space-y-0.5">
               {!collapsed ? (
@@ -191,7 +191,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                       }
                     }}
                     className={cn(
-                      "flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 [@media(max-height:820px)]:py-1 text-xs transition-all group",
+                      "flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 [@media(max-height:860px)]:py-1 text-xs transition-all group",
                       isActive
                         ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                         : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -242,7 +242,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
 
       {/* Rodapé com a rota contextual ativa */}
       {!collapsed && (
-        <div className="px-2.5 py-2 border-t border-border bg-card/50 flex items-center justify-between text-[9px] font-mono text-muted-foreground shrink-0">
+        <div className="px-2.5 py-1.5 border-t border-border bg-card/50 flex items-center justify-between text-[9px] font-mono text-muted-foreground shrink-0">
           <span className="truncate">
             /{featureSlug}/{activeSubId}
           </span>

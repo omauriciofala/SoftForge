@@ -322,25 +322,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         </div>
       </aside>
 
-      {/* Sub-Sidebar Contextual do Módulo (Entre a Sidebar Principal e a Área de Conteúdo) */}
-      {activeFeature?.subNav && activeFeature.subNav.length > 0 && activeWorkspace && (
-        <SecondarySidebar
-          title={activeFeature.label}
-          featureSlug={activeFeature.slug}
-          icon={activeFeature.icon}
-          groups={activeFeature.subNav}
-          activeSubId={activeSubItem?.id || segments[1] || ""}
-          onNavigate={(to) => navigate(to)}
-          searchPlaceholder={
-            activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
-          }
-        />
-      )}
-
-      {/* Main Content Area */}
+      {/* Coluna Direita: Topbar existente no topo + [Sub-Sidebar Contextual | Main Content] abaixo da Topbar */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header e Sub-Sidebar) */}
-        <header className="h-14 sticky top-0 z-10 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
+        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header) */}
+        <header className="h-14 sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
           {/* Breadcrumb / Title */}
           <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground font-medium">Dashboard</span>
@@ -393,30 +378,46 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </div>
         </header>
 
-        {/* Dynamic Body */}
-        <main className="flex-1 p-6 bg-background">
-          <div className="max-w-6xl mx-auto space-y-6">
-            {!activeWorkspace ? (
-              <Card className="text-center py-16 border-border shadow-sm">
-                <CardHeader>
-                  <CardTitle className="text-xl font-bold">Nenhum Workspace Selecionado</CardTitle>
-                  <CardDescription>
-                    Crie ou selecione um tenant na barra lateral para começar a gerenciar sua aplicação.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Button onClick={() => setIsCreatingWs(true)} className="gap-1.5 shadow-sm">
-                    <IconPlus size={16} stroke={2} /> Criar Workspace
-                  </Button>
-                </CardContent>
-              </Card>
-            ) : (
-              <ErrorBoundary fallbackTitle="Falha ao carregar visão">
-                {renderActiveView()}
-              </ErrorBoundary>
-            )}
-          </div>
-        </main>
+        {/* Área abaixo da Topbar: Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo) + Dynamic Body */}
+        <div className="flex-1 flex min-w-0">
+          {activeFeature?.subNav && activeFeature.subNav.length > 0 && activeWorkspace && (
+            <SecondarySidebar
+              title={activeFeature.label}
+              featureSlug={activeFeature.slug}
+              icon={activeFeature.icon}
+              groups={activeFeature.subNav}
+              activeSubId={activeSubItem?.id || segments[1] || ""}
+              onNavigate={(to) => navigate(to)}
+              searchPlaceholder={
+                activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
+              }
+            />
+          )}
+
+          <main className="flex-1 p-6 bg-background min-w-0">
+            <div className="max-w-6xl mx-auto space-y-6">
+              {!activeWorkspace ? (
+                <Card className="text-center py-16 border-border shadow-sm">
+                  <CardHeader>
+                    <CardTitle className="text-xl font-bold">Nenhum Workspace Selecionado</CardTitle>
+                    <CardDescription>
+                      Crie ou selecione um tenant na barra lateral para começar a gerenciar sua aplicação.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <Button onClick={() => setIsCreatingWs(true)} className="gap-1.5 shadow-sm">
+                      <IconPlus size={16} stroke={2} /> Criar Workspace
+                    </Button>
+                  </CardContent>
+                </Card>
+              ) : (
+                <ErrorBoundary fallbackTitle="Falha ao carregar visão">
+                  {renderActiveView()}
+                </ErrorBoundary>
+              )}
+            </div>
+          </main>
+        </div>
       </div>
     </div>
   );
