@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import { updateDocumentTitle, useRouter } from "@/core/router";
@@ -50,20 +51,46 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   const activeFeature = matchedFromUrl || defaultFeature;
   const activeTab: DashboardTab = activeFeature?.id || "audit";
 
+  const activeSubNavItems = useMemo(
+    () => (activeFeature?.subNav ? activeFeature.subNav.flatMap((g) => g.items) : []),
+    [activeFeature?.subNav]
+  );
+
+  const activeSubItem = useMemo(() => {
+    if (!activeSubNavItems.length) return undefined;
+    const requested = segments[1]?.toLowerCase();
+    return (
+      activeSubNavItems.find((i) => i.id.toLowerCase() === requested) ||
+      activeSubNavItems[0]
+    );
+  }, [activeSubNavItems, segments]);
+
   // Sincroniza URL canônica caso esteja em "/" ou em um alias técnico (ex: /projects -> /projetos)
   useEffect(() => {
     if (!activeFeature) return;
-    const subPath = segments.length > 1 ? `/${segments.slice(1).join("/")}` : "";
+    const defaultSubSuffix =
+      activeSubNavItems.length > 0 && !segments[1] ? `/${activeSubNavItems[0].id}` : "";
+    const subPath =
+      segments.length > 1 ? `/${segments.slice(1).join("/")}` : defaultSubSuffix;
     const canonicalPath = `/${activeFeature.slug}${subPath}`;
-    if (pathname === "/" || !matchedFromUrl || segments[0] !== activeFeature.slug) {
+    if (
+      pathname === "/" ||
+      !matchedFromUrl ||
+      segments[0] !== activeFeature.slug ||
+      (activeSubNavItems.length > 0 && !segments[1])
+    ) {
       navigate(canonicalPath, { replace: true });
     }
-  }, [activeFeature, matchedFromUrl, pathname, segments, navigate]);
+  }, [activeFeature, activeSubNavItems, matchedFromUrl, pathname, segments, navigate]);
 
   // Atualiza título da aba do navegador dinamicamente
   useEffect(() => {
-    updateDocumentTitle(activeFeature?.label || "Dashboard", activeWorkspace?.name);
-  }, [activeFeature?.label, activeWorkspace?.name]);
+    const baseTitle = activeFeature?.label || "Dashboard";
+    const fullSectionTitle = activeSubItem
+      ? `${activeSubItem.title} · ${baseTitle}`
+      : baseTitle;
+    updateDocumentTitle(fullSectionTitle, activeWorkspace?.name);
+  }, [activeFeature?.label, activeSubItem, activeWorkspace?.name]);
 
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
@@ -297,6 +324,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         </div>
       </aside>
 
+      {/* Sub-Sidebar Contextual do Módulo (Entre a Sidebar Principal e a Área de Conteúdo) */}
+      {activeFeature?.subNav && activeFeature.subNav.length > 0 && activeWorkspace && (
+        <SecondarySidebar
+          title={activeFeature.label}
+          featureSlug={activeFeature.slug}
+          icon={activeFeature.icon}
+          groups={activeFeature.subNav}
+          activeSubId={activeSubItem?.id || segments[1] || ""}
+          onNavigate={(to) => navigate(to)}
+          searchPlaceholder={
+            activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
+          }
+        />
+      )}
+
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col h-full overflow-hidden">
         {/* Topbar - Estilo Tabler */}
@@ -308,10 +350,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             <span className="font-semibold text-foreground">
               {currentNav?.label || "Geral"}
             </span>
-            {segments[1] && (
+            {(activeSubItem || segments[1]) && (
               <>
                 <IconChevronRight size={14} className="text-muted-foreground" stroke={1.5} />
-                <span className="font-medium text-muted-foreground">{segments[1]}</span>
+                <span className="font-medium text-primary">
+                  {activeSubItem?.title || segments[1]}
+                </span>
               </>
             )}
             <span className="hidden sm:inline-block ml-1 font-mono text-[10px] bg-muted/60 text-muted-foreground px-1.5 py-0.5 rounded border border-border">
