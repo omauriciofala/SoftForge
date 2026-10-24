@@ -143,11 +143,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
   return (
     <div className="flex min-h-screen bg-background text-foreground font-sans">
-      {/* Sidebar Navigation - Estilo Tabler */}
-      <aside className="w-64 min-h-screen self-stretch border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm z-20">
-        <div className="flex flex-col">
-          {/* Brand Header */}
-          <div className="h-16 px-4 border-b border-border flex items-center justify-between">
+      {/* Sidebar Navigation - Compactada responsivamente (~510px) para caber em 100% da altura da tela sem scroll */}
+      <aside className="w-60 sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm z-20">
+        <div className="flex flex-col min-h-0">
+          {/* Brand Header (h-14 / 56px alinhado com Sub-Sidebar e Topbar) */}
+          <div className="h-14 px-3.5 border-b border-border flex items-center justify-between shrink-0">
             <a
               href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
               onClick={(e) => {
@@ -156,52 +156,39 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   if (defaultFeature) navigate(`/${defaultFeature.slug}`);
                 }
               }}
-              className="flex items-center gap-2.5 truncate"
+              className="flex items-center gap-2 truncate"
             >
               {activeTheme?.custom_logo_url ? (
                 <img
                   src={activeTheme.custom_logo_url}
                   alt="Logo Tenant"
-                  className="h-8 w-8 object-contain rounded-md"
+                  className="h-7 w-7 object-contain rounded-md"
                 />
               ) : (
-                <div className="h-8 w-8 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-sm shrink-0 shadow-sm">
+                <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
                   ⚡
                 </div>
               )}
               <div className="flex flex-col leading-tight truncate">
-                <span className="font-bold text-sm tracking-tight truncate">
+                <span className="font-bold text-xs tracking-tight truncate">
                   {activeTheme?.theme_name ? activeTheme.theme_name.split(" ")[0] : "SoftForge"}
                 </span>
-                <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
+                <span className="text-[9px] text-muted-foreground uppercase tracking-wider font-semibold">
                   Dashboard
                 </span>
               </div>
             </a>
-            <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0 border-border text-muted-foreground">
+            <Badge variant="outline" className="text-[9px] font-mono px-1.5 py-0 border-border text-muted-foreground">
               {activeTheme?.theme_engine || "tabler"}
             </Badge>
           </div>
 
-          {/* Workspace Switcher - Tabler Styled */}
-          <div className="p-3 border-b border-border bg-muted/30">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Workspace
-              </span>
-              <button
-                type="button"
-                className="flex items-center gap-0.5 text-[11px] font-semibold text-primary hover:underline"
-                onClick={() => setIsCreatingWs(!isCreatingWs)}
-              >
-                <IconPlus size={12} stroke={2} /> Novo
-              </button>
-            </div>
-
+          {/* Workspace Switcher - Linha única compacta */}
+          <div className="px-2.5 py-2 border-b border-border bg-muted/30 shrink-0">
             {isCreatingWs ? (
-              <form onSubmit={handleCreateWorkspace} className="space-y-1.5 mt-2">
+              <form onSubmit={handleCreateWorkspace} className="space-y-1.5">
                 <Input
-                  placeholder="Nome do Tenant..."
+                  placeholder="Nome do Workspace..."
                   value={newWsName}
                   onChange={(e) => setNewWsName(e.target.value)}
                   className="h-7 text-xs bg-background"
@@ -222,31 +209,43 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   </Button>
                 </div>
               </form>
-            ) : workspaces.length > 0 ? (
-              <select
-                value={activeWorkspace?.id || ""}
-                onChange={(e) => {
-                  const ws = workspaces.find((w) => w.id === e.target.value);
-                  if (ws) setActiveWorkspace(ws);
-                }}
-                className="w-full bg-background border border-border rounded-md px-2.5 py-1.5 text-xs font-medium focus:ring-1 focus:ring-primary focus:outline-none truncate shadow-sm transition-colors"
-              >
-                {workspaces.map((ws) => (
-                  <option key={ws.id} value={ws.id}>
-                    {ws.name} ({ws.role})
-                  </option>
-                ))}
-              </select>
             ) : (
-              <span className="text-xs text-muted-foreground">Nenhum workspace</span>
+              <div className="flex items-center gap-1.5">
+                {workspaces.length > 0 ? (
+                  <select
+                    value={activeWorkspace?.id || ""}
+                    onChange={(e) => {
+                      const ws = workspaces.find((w) => w.id === e.target.value);
+                      if (ws) setActiveWorkspace(ws);
+                    }}
+                    title="Selecionar Workspace ativo"
+                    className="flex-1 min-w-0 h-7 bg-background border border-border rounded-md px-2 text-xs font-medium focus:ring-1 focus:ring-primary focus:outline-none truncate shadow-2xs transition-colors"
+                  >
+                    {workspaces.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name} ({ws.role})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="flex-1 text-xs text-muted-foreground truncate">
+                    Sem workspace
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsCreatingWs(true)}
+                  title="Criar novo Workspace"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-primary hover:bg-primary/10 transition-colors shadow-2xs"
+                >
+                  <IconPlus size={13} stroke={2.2} />
+                </button>
+              </div>
             )}
           </div>
 
-          {/* Navigation Items - Estilo Tabler (com indicador lateral e links nativos /<slug>) */}
-          <nav className="px-2 py-3 space-y-1">
-            <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              Navegação
-            </div>
+          {/* Navigation Items - Densidade responsiva para caber em 100% da tela */}
+          <nav className="px-2 py-1.5 space-y-0.5">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -261,23 +260,23 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                       navigate(href);
                     }
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-xs transition-all text-left group ${
+                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 [@media(max-height:820px)]:py-1 rounded-md text-xs transition-all text-left group ${
                     isActive
                       ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  <span className="flex items-center gap-2 truncate">
                     <Icon
-                      size={18}
-                      stroke={isActive ? 2 : 1.5}
+                      size={16}
+                      stroke={isActive ? 2 : 1.6}
                       className={`shrink-0 transition-transform ${
                         isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
                       }`}
                     />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate leading-tight">{item.label}</span>
                   </span>
-                  <span className="text-[10px] font-mono opacity-0 group-hover:opacity-60 transition-opacity shrink-0">
+                  <span className="text-[9px] font-mono opacity-0 group-hover:opacity-60 transition-opacity shrink-0">
                     /{item.slug}
                   </span>
                 </a>
@@ -286,31 +285,30 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </nav>
         </div>
 
-        {/* Sidebar Footer - Perfil e Ações */}
-        <div className="p-3 border-t border-border bg-muted/20 space-y-2.5">
-          {onOpenDocs && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onOpenDocs}
-              className="w-full justify-start gap-2 text-xs h-8 border-border bg-background shadow-2xs hover:bg-muted"
-            >
-              <IconBook size={15} stroke={1.5} />
-              <span>Documentação OpenAPI</span>
-            </Button>
-          )}
-
-          {/* User Info & Quick Logout */}
-          <div className="flex items-center justify-between pt-1">
-            <div className="flex items-center gap-2 truncate mr-2">
-              <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-xs flex items-center justify-center shrink-0 border border-primary/20">
-                {userInitials}
-              </div>
-              <div className="truncate">
-                <p className="text-xs font-semibold truncate leading-tight">{user?.full_name}</p>
-                <p className="text-[10px] text-muted-foreground truncate leading-tight">{user?.email}</p>
-              </div>
+        {/* Sidebar Footer - Linha única compacta com Usuário + Docs + Logout */}
+        <div className="px-2.5 py-2 border-t border-border bg-muted/20 flex items-center justify-between gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20">
+              {userInitials}
             </div>
+            <div className="truncate min-w-0">
+              <p className="text-[11px] font-semibold truncate leading-tight">{user?.full_name}</p>
+              <p className="text-[9px] text-muted-foreground truncate leading-tight">{user?.email}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {onOpenDocs && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onOpenDocs}
+                className="h-7 w-7 p-0 border-border bg-background text-muted-foreground hover:text-primary hover:bg-muted"
+                title="Documentação OpenAPI (/docs)"
+              >
+                <IconBook size={14} stroke={1.7} />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -318,7 +316,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
               title="Encerrar Sessão"
             >
-              <IconLogout size={16} stroke={1.5} />
+              <IconLogout size={15} stroke={1.7} />
             </Button>
           </div>
         </div>
@@ -341,8 +339,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar - Estilo Tabler */}
-        <header className="h-16 border-b border-border bg-card px-6 flex items-center justify-between shrink-0 shadow-2xs">
+        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header e Sub-Sidebar) */}
+        <header className="h-14 sticky top-0 z-10 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
           {/* Breadcrumb / Title */}
           <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground font-medium">Dashboard</span>

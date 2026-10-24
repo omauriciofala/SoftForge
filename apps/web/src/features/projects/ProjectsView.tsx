@@ -229,7 +229,7 @@ export const ProjectsView: React.FC = () => {
                         </Button>
                       </form>
 
-                      <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                      <div className="space-y-1.5">
                         {tasks.length === 0 ? (
                           <p className="text-[11px] text-muted-foreground text-center py-2">
                             Nenhuma tarefa ativa.

@@ -74,31 +74,31 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
     <aside
       aria-label={`Sub-navegação de ${title}`}
       className={cn(
-        "min-h-screen self-stretch border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
-        collapsed ? "w-13" : "w-64",
+        "sticky top-0 h-screen border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
+        collapsed ? "w-13" : "w-60",
         className
       )}
     >
-      <div className="flex flex-col">
-        {/* Topo h-16 alinhado com a Brand Header (esquerda) e Topbar (direita) */}
+      <div className="flex flex-col min-h-0">
+        {/* Topo h-14 (56px) alinhado com a Brand Header (esquerda) e Topbar (direita) */}
         <div
           className={cn(
-            "h-16 border-b border-border bg-card/70 flex items-center shrink-0",
-            collapsed ? "justify-center px-1" : "justify-between px-3.5"
+            "h-14 border-b border-border bg-card/70 flex items-center shrink-0",
+            collapsed ? "justify-center px-1" : "justify-between px-3"
           )}
         >
           {!collapsed && (
             <div className="flex items-center gap-2 min-w-0 pr-2">
               {FeatureIcon && (
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary border border-primary/20">
-                  <FeatureIcon size={15} stroke={1.8} />
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary border border-primary/20">
+                  <FeatureIcon size={14} stroke={1.8} />
                 </div>
               )}
               <div className="flex flex-col leading-tight min-w-0">
                 <span className="text-xs font-bold tracking-tight text-foreground truncate">
                   {title}
                 </span>
-                <span className="text-[10px] font-mono text-muted-foreground truncate">
+                <span className="text-[9px] font-mono text-muted-foreground truncate">
                   /{featureSlug} • {totalItems} seções
                 </span>
               </div>
@@ -110,40 +110,40 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
             onClick={toggleCollapsed}
             title={collapsed ? "Expandir sub-barra lateral" : "Recolher sub-barra lateral"}
             aria-label={collapsed ? "Expandir sub-barra lateral" : "Recolher sub-barra lateral"}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
           >
             {collapsed ? (
-              <IconChevronRight size={14} stroke={2} />
+              <IconChevronRight size={13} stroke={2} />
             ) : (
-              <IconChevronLeft size={14} stroke={2} />
+              <IconChevronLeft size={13} stroke={2} />
             )}
           </button>
         </div>
 
         {/* Busca rápida nas seções (somente quando expandida) */}
         {!collapsed && (
-          <div className="p-2.5 border-b border-border bg-card/40 shrink-0">
+          <div className="px-2.5 py-2 border-b border-border bg-card/40 shrink-0">
             <ClearableInput
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onClear={() => setQuery("")}
               placeholder={searchPlaceholder}
-              leftIcon={<IconSearch size={13} />}
-              className="h-8 text-xs"
+              leftIcon={<IconSearch size={12} />}
+              className="h-7 text-xs"
             />
           </div>
         )}
 
-        {/* Lista de Grupos e Sub-rotas */}
-        <nav className="px-2 py-3 space-y-3.5">
+        {/* Lista de Grupos e Sub-rotas compactada responsivamente para caber em 100% da tela */}
+        <nav className="px-2 py-1.5 space-y-2">
           {filteredGroups.map((group) => (
-            <div key={group.id} className="space-y-1">
+            <div key={group.id} className="space-y-0.5">
               {!collapsed ? (
-                <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
+                <div className="px-2 pb-0.5 text-[9px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
                   {group.label}
                 </div>
               ) : (
-                <div className="mx-auto my-1 h-px w-6 bg-border" />
+                <div className="mx-auto my-0.5 h-px w-6 bg-border" />
               )}
 
               {group.items.map((item) => {
@@ -164,14 +164,14 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                         }
                       }}
                       className={cn(
-                        "mx-auto flex h-8 w-8 items-center justify-center rounded-md text-xs font-bold transition-all",
+                        "mx-auto flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold transition-all",
                         isActive
                           ? "bg-primary text-primary-foreground shadow-2xs"
                           : "text-muted-foreground hover:bg-muted hover:text-foreground"
                       )}
                     >
                       {ItemIcon ? (
-                        <ItemIcon size={15} stroke={1.8} />
+                        <ItemIcon size={14} stroke={1.8} />
                       ) : (
                         <span>{item.title.slice(0, 2).toUpperCase()}</span>
                       )}
@@ -191,7 +191,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                       }
                     }}
                     className={cn(
-                      "flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs transition-all group",
+                      "flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 [@media(max-height:820px)]:py-1 text-xs transition-all group",
                       isActive
                         ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                         : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -200,7 +200,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                     <span className="flex items-center gap-2 min-w-0 truncate">
                       {ItemIcon ? (
                         <ItemIcon
-                          size={15}
+                          size={14}
                           stroke={isActive ? 2 : 1.6}
                           className={cn(
                             "shrink-0",
@@ -217,13 +217,13 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                           )}
                         />
                       )}
-                      <span className="truncate">{item.title}</span>
+                      <span className="truncate leading-tight">{item.title}</span>
                     </span>
 
                     {item.badge && (
                       <span
                         className={cn(
-                          "rounded px-1.5 py-0.5 font-mono text-[9px] shrink-0",
+                          "rounded px-1.5 py-0.2 font-mono text-[9px] shrink-0",
                           isActive
                             ? "bg-primary/15 text-primary font-bold"
                             : "bg-muted text-muted-foreground"
@@ -242,11 +242,11 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
 
       {/* Rodapé com a rota contextual ativa */}
       {!collapsed && (
-        <div className="p-2.5 border-t border-border bg-card/50 flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+        <div className="px-2.5 py-2 border-t border-border bg-card/50 flex items-center justify-between text-[9px] font-mono text-muted-foreground shrink-0">
           <span className="truncate">
             /{featureSlug}/{activeSubId}
           </span>
-          <span className="uppercase text-[9px] px-1.5 py-0.2 rounded bg-muted border border-border">
+          <span className="uppercase text-[8px] px-1.5 py-0.2 rounded bg-muted border border-border">
             Sub-Nav
           </span>
         </div>
