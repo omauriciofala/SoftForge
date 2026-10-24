@@ -16,9 +16,9 @@ import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import {
   CODE_SNIPPETS,
-  DESIGN_GROUPS,
   DESIGN_MD_RAW,
   DESIGN_SECTIONS,
+  DESIGN_SUB_NAV,
   type DesignSectionMeta,
 } from "./designSpec";
 import {
@@ -67,6 +67,8 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "core",
   order: 115,
   showInSidebar: true,
+  subNavSearchPlaceholder: "Filtrar componente ou regra...",
+  subNav: DESIGN_SUB_NAV,
 };
 
 const ICON_SHOWCASE = [
@@ -268,7 +270,6 @@ export const DesignSystemView: React.FC = () => {
     }
   }, [segments, activeSection.id, navigate]);
 
-  const [sidebarQuery, setSidebarQuery] = useState("");
   const [copiedMd, setCopiedMd] = useState(false);
   const [copiedIcon, setCopiedIcon] = useState<string | null>(null);
   const [iconQuery, setIconQuery] = useState("");
@@ -294,17 +295,6 @@ export const DesignSystemView: React.FC = () => {
   const [showEmptyDemo, setShowEmptyDemo] = useState(false);
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
-
-  const filteredSections = useMemo(() => {
-    const q = sidebarQuery.trim().toLowerCase();
-    if (!q) return DESIGN_SECTIONS;
-    return DESIGN_SECTIONS.filter(
-      (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.summary.toLowerCase().includes(q) ||
-        s.badge.toLowerCase().includes(q)
-    );
-  }, [sidebarQuery]);
 
   const filteredIcons = useMemo(() => {
     const q = iconQuery.trim().toLowerCase();
@@ -391,78 +381,9 @@ export const DesignSystemView: React.FC = () => {
         }
       />
 
-      {/* Layout Mestre com Barra Lateral Navegável Interna */}
-      <div className="flex flex-col lg:flex-row gap-5 items-start">
-        {/* Barra Lateral Navegável do Design System */}
-        <aside className="w-full lg:w-72 shrink-0 rounded-lg border border-border bg-card p-3 shadow-2xs lg:sticky lg:top-4 space-y-3">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Seções do Design System
-              </span>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                {DESIGN_SECTIONS.length} seções
-              </span>
-            </div>
-            <ClearableInput
-              value={sidebarQuery}
-              onChange={(e) => setSidebarQuery(e.target.value)}
-              onClear={() => setSidebarQuery("")}
-              placeholder="Filtrar componente ou regra..."
-              leftIcon={<IconSearch size={13} />}
-              className="h-8 text-xs"
-            />
-          </div>
-
-          <nav className="space-y-3 max-h-[calc(100vh-220px)] overflow-y-auto pr-0.5">
-            {DESIGN_GROUPS.map((group) => {
-              const groupItems = filteredSections.filter((s) => s.groupId === group.id);
-              if (groupItems.length === 0) return null;
-              return (
-                <div key={group.id} className="space-y-1">
-                  <div className="px-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/80">
-                    {group.label}
-                  </div>
-                  {groupItems.map((sec) => {
-                    const isActive = sec.id === activeSection.id;
-                    const href = `/design-system/${sec.id}`;
-                    return (
-                      <a
-                        key={sec.id}
-                        href={href}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            navigate(href);
-                          }
-                        }}
-                        className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs transition-all ${
-                          isActive
-                            ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary"
-                            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                        }`}
-                      >
-                        <span className="truncate">{sec.title}</span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-mono text-[9px] shrink-0 ${
-                            isActive
-                              ? "bg-primary/15 text-primary font-bold"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {sec.badge}
-                        </span>
-                      </a>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </nav>
-        </aside>
-
-        {/* Área Principal da Seção Selecionada */}
-        <div className="flex-1 min-w-0 w-full space-y-5">
+      {/* Área Principal da Seção Selecionada (A Sub-Sidebar fica fora do conteúdo, entre a Sidebar e o Main) */}
+      <div className="w-full space-y-5">
+        <div className="w-full space-y-5">
           {/* Cabeçalho da Seção Ativa */}
           <Card className="border-border shadow-2xs">
             <CardHeader className="pb-3">
@@ -1183,6 +1104,28 @@ export const DesignSystemView: React.FC = () => {
           {/* 8. SEÇÃO: TOPOS DE PÁGINA & BARRA DE FILTROS */}
           {activeSection.id === "topos-filtros" && (
             <div className="space-y-5">
+              <Card className="border-primary/30 bg-primary/5">
+                <CardHeader>
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <CardTitle className="text-sm font-bold">
+                      Sub-Sidebar Contextual do Shell (&lt;SecondarySidebar /&gt; / FEATURE_META.subNav)
+                    </CardTitle>
+                    <StatusBadge variant="primary" dot>
+                      Entre a Sidebar e o Conteúdo
+                    </StatusBadge>
+                  </div>
+                  <CardDescription className="text-xs">
+                    A barra lateral secundária que você está usando à esquerda fica <strong>fora da área de conteúdo (<code>&lt;main&gt;</code>)</strong>, posicionada entre a Sidebar Principal (<code>w-64</code>) e o bloco <code>[Topbar + Conteúdo]</code>, com topo <code>h-16</code> alinhado e opção de recolher.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <CodeSnippetBlock
+                    title="Ativando a Sub-Sidebar Contextual em Qualquer Slice (FEATURE_META.subNav)"
+                    code={CODE_SNIPPETS.secondarySidebarSpec}
+                  />
+                </CardContent>
+              </Card>
+
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">

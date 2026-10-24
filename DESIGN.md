@@ -53,8 +53,12 @@
 
 ---
 
-## 5. Topos de Página, Barra de Filtros e Cards (`58px` / `60px`)
+## 5. Sub-Sidebar Contextual do Shell (`<SecondarySidebar />`), Topos e Filtros (`58px` / `60px` / `64px`)
 
+0. **Sub-Sidebar Contextual (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
+   - Posicionada **fora da área de conteúdo (`<main>`)**, entre a Sidebar Principal (`w-64`) e o bloco `[Topbar + Área de Conteúdo]`: `[Sidebar Principal] | [Sub-Sidebar do Módulo] | [Topbar + Conteúdo]`.
+   - Possui altura total (`h-screen`), topo de `64px` (`h-16 border-b`) alinhado horizontalmente com a Brand Header e a Topbar, filtro rápido `<ClearableInput />`, grupos de sub-rotas (`/<modulo>/<secao>`) e botão de recolher (`w-64` ↔ `w-13`).
+   - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
 1. **Topo de Página Geral (`<PageHeader />`) e Topo de Listagem (`<ListingHeader />`):**
    - Card plano com altura mínima de `60px`, ícone temático em moldura `bg-primary/10 text-primary`, título em destaque, badge opcional de contagem/status, subtítulo descritivo e slot de ações à direita.
 2. **Barra de Filtros de Listagem (`<ListingFilters />`):**

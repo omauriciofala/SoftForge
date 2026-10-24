@@ -16,6 +16,21 @@ import {
   IconWebhook,
 } from "@tabler/icons-react";
 
+export interface SubNavItem {
+  id: string;
+  title: string;
+  badge?: string;
+  summary?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  icon?: React.ComponentType<any>;
+}
+
+export interface SubNavGroup {
+  id: string;
+  label: string;
+  items: SubNavItem[];
+}
+
 export interface FeatureMetadata {
   id: string;
   slug: string;
@@ -27,6 +42,8 @@ export interface FeatureMetadata {
   category: "core" | "addon";
   order: number;
   showInSidebar?: boolean;
+  subNav?: SubNavGroup[];
+  subNavSearchPlaceholder?: string;
 }
 
 export interface RegisteredFeature extends FeatureMetadata {
@@ -257,6 +274,9 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
       category: customMeta.category || catalogEntry?.category || "addon",
       order: customMeta.order ?? catalogEntry?.order ?? 45,
       showInSidebar: customMeta.showInSidebar ?? catalogEntry?.showInSidebar ?? true,
+      subNav: customMeta.subNav ?? catalogEntry?.subNav,
+      subNavSearchPlaceholder:
+        customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,
       Component,
     });
   }

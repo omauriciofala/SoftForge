@@ -109,6 +109,17 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   },
 ];
 
+export const DESIGN_SUB_NAV = DESIGN_GROUPS.map((group) => ({
+  id: group.id,
+  label: group.label,
+  items: DESIGN_SECTIONS.filter((sec) => sec.groupId === group.id).map((sec) => ({
+    id: sec.id,
+    title: sec.title,
+    badge: sec.badge,
+    summary: sec.summary,
+  })),
+}));
+
 export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specification (DESIGN.md)
 
 > **Fonte Única de Verdade Visual para Desenvolvedores e Agentes de IA (\`Antigravity\` & \`Hermes\`)**
@@ -159,8 +170,11 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 ---
 
-## 5. Topos de Página, Barra de Filtros e Tabelas Canônicas
+## 5. Shell, Sub-Sidebar Contextual (\`<SecondarySidebar />\`), Topos e Tabelas
 
+- **Sub-Sidebar Contextual do Módulo (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
+  - Fica **fora da área de conteúdo (\`<main>\`)**, posicionada entre a Sidebar Principal (\`w-64\`) e o bloco \`[Topbar + Área de Conteúdo]\`.
+  - Possui altura total (\`h-screen\`), cabeçalho de \`64px\` (\`h-16\`) alinhado horizontalmente com a Brand Header e a Topbar, busca rápida (\`<ClearableInput />\`), grupos de sub-rotas (\`/<modulo>/<secao>\`) e botão de recolher (\`w-64\` <-> \`w-13\`).
 - **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase, badge e slot de ações.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
@@ -170,6 +184,29 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 `;
 
 export const CODE_SNIPPETS = {
+  secondarySidebarSpec: `import type { FeatureMetadata } from "@/features/registry";
+import { IconLayout } from "@tabler/icons-react";
+
+// Qualquer fatia vertical ativa a Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo)
+// declarando subNav no FEATURE_META exportado pela View:
+export const FEATURE_META: Partial<FeatureMetadata> = {
+  id: "design_system",
+  slug: "design-system",
+  label: "Design.md & UI",
+  icon: IconLayout,
+  category: "core",
+  subNavSearchPlaceholder: "Filtrar componente ou regra...",
+  subNav: [
+    {
+      id: "fundamentos",
+      label: "1. Fundamentos & Tokens",
+      items: [
+        { id: "design-md", title: "DESIGN.md & Regras IA", badge: "Manifesto" },
+        { id: "cores-tokens", title: "Cores, Tokens & Status", badge: "--sf-*" },
+      ],
+    },
+  ],
+};`,
   clearableAndMasked: `import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { IconSearch } from "@tabler/icons-react";
