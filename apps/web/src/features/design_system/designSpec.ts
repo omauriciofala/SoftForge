@@ -172,12 +172,12 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 ## 5. Shell, Sub-Sidebar Contextual (\`<SecondarySidebar />\`), Topos e Tabelas
 
-- **Sub-Sidebar Contextual do Módulo (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
-  - Fica **fora da área de conteúdo (\`<main>\`)**, posicionada entre a Sidebar Principal (\`w-64\`) e o bloco \`[Topbar + Área de Conteúdo]\`.
-  - Possui altura elástica (\`min-h-screen\` / \`self-stretch\`), cabeçalho de \`64px\` (\`h-16\`) alinhado horizontalmente com a Brand Header e a Topbar, busca rápida (\`<ClearableInput />\`), grupos de sub-rotas (\`/<modulo>/<secao>\`) e botão de recolher (\`w-64\` <-> \`w-13\`), **sem barra de rolagem vertical interna (\`overflow-y-auto\`)**.
-- **Caixas de Texto, Especificações (\`DESIGN.md\`) e Blocos de Código (Quebra de Linha Natural & Zero Scroll Interno):**
-  - Toda caixa de texto, especificação Markdown (\`DESIGN.md\`) ou bloco de código (\`<pre>\`, \`<code>\`, \`<CodeSnippetBlock />\`) **DEVE quebrar a linha normalmente dentro da caixa** utilizando \`whitespace-pre-wrap break-words\`.
-  - **É proibido** usar rolagem interna vertical (\`max-h-* overflow-y-auto\`) ou forçar linha única sem quebra (\`white-space: pre\` + \`overflow-x-auto\`) em caixas de texto/código ou nas colunas do layout (\`Sidebar\`, \`Sub-Sidebar\` e \`Main\`). O conteúdo deve fluir em altura natural.
+- **Sidebar Principal & Sub-Sidebar Contextual Responsivas (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
+  - A Sub-Sidebar fica **fora da área de conteúdo (\`<main>\`)**, posicionada entre a Sidebar Principal (\`w-60\`) e o bloco \`[Topbar + Área de Conteúdo]\`.
+  - **Acomodação Vertical Responsiva (\`100vh\` sem Scroll):** Tanto a Sidebar Principal (\`~510px\` de altura total: Brand Header \`h-14\` + seletor de Workspace em linha única + 13 itens compactos responsivos \`[@media(max-height:820px)]:py-1\` + rodapé em linha única) quanto a Sub-Sidebar (\`~460px\`) possuem densidade vertical adaptativa e \`sticky top-0 h-screen\` para caberem 100% na altura da tela sem barra de rolagem.
+- **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
+  - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (\`DashboardLayout\`, \`Projetos\`, \`Tarefas IA\`, \`Auditoria\`, \`Design.md\`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
+  - **Zero Scroll Artificial em Caixas Internas:** É proibido usar \`max-h-* overflow-y-auto\` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (\`<pre>\`, \`<code>\`, \`DESIGN.md\`) deve quebrar a linha normalmente com \`whitespace-pre-wrap break-words\`.
 - **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase, badge e slot de ações.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**

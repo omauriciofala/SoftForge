@@ -483,7 +483,7 @@ export const AuditView: React.FC = () => {
                     <Code2 className="h-3.5 w-3.5" />
                     Stack Traceback Sanitizado
                   </h4>
-                  <pre className="p-3 bg-muted rounded-lg font-mono text-[11px] overflow-x-auto max-h-48 text-muted-foreground leading-relaxed whitespace-pre-wrap border border-border">
+                  <pre className="p-3 bg-muted rounded-lg font-mono text-[11px] text-muted-foreground leading-relaxed whitespace-pre-wrap break-words border border-border">
                     {selectedIncident.traceback}
                   </pre>
                 </div>
@@ -507,7 +507,7 @@ export const AuditView: React.FC = () => {
                   </div>
                 ) : (
                   <div className="border border-border rounded-lg overflow-hidden bg-card">
-                    <div className="max-h-72 overflow-y-auto divide-y divide-border font-mono text-[11px]">
+                    <div className="divide-y divide-border font-mono text-[11px]">
                       {selectedIncident.flight_logs.map((log, idx) => (
                         <div key={idx} className="p-2.5 flex items-start gap-3 hover:bg-muted/40 transition-colors">
                           <span className="text-muted-foreground/70 shrink-0 text-[10px]">

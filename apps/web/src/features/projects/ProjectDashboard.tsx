@@ -314,7 +314,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onOpenDocs }
                       {activeProjectForTask === project.id && (
                         <div className="border-t pt-3 space-y-2">
                           <p className="text-xs font-semibold text-muted-foreground uppercase">Tarefas do Projeto:</p>
-                          <div className="space-y-1 max-h-40 overflow-y-auto">
+                          <div className="space-y-1">
                             {(projectTasks[project.id] || []).map((t) => (
                               <div
                                 key={t.id}

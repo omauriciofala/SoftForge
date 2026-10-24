@@ -637,21 +637,21 @@ export const DevTasksView: React.FC = () => {
                         <span className="text-[10px] text-muted-foreground uppercase block font-sans">
                           Última Saída do Guardrail:
                         </span>
-                        <pre className="whitespace-pre-wrap max-h-40 overflow-y-auto">{task.verification_output}</pre>
+                        <pre className="whitespace-pre-wrap break-words">{task.verification_output}</pre>
                       </div>
                     )}
 
                     {(!task.notes || task.notes.length === 0) ? (
                       <p className="text-xs text-muted-foreground italic">Nenhuma anotação registrada ainda.</p>
                     ) : (
-                      <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                      <div className="space-y-2">
                         {task.notes.map((n) => (
                           <div key={n.id} className="text-xs p-2 rounded bg-muted/40 border border-border/40">
                             <div className="flex items-center justify-between text-muted-foreground text-[10px] mb-1">
                               <span className="font-semibold text-foreground">{n.author} ({n.note_type})</span>
                               <span>{new Date(n.created_at).toLocaleString("pt-BR")}</span>
                             </div>
-                            <p className="whitespace-pre-wrap text-foreground/90">{n.content}</p>
+                            <p className="whitespace-pre-wrap break-words text-foreground/90">{n.content}</p>
                           </div>
                         ))}
                       </div>
