@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { updateDocumentTitle, useRouter } from "@/core/router";
 import { DOCS_DATA, type DocArticle } from "./docsData";
 
 interface DocsViewerProps {
@@ -9,21 +10,46 @@ interface DocsViewerProps {
 }
 
 export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
-  const [lang, setLang] = useState<"pt-br" | "en">("pt-br");
+  const { segments, search, navigate } = useRouter();
+  const [lang, setLang] = useState<"pt-br" | "en">(() => {
+    const params = new URLSearchParams(search);
+    return params.get("lang") === "en" ? "en" : "pt-br";
+  });
   const locale = DOCS_DATA[lang];
 
-  // Artigo selecionado (padrão: primeiro artigo da primeira categoria)
-  const [selectedArticleId, setSelectedArticleId] = useState<string>("inicio-rapido");
+  const routeArticleSlug = segments[1] || "inicio-rapido";
 
-  // Localiza o artigo ativo
+  // Localiza o artigo ativo a partir da URL (fallback para o primeiro artigo)
   let activeArticle: DocArticle = locale.categories[0].articles[0];
   for (const cat of locale.categories) {
-    const found = cat.articles.find((a) => a.id === selectedArticleId);
+    const found = cat.articles.find((a) => a.id.toLowerCase() === routeArticleSlug.toLowerCase());
     if (found) {
       activeArticle = found;
       break;
     }
   }
+
+  useEffect(() => {
+    if (!segments[1] || segments[1] !== activeArticle.id) {
+      navigate(`/docs/${activeArticle.id}${lang === "en" ? "?lang=en" : ""}`, { replace: true });
+    }
+  }, [segments, activeArticle.id, lang, navigate]);
+
+  useEffect(() => {
+    updateDocumentTitle(`${activeArticle.title} · Docs`);
+  }, [activeArticle.title]);
+
+  const selectArticle = (articleId: string) => {
+    navigate(`/docs/${articleId}${lang === "en" ? "?lang=en" : ""}`);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const switchLang = (nextLang: "pt-br" | "en") => {
+    setLang(nextLang);
+    navigate(`/docs/${activeArticle.id}${nextLang === "en" ? "?lang=en" : ""}`, { replace: true });
+  };
 
   // Lista linear de artigos para paginação anterior / próximo
   const allArticles = locale.categories.flatMap((c) => c.articles);
@@ -118,13 +144,16 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
           <Badge variant="outline" className="font-mono text-xs">
             Docs & Manual
           </Badge>
+          <span className="hidden sm:inline-block font-mono text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded border border-border">
+            /docs/{activeArticle.id}
+          </span>
         </div>
 
         <div className="flex items-center space-x-3">
           {/* Seletor de Idioma */}
           <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs font-medium">
             <button
-              onClick={() => setLang("pt-br")}
+              onClick={() => switchLang("pt-br")}
               className={`px-2.5 py-1 rounded-md transition-colors ${
                 lang === "pt-br"
                   ? "bg-background text-foreground shadow-sm font-semibold"
@@ -134,7 +163,7 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
               🇧🇷 PT-BR
             </button>
             <button
-              onClick={() => setLang("en")}
+              onClick={() => switchLang("en")}
               className={`px-2.5 py-1 rounded-md transition-colors ${
                 lang === "en"
                   ? "bg-background text-foreground shadow-sm font-semibold"
@@ -168,10 +197,17 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
                 <div className="space-y-1">
                   {category.articles.map((article) => {
                     const isActive = article.id === activeArticle.id;
+                    const articleHref = `/docs/${article.id}${lang === "en" ? "?lang=en" : ""}`;
                     return (
-                      <button
+                      <a
                         key={article.id}
-                        onClick={() => setSelectedArticleId(article.id)}
+                        href={articleHref}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            selectArticle(article.id);
+                          }
+                        }}
                         className={`w-full text-left px-3 py-2 rounded-md text-sm transition-colors flex items-center justify-between ${
                           isActive
                             ? "bg-primary/10 text-primary font-medium border border-primary/20"
@@ -180,7 +216,7 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
                       >
                         <span>{article.title}</span>
                         {isActive && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
-                      </button>
+                      </a>
                     );
                   })}
                 </div>
@@ -216,7 +252,7 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setSelectedArticleId(prevArticle.id)}
+                onClick={() => selectArticle(prevArticle.id)}
               >
                 ← {prevArticle.title}
               </Button>
@@ -228,7 +264,7 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setSelectedArticleId(nextArticle.id)}
+                onClick={() => selectArticle(nextArticle.id)}
               >
                 {nextArticle.title} →
               </Button>

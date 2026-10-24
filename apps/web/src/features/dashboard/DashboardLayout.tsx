@@ -1,14 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
+import { updateDocumentTitle, useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
-import { getRegisteredFeatures } from "@/features/registry";
+import { getRegisteredFeatures, resolveFeatureBySlug } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 // Icones oficiais do Tabler (layout shell)
@@ -32,6 +33,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   const { user, logout } = useAuth();
   const { workspaces, activeWorkspace, setActiveWorkspace, createWorkspace } = useWorkspaces();
   const { activeTheme } = useTheme();
+  const { pathname, segments, navigate } = useRouter();
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
   const navItems = useMemo(
@@ -39,8 +41,30 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     [registeredFeatures]
   );
 
-  const defaultTab = navItems[0]?.id || "audit";
-  const [activeTab, setActiveTab] = useState<DashboardTab>(defaultTab);
+  const defaultFeature = navItems[0] || registeredFeatures[0];
+  const matchedFromUrl = useMemo(
+    () => resolveFeatureBySlug(segments[0], registeredFeatures),
+    [segments, registeredFeatures]
+  );
+
+  const activeFeature = matchedFromUrl || defaultFeature;
+  const activeTab: DashboardTab = activeFeature?.id || "audit";
+
+  // Sincroniza URL canônica caso esteja em "/" ou em um alias técnico (ex: /projects -> /projetos)
+  useEffect(() => {
+    if (!activeFeature) return;
+    const subPath = segments.length > 1 ? `/${segments.slice(1).join("/")}` : "";
+    const canonicalPath = `/${activeFeature.slug}${subPath}`;
+    if (pathname === "/" || !matchedFromUrl || segments[0] !== activeFeature.slug) {
+      navigate(canonicalPath, { replace: true });
+    }
+  }, [activeFeature, matchedFromUrl, pathname, segments, navigate]);
+
+  // Atualiza título da aba do navegador dinamicamente
+  useEffect(() => {
+    updateDocumentTitle(activeFeature?.label || "Dashboard", activeWorkspace?.name);
+  }, [activeFeature?.label, activeWorkspace?.name]);
+
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -73,18 +97,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   };
 
   const renderActiveView = () => {
-    const matched =
-      registeredFeatures.find((f) => f.id === activeTab) ||
-      registeredFeatures.find((f) => f.id === defaultTab) ||
-      registeredFeatures[0];
-    if (!matched) {
+    if (!activeFeature) {
       return null;
     }
-    const ActiveComponent = matched.Component;
+    const ActiveComponent = activeFeature.Component;
     return <ActiveComponent />;
   };
 
-  const currentNav = registeredFeatures.find((n) => n.id === activeTab);
+  const currentNav = activeFeature;
   const userInitials = user?.full_name
     ? user.full_name
         .split(" ")
@@ -101,7 +121,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         <div className="flex flex-col h-full overflow-hidden">
           {/* Brand Header */}
           <div className="h-16 px-4 border-b border-border flex items-center justify-between">
-            <div className="flex items-center gap-2.5 truncate">
+            <a
+              href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                  e.preventDefault();
+                  if (defaultFeature) navigate(`/${defaultFeature.slug}`);
+                }
+              }}
+              className="flex items-center gap-2.5 truncate"
+            >
               {activeTheme?.custom_logo_url ? (
                 <img
                   src={activeTheme.custom_logo_url}
@@ -121,7 +150,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   Dashboard
                 </span>
               </div>
-            </div>
+            </a>
             <Badge variant="outline" className="text-[10px] font-mono px-1.5 py-0 border-border text-muted-foreground">
               {activeTheme?.theme_engine || "tabler"}
             </Badge>
@@ -186,7 +215,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             )}
           </div>
 
-          {/* Navigation Items - Estilo Tabler (com indicador lateral) */}
+          {/* Navigation Items - Estilo Tabler (com indicador lateral e links nativos /<slug>) */}
           <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
             <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
               Navegação
@@ -194,25 +223,37 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
+              const href = `/${item.slug}`;
               return (
-                <button
+                <a
                   key={item.id}
-                  onClick={() => setActiveTab(item.id as DashboardTab)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs transition-all text-left group ${
+                  href={href}
+                  onClick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                      e.preventDefault();
+                      navigate(href);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-xs transition-all text-left group ${
                     isActive
                       ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
-                  <Icon
-                    size={18}
-                    stroke={isActive ? 2 : 1.5}
-                    className={`shrink-0 transition-transform ${
-                      isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </button>
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon
+                      size={18}
+                      stroke={isActive ? 2 : 1.5}
+                      className={`shrink-0 transition-transform ${
+                        isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className="text-[10px] font-mono opacity-0 group-hover:opacity-60 transition-opacity shrink-0">
+                    /{item.slug}
+                  </span>
+                </a>
               );
             })}
           </nav>
@@ -267,8 +308,17 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             <span className="font-semibold text-foreground">
               {currentNav?.label || "Geral"}
             </span>
+            {segments[1] && (
+              <>
+                <IconChevronRight size={14} className="text-muted-foreground" stroke={1.5} />
+                <span className="font-medium text-muted-foreground">{segments[1]}</span>
+              </>
+            )}
+            <span className="hidden sm:inline-block ml-1 font-mono text-[10px] bg-muted/60 text-muted-foreground px-1.5 py-0.5 rounded border border-border">
+              {pathname}
+            </span>
             {activeWorkspace && (
-              <span className="ml-2 font-mono text-[10px] bg-muted text-muted-foreground px-2 py-0.5 rounded-full border border-border">
+              <span className="ml-1 font-mono text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20">
                 {activeWorkspace.name}
               </span>
             )}
@@ -297,7 +347,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </Button>
 
             <LanguageSwitcher />
-            <NotificationBell onOpenFullView={() => setActiveTab("notifications")} />
+            <NotificationBell onOpenFullView={() => navigate("/notificacoes")} />
           </div>
         </header>
 

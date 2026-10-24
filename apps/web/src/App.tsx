@@ -1,12 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
+import { RouterProvider, useRouter } from "./core/router";
 import { ThemeProvider } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthForms } from "./features/auth/AuthForms";
 import { DashboardLayout } from "./features/dashboard/DashboardLayout";
 import { DocsViewer } from "./features/docs/DocsViewer";
 import { WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
+
+const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta"]);
+const DOCS_SLUGS = new Set(["docs", "manual"]);
+const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,27 +24,62 @@ const queryClient = new QueryClient({
 
 const AppContent: React.FC = () => {
   const { user, isLoading } = useAuth();
-  const [showDocs, setShowDocs] = useState<boolean>(() => window.location.hash === "#docs");
+  const { pathname, segments, navigate } = useRouter();
+  const firstSegment = segments[0] || "";
+  const isDocsRoute = DOCS_SLUGS.has(firstSegment);
+  const isAuthRoute = AUTH_SLUGS.has(firstSegment);
+  const previousAppPathRef = useRef<string>("/");
 
   useEffect(() => {
-    const handleHashChange = () => {
-      setShowDocs(window.location.hash === "#docs");
-    };
-    window.addEventListener("hashchange", handleHashChange);
-    return () => window.removeEventListener("hashchange", handleHashChange);
-  }, []);
+    if (!isDocsRoute && !isAuthRoute && pathname !== "/") {
+      previousAppPathRef.current = pathname;
+    }
+  }, [pathname, isDocsRoute, isAuthRoute]);
+
+  useEffect(() => {
+    if (isLoading || isDocsRoute) return;
+
+    if (!user) {
+      if (!isAuthRoute) {
+        if (pathname !== "/" && typeof window !== "undefined") {
+          sessionStorage.setItem(REDIRECT_STORAGE_KEY, pathname);
+        }
+        navigate("/login", { replace: true });
+      }
+      return;
+    }
+
+    // Usuário autenticado que está em /login ou /registro -> redireciona para a rota pretendida ou raiz
+    if (isAuthRoute) {
+      let target = "/";
+      if (typeof window !== "undefined") {
+        const saved = sessionStorage.getItem(REDIRECT_STORAGE_KEY);
+        if (saved && !AUTH_SLUGS.has(saved.replace(/^\//, "").split("/")[0])) {
+          target = saved;
+        }
+        sessionStorage.removeItem(REDIRECT_STORAGE_KEY);
+      }
+      navigate(target, { replace: true });
+    }
+  }, [user, isLoading, isDocsRoute, isAuthRoute, pathname, navigate]);
 
   const openDocs = () => {
-    window.location.hash = "#docs";
-    setShowDocs(true);
+    navigate("/docs/inicio-rapido");
   };
 
   const closeDocs = () => {
-    window.location.hash = "";
-    setShowDocs(false);
+    if (!user) {
+      navigate("/login");
+      return;
+    }
+    const backTarget =
+      previousAppPathRef.current && previousAppPathRef.current !== "/"
+        ? previousAppPathRef.current
+        : "/projetos";
+    navigate(backTarget);
   };
 
-  if (showDocs) {
+  if (isDocsRoute) {
     return <DocsViewer onClose={closeDocs} />;
   }
 
@@ -78,9 +118,11 @@ export const App: React.FC = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
-        <AuthProvider>
-          <AppContent />
-        </AuthProvider>
+        <RouterProvider>
+          <AuthProvider>
+            <AppContent />
+          </AuthProvider>
+        </RouterProvider>
       </I18nProvider>
     </QueryClientProvider>
   );
