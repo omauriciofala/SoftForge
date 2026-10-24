@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { useAuth } from "../auth/AuthContext";
+
+const ACTIVE_WORKSPACE_STORAGE_KEY = "softforge_active_workspace_id";
 
 export interface Workspace {
   id: string;
@@ -25,21 +27,39 @@ const WorkspaceContext = createContext<WorkspaceContextType | undefined>(undefin
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWorkspace, setActiveWorkspace] = useState<Workspace | null>(null);
+  const [activeWorkspace, setActiveWorkspaceState] = useState<Workspace | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+
+  const setActiveWorkspace = useCallback((ws: Workspace) => {
+    setActiveWorkspaceState(ws);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, ws.id);
+    }
+  }, []);
 
   const fetchWorkspaces = async () => {
     if (!user) {
       setWorkspaces([]);
-      setActiveWorkspace(null);
+      setActiveWorkspaceState(null);
       return;
     }
     setIsLoading(true);
     try {
       const res = await AXIOS_INSTANCE.get<Workspace[]>("/api/v1/workspaces");
-      setWorkspaces(res.data);
-      if (res.data.length > 0 && !activeWorkspace) {
-        setActiveWorkspace(res.data[0]);
+      const list = res.data;
+      setWorkspaces(list);
+      if (list.length > 0) {
+        const savedId =
+          typeof window !== "undefined"
+            ? localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY)
+            : null;
+        const matched =
+          (savedId && list.find((w) => w.id === savedId || w.slug === savedId)) ||
+          (activeWorkspace && list.find((w) => w.id === activeWorkspace.id)) ||
+          list[0];
+        setActiveWorkspace(matched);
+      } else {
+        setActiveWorkspaceState(null);
       }
     } catch (err) {
       console.error("Erro ao carregar workspaces:", err);

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import type { WhatsAppInstance } from "./types";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
@@ -9,11 +10,22 @@ import { IconBrandWhatsapp, IconMessageDots, IconServer } from "@tabler/icons-re
 
 export const WhatsAppView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const [activeSubTab, setActiveSubTab] = useState<"instances" | "chat">("instances");
+  const { segments, navigate } = useRouter();
+  const subRoute = segments[1] === "chat" ? "chat" : "instances";
+  const [activeSubTab, setActiveSubTab] = useState<"instances" | "chat">(subRoute);
   const [instances, setInstances] = useState<WhatsAppInstance[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const [connectingInstance, setConnectingInstance] = useState<WhatsAppInstance | null>(null);
+
+  useEffect(() => {
+    setActiveSubTab(subRoute);
+  }, [subRoute]);
+
+  const switchSubTab = (tab: "instances" | "chat") => {
+    setActiveSubTab(tab);
+    navigate(tab === "chat" ? "/whatsapp/chat" : "/whatsapp/instancias");
+  };
 
   const fetchInstances = async () => {
     if (!activeWorkspace) return;
@@ -42,7 +54,7 @@ export const WhatsAppView: React.FC = () => {
 
   const handleOpenChat = (instanceId: string) => {
     setSelectedInstanceId(instanceId);
-    setActiveSubTab("chat");
+    switchSubTab("chat");
   };
 
   const handleOpenConnect = (instance: WhatsAppInstance) => {
@@ -63,7 +75,7 @@ export const WhatsAppView: React.FC = () => {
       <div className="flex items-center justify-between border-b border-border pb-2">
         <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">
           <button
-            onClick={() => setActiveSubTab("instances")}
+            onClick={() => switchSubTab("instances")}
             className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
               activeSubTab === "instances"
                 ? "bg-card text-foreground shadow-xs border border-border"
@@ -80,7 +92,7 @@ export const WhatsAppView: React.FC = () => {
           </button>
 
           <button
-            onClick={() => setActiveSubTab("chat")}
+            onClick={() => switchSubTab("chat")}
             className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
               activeSubTab === "chat"
                 ? "bg-card text-foreground shadow-xs border border-border text-emerald-600"
