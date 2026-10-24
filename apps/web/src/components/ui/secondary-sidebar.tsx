@@ -74,12 +74,12 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
     <aside
       aria-label={`Sub-navegação de ${title}`}
       className={cn(
-        "h-screen border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
+        "min-h-screen self-stretch border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
         collapsed ? "w-13" : "w-64",
         className
       )}
     >
-      <div className="flex flex-col h-full overflow-hidden">
+      <div className="flex flex-col">
         {/* Topo h-16 alinhado com a Brand Header (esquerda) e Topbar (direita) */}
         <div
           className={cn(
@@ -135,7 +135,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
         )}
 
         {/* Lista de Grupos e Sub-rotas */}
-        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-3.5">
+        <nav className="px-2 py-3 space-y-3.5">
           {filteredGroups.map((group) => (
             <div key={group.id} className="space-y-1">
               {!collapsed ? (

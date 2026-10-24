@@ -174,7 +174,10 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 - **Sub-Sidebar Contextual do Módulo (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
   - Fica **fora da área de conteúdo (\`<main>\`)**, posicionada entre a Sidebar Principal (\`w-64\`) e o bloco \`[Topbar + Área de Conteúdo]\`.
-  - Possui altura total (\`h-screen\`), cabeçalho de \`64px\` (\`h-16\`) alinhado horizontalmente com a Brand Header e a Topbar, busca rápida (\`<ClearableInput />\`), grupos de sub-rotas (\`/<modulo>/<secao>\`) e botão de recolher (\`w-64\` <-> \`w-13\`).
+  - Possui altura elástica (\`min-h-screen\` / \`self-stretch\`), cabeçalho de \`64px\` (\`h-16\`) alinhado horizontalmente com a Brand Header e a Topbar, busca rápida (\`<ClearableInput />\`), grupos de sub-rotas (\`/<modulo>/<secao>\`) e botão de recolher (\`w-64\` <-> \`w-13\`), **sem barra de rolagem vertical interna (\`overflow-y-auto\`)**.
+- **Caixas de Texto, Especificações (\`DESIGN.md\`) e Blocos de Código (Quebra de Linha Natural & Zero Scroll Interno):**
+  - Toda caixa de texto, especificação Markdown (\`DESIGN.md\`) ou bloco de código (\`<pre>\`, \`<code>\`, \`<CodeSnippetBlock />\`) **DEVE quebrar a linha normalmente dentro da caixa** utilizando \`whitespace-pre-wrap break-words\`.
+  - **É proibido** usar rolagem interna vertical (\`max-h-* overflow-y-auto\`) ou forçar linha única sem quebra (\`white-space: pre\` + \`overflow-x-auto\`) em caixas de texto/código ou nas colunas do layout (\`Sidebar\`, \`Sub-Sidebar\` e \`Main\`). O conteúdo deve fluir em altura natural.
 - **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase, badge e slot de ações.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**

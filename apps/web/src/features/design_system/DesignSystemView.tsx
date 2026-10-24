@@ -185,16 +185,16 @@ const CodeSnippetBlock: React.FC<{ title: string; code: string }> = ({ title, co
   };
 
   return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-100 overflow-hidden">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-3.5 py-2 bg-zinc-900/70">
-        <span className="font-mono text-[11px] text-zinc-400 flex items-center gap-1.5">
-          <IconCode size={14} className="text-primary" />
-          {title}
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950 text-zinc-100">
+      <div className="flex items-center justify-between gap-2 flex-wrap border-b border-zinc-800 px-3.5 py-2 bg-zinc-900/70 rounded-t-lg">
+        <span className="font-mono text-[11px] text-zinc-400 flex items-center gap-1.5 break-words">
+          <IconCode size={14} className="text-primary shrink-0" />
+          <span>{title}</span>
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded bg-zinc-800 hover:bg-zinc-700 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors"
+          className="inline-flex items-center gap-1 rounded bg-zinc-800 hover:bg-zinc-700 px-2 py-1 text-[11px] font-medium text-zinc-200 transition-colors shrink-0"
         >
           {copied ? (
             <>
@@ -204,15 +204,204 @@ const CodeSnippetBlock: React.FC<{ title: string; code: string }> = ({ title, co
           ) : (
             <>
               <IconCopy size={13} />
-              <span>Copiar TSX</span>
+              <span>Copiar</span>
             </>
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3.5 text-xs font-mono leading-relaxed text-zinc-200">
-        <code>{code}</code>
+      <pre className="whitespace-pre-wrap break-words p-4 text-xs font-mono leading-relaxed text-zinc-200">
+        <code className="whitespace-pre-wrap break-words">{code}</code>
       </pre>
     </div>
+  );
+};
+
+const renderInlineMarkdown = (text: string): React.ReactNode[] => {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <strong key={idx} className="font-semibold text-foreground">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-primary border border-border/60 break-words"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+};
+
+const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
+  title,
+  markdown,
+}) => {
+  const [viewMode, setViewMode] = useState<"raw" | "formatted">("raw");
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(markdown);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const lines = useMemo(() => markdown.trim().split("\n"), [markdown]);
+
+  return (
+    <Card className="border-border shadow-2xs">
+      <div className="flex items-center justify-between gap-2 flex-wrap border-b border-border bg-muted/40 px-4 py-2.5 rounded-t-lg">
+        <div className="flex items-center gap-2 min-w-0">
+          <IconFileText size={15} className="text-primary shrink-0" />
+          <span className="font-mono text-xs font-semibold text-foreground break-words">
+            {title}
+          </span>
+          <StatusBadge variant="neutral">Quebra de Linha Natural • Sem Scroll Interno</StatusBadge>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setViewMode("raw")}
+              className={`px-2.5 py-1 rounded transition-colors font-medium ${
+                viewMode === "raw"
+                  ? "bg-primary text-primary-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Fonte Markdown (DESIGN.md)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("formatted")}
+              className={`px-2.5 py-1 rounded transition-colors font-medium ${
+                viewMode === "formatted"
+                  ? "bg-primary text-primary-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Texto Formatado
+            </button>
+          </div>
+
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleCopy}
+            className="h-7 px-2.5 text-[11px] gap-1"
+          >
+            {copied ? (
+              <>
+                <IconCheck size={13} className="text-emerald-600" />
+                <span className="text-emerald-600">Copiado!</span>
+              </>
+            ) : (
+              <>
+                <IconCopy size={13} />
+                <span>Copiar Markdown</span>
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      {viewMode === "raw" ? (
+        <div className="p-4 bg-zinc-950 text-zinc-100 rounded-b-lg">
+          <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-zinc-200">
+            <code className="whitespace-pre-wrap break-words">{markdown}</code>
+          </pre>
+        </div>
+      ) : (
+        <CardContent className="p-5 space-y-2.5 text-xs leading-relaxed break-words">
+          {lines.map((line, idx) => {
+            const trimmed = line.trim();
+            if (!trimmed) {
+              return <div key={idx} className="h-1" />;
+            }
+            if (trimmed === "---") {
+              return <hr key={idx} className="my-3 border-border" />;
+            }
+            if (trimmed.startsWith("# ")) {
+              return (
+                <h2
+                  key={idx}
+                  className="text-base font-bold text-foreground tracking-tight pb-1 border-b border-border"
+                >
+                  {renderInlineMarkdown(trimmed.slice(2))}
+                </h2>
+              );
+            }
+            if (trimmed.startsWith("## ")) {
+              return (
+                <h3
+                  key={idx}
+                  className="text-sm font-bold text-foreground pt-2"
+                >
+                  {renderInlineMarkdown(trimmed.slice(3))}
+                </h3>
+              );
+            }
+            if (trimmed.startsWith("> ")) {
+              return (
+                <div
+                  key={idx}
+                  className="border-l-2 border-primary bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground rounded-r"
+                >
+                  {renderInlineMarkdown(trimmed.slice(2))}
+                </div>
+              );
+            }
+            const isSubBullet = line.startsWith("  - ") || line.startsWith("   - ");
+            if (isSubBullet) {
+              return (
+                <div key={idx} className="pl-6 flex items-start gap-2 text-muted-foreground">
+                  <span className="text-primary font-bold">◦</span>
+                  <span className="flex-1 break-words">
+                    {renderInlineMarkdown(trimmed.replace(/^-\s+/, ""))}
+                  </span>
+                </div>
+              );
+            }
+            if (trimmed.startsWith("- ")) {
+              return (
+                <div key={idx} className="pl-2 flex items-start gap-2 text-muted-foreground">
+                  <span className="text-primary font-bold">•</span>
+                  <span className="flex-1 break-words">
+                    {renderInlineMarkdown(trimmed.slice(2))}
+                  </span>
+                </div>
+              );
+            }
+            if (/^\d+\.\s/.test(trimmed)) {
+              const match = trimmed.match(/^(\d+\.)\s+(.*)$/);
+              return (
+                <div key={idx} className="pl-2 flex items-start gap-2 text-muted-foreground">
+                  <span className="font-mono font-bold text-primary shrink-0">
+                    {match ? match[1] : "•"}
+                  </span>
+                  <span className="flex-1 break-words">
+                    {renderInlineMarkdown(match ? match[2] : trimmed)}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <p key={idx} className="text-muted-foreground break-words">
+                {renderInlineMarkdown(trimmed)}
+              </p>
+            );
+          })}
+        </CardContent>
+      )}
+    </Card>
   );
 };
 
@@ -471,18 +660,20 @@ export const DesignSystemView: React.FC = () => {
                 dos={[
                   "Importe sempre os componentes oficiais de @/components/ui/ (ClearableInput, MaskedInput, SearchableSelect, Switch, ActionMenu, ListingHeader, ListingFilters, DataTableCard).",
                   "Use apenas tokens semânticos (bg-primary, bg-card, text-muted-foreground, border-border) para que as escolhas feitas pelo operador em /temas funcionem em 100% das telas.",
+                  "Garanta que caixas de texto, especificações Markdown (DESIGN.md) e blocos <pre> quebrem a linha normalmente (whitespace-pre-wrap break-words) e fluam em altura natural, sem scroll interno.",
                   "Mantenha o arquivo /DESIGN.md na raiz e esta vitrine /design-system sincronizados sempre que criar um novo componente universal.",
                 ]}
                 donts={[
                   "NUNCA use cores hexadecimais ou classes Tailwind fixas (como bg-blue-600) em botões primários ou cabeçalhos estruturais.",
                   "NUNCA use <input type='date'> nativo do HTML5 (use <MaskedInput mask='date' /> no formato brasileiro DD/MM/AAAA).",
                   "NUNCA crie itens em menus Kebab (<ActionMenu />) contendo apenas ícone sem rótulo textual descritivo.",
+                  "NUNCA use barras de rolagem internas (max-h-* overflow-y-auto ou white-space: pre sem quebra de linha) dentro de caixas de texto, blocos de código ou colunas do shell.",
                 ]}
               />
 
-              <CodeSnippetBlock
+              <DesignMdDocumentBox
                 title="DESIGN.md (Especificação Oficial na Raiz do Repositório)"
-                code={DESIGN_MD_RAW}
+                markdown={DESIGN_MD_RAW}
               />
             </div>
           )}

@@ -57,15 +57,18 @@
 
 0. **Sub-Sidebar Contextual (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
    - Posicionada **fora da área de conteúdo (`<main>`)**, entre a Sidebar Principal (`w-64`) e o bloco `[Topbar + Área de Conteúdo]`: `[Sidebar Principal] | [Sub-Sidebar do Módulo] | [Topbar + Conteúdo]`.
-   - Possui altura total (`h-screen`), topo de `64px` (`h-16 border-b`) alinhado horizontalmente com a Brand Header e a Topbar, filtro rápido `<ClearableInput />`, grupos de sub-rotas (`/<modulo>/<secao>`) e botão de recolher (`w-64` ↔ `w-13`).
+   - Possui altura elástica (`min-h-screen` / `self-stretch`), topo de `64px` (`h-16 border-b`) alinhado horizontalmente com a Brand Header e a Topbar, filtro rápido `<ClearableInput />`, grupos de sub-rotas (`/<modulo>/<secao>`) e botão de recolher (`w-64` ↔ `w-13`), **sem barra de rolagem vertical interna (`overflow-y-auto`)**.
    - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
-1. **Topo de Página Geral (`<PageHeader />`) e Topo de Listagem (`<ListingHeader />`):**
+1. **Caixas de Texto, Especificações (`DESIGN.md`) e Blocos de Código (Quebra de Linha Natural & Zero Scroll Interno):**
+   - Toda caixa de texto, bloco de especificação Markdown (`DESIGN.md`) ou snippet de código (`<pre>`, `<code>`, `<CodeSnippetBlock />`) **DEVE quebrar a linha normalmente dentro da caixa** utilizando `whitespace-pre-wrap break-words`.
+   - **É proibido** usar rolagem interna vertical (`max-h-* overflow-y-auto`) ou forçar linha única com rolagem horizontal (`white-space: pre` + `overflow-x-auto`) em caixas de texto/especificação ou nas colunas do layout (`Sidebar`, `Sub-Sidebar` e `Main`). O conteúdo deve fluir em altura natural.
+2. **Topo de Página Geral (`<PageHeader />`) e Topo de Listagem (`<ListingHeader />`):**
    - Card plano com altura mínima de `60px`, ícone temático em moldura `bg-primary/10 text-primary`, título em destaque, badge opcional de contagem/status, subtítulo descritivo e slot de ações à direita.
-2. **Barra de Filtros de Listagem (`<ListingFilters />`):**
+3. **Barra de Filtros de Listagem (`<ListingFilters />`):**
    - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` (nunca aninhada dentro do card da tabela).
    - **Lado Esquerdo:** Abas de atalho segmentadas com contador (`Todas (42)`, `Ativas (38)`, `Pendentes (4)`).
    - **Lado Direito:** `<ClearableInput />` de busca rápida com lupa, filtros complementares e `<ActionMenu />` (Kebab) para ações globais da listagem (Exportar CSV/PDF, Atualizar, Colunas).
-3. **Cabeçalho de Card Operacional (`<CardHeader />`):**
+4. **Cabeçalho de Card Operacional (`<CardHeader />`):**
    - Em painéis de detalhes e widgets lado a lado, mantenha cabeçalhos compactos e alinhados horizontalmente, posicionando barras de progresso ou textos longos dentro do `<CardContent />`.
 
 ---
@@ -92,4 +95,5 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
 - [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto**?
+- [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?
