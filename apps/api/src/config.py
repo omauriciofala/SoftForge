@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # Banco de Dados
+    POSTGRES_USER: str = "softforge"
+    POSTGRES_PASSWORD: str = "softforge_secret"
+    POSTGRES_DB: str = "softforge_db"
     DATABASE_URL: str = (
         "postgresql+asyncpg://softforge:softforge_secret@localhost:5432/softforge_db"
     )
@@ -88,7 +91,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _reject_insecure_production_config(self) -> Self:
-        """Impede a inicialização em produção com configuração conhecida como insegura."""
+        """Reconcilia DATABASE_URL com POSTGRES_PASSWORD de env_file e bloqueia segredos inseguros em produção."""
+        if (
+            ":softforge_secret@" in self.DATABASE_URL
+            and self.POSTGRES_PASSWORD
+            and self.POSTGRES_PASSWORD != "softforge_secret"
+        ):
+            self.DATABASE_URL = self.DATABASE_URL.replace(
+                ":softforge_secret@",
+                f":{self.POSTGRES_PASSWORD}@",
+                1,
+            )
+
         if not self.is_production:
             return self
 
