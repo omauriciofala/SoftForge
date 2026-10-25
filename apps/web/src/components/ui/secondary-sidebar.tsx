@@ -138,7 +138,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
           {filteredGroups.map((group) => (
             <div key={group.id} className="space-y-0.5">
               {!collapsed ? (
-                <div className="px-2 pb-0.5 text-[9px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
+                <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
                   {group.label}
                 </div>
               ) : (
@@ -190,7 +190,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                       }
                     }}
                     className={cn(
-                      "flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 [@media(max-height:860px)]:py-1 text-xs transition-all group",
+                      "flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 [@media(max-height:860px)]:py-1 text-[13px] transition-all group",
                       isActive
                         ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                         : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -199,8 +199,8 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                     <span className="flex items-center gap-2 min-w-0 truncate">
                       {ItemIcon ? (
                         <ItemIcon
-                          size={14}
-                          stroke={isActive ? 2 : 1.6}
+                          size={15}
+                          stroke={isActive ? 2 : 1.7}
                           className={cn(
                             "shrink-0",
                             isActive
