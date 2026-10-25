@@ -52,6 +52,7 @@ import {
   IconShieldCheck,
   IconSparkles,
   IconTrash,
+  IconTypography,
   IconUpload,
   IconUsers,
   IconWebhook,
@@ -770,44 +771,208 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Escala Tipográfica & Alinhamento Numérico
+                    Matriz Oficial de Tamanhos de Fonte e Ícones por Componente (Padrão Tabler)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU.
+                    Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Clique em qualquer classe Tailwind na direita para copiá-la.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3 divide-y divide-border text-xs">
-                  <div className="pt-2 flex items-baseline justify-between gap-4">
-                    <span className="text-sm font-bold uppercase tracking-wide">
-                      TÍTULO DE PÁGINA / HEADER CANÔNICO (UPPERCASE)
-                    </span>
-                    <code className="font-mono text-[11px] text-muted-foreground shrink-0">
-                      text-sm font-bold uppercase tracking-wide
-                    </code>
-                  </div>
-                  <div className="pt-3 flex items-baseline justify-between gap-4">
-                    <span className="text-base font-bold">
-                      Título de Seção ou Modal (16px Bold)
-                    </span>
-                    <code className="font-mono text-[11px] text-muted-foreground shrink-0">
-                      text-base font-bold
-                    </code>
-                  </div>
-                  <div className="pt-3 flex items-baseline justify-between gap-4">
-                    <span className="text-xs text-foreground">
-                      Corpo de texto operacional denso para tabelas, formulários e listagens técnicas (12px).
-                    </span>
-                    <code className="font-mono text-[11px] text-muted-foreground shrink-0">
-                      text-xs text-foreground
-                    </code>
-                  </div>
-                  <div className="pt-3 flex items-baseline justify-between gap-4">
-                    <span className="font-mono font-semibold text-right text-primary">
-                      LPU 3.13 • R$ 18.450,00 • 24/10/2026
-                    </span>
-                    <code className="font-mono text-[11px] text-muted-foreground shrink-0">
-                      font-mono font-semibold text-right
-                    </code>
+                <CardContent className="p-0">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                          <th className="py-2.5 px-4">Componente / Região da UI</th>
+                          <th className="py-2.5 px-3">Fonte (px / rem)</th>
+                          <th className="py-2.5 px-3">Ícone Tabler</th>
+                          <th className="py-2.5 px-4">Preview Visual ao Vivo</th>
+                          <th className="py-2.5 px-4 text-right">Classe Tailwind (Clique p/ Copiar)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/70">
+                        {[
+                          {
+                            region: "PageHeader — Título Principal (<h1>)",
+                            fileRef: "page-header.tsx",
+                            sizeSpec: "20px–24px (1.25rem–1.5rem) • Bold",
+                            iconSpec: "22px (stroke 1.8)",
+                            tailwindClass: "text-xl sm:text-2xl font-bold tracking-tight text-foreground",
+                            preview: (
+                              <span className="inline-flex items-center gap-2 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+                                <IconLayout size={22} className="text-primary shrink-0" />
+                                Gestão de Projetos
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "PageHeader — Pretitle (Kicker Superior)",
+                            fileRef: "page-header.tsx",
+                            sizeSpec: "11px (0.6875rem) • Semibold Uppercase",
+                            iconSpec: "—",
+                            tailwindClass: "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
+                            preview: (
+                              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                DESIGN.MD • FUNDAÇÃO (/DESIGN-SYSTEM)
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "PageHeader — Subtitle Descritivo",
+                            fileRef: "page-header.tsx",
+                            sizeSpec: "12px–14px (0.75rem–0.875rem) • Regular",
+                            iconSpec: "—",
+                            tailwindClass: "text-xs sm:text-sm text-muted-foreground",
+                            preview: (
+                              <span className="text-xs sm:text-sm text-muted-foreground">
+                                Gerencie o portfólio de projetos e tarefas do workspace.
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "Sidebar Principal — Itens de Menu (1º Nível)",
+                            fileRef: "DashboardLayout.tsx",
+                            sizeSpec: "14px (0.875rem) • Medium / Semibold (Ativo)",
+                            iconSpec: "18px (stroke 1.7 / 2.0 ativo)",
+                            tailwindClass: "text-sm font-semibold",
+                            preview: (
+                              <span className="inline-flex items-center gap-2.5 rounded-md bg-primary/10 text-primary font-semibold border-l-2 border-primary px-2.5 py-1 text-sm">
+                                <IconLayout size={18} stroke={2} className="text-primary shrink-0" />
+                                Design.md & UI
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "Sub-Sidebar Contextual — Itens de Sub-rota (2º Nível)",
+                            fileRef: "secondary-sidebar.tsx",
+                            sizeSpec: "13px (0.8125rem) • Regular / Semibold (Ativo)",
+                            iconSpec: "15px (stroke 1.7 / 2.0 ativo)",
+                            tailwindClass: "text-[13px] font-semibold",
+                            preview: (
+                              <span className="inline-flex items-center gap-2 rounded-md bg-primary/10 text-primary font-semibold border-l-2 border-primary px-2 py-1 text-[13px]">
+                                <IconTypography size={15} stroke={2} className="text-primary shrink-0" />
+                                Tipografia & Ícones
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "Sub-Sidebar Contextual — Rótulo de Grupo",
+                            fileRef: "secondary-sidebar.tsx",
+                            sizeSpec: "10px (0.625rem) • Bold Uppercase",
+                            iconSpec: "—",
+                            tailwindClass: "text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85",
+                            preview: (
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85">
+                                1. FUNDAÇÃO & ESPECIFICAÇÃO
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "Topbar Global — Breadcrumb Ativo",
+                            fileRef: "DashboardLayout.tsx",
+                            sizeSpec: "14px (0.875rem) • Semibold",
+                            iconSpec: "16px (stroke 1.8)",
+                            tailwindClass: "text-sm font-semibold text-foreground",
+                            preview: (
+                              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                                <span>Design.md & UI</span>
+                                <span className="text-[11px] font-mono text-muted-foreground">/design-system</span>
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "CardHeader / Modal — Título de Seção",
+                            fileRef: "card.tsx",
+                            sizeSpec: "14px–16px (0.875rem–1rem) • Bold",
+                            iconSpec: "16px–18px",
+                            tailwindClass: "text-sm sm:text-base font-bold text-foreground",
+                            preview: (
+                              <span className="text-sm sm:text-base font-bold text-foreground">
+                                Configurações de Segurança e Escopos
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "Inputs, Selects & Botões Operacionais",
+                            fileRef: "input.tsx / button.tsx",
+                            sizeSpec: "12px–14px (0.75rem–0.875rem) • Medium",
+                            iconSpec: "14px–16px",
+                            tailwindClass: "text-xs sm:text-sm font-medium",
+                            preview: (
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs sm:text-sm font-medium">
+                                <IconPlus size={15} className="text-primary" />
+                                Novo Registro
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "DataTable (<DataTableCard />) — Cabeçalho (<th>)",
+                            fileRef: "data-table-card.tsx",
+                            sizeSpec: "11px (0.6875rem) • Bold Uppercase",
+                            iconSpec: "—",
+                            tailwindClass: "text-[11px] font-bold uppercase tracking-wider text-muted-foreground",
+                            preview: (
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                                AÇÕES • Nº TAREFA • SLICE • PRIORIDADE
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "DataTable (<DataTableCard />) — Células de Dados (<td>)",
+                            fileRef: "data-table-card.tsx",
+                            sizeSpec: "12px–13px (0.75rem–0.8125rem) • Regular",
+                            iconSpec: "15px (Kebab 32x32px)",
+                            tailwindClass: "text-xs text-foreground",
+                            preview: (
+                              <span className="text-xs text-foreground">
+                                Corpo de texto operacional denso para tabelas e listagens técnicas (12px).
+                              </span>
+                            ),
+                          },
+                          {
+                            region: "Monospace Técnico — Códigos, #001, Datas, Moeda e LPU",
+                            fileRef: "masked-input.tsx",
+                            sizeSpec: "11px–12px (0.6875rem–0.75rem) • Monospace Semibold",
+                            iconSpec: "—",
+                            tailwindClass: "font-mono text-xs font-semibold text-primary",
+                            preview: (
+                              <span className="font-mono text-xs font-semibold text-primary">
+                                #004 • LPU 3.13 • R$ 18.450,00 • 25/10/2026
+                              </span>
+                            ),
+                          },
+                        ].map((row) => (
+                          <tr key={row.region} className="hover:bg-muted/30 transition-colors">
+                            <td className="py-2.5 px-4 align-middle">
+                              <div className="font-semibold text-foreground">{row.region}</div>
+                              <div className="text-[10px] font-mono text-muted-foreground">{row.fileRef}</div>
+                            </td>
+                            <td className="py-2.5 px-3 align-middle font-mono text-[11px] text-foreground">
+                              {row.sizeSpec}
+                            </td>
+                            <td className="py-2.5 px-3 align-middle font-mono text-[11px] text-muted-foreground">
+                              {row.iconSpec}
+                            </td>
+                            <td className="py-2.5 px-4 align-middle">{row.preview}</td>
+                            <td className="py-2.5 px-4 align-middle text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(row.tailwindClass);
+                                  setCopiedIcon(row.tailwindClass);
+                                  setTimeout(() => setCopiedIcon(null), 1800);
+                                }}
+                                title="Clique para copiar a classe Tailwind"
+                                className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/40 hover:border-primary hover:bg-primary/5 px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-primary transition-colors"
+                              >
+                                <span>
+                                  {copiedIcon === row.tailwindClass ? "Copiado!" : row.tailwindClass}
+                                </span>
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </CardContent>
               </Card>

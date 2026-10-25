@@ -169,10 +169,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                 </div>
               )}
               <div className="flex flex-col leading-tight truncate">
-                <span className="font-bold text-xs tracking-tight truncate">
+                <span className="font-bold text-sm tracking-tight truncate">
                   {activeTheme?.theme_name ? activeTheme.theme_name.split(" ")[0] : "SoftForge"}
                 </span>
-                <span className="text-[9px] text-muted-foreground uppercase tracking-wider font-semibold">
+                <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
                   Dashboard
                 </span>
               </div>
@@ -256,16 +256,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                       navigate(href);
                     }
                   }}
-                  className={`w-full flex items-center justify-between gap-1.5 px-2.5 py-1.5 [@media(max-height:820px)]:py-1 rounded-md text-xs transition-all text-left group ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md text-sm transition-all text-left group ${
                     isActive
                       ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
-                  <span className="flex items-center gap-2 truncate">
+                  <span className="flex items-center gap-2.5 truncate">
                     <Icon
-                      size={16}
-                      stroke={isActive ? 2 : 1.6}
+                      size={18}
+                      stroke={isActive ? 2 : 1.7}
                       className={`shrink-0 transition-transform ${
                         isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
                       }`}

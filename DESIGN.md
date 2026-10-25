@@ -28,6 +28,23 @@
   - **PROIBIÇÃO ABSOLUTA EM SIDEBARS, MENUS E CABEÇALHOS:** NUNCA utilize Badges ou pílulas decorativas em Sidebars (`DashboardLayout`), Sub-Sidebars (`SecondarySidebar`), Topbar, Menus/Selects (`SearchableSelect`, `ActionMenu`), `PageHeader` ou `CardHeader`.
   - **USO EXCLUSIVO SOB PEDIDO EXPLÍCITO:** O componente `<StatusBadge />` existe apenas para quando o usuário **pedir explicitamente** um indicador de status (ex.: na coluna `Status` de uma tabela). Agentes e desenvolvedores nunca devem espalhar badges decorativos pelo site sem necessidade.
 
+### 2.1 Matriz Oficial de Tipografia e Tamanho de Fontes/Ícones (Padrão Tabler)
+
+| Componente / Região da UI | Tamanho (`px` / `rem`) | Ícone `@tabler/icons-react` | Classe Tailwind Oficial |
+| :--- | :--- | :--- | :--- |
+| **`PageHeader` — Título Principal (`<h1>`)** | `20px–24px` (`1.25rem–1.5rem`) | `22px` (`stroke 1.8`) | `text-xl sm:text-2xl font-bold tracking-tight text-foreground` |
+| **`PageHeader` — Pretitle (Kicker Superior)** | `11px` (`0.6875rem`) | — | `text-[11px] font-semibold uppercase tracking-wider text-muted-foreground` |
+| **`PageHeader` — Subtitle Descritivo** | `12px–14px` (`0.75rem–0.875rem`) | — | `text-xs sm:text-sm text-muted-foreground` |
+| **Sidebar Principal (`DashboardLayout.tsx` — Menu)** | **`14px` (`0.875rem`)** | **`18px` (`stroke 1.7 / 2.0`)** | `text-sm` (`font-semibold` quando ativo) |
+| **Sub-Sidebar Contextual (`secondary-sidebar.tsx` — Itens)** | **`13px` (`0.8125rem`)** | **`15px` (`stroke 1.7 / 2.0`)** | `text-[13px]` (`font-semibold` quando ativo) |
+| **Sub-Sidebar Contextual — Rótulo de Grupo** | `10px` (`0.625rem`) | — | `text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85` |
+| **Topbar Global — Breadcrumb Ativo** | `14px` (`0.875rem`) | `16px` (`stroke 1.8`) | `text-sm font-semibold text-foreground` |
+| **`CardHeader` / Modal — Título de Seção** | `14px–16px` (`0.875rem–1rem`) | `16px–18px` | `text-sm sm:text-base font-bold text-foreground` |
+| **Inputs, Selects & Botões Operacionais** | `12px–14px` (`0.75rem–0.875rem`) | `14px–16px` | `text-xs sm:text-sm font-medium` |
+| **`DataTableCard` — Cabeçalho (`<th>`)** | `11px` (`0.6875rem`) | — | `text-[11px] font-bold uppercase tracking-wider text-muted-foreground` |
+| **`DataTableCard` — Células (`<td>`)** | `12px–13px` (`0.75rem–0.8125rem`) | `15px` (Kebab `32x32px`) | `text-xs text-foreground` |
+| **Monospace Técnico (`#001`, Datas, Moeda, LPU)** | `11px–12px` (`0.6875rem–0.75rem`) | — | `font-mono text-xs font-semibold text-primary` |
+
 ---
 
 ## 3. Formulários, Inputs e Controles de Entrada (`@/components/ui/`)

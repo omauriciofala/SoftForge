@@ -538,6 +538,28 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         }
     }
 
+    // 1.2 Regra Tipográfica DESIGN.md: Sidebar Principal em 14px (text-sm, ícone 18px) e Sub-Sidebar em 13px (text-[13px], ícone 15px)
+    if let Ok(dash_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/features/dashboard/DashboardLayout.tsx"))
+    {
+        if !dash_content.contains("rounded-md text-sm") {
+            violations.push(
+                "apps/web/src/features/dashboard/DashboardLayout.tsx: Sidebar Principal deve usar 'text-sm' (14px) nos itens de navegação conforme DESIGN.md Seção 2.1."
+                    .to_string(),
+            );
+        }
+    }
+    if let Ok(sub_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/secondary-sidebar.tsx"))
+    {
+        if !sub_content.contains("text-[13px]") {
+            violations.push(
+                "apps/web/src/components/ui/secondary-sidebar.tsx: Sub-Sidebar deve usar 'text-[13px]' (13px) nos itens de navegação conforme DESIGN.md Seção 2.1."
+                    .to_string(),
+            );
+        }
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =
