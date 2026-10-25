@@ -1,41 +1,47 @@
 ---
 name: dev-tasks
-description: Manages autonomous development tasks, technical criteria, progress logging, and strict guardrail verification using SoftForge's native DevTasks module (MCP Server and CLI).
+description: Manages autonomous development tasks created and executed exclusively by AI agents (with sequential task_number #001, title, instruction, task_type, priority, and slice_name) via SoftForge's native DevTasks CLI, sf CLI, and MCP Server.
 ---
 
-# SoftForge DevTasks — Agent Workflow & Skill
+# SoftForge DevTasks — Autonomous Agent Workflow & Skill
 
 > *"Never declare victory without automated verification. Plan surgically, log progress, and let guardrails validate the truth."*
 
-This skill enables AI agents (Google Antigravity, Claude Code, Cursor, Windsurf, Copilot, Codex) to systematically interact with the SoftForge development task manager.
+**Regra de Domínio:** As tarefas de `/tarefas-ia` (`DevTasks`) **não são criadas por humanos**. É o próprio agente autônomo (`Antigravity`, `Hermes`, etc.) que cria as tarefas para si mesmo (ou para subagentes) executar, decompondo demandas complexas com:
+1. **Número da Tarefa (`task_number` / `#001`, `#002`...):** Gerado sequencialmente de forma automática por workspace.
+2. **Título (`title`):** Resumo objetivo da tarefa.
+3. **Instrução (`instruction`):** Instrução técnica detalhada para o agente executar a tarefa.
+4. **Tipo de Tarefa (`task_type`):** `feature`, `bugfix`, `refactor`, `test`, `doc`, `chore`.
+5. **Prioridade (`priority`):** `low`, `medium`, `high`, `urgent`.
+6. **Slice (`slice_name`):** Fatia vertical alvo da tarefa (ex.: `storage`, `auth`, `whatsapp`, `design_system`, `themes`, `core`).
+
+A interface web (`/tarefas-ia`) funciona como **Painel de Observabilidade em Tabela Canônica (`<DataTableCard />`)** para o operador acompanhar as tarefas criadas e executadas pelos agentes.
 
 ---
 
-## 1. Modos de Consumo
+## 1. Modos de Consumo (Exclusivos para Agentes)
 
-O gestor de tarefas de desenvolvimento pode ser consumido através de dois canais principais:
-
-1. **Servidor MCP (Model Context Protocol):**
-   - Protocolo nativo JSON-RPC 2.0 sobre `stdio`.
-   - Executável: `python tools/scripts/dev_tasks.py mcp` ou `python -m src.slices.dev_tasks.mcp`
-   - Zero dependências externas extras.
-
-2. **CLI no Terminal:**
+1. **CLI no Terminal (`dev_tasks.py`):**
    - Comando: `python tools/scripts/dev_tasks.py <subcomando>`
    - Subcomandos: `list`, `get`, `create`, `claim`, `note`, `complete`, `fail`
+   - Todos os comandos de ação (`get`, `claim`, `note`, `complete`, `fail`) aceitam tanto o **Número Sequencial (`1` ou `#001`)** quanto o **UUID** da tarefa.
+
+2. **Servidor MCP (Model Context Protocol):**
+   - Protocolo nativo JSON-RPC 2.0 sobre `stdio`.
+   - Executável: `python tools/scripts/dev_tasks.py mcp` ou `python -m src.slices.dev_tasks.mcp`
 
 ---
 
-## 2. Ciclo de Vida da Tarefa
+## 2. Ciclo de Vida da Tarefa Autônoma
 
 ```mermaid
 stateDiagram-v2
-    [*] --> todo: Criar Tarefa (create_dev_task)
-    todo --> in_progress: Assumir Tarefa (claim_dev_task)
-    in_progress --> in_progress: Registrar Nota de Progresso (log_dev_task_progress)
-    in_progress --> blocked: Falha ou Impedimento (fail_dev_task --blocked)
-    in_progress --> failed: Falha irrecuperável (fail_dev_task)
-    in_progress --> completed: Concluir (complete_dev_task)
+    [*] --> todo: Agente Cria Tarefa (create_dev_task -> #001)
+    todo --> in_progress: Agente Assume Tarefa (claim_dev_task #001)
+    in_progress --> in_progress: Agente Registra Nota (log_dev_task_progress #001)
+    in_progress --> blocked: Impedimento Técnico (fail_dev_task #001 --blocked)
+    in_progress --> failed: Falha Irrecuperável (fail_dev_task #001)
+    in_progress --> completed: Agente Conclui + Guardrail (complete_dev_task #001)
     blocked --> in_progress: Retomada após resolução
     completed --> [*]
 ```
@@ -44,43 +50,40 @@ stateDiagram-v2
 
 ## 3. Catálogo de Ferramentas MCP
 
-| Ferramenta | Parâmetros | Descrição |
+| Ferramenta | Parâmetros Principais | Descrição |
 |---|---|---|
-| `list_dev_tasks` | `status`, `priority`, `limit` | Lista tarefas pendentes ou em andamento no workspace |
-| `get_dev_task` | `task_id` | Retorna o contrato completo, arquivos-alvo, critérios de aceite e notas |
-| `create_dev_task` | `title`, `description`, `task_type`, `priority`, `target_files`, `acceptance_criteria`, `verification_command` | Cria uma nova tarefa ou decompõe um épico |
-| `claim_dev_task` | `task_id`, `agent_name` | Assume a tarefa e muda o status para `in_progress` |
-| `log_dev_task_progress` | `task_id`, `content`, `author`, `note_type` | Registra notas de progresso (`progress`, `decision`, `blocker`) |
-| `complete_dev_task` | `task_id`, `summary`, `execute_verification` | Conclui a tarefa. Executa estritamente o `verification_command` (exige código 0) |
-| `fail_dev_task` | `task_id`, `reason`, `is_blocked`, `blocker_details` | Registra impedimento ou falha técnica |
+| `list_dev_tasks` | `status`, `priority`, `slice_name`, `task_type`, `limit` | Lista tarefas autônomas registradas no workspace (ordenadas por `#task_number` decrescente) |
+| `get_dev_task` | `task_id` (`1`, `#001` ou UUID) | Retorna o contrato completo (`#001`, `slice_name`, `title`, `instruction`, arquivos-alvo, critérios e notas) |
+| `create_dev_task` | `title`, `instruction`, `slice_name`, `task_type`, `priority`, `target_files`, `acceptance_criteria`, `verification_command` | Cria uma nova tarefa autônoma para o agente executar, gerando `#001`, `#002`... automaticamente |
+| `claim_dev_task` | `task_id` (`1` ou UUID), `agent_name` | Assume a tarefa e muda o status para `in_progress` |
+| `log_dev_task_progress` | `task_id` (`1` ou UUID), `content`, `author`, `note_type` | Registra notas de progresso (`progress`, `decision`, `blocker`, `verification`) |
+| `complete_dev_task` | `task_id` (`1` ou UUID), `summary`, `execute_verification` | Conclui a tarefa executando estritamente o `verification_command` (exige código 0) |
+| `fail_dev_task` | `task_id` (`1` ou UUID), `reason`, `is_blocked`, `blocker_details` | Registra impedimento ou falha técnica |
 
 ---
 
-## 4. O Guardrail de Verificação Estrita (Karpathy Principle 4)
-
-Ao chamar `complete_dev_task` ou `python tools/scripts/dev_tasks.py complete <id>`, o gestor:
-1. Identifica se existe um comando configurado em `verification_command` (ex: `pytest ...` ou `python tools/scripts/verify.py`).
-2. Dispara a execução assíncrona do comando em subprocesso isolado.
-3. Se o código de retorno for diferente de `0`, a tarefa **NÃO** transita para `completed`. O trace é anexado como nota de verificação e uma exceção é levantada.
-4. Somente se o comando retornar código `0`, a tarefa é finalizada com sucesso.
-
----
-
-## 5. Exemplos de Comandos CLI
+## 4. Exemplos de Comandos CLI para o Agente
 
 ```bash
-# Listar tarefas pendentes
-python tools/scripts/dev_tasks.py list --status todo
+# 1. Agente cria tarefa autônoma informando Slice, Tipo, Prioridade, Título e Instrução
+python tools/scripts/dev_tasks.py create \
+  --slice "storage" \
+  --task-type "feature" \
+  --priority "high" \
+  --title "Adicionar validação SHA-256 em Rust no upload" \
+  --instruction "Integrar sf_accel.sha256_bytes no serviço de upload da fatia storage e validar com testes." \
+  --target-files "apps/api/src/slices/storage/service.py" \
+  --verify-cmd "sf audit-design"
 
-# Criar nova tarefa com comando de teste
-python tools/scripts/dev_tasks.py create --title "Implementar autenticação MFA" --target-files "src/slices/auth/mfa.py" --verify-cmd "pytest src/slices/auth/tests/test_mfa.py"
+# 2. Listar tarefas pendentes (ou filtrar por slice)
+python tools/scripts/dev_tasks.py list --slice storage
 
-# Assumir tarefa
-python tools/scripts/dev_tasks.py claim <TASK_ID> --agent "antigravity"
+# 3. Agente assume a tarefa diretamente pelo número sequencial (#001 ou 1)
+python tools/scripts/dev_tasks.py claim 1 --agent "antigravity"
 
-# Registrar nota de progresso
-python tools/scripts/dev_tasks.py note <TASK_ID> --content "Esqueleto de schemas criado." --author "antigravity"
+# 4. Agente registra nota de progresso pelo número
+python tools/scripts/dev_tasks.py note 1 --content "Integração FFI concluída." --author "antigravity"
 
-# Concluir tarefa (executa o comando de verificação configurado)
-python tools/scripts/dev_tasks.py complete <TASK_ID> --summary "MFA implementado e coberto por testes."
+# 5. Agente conclui a tarefa pelo número (dispara o guardrail configurado)
+python tools/scripts/dev_tasks.py complete 1 --summary "Upload validado com SHA-256 sem GIL."
 ```

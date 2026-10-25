@@ -1,7 +1,7 @@
 import enum
 import uuid
 
-from sqlalchemy import JSON, ForeignKey, String, Text, Uuid
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -55,11 +55,35 @@ class DevTask(Base):
         index=True,
         nullable=True,
     )
+    task_number: Mapped[int] = mapped_column(
+        Integer,
+        default=1,
+        index=True,
+        nullable=False,
+    )
+    slice_name: Mapped[str] = mapped_column(
+        String(100),
+        default="core",
+        index=True,
+        nullable=False,
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)
     priority: Mapped[str] = mapped_column(String(50), default=DevTaskPriority.MEDIUM.value, nullable=False)
     status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.TODO.value, index=True, nullable=False)
+
+    @property
+    def instruction(self) -> str | None:
+        return self.description
+
+    @instruction.setter
+    def instruction(self, val: str | None) -> None:
+        self.description = val
+
+    @property
+    def formatted_number(self) -> str:
+        return f"#{self.task_number:03d}"
 
     target_files: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     acceptance_criteria: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
