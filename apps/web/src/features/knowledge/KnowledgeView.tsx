@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconBrain,
@@ -141,57 +142,51 @@ export const KnowledgeView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Top Banner & Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <IconBrain className="h-6 w-6 text-primary" />
-            Base de Conhecimento & RAG (pgvector)
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Armazenamento vetorial com HNSW de alta dimensão (1536d) para busca semântica e suporte a agentes de IA.
-          </p>
-        </div>
+      <PageHeader
+        pretitle="Inteligência Artificial • Busca Vetorial"
+        title="Base de Conhecimento & RAG (pgvector)"
+        subtitle="Armazenamento vetorial com HNSW de alta dimensão (1536d) para busca semântica e suporte a agentes de IA."
+        icon={<IconBrain size={22} />}
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex bg-muted/60 p-1 rounded-lg border border-border">
+              <button
+                type="button"
+                onClick={() => setActiveTab("documents")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                  activeTab === "documents"
+                    ? "bg-background text-foreground shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconFileText className="h-3.5 w-3.5 text-primary" />
+                Documentos ({documents.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("search")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                  activeTab === "search"
+                    ? "bg-background text-foreground shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconSparkles className="h-3.5 w-3.5 text-amber-500" />
+                Busca Semântica
+              </button>
+            </div>
 
-        <div className="flex items-center gap-2">
-          {/* Tab Switcher */}
-          <div className="flex bg-muted/60 p-1 rounded-lg border border-border">
-            <button
-              type="button"
-              onClick={() => setActiveTab("documents")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-                activeTab === "documents"
-                  ? "bg-background text-foreground shadow-sm font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+            <Button
+              size="sm"
+              onClick={() => setIsModalOpen(true)}
+              className="gap-1.5 h-8 text-xs"
             >
-              <IconFileText className="h-3.5 w-3.5 text-primary" />
-              Documentos ({documents.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("search")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-                activeTab === "search"
-                  ? "bg-background text-foreground shadow-sm font-semibold"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <IconSparkles className="h-3.5 w-3.5 text-amber-500" />
-              Busca Semântica
-            </button>
+              <IconPlus className="h-4 w-4" />
+              Ingerir Documento
+            </Button>
           </div>
-
-          <Button
-            size="sm"
-            onClick={() => setIsModalOpen(true)}
-            className="gap-1.5 h-9"
-          >
-            <IconPlus className="h-4 w-4" />
-            Ingerir Documento
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

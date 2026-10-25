@@ -4,8 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { AlertTriangle, Check, Copy, Key, Plus } from "lucide-react";
+import { IconKey } from "@tabler/icons-react";
+import { AlertTriangle, Check, Copy } from "lucide-react";
 
 interface ApiKeyItem {
   id: string;
@@ -109,22 +111,14 @@ export const ApiKeysView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Key className="h-6 w-6 text-primary" />
-            Chaves de API & Tokens PAT
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Autenticação Machine-to-Machine para agentes externos de IA, scripts e pipelines CI/CD.
-          </p>
-        </div>
-
-        <Button onClick={() => setIsCreating(!isCreating)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Gerar Chave de API
-        </Button>
-      </div>
+      <ListingHeader
+        pretitle="Segurança • Machine-to-Machine"
+        title="Chaves de API & Tokens PAT"
+        subtitle="Autenticação Machine-to-Machine para agentes externos de IA, scripts e pipelines CI/CD."
+        icon={<IconKey size={22} />}
+        primaryActionLabel="Gerar Chave de API"
+        onPrimaryAction={() => setIsCreating(!isCreating)}
+      />
 
       {/* Alerta de Chave Recém-Criada */}
       {createdKeyData && (

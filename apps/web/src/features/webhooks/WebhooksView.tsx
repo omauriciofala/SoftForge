@@ -4,8 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { Eye, EyeOff, Plus, Trash2, Webhook } from "lucide-react";
+import { IconWebhook } from "@tabler/icons-react";
+import { Eye, EyeOff, Trash2, Webhook } from "lucide-react";
 
 interface WebhookEndpoint {
   id: string;
@@ -89,22 +91,14 @@ export const WebhooksView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Webhook className="h-6 w-6 text-primary" />
-            Webhooks Outbound
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Despacho assíncrono via Arq com assinatura HMAC-SHA256 e proteção anti-replay.
-          </p>
-        </div>
-
-        <Button onClick={() => setIsCreating(!isCreating)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Novo Endpoint
-        </Button>
-      </div>
+      <ListingHeader
+        pretitle="Integrações • Eventos Outbound"
+        title="Webhooks Outbound"
+        subtitle="Despacho assíncrono via Arq com assinatura HMAC-SHA256 e proteção anti-replay."
+        icon={<IconWebhook size={22} />}
+        primaryActionLabel="Novo Endpoint"
+        onPrimaryAction={() => setIsCreating(!isCreating)}
+      />
 
       {isCreating && (
         <Card className="border-primary/40 bg-card/60 backdrop-blur">

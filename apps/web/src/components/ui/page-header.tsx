@@ -5,14 +5,26 @@ import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 
 export interface PageHeaderProps {
+  /** Rótulo contextual superior no padrão Tabler (page-pretitle) */
+  pretitle?: string;
+  /** Título principal da página em h1 (page-title) */
   title: string;
+  /** Subtítulo descritivo abaixo do título principal */
   subtitle?: string;
+  /** Ícone opcional renderizado de forma limpa ao lado do título */
   icon?: React.ReactNode;
+  /** Slot de botões e ações alinhado à direita */
   actions?: React.ReactNode;
   className?: string;
 }
 
+/**
+ * Topo de Página Canônico no Padrão Tabler (com divisor inferior 'border-b border-border pb-4').
+ * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com pretitle opcional,
+ * h1 de alto contraste e subtítulo à esquerda, e ações contextuais à direita.
+ */
 export const PageHeader: React.FC<PageHeaderProps> = ({
+  pretitle,
   title,
   subtitle,
   icon,
@@ -22,29 +34,30 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   return (
     <div
       className={cn(
-        "flex min-h-[60px] flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-2.5 shadow-2xs",
+        "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4",
         className
       )}
     >
-      <div className="flex items-center gap-3 min-w-0">
-        {icon && (
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary border border-primary/20">
-            {icon}
+      <div className="min-w-0 space-y-0.5">
+        {pretitle && (
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            {pretitle}
           </div>
         )}
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-sm font-bold uppercase tracking-wide text-foreground truncate">
-              {title}
-            </h1>
-          </div>
-          {subtitle && (
-            <p className="text-xs text-muted-foreground truncate mt-0.5">{subtitle}</p>
-          )}
-        </div>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
+          {icon && <span className="text-primary shrink-0 flex items-center">{icon}</span>}
+          <span className="truncate">{title}</span>
+        </h1>
+        {subtitle && (
+          <p className="text-xs sm:text-sm text-muted-foreground">{subtitle}</p>
+        )}
       </div>
 
-      {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+      {actions && (
+        <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+          {actions}
+        </div>
+      )}
     </div>
   );
 };
@@ -69,7 +82,7 @@ export const ListingHeader: React.FC<ListingHeaderProps> = ({
         <>
           {actions}
           {primaryActionLabel && (
-            <Button size="sm" onClick={onPrimaryAction} className="gap-1.5 h-8 text-xs">
+            <Button size="sm" onClick={onPrimaryAction} className="gap-1.5 h-8 text-xs shadow-2xs">
               {primaryActionIcon ?? <IconPlus size={15} stroke={2} />}
               <span>{primaryActionLabel}</span>
             </Button>

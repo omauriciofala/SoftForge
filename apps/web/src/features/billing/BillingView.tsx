@@ -3,8 +3,10 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { Check, CheckCircle2, Copy, CreditCard, QrCode, Shield, Zap } from "lucide-react";
+import { IconCreditCard } from "@tabler/icons-react";
+import { Check, CheckCircle2, Copy, QrCode, Shield, Zap } from "lucide-react";
 
 interface Plan {
   id: string;
@@ -94,15 +96,12 @@ export const BillingView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <CreditCard className="h-6 w-6 text-primary" />
-          Planos & Assinaturas
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Gerencie o faturamento do seu Workspace com Pix transparente via Mercado Pago e controle de quotas.
-        </p>
-      </div>
+      <PageHeader
+        pretitle="Workspace • Faturamento & Quotas"
+        title="Planos & Assinaturas"
+        subtitle="Gerencie o faturamento do seu Workspace com Pix transparente via Mercado Pago e controle de quotas."
+        icon={<IconCreditCard size={22} />}
+      />
 
       {/* Modal / Card de Checkout Pix */}
       {pixModalData && (

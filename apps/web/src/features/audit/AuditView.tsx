@@ -4,7 +4,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { IconShieldCheck } from "@tabler/icons-react";
 import {
   Activity,
   AlertTriangle,
@@ -148,54 +150,48 @@ export const AuditView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header & Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <ShieldCheck className="h-6 w-6 text-primary" />
-            Auditoria, Conformidade & Flight Recorder
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Rastreabilidade imutável de compliance e observabilidade sob demanda de incidentes e latência.
-          </p>
-        </div>
-
-        {/* Tab Switcher */}
-        <div className="flex bg-muted/60 p-1 rounded-lg border border-border self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setActiveTab("audit")}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-              activeTab === "audit"
-                ? "bg-background text-foreground shadow-sm font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            Compliance
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted font-mono">
-              {auditLogs.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("incidents")}
-            className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
-              activeTab === "incidents"
-                ? "bg-background text-foreground shadow-sm font-semibold"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5 text-amber-500" />
-            Incidentes Técnicos
-            {incidents.length > 0 && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 font-mono font-bold">
-                {incidents.length}
+      <PageHeader
+        pretitle="Governança • Segurança & Observabilidade"
+        title="Auditoria, Conformidade & Flight Recorder"
+        subtitle="Rastreabilidade imutável de compliance e observabilidade sob demanda de incidentes e latência."
+        icon={<IconShieldCheck size={22} />}
+        actions={
+          <div className="flex bg-muted/60 p-1 rounded-lg border border-border self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setActiveTab("audit")}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                activeTab === "audit"
+                  ? "bg-background text-foreground shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
+              Compliance
+              <span className="text-[10px] font-mono opacity-75">
+                ({auditLogs.length})
               </span>
-            )}
-          </button>
-        </div>
-      </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("incidents")}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                activeTab === "incidents"
+                  ? "bg-background text-foreground shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5 text-amber-500" />
+              Incidentes Técnicos
+              {incidents.length > 0 && (
+                <span className="text-[10px] text-amber-600 dark:text-amber-400 font-mono font-bold">
+                  ({incidents.length})
+                </span>
+              )}
+            </button>
+          </div>
+        }
+      />
 
       {/* TAB 1: TRILHA DE AUDITORIA & COMPLIANCE */}
       {activeTab === "audit" && (

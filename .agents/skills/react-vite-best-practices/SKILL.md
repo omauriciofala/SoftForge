@@ -150,8 +150,8 @@ export function TaskView() {
 }
 ```
 
-#### `bundle-direct-imports` — Importações cirúrgicas de ícones e utilitários
-- Importe ícones do `lucide-react` de forma direta ou nomeada padronizada, evitando carregar coleções inteiras.
+#### `bundle-direct-imports` — Importações cirúrgicas de ícones e utilitários (`DESIGN.md` / Tabler)
+- Importe ícones de `@tabler/icons-react` de forma nomeada e siga estritamente os componentes canônicos de `/DESIGN.md` (`<PageHeader />`, `<ListingHeader />`, `<ListingFilters />`, `<DataTableCard />`).
 - Mantenha funções utilitárias pequenas em `apps/web/src/lib/utils.ts` (ex: `cn` com `clsx` e `tailwind-merge`).
 
 ---

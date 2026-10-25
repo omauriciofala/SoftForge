@@ -63,8 +63,12 @@
 1. **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
    - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (`DashboardLayout`, `Projetos`, `Tarefas IA`, `Auditoria`, `Design.md`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
    - **Zero Scroll Artificial em Caixas Internas:** É estritamente proibido aplicar `max-h-* overflow-y-auto` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (`<pre>`, `<code>`, `DESIGN.md`) deve quebrar a linha normalmente com `whitespace-pre-wrap break-words`.
-2. **Topo de Página Geral (`<PageHeader />`) e Topo de Listagem (`<ListingHeader />`):**
-   - Card plano com altura mínima de `60px`, ícone temático em moldura `bg-primary/10 text-primary`, título em destaque limpo (sem badge), subtítulo descritivo e slot de ações à direita.
+2. **Topo de Página Padrão Tabler (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4`):**
+   - **Proibido encaixotar o PageHeader em Card (`bg-card border rounded-lg`) ou criar cabeçalhos `<h2>` manuais avulsos:** 100% das `*View.tsx` em `apps/web/src/features/` devem utilizar obrigatoriamente `<PageHeader />` ou `<ListingHeader />` de `@/components/ui/page-header`.
+   - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (`border-b border-border pb-4`).
+     - **Lado Esquerdo:** `pretitle` opcional (`text-[11px] font-semibold uppercase tracking-wider text-muted-foreground`), `title` em `<h1>` (`text-xl sm:text-2xl font-bold tracking-tight text-foreground`) com ícone opcional de `@tabler/icons-react` ao lado (`text-primary`), e `subtitle` descritivo abaixo (`text-xs sm:text-sm text-muted-foreground`).
+     - **Lado Direito:** Slot de ações e botões contextuais (`actions` / `primaryActionLabel`).
+   - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/design-system`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
 3. **Barra de Filtros de Listagem (`<ListingFilters />`):**
    - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` (nunca aninhada dentro do card da tabela).
    - **Lado Esquerdo:** Abas de atalho segmentadas com contador (`Todas (42)`, `Ativas (38)`, `Pendentes (4)`).

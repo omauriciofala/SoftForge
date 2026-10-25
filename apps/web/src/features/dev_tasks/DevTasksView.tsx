@@ -287,11 +287,12 @@ export const DevTasksView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* 1. Topo Canônico (<PageHeader /> sem botão de criação manual humana) */}
+      {/* 1. Topo Canônico Tabler (<PageHeader /> com border-b pb-4, sem botão de criação manual humana) */}
       <PageHeader
-        title="Tarefas de IA — Fila de Execução Autônoma dos Agentes"
-        subtitle="Tarefas criadas e executadas exclusivamente pelos próprios agentes autônomos (via CLI / MCP) com número sequencial, título, instrução, tipo, prioridade e slice."
-        icon={<IconRobot size={19} />}
+        pretitle="Agentes Autônomos • CLI & MCP"
+        title="Tarefas de IA — Fila de Execução Autônoma"
+        subtitle="Tarefas criadas e executadas pelos próprios agentes autônomos com número sequencial, título, instrução, tipo, prioridade e slice."
+        icon={<IconRobot size={22} />}
         actions={
           <Button
             size="sm"
