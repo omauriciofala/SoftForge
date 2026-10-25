@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -164,12 +163,9 @@ export const ThemesView: React.FC = () => {
                 <span className="text-xs font-semibold text-foreground">
                   {currentEngine?.name || "SoftForge Default React"}
                 </span>
-                <Badge className="bg-emerald-600/90 text-white text-[10px] h-4.5 px-1.5 font-normal">
-                  Ativo
-                </Badge>
-                <Badge variant="outline" className="font-mono text-[10px] h-4.5 px-1.5 uppercase">
-                  {currentEngine?.engine || "react"}
-                </Badge>
+                <span className="font-mono text-[10px] uppercase text-muted-foreground">
+                  ({currentEngine?.engine || "react"})
+                </span>
               </div>
               <p className="text-[11px] text-muted-foreground mt-0.5">
                 <code>{currentEngine?.slug || selectedSlug}</code> • v{currentEngine?.version || "1.0.0"} • {currentEngine?.description || "Motor oficial padrão em React 18, Vite e Tailwind CSS"}
@@ -212,15 +208,15 @@ export const ThemesView: React.FC = () => {
                     <div>
                       <div className="font-semibold text-foreground flex items-center gap-1.5">
                         {theme.name}
-                        {isSelected && <Badge className="bg-primary text-[9px] px-1 py-0">Ativo</Badge>}
+                        {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
                       </div>
                       <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
                         {theme.slug} • v{theme.version}
                       </div>
                     </div>
-                    <Badge variant="outline" className="font-mono text-[9px] uppercase">
+                    <span className="font-mono text-[10px] uppercase text-muted-foreground">
                       {theme.engine}
-                    </Badge>
+                    </span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-2 line-clamp-2">
                     {theme.description || "Sem descrição informada no manifesto."}

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -194,9 +193,9 @@ export const ProjectsView: React.FC = () => {
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <CardTitle className="text-base font-semibold truncate">{proj.name}</CardTitle>
-                    <Badge variant="outline" className="text-xs shrink-0">
+                    <span className="text-xs font-mono text-muted-foreground shrink-0">
                       {proj.tasks_count} tarefas
-                    </Badge>
+                    </span>
                   </div>
                   {proj.description && (
                     <CardDescription className="text-xs line-clamp-2">{proj.description}</CardDescription>
@@ -241,9 +240,9 @@ export const ProjectsView: React.FC = () => {
                               className="flex items-center justify-between bg-muted/40 px-2 py-1.5 rounded text-xs"
                             >
                               <span className="truncate">{task.title}</span>
-                              <Badge variant="secondary" className="text-[10px] shrink-0">
+                              <span className="font-mono text-[10px] uppercase text-muted-foreground shrink-0">
                                 {task.status}
-                              </Badge>
+                              </span>
                             </div>
                           ))
                         )}

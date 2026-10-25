@@ -24,8 +24,9 @@
   - `bg-card text-card-foreground border-border` (Superfícies e containers)
   - `bg-muted text-muted-foreground` (Fundos secundários, cabeçalhos de tabela e estados neutros)
   - `bg-destructive text-destructive-foreground` (Exclusão e erros críticos)
-- **Badges Semânticos Suaves (`<StatusBadge />`):**
-  - Utilize `<StatusBadge variant="success | warning | danger | info | primary | neutral">` para representar estados de negócio com contraste adequado tanto no modo Claro quanto no modo Escuro.
+- **Regra Pétrea sobre Uso de Badges (`<StatusBadge />` / `<Badge />`) — Opt-In Estrito:**
+  - **PROIBIÇÃO ABSOLUTA EM SIDEBARS, MENUS E CABEÇALHOS:** NUNCA utilize Badges ou pílulas decorativas em Sidebars (`DashboardLayout`), Sub-Sidebars (`SecondarySidebar`), Topbar, Menus/Selects (`SearchableSelect`, `ActionMenu`), `PageHeader` ou `CardHeader`.
+  - **USO EXCLUSIVO SOB PEDIDO EXPLÍCITO:** O componente `<StatusBadge />` existe apenas para quando o usuário **pedir explicitamente** um indicador de status (ex.: na coluna `Status` de uma tabela). Agentes e desenvolvedores nunca devem espalhar badges decorativos pelo site sem necessidade.
 
 ---
 
@@ -36,7 +37,7 @@
 | **Busca ou Texto Limpável** | `<ClearableInput />` | Exibe ícone opcional à esquerda e botão rápido `×` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar. |
 | **Datas (`DD/MM/AAAA`)** | `<MaskedInput mask="date" />` | **É proibido usar `<input type="date">` nativo do navegador.** Sempre use máscara `DD/MM/AAAA` (`maxLength={10}`, `font-mono`) ou `mask="datetime"` (`DD/MM/AAAA HH:mm`). |
 | **Documentos, Moeda e Códigos** | `<MaskedInput mask="cpf_cnpj \| phone \| cep \| currency \| lpu" />` | Formatação automática em tempo real; para `currency` (`R$`) e `lpu` (`0.0.00`), aplique alinhamento numérico e tipografia `font-mono`. |
-| **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo/badge por opção. Proibido `<select>` nativo em listas com mais de 7 itens. |
+| **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo por opção (sem badges). Proibido `<select>` nativo em listas com mais de 7 itens. |
 | **Alternador Booleano** | `<Switch />` | Switch moderno acessível (`role="switch"`, `aria-checked`) com suporte a rótulo e descrição lateral. |
 | **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
 
@@ -57,13 +58,13 @@
 
 0. **Sidebar Principal & Sub-Sidebar Contextual Responsivas (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
    - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60 sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
-   - **Acomodação Vertical Responsiva Sem Scroll:** Tanto a Sidebar Principal (`~510px` de altura total) quanto a Sub-Sidebar (`~425px` dentro de `calc(100vh-3.5rem)`) possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem.
+   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal (`~510px` de altura total) quanto a Sub-Sidebar (`~425px` dentro de `calc(100vh-3.5rem)`) possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
    - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
 1. **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
    - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (`DashboardLayout`, `Projetos`, `Tarefas IA`, `Auditoria`, `Design.md`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
    - **Zero Scroll Artificial em Caixas Internas:** É estritamente proibido aplicar `max-h-* overflow-y-auto` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (`<pre>`, `<code>`, `DESIGN.md`) deve quebrar a linha normalmente com `whitespace-pre-wrap break-words`.
 2. **Topo de Página Geral (`<PageHeader />`) e Topo de Listagem (`<ListingHeader />`):**
-   - Card plano com altura mínima de `60px`, ícone temático em moldura `bg-primary/10 text-primary`, título em destaque, badge opcional de contagem/status, subtítulo descritivo e slot de ações à direita.
+   - Card plano com altura mínima de `60px`, ícone temático em moldura `bg-primary/10 text-primary`, título em destaque limpo (sem badge), subtítulo descritivo e slot de ações à direita.
 3. **Barra de Filtros de Listagem (`<ListingFilters />`):**
    - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` (nunca aninhada dentro do card da tabela).
    - **Lado Esquerdo:** Abas de atalho segmentadas com contador (`Todas (42)`, `Ativas (38)`, `Pendentes (4)`).
@@ -96,4 +97,5 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto**?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
+- [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
 - [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?

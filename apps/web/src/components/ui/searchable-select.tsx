@@ -6,7 +6,6 @@ export interface SearchableOption {
   value: string;
   label: string;
   subtitle?: string;
-  badge?: string;
 }
 
 export interface SearchableSelectProps {
@@ -49,8 +48,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
       (opt) =>
         opt.label.toLowerCase().includes(q) ||
         opt.value.toLowerCase().includes(q) ||
-        (opt.subtitle && opt.subtitle.toLowerCase().includes(q)) ||
-        (opt.badge && opt.badge.toLowerCase().includes(q))
+        (opt.subtitle && opt.subtitle.toLowerCase().includes(q))
     );
   }, [options, query]);
 
@@ -97,14 +95,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         <div className="flex items-center gap-2 truncate pr-2">
           <IconSearch size={14} className="shrink-0 text-muted-foreground" />
           {selectedOption ? (
-            <div className="flex items-center gap-1.5 truncate">
-              <span className="font-medium text-foreground truncate">{selectedOption.label}</span>
-              {selectedOption.badge && (
-                <span className="rounded bg-muted px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground">
-                  {selectedOption.badge}
-                </span>
-              )}
-            </div>
+            <span className="font-medium text-foreground truncate">{selectedOption.label}</span>
           ) : (
             <span className="text-muted-foreground truncate">{placeholder}</span>
           )}
@@ -186,11 +177,6 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {opt.badge && (
-                        <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                          {opt.badge}
-                        </span>
-                      )}
                       {isSelected && <IconCheck size={14} className="text-primary" stroke={2.5} />}
                     </div>
                   </button>

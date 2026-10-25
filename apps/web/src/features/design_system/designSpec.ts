@@ -1,7 +1,6 @@
 export interface DesignSectionMeta {
   id: string;
   title: string;
-  badge: string;
   groupId: "fundamentos" | "formularios" | "componentes" | "governanca";
   summary: string;
 }
@@ -22,7 +21,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "design-md",
     title: "DESIGN.md & Regras IA",
-    badge: "Manifesto",
     groupId: "fundamentos",
     summary:
       "Contrato oficial de UI/UX do SoftForge para desenvolvedores e agentes autônomos, sincronizado com o arquivo DESIGN.md na raiz do projeto.",
@@ -30,15 +28,13 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "cores-tokens",
     title: "Cores, Tokens & Status",
-    badge: "--sf-*",
     groupId: "fundamentos",
     summary:
-      "Paleta semântica dinâmica (--sf-color-primary, --sf-radius), reflexo em tempo real do módulo /temas e pílulas semânticas <StatusBadge />.",
+      "Paleta semântica dinâmica (--sf-color-primary, --sf-radius), reflexo em tempo real do módulo /temas e regras de uso restrito de <StatusBadge />.",
   },
   {
     id: "tipografia-icones",
     title: "Tipografia & Ícones",
-    badge: "Tabler",
     groupId: "fundamentos",
     summary:
       "Escala tipográfica Inter + JetBrains Mono, alinhamento numérico para tabelas e catálogo pesquisável de ícones @tabler/icons-react.",
@@ -46,7 +42,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "formularios-inputs",
     title: "Formulários & Inputs",
-    badge: "Inputs & Máscaras",
     groupId: "formularios",
     summary:
       "Controles de entrada canônicos: <Input />, <ClearableInput /> com botão rápido (×), <MaskedInput /> (DD/MM/AAAA, CPF/CNPJ, Telefone, CEP, R$, LPU) e Textarea.",
@@ -54,7 +49,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "selects-switches",
     title: "Selects (Lupa) & Switches",
-    badge: "Interativos",
     groupId: "formularios",
     summary:
       "Dropdown pesquisável <SearchableSelect /> com lupa integrada, limpeza rápida e subtítulos, além de <Switch /> moderno acessível e checkboxes.",
@@ -62,7 +56,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "upload-midia",
     title: "Anexos, Upload & Paste",
-    badge: "Storage",
     groupId: "formularios",
     summary:
       "Padrão de upload polimórfico com colagem direta via Ctrl+V, Drag & Drop, fila múltipla, miniatura WebP e ferramenta de recorte (Crop).",
@@ -70,7 +63,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "botoes-acoes",
     title: "Botões & Menu Kebab",
-    badge: "Ações",
     groupId: "componentes",
     summary:
       "Variantes de <Button /> (CVA) e o menu contextual canônico <ActionMenu /> (32x32px sem caret) com regra obrigatória de Ícone + Rótulo textual.",
@@ -78,7 +70,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "topos-filtros",
     title: "Topos & Barra de Filtros",
-    badge: "Headers 60px",
     groupId: "componentes",
     summary:
       "Cabeçalhos canônicos <PageHeader />, <ListingHeader /> e barra <ListingFilters /> com abas segmentadas, contadores, busca com lupa e Kebab global.",
@@ -86,7 +77,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "tabelas-grids",
     title: "Tabelas & Grids Canônicas",
-    badge: "DataTableCard",
     groupId: "componentes",
     summary:
       "Container <DataTableCard /> com coluna de ações fixa à esquerda (w-12), Zebra Striping suave, linha ativa em amarelo (.row-active), paginação externa e <EmptyState />.",
@@ -94,7 +84,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "modais-feedback",
     title: "Cards, Alertas & Modais",
-    badge: "Feedback",
     groupId: "componentes",
     summary:
       "Cabeçalhos de cards operacionais padronizados, alertas contextuais fixos sem botão flutuante desalinhado e diálogos modais acessíveis.",
@@ -102,7 +91,6 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   {
     id: "inventario-telas",
     title: "Inventário de Fatias & Rotas",
-    badge: "Registry",
     groupId: "governanca",
     summary:
       "Mapeamento automático em tempo real das fatias verticais instaladas via registry.tsx, exibindo slugs canônicos, aliases e classificação Core vs. Addon.",
@@ -115,7 +103,6 @@ export const DESIGN_SUB_NAV = DESIGN_GROUPS.map((group) => ({
   items: DESIGN_SECTIONS.filter((sec) => sec.groupId === group.id).map((sec) => ({
     id: sec.id,
     title: sec.title,
-    badge: sec.badge,
     summary: sec.summary,
   })),
 }));
@@ -146,8 +133,9 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
   - \`bg-card text-card-foreground border-border\` (Superfícies e containers)
   - \`bg-muted text-muted-foreground\` (Fundos secundários, cabeçalhos de tabela e estados neutros)
   - \`bg-destructive text-destructive-foreground\` (Exclusão e erros críticos)
-- **Badges Semânticos Suaves (\`<StatusBadge />\`):**
-  - Utilize \`<StatusBadge variant="success | warning | danger | info | primary | neutral">\` para representar estados de negócio com contraste adequado tanto no modo Claro quanto no modo Escuro.
+- **Regra Pétrea sobre Uso de Badges (\`<StatusBadge />\` / \`<Badge />\`) — Opt-In Estrito:**
+  - **PROIBIÇÃO ABSOLUTA EM SIDEBARS, MENUS E CABEÇALHOS:** NUNCA utilize Badges ou pílulas decorativas em Sidebars (\`DashboardLayout\`), Sub-Sidebars (\`SecondarySidebar\`), Topbar, Menus/Selects (\`SearchableSelect\`, \`ActionMenu\`), \`PageHeader\` ou \`CardHeader\`.
+  - **USO EXCLUSIVO SOB PEDIDO EXPLÍCITO:** O uso de \`<StatusBadge />\` deve ocorrer **somente quando explicitamente solicitado pelo usuário** (por exemplo, na coluna \`Status\` de uma tabela operacional). É proibido espalhar badges decorativos pelo site sem necessidade.
 
 ---
 
@@ -156,7 +144,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Busca ou Texto Limpável (\`<ClearableInput />\`):** Exibe ícone opcional à esquerda e botão rápido \`×\` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar.
 - **Datas (\`<MaskedInput mask="date" />\` — \`DD/MM/AAAA\`):** **É estritamente proibido usar \`<input type="date">\` nativo do navegador.** Sempre utilize máscara \`DD/MM/AAAA\` (\`maxLength={10}\`, \`font-mono\`) ou \`mask="datetime"\` (\`DD/MM/AAAA HH:mm\`).
 - **Documentos, Moeda e Códigos (\`<MaskedInput mask="cpf_cnpj | phone | cep | currency | lpu" />\`):** Formatação automática em tempo real; para \`currency\` (\`R$\`) e \`lpu\` (\`0.0.00\`), aplique alinhamento à direita e tipografia \`font-mono\`.
-- **Select com Busca (\`<SearchableSelect />\`):** Exibe ícone de lupa (\`🔍\`), filtro instantâneo por digitação, botão \`×\` para limpar seleção e suporte a subtítulo/badge por opção.
+- **Select com Busca (\`<SearchableSelect />\`):** Exibe ícone de lupa (\`🔍\`), filtro instantâneo por digitação, botão \`×\` para limpar seleção e suporte a subtítulo por opção (sem badges).
 - **Alternador Booleano (\`<Switch />\`):** Switch moderno acessível (\`role="switch"\`, \`aria-checked\`) com suporte a rótulo e descrição lateral.
 - **Anexos, Imagens e Paste (\`<EntityAttachments />\` / \`AttachmentModal\`):** Suporte nativo a colagem da área de transferência (\`Ctrl+V\`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado.
 
@@ -174,11 +162,11 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 - **Sidebar Principal & Sub-Sidebar Contextual Responsivas (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
   - **Limite Superior na Topbar Existente:** A Sidebar Principal (\`w-60 sticky top-0 h-screen\`) vai do topo ao rodapé da janela à esquerda; a Topbar (\`h-14 sticky top-0\`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (\`<SecondarySidebar />\`) fica posicionada abaixo da Topbar existente** (\`sticky top-14 h-[calc(100vh-3.5rem)]\`), fora da área de conteúdo (\`<main>\`), entre a Sidebar Principal e \`<main>\`.
-  - **Acomodação Vertical Responsiva Sem Scroll:** Tanto a Sidebar Principal (\`~510px\` de altura total) quanto a Sub-Sidebar (\`~425px\` dentro de \`calc(100vh-3.5rem)\`) possuem densidade vertical adaptativa (\`[@media(max-height:860px)]:py-1\`) para caberem 100% na altura disponível sem barra de rolagem.
+  - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal (\`~510px\` de altura total) quanto a Sub-Sidebar (\`~425px\` dentro de \`calc(100vh-3.5rem)\`) possuem densidade vertical adaptativa (\`[@media(max-height:860px)]:py-1\`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
 - **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (\`DashboardLayout\`, \`Projetos\`, \`Tarefas IA\`, \`Auditoria\`, \`Design.md\`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
   - **Zero Scroll Artificial em Caixas Internas:** É proibido usar \`max-h-* overflow-y-auto\` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (\`<pre>\`, \`<code>\`, \`DESIGN.md\`) deve quebrar a linha normalmente com \`whitespace-pre-wrap break-words\`.
-- **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase, badge e slot de ações.
+- **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase limpo (sem badge) e slot de ações.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
@@ -191,7 +179,7 @@ export const CODE_SNIPPETS = {
 import { IconLayout } from "@tabler/icons-react";
 
 // Qualquer fatia vertical ativa a Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo)
-// declarando subNav no FEATURE_META exportado pela View:
+// declarando subNav no FEATURE_META exportado pela View (Regra Pétrea: Sem Badges em menus!):
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "design_system",
   slug: "design-system",
@@ -204,8 +192,8 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
       id: "fundamentos",
       label: "1. Fundamentos & Tokens",
       items: [
-        { id: "design-md", title: "DESIGN.md & Regras IA", badge: "Manifesto" },
-        { id: "cores-tokens", title: "Cores, Tokens & Status", badge: "--sf-*" },
+        { id: "design-md", title: "DESIGN.md & Regras IA" },
+        { id: "cores-tokens", title: "Cores, Tokens & Status" },
       ],
     },
   ],
@@ -236,8 +224,8 @@ import { Switch } from "@/components/ui/switch";
 
 <SearchableSelect
   options={[
-    { value: "sp", label: "São Paulo — Matriz", subtitle: "Datacenter Principal", badge: "BR-SP" },
-    { value: "bh", label: "Belo Horizonte — Filial", subtitle: "Operação Minas", badge: "BR-MG" },
+    { value: "sp", label: "São Paulo — Matriz", subtitle: "Datacenter Principal" },
+    { value: "bh", label: "Belo Horizonte — Filial", subtitle: "Operação Minas" },
   ]}
   value={city}
   onChange={setCity}
@@ -272,14 +260,12 @@ import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
   listingTemplate: `import { ListingHeader, ListingFilters } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { IconFolders, IconEdit, IconTrash } from "@tabler/icons-react";
 
 <ListingHeader
   title="Catálogo de Projetos"
   subtitle="Gerenciamento padronizado com filtros segmentados e grid canônica"
   icon={<IconFolders size={18} />}
-  badge={<StatusBadge variant="primary">Canônico</StatusBadge>}
   primaryActionLabel="Novo Projeto"
   onPrimaryAction={() => {}}
 />
