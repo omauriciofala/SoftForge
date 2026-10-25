@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.slices.dev_tasks.models import (
     DevTaskNoteType,
@@ -30,7 +30,9 @@ class DevTaskNoteResponse(BaseModel):
 
 class DevTaskCreate(BaseModel):
     title: str = Field(min_length=2, max_length=200, description="Título conciso da tarefa de desenvolvimento")
-    description: str | None = Field(default=None, description="Objetivo detalhado, contexto e instruções para o agente")
+    instruction: str | None = Field(default=None, description="Instrução detalhada para o agente executar a tarefa")
+    description: str | None = Field(default=None, description="Alias para instrução detalhada do agente")
+    slice_name: str = Field(default="core", min_length=1, max_length=100, description="Fatia vertical (slice) alvo da tarefa")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
     task_type: DevTaskType = Field(default=DevTaskType.FEATURE, description="Tipo da tarefa")
     priority: DevTaskPriority = Field(default=DevTaskPriority.MEDIUM, description="Nível de prioridade")
@@ -40,10 +42,20 @@ class DevTaskCreate(BaseModel):
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
 
+    @model_validator(mode="after")
+    def reconcile_instruction_and_description(self) -> "DevTaskCreate":
+        if self.instruction and not self.description:
+            self.description = self.instruction
+        elif self.description and not self.instruction:
+            self.instruction = self.description
+        return self
+
 
 class DevTaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=200)
+    instruction: str | None = None
     description: str | None = None
+    slice_name: str | None = Field(default=None, min_length=1, max_length=100)
     project_id: uuid.UUID | None = None
     task_type: DevTaskType | None = None
     priority: DevTaskPriority | None = None
@@ -53,6 +65,14 @@ class DevTaskUpdate(BaseModel):
     verification_command: str | None = Field(default=None, max_length=500)
     git_branch: str | None = Field(default=None, max_length=100)
     assigned_agent: str | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def reconcile_instruction_and_description(self) -> "DevTaskUpdate":
+        if self.instruction is not None and self.description is None:
+            self.description = self.instruction
+        elif self.description is not None and self.instruction is None:
+            self.instruction = self.description
+        return self
 
 
 class DevTaskClaim(BaseModel):
@@ -74,10 +94,14 @@ class DevTaskResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    task_number: int = 1
+    formatted_number: str = "#001"
+    slice_name: str = "core"
     workspace_id: uuid.UUID
     project_id: uuid.UUID | None
     title: str
-    description: str | None
+    instruction: str | None = None
+    description: str | None = None
     task_type: str
     priority: str
     status: str

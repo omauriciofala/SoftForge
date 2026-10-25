@@ -31,8 +31,8 @@ from src.slices.dev_tasks.service import (
     create_dev_task,
     ensure_default_workspace,
     fail_dev_task,
-    get_dev_task,
     list_dev_tasks,
+    resolve_dev_task_by_ref,
 )
 
 # Silencia logs de SQLAlchemy no stdout para não corromper o protocolo JSON-RPC do MCP
@@ -45,10 +45,10 @@ PROTOCOL_VERSION = "2024-11-05"
 
 
 async def init_local_database_if_needed() -> None:
-    """Garante tabelas criadas localmente no SQLite caso o servidor não esteja ativo."""
+    """Garante modelos descobertos e tabelas criadas localmente no SQLite caso necessário."""
     engine.echo = False
+    discover_and_import_models()
     if "sqlite" in settings.DATABASE_URL:
-        discover_and_import_models()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
@@ -69,7 +69,7 @@ async def resolve_target_workspace_id(session: Any, explicit_id: str | None = No
 TOOLS_DEFINITIONS = [
     {
         "name": "list_dev_tasks",
-        "description": "Lista tarefas de desenvolvimento registradas no SoftForge com filtros opcionais.",
+        "description": "Lista tarefas autônomas registradas pelo agente no SoftForge com filtros opcionais.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -82,6 +82,15 @@ TOOLS_DEFINITIONS = [
                     "type": "string",
                     "enum": ["low", "medium", "high", "urgent"],
                     "description": "Filtrar por prioridade",
+                },
+                "slice_name": {
+                    "type": "string",
+                    "description": "Filtrar por fatia vertical (slice), ex: 'storage', 'auth', 'design_system'",
+                },
+                "task_type": {
+                    "type": "string",
+                    "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"],
+                    "description": "Filtrar por tipo de tarefa",
                 },
                 "workspace_id": {
                     "type": "string",
@@ -97,13 +106,13 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "get_dev_task",
-        "description": "Obtém todos os detalhes técnicos, critérios de aceite e notas de progresso de uma tarefa.",
+        "description": "Obtém todos os detalhes técnicos, instrução de execução e notas de progresso de uma tarefa pelo número (#001 / 1) ou UUID.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "UUID da tarefa de desenvolvimento",
+                    "description": "Número sequencial da tarefa (ex: '1' ou '#001') ou UUID",
                 },
                 "workspace_id": {
                     "type": "string",
@@ -115,12 +124,18 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "create_dev_task",
-        "description": "Cria uma nova tarefa de desenvolvimento ou decompõe requisitos em subtarefas técnicas.",
+        "description": "Cria uma nova tarefa autônoma para o próprio agente executar (gera número sequencial automático #001, #002...).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Título conciso da tarefa"},
-                "description": {"type": "string", "description": "Objetivo, contexto e instruções para implementação"},
+                "instruction": {"type": "string", "description": "Instrução detalhada para o agente executar a tarefa"},
+                "description": {"type": "string", "description": "Alias para instruction"},
+                "slice_name": {
+                    "type": "string",
+                    "default": "core",
+                    "description": "Fatia vertical (slice) alvo da tarefa (ex: 'storage', 'auth', 'design_system', 'core')",
+                },
                 "task_type": {
                     "type": "string",
                     "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"],
@@ -143,7 +158,7 @@ TOOLS_DEFINITIONS = [
                 },
                 "verification_command": {
                     "type": "string",
-                    "description": "Comando a ser executado para verificar a tarefa (ex: 'pytest ...')",
+                    "description": "Comando a ser executado para verificar a tarefa (ex: 'python tools/scripts/verify.py')",
                 },
                 "git_branch": {"type": "string", "description": "Branch git associada"},
                 "assigned_agent": {"type": "string", "description": "Identificador do agente alocado"},
@@ -154,11 +169,11 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "claim_dev_task",
-        "description": "Assume a execução de uma tarefa por um agente de IA, alterando seu status para 'in_progress'.",
+        "description": "Assume a execução de uma tarefa por um agente de IA pelo número (#001 / 1) ou UUID, alterando seu status para 'in_progress'.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "UUID da tarefa"},
+                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
                 "agent_name": {"type": "string", "description": "Nome ou identificador do agente (ex: 'antigravity')"},
                 "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
             },
@@ -171,7 +186,7 @@ TOOLS_DEFINITIONS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "UUID da tarefa"},
+                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
                 "content": {"type": "string", "description": "Texto da anotação de progresso ou decisão"},
                 "author": {"type": "string", "default": "agent", "description": "Autor da nota"},
                 "note_type": {
@@ -186,11 +201,11 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "complete_dev_task",
-        "description": "Conclui a tarefa de desenvolvimento. Executa estritamente o comando de verificação configurado e exige retorno código 0.",
+        "description": "Conclui a tarefa de desenvolvimento pelo número (#001 / 1) ou UUID. Executa estritamente o comando de verificação configurado e exige retorno código 0.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "UUID da tarefa"},
+                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
                 "summary": {"type": "string", "description": "Resumo das alterações realizadas e justificativa"},
                 "execute_verification": {
                     "type": "boolean",
@@ -204,11 +219,11 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "fail_dev_task",
-        "description": "Reporta falha técnica ou impedimento irrecuperável na tarefa, alterando status para 'blocked' ou 'failed'.",
+        "description": "Reporta falha técnica ou impedimento irrecuperável na tarefa pelo número (#001 / 1) ou UUID, alterando status para 'blocked' ou 'failed'.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "UUID da tarefa"},
+                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
                 "reason": {"type": "string", "description": "Motivo da falha ou impedimento"},
                 "is_blocked": {
                     "type": "boolean",
@@ -237,12 +252,18 @@ async def handle_tool_call(tool_name: str, arguments: dict[str, Any]) -> dict[st
                 workspace_id=ws_id,
                 status=arguments.get("status"),
                 priority=arguments.get("priority"),
+                slice_name=arguments.get("slice_name"),
+                task_type=arguments.get("task_type"),
                 limit=arguments.get("limit", 20),
             )
             payload = [
                 {
                     "id": str(t.id),
+                    "task_number": t.task_number,
+                    "formatted_number": t.formatted_number,
+                    "slice_name": t.slice_name,
                     "title": t.title,
+                    "instruction": t.instruction,
                     "status": t.status,
                     "priority": t.priority,
                     "task_type": t.task_type,
@@ -255,23 +276,26 @@ async def handle_tool_call(tool_name: str, arguments: dict[str, Any]) -> dict[st
             return {"content": [{"type": "text", "text": json.dumps({"tasks": payload, "total": total}, indent=2)}]}
 
         elif tool_name == "get_dev_task":
-            task_id = uuid.UUID(arguments["task_id"])
-            task = await get_dev_task(session, ws_id, task_id)
+            task_ref = str(arguments["task_id"])
+            task = await resolve_dev_task_by_ref(session, ws_id, task_ref)
             task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
             await session.commit()
             return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
 
         elif tool_name == "create_dev_task":
+            instruction_text = arguments.get("instruction") or arguments.get("description")
             req = DevTaskCreate(
                 title=arguments["title"],
-                description=arguments.get("description"),
+                instruction=instruction_text,
+                description=instruction_text,
+                slice_name=arguments.get("slice_name") or "core",
                 task_type=DevTaskType(arguments.get("task_type", "feature")),
                 priority=DevTaskPriority(arguments.get("priority", "medium")),
                 target_files=arguments.get("target_files") or [],
                 acceptance_criteria=arguments.get("acceptance_criteria") or [],
                 verification_command=arguments.get("verification_command"),
                 git_branch=arguments.get("git_branch"),
-                assigned_agent=arguments.get("assigned_agent"),
+                assigned_agent=arguments.get("assigned_agent") or "antigravity",
             )
             task = await create_dev_task(session, ws_id, req)
             task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
@@ -279,33 +303,33 @@ async def handle_tool_call(tool_name: str, arguments: dict[str, Any]) -> dict[st
             return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
 
         elif tool_name == "claim_dev_task":
-            task_id = uuid.UUID(arguments["task_id"])
+            task_ref = str(arguments["task_id"])
             agent_name = arguments["agent_name"]
-            task = await claim_dev_task(session, ws_id, task_id, agent_name)
+            task = await claim_dev_task(session, ws_id, task_ref, agent_name)
             task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
             await session.commit()
             return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
 
         elif tool_name == "log_dev_task_progress":
-            task_id = uuid.UUID(arguments["task_id"])
+            task_ref = str(arguments["task_id"])
             req = DevTaskNoteCreate(
                 author=arguments.get("author", "agent"),
                 note_type=DevTaskNoteType(arguments.get("note_type", "progress")),
                 content=arguments["content"],
             )
-            note = await add_dev_task_note(session, ws_id, task_id, req)
+            note = await add_dev_task_note(session, ws_id, task_ref, req)
             await session.commit()
             return {
                 "content": [
                     {
                         "type": "text",
-                        "text": f"Nota registrada com sucesso (ID: {note.id}) para a tarefa {task_id}.",
+                        "text": f"Nota registrada com sucesso (ID: {note.id}) para a tarefa {task_ref}.",
                     }
                 ]
             }
 
         elif tool_name == "complete_dev_task":
-            task_id = uuid.UUID(arguments["task_id"])
+            task_ref = str(arguments["task_id"])
             summary = arguments["summary"]
             execute_verification = arguments.get("execute_verification", True)
 
@@ -313,7 +337,7 @@ async def handle_tool_call(tool_name: str, arguments: dict[str, Any]) -> dict[st
                 task = await complete_dev_task(
                     session=session,
                     workspace_id=ws_id,
-                    task_id=task_id,
+                    task_id=task_ref,
                     summary=summary,
                     execute_verification=execute_verification,
                 )
@@ -328,14 +352,14 @@ async def handle_tool_call(tool_name: str, arguments: dict[str, Any]) -> dict[st
                 }
 
         elif tool_name == "fail_dev_task":
-            task_id = uuid.UUID(arguments["task_id"])
+            task_ref = str(arguments["task_id"])
             reason = arguments["reason"]
             is_blocked = arguments.get("is_blocked", False)
             blocker_details = arguments.get("blocker_details")
             task = await fail_dev_task(
                 session=session,
                 workspace_id=ws_id,
-                task_id=task_id,
+                task_id=task_ref,
                 reason=reason,
                 is_blocked=is_blocked,
                 blocker_details=blocker_details,

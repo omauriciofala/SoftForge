@@ -26,8 +26,8 @@ from src.slices.dev_tasks.service import (
     create_dev_task,
     delete_dev_task,
     fail_dev_task,
-    get_dev_task,
     list_dev_tasks,
+    resolve_dev_task_by_ref,
     update_dev_task,
 )
 from src.slices.webhooks.service import trigger_webhook_event
@@ -63,6 +63,8 @@ async def create(
         event_type="dev_task.created",
         payload={
             "task_id": str(task.id),
+            "task_number": task.task_number,
+            "slice_name": task.slice_name,
             "title": task.title,
             "task_type": task.task_type,
             "priority": task.priority,
@@ -80,6 +82,8 @@ async def list_all(
     session: Annotated[AsyncSession, Depends(get_db)],
     task_status: str | None = Query(default=None, alias="status", description="Filtrar por status"),
     priority: str | None = Query(default=None, description="Filtrar por prioridade"),
+    slice_name: str | None = Query(default=None, description="Filtrar por fatia vertical (slice)"),
+    task_type: str | None = Query(default=None, description="Filtrar por tipo de tarefa"),
     project_id: uuid.UUID | None = Query(default=None, description="Filtrar por ID do projeto"),
     limit: int = Query(default=50, ge=1, le=100, description="Quantidade por página"),
     offset: int = Query(default=0, ge=0, description="Deslocamento para paginação"),
@@ -90,6 +94,8 @@ async def list_all(
         workspace_id=workspace_id,
         status=task_status,
         priority=priority,
+        slice_name=slice_name,
+        task_type=task_type,
         project_id=project_id,
         limit=limit,
         offset=offset,
@@ -103,19 +109,19 @@ async def list_all(
 @router.get("/{task_id}", response_model=DevTaskResponse)
 async def get_by_id(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> DevTaskResponse:
     _ = membership
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     return DevTaskResponse.model_validate(task)
 
 
 @router.patch("/{task_id}", response_model=DevTaskResponse)
 async def update(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     req: DevTaskUpdate,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -128,7 +134,7 @@ async def update(
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_item(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
@@ -139,7 +145,7 @@ async def delete_item(
 @router.post("/{task_id}/claim", response_model=DevTaskResponse)
 async def claim(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     req: DevTaskClaim,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -152,7 +158,7 @@ async def claim(
 @router.post("/{task_id}/notes", response_model=DevTaskNoteResponse, status_code=status.HTTP_201_CREATED)
 async def add_note(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     req: DevTaskNoteCreate,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -165,7 +171,7 @@ async def add_note(
 @router.post("/{task_id}/complete", response_model=DevTaskResponse)
 async def complete(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     req: DevTaskComplete,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -184,7 +190,7 @@ async def complete(
 @router.post("/{task_id}/fail", response_model=DevTaskResponse)
 async def fail(
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: str,
     req: DevTaskFail,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
