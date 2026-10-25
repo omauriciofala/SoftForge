@@ -59,7 +59,7 @@ Write the minimum amount of code needed to solve the problem reliably, cleanly, 
    - Solve the concrete problem first. Do not introduce 10 new environment variables, configurable feature toggles, or dynamic strategy resolvers unless explicitly requested.
 3. **Favor Idiomatic & Linear Control Flow:**
    - Python code should be idiomatic: standard `async/await`, Pydantic v2 validation, SQLAlchemy 2.0 type-annotated columns.
-   - Frontend code should be idiomatic React: explicit hooks, clean Tailwind utility classes, Lucide icons.
+   - Frontend code must strictly follow `/DESIGN.md` (Tabler visual design standard): canonical `<PageHeader />` / `<ListingHeader />` (`border-b pb-4`), `<ListingFilters />`, `<DataTableCard />`, `@tabler/icons-react` icons, and zero decorative Badges.
 4. **Resist Premature Generalization:**
    - Write code for the specific use case today. Refactor when you have three concrete instances, not zero.
 

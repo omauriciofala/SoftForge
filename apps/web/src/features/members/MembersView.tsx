@@ -4,8 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { Mail, Plus, UserCheck, Users } from "lucide-react";
+import { IconUsers } from "@tabler/icons-react";
+import { Mail, UserCheck } from "lucide-react";
 
 interface Member {
   id: string;
@@ -100,22 +102,14 @@ export const MembersView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Users className="h-6 w-6 text-primary" />
-            Equipe & Controle de Acesso (RBAC)
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Gerencie os membros da sua organização e envie convites por e-mail com tokens de 7 dias.
-          </p>
-        </div>
-
-        <Button onClick={() => setIsInviting(!isInviting)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Convidar Membro
-        </Button>
-      </div>
+      <ListingHeader
+        pretitle="Workspace • Governança de Acesso"
+        title="Equipe & Controle de Acesso (RBAC)"
+        subtitle="Gerencie os membros da sua organização e envie convites por e-mail com tokens de 7 dias."
+        icon={<IconUsers size={22} />}
+        primaryActionLabel="Convidar Membro"
+        onPrimaryAction={() => setIsInviting(!isInviting)}
+      />
 
       {isInviting && (
         <Card className="border-primary/40 bg-card/60 backdrop-blur">

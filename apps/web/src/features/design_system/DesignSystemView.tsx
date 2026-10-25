@@ -522,12 +522,13 @@ export const DesignSystemView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Topo Canônico do Módulo */}
+    <div className="space-y-5">
+      {/* Topo Canônico Tabler da Seção Ativa (border-b pb-4, sem Card empilhado abaixo) */}
       <PageHeader
-        title="DESIGN.MD — Catálogo de Componentes, Templates & UX/UI"
-        subtitle="Governança visual e biblioteca viva de componentes (@/components/ui/) para desenvolvedores e agentes autônomos."
-        icon={<IconLayout size={19} />}
+        pretitle={`DESIGN.MD • ${activeSection.groupId.toUpperCase()} (/design-system/${activeSection.id})`}
+        title={activeSection.title}
+        subtitle={activeSection.summary}
+        icon={<IconLayout size={22} />}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <Button
@@ -556,22 +557,6 @@ export const DesignSystemView: React.FC = () => {
       {/* Área Principal da Seção Selecionada (A Sub-Sidebar fica fora do conteúdo, entre a Sidebar e o Main) */}
       <div className="w-full space-y-5">
         <div className="w-full space-y-5">
-          {/* Cabeçalho da Seção Ativa */}
-          <Card className="border-border shadow-2xs">
-            <CardHeader className="pb-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-mono text-muted-foreground">
-                  /design-system/{activeSection.id}
-                </span>
-                <span className="text-[11px] text-muted-foreground font-mono">
-                  Arquivo base: <code>/DESIGN.md</code>
-                </span>
-              </div>
-              <CardTitle className="text-lg font-bold mt-1">{activeSection.title}</CardTitle>
-              <CardDescription className="text-xs">{activeSection.summary}</CardDescription>
-            </CardHeader>
-          </Card>
-
           {/* 1. SEÇÃO: DESIGN.MD & REGRAS IA */}
           {activeSection.id === "design-md" && (
             <div className="space-y-5">
@@ -1302,17 +1287,18 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    1. Topo Geral (&lt;PageHeader /&gt;) e Topo de Listagem (&lt;ListingHeader /&gt;)
+                    1. Topo de Página Padrão Tabler (&lt;PageHeader /&gt; e &lt;ListingHeader /&gt; com border-b pb-4)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Altura mínima padronizada de <code>60px</code>, ícone temático, título em caixa alta limpo (sem badges) e slot de ações.
+                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, <code>pretitle</code> opcional, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> e slot de ações à direita.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <ListingHeader
+                    pretitle="Operacional • Atendimento de Campo"
                     title="Gestão de Ordens de Serviço e Campo"
                     subtitle="Acompanhamento em tempo real de equipes, SLA e materiais aplicados"
-                    icon={<IconFolders size={18} />}
+                    icon={<IconFolders size={22} />}
                     primaryActionLabel="Nova Ordem de Serviço"
                     onPrimaryAction={() =>
                       setLastActionFeedback("Botão + Nova Ordem de Serviço clicado")

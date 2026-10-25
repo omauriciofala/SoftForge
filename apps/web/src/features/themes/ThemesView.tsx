@@ -2,8 +2,10 @@ import React, { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
+import { IconLayout, IconPalette } from "@tabler/icons-react";
 import {
   Check,
   CheckCircle2,
@@ -11,8 +13,6 @@ import {
   ChevronUp,
   Code2,
   Cpu,
-  Layout,
-  Palette,
   Square,
 } from "lucide-react";
 
@@ -121,28 +121,24 @@ export const ThemesView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Palette className="h-6 w-6 text-primary" />
-            Temas & White-Labeling Agnóstico
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant.
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => navigate("/design-system")}
-          className="text-xs h-8 gap-1.5 shrink-0"
-        >
-          <Layout className="h-3.5 w-3.5 text-primary" />
-          <span>Catálogo Design.md & UI (/design-system)</span>
-        </Button>
-      </div>
+      <PageHeader
+        pretitle="Operador do Tenant • Identidade Visual"
+        title="Temas & White-Labeling Agnóstico"
+        subtitle="Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant."
+        icon={<IconPalette size={22} />}
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigate("/design-system")}
+            className="text-xs h-8 gap-1.5 shrink-0"
+          >
+            <IconLayout size={14} className="text-primary" />
+            <span>Catálogo Design.md & UI (/design-system)</span>
+          </Button>
+        }
+      />
 
       {savedSuccess && (
         <div className="bg-green-500/10 border border-green-500/30 text-green-700 dark:text-green-300 p-3 rounded-lg text-xs flex items-center gap-2">

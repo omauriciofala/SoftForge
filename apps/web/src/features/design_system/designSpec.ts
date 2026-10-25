@@ -166,7 +166,9 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (\`DashboardLayout\`, \`Projetos\`, \`Tarefas IA\`, \`Auditoria\`, \`Design.md\`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
   - **Zero Scroll Artificial em Caixas Internas:** É proibido usar \`max-h-* overflow-y-auto\` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (\`<pre>\`, \`<code>\`, \`DESIGN.md\`) deve quebrar a linha normalmente com \`whitespace-pre-wrap break-words\`.
-- **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\`):** Card plano de \`60px\`, ícone temático em moldura \`bg-primary/10\`, título uppercase limpo (sem badge) e slot de ações.
+- **Topo de Página Padrão Tabler (\`<PageHeader />\` / \`<ListingHeader />\` com \`border-b pb-4\`):**
+  - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** 100% das \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\`.
+  - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), \`pretitle\` opcional (\`text-[11px] uppercase\`), \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight\`), \`subtitle\` discreto abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.

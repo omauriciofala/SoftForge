@@ -3,8 +3,10 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { FolderGit2, Plus, Sparkles } from "lucide-react";
+import { IconFolders } from "@tabler/icons-react";
+import { Sparkles } from "lucide-react";
 
 interface Task {
   id: string;
@@ -110,21 +112,14 @@ export const ProjectsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <FolderGit2 className="h-6 w-6 text-primary" />
-            Projetos & Tarefas
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA.
-          </p>
-        </div>
-        <Button onClick={() => setIsCreatingProject(!isCreatingProject)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Novo Projeto
-        </Button>
-      </div>
+      <ListingHeader
+        pretitle="Workspace • Gestão de Produto"
+        title="Projetos & Tarefas"
+        subtitle="Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA."
+        icon={<IconFolders size={22} />}
+        primaryActionLabel="Novo Projeto"
+        onPrimaryAction={() => setIsCreatingProject(!isCreatingProject)}
+      />
 
       {isCreatingProject && (
         <Card className="border-primary/40 bg-card/60 backdrop-blur shadow-sm">

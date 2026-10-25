@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import type { WhatsAppInstance } from "./types";
@@ -70,45 +71,47 @@ export const WhatsAppView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
-      {/* Navigation Sub-Tabs */}
-      <div className="flex items-center justify-between border-b border-border pb-2">
-        <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">
-          <button
-            onClick={() => switchSubTab("instances")}
-            className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-              activeSubTab === "instances"
-                ? "bg-card text-foreground shadow-xs border border-border"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <IconServer className="h-4 w-4" />
-            <span>Gerenciar Instâncias</span>
-            {instances.length > 0 && (
-              <span className="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px] bg-muted font-mono">
-                {instances.length}
-              </span>
-            )}
-          </button>
+    <div className="space-y-6">
+      <PageHeader
+        pretitle="Comunicação Omnichannel • Motor whatsmeow (Go)"
+        title="WhatsApp & Atendimento"
+        subtitle="Gerencie instâncias conectadas via QR Code, sessões persistentes e chat de teste em tempo real."
+        icon={<IconBrandWhatsapp size={22} />}
+        actions={
+          <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">
+            <button
+              type="button"
+              onClick={() => switchSubTab("instances")}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                activeSubTab === "instances"
+                  ? "bg-card text-foreground shadow-xs border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <IconServer className="h-4 w-4" />
+              <span>Gerenciar Instâncias</span>
+              {instances.length > 0 && (
+                <span className="ml-1.5 font-mono text-[10px] opacity-75">
+                  ({instances.length})
+                </span>
+              )}
+            </button>
 
-          <button
-            onClick={() => switchSubTab("chat")}
-            className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-              activeSubTab === "chat"
-                ? "bg-card text-foreground shadow-xs border border-border text-emerald-600"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <IconMessageDots className="h-4 w-4 text-emerald-600" />
-            <span>Chat de Teste</span>
-          </button>
-        </div>
-
-        <div className="flex items-center space-x-2 text-xs text-muted-foreground hidden sm:flex">
-          <IconBrandWhatsapp className="h-4 w-4 text-emerald-500" />
-          <span>Motor whatsmeow (Go Gateway)</span>
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={() => switchSubTab("chat")}
+              className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                activeSubTab === "chat"
+                  ? "bg-card text-foreground shadow-xs border border-border text-emerald-600"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <IconMessageDots className="h-4 w-4 text-emerald-600" />
+              <span>Chat de Teste</span>
+            </button>
+          </div>
+        }
+      />
 
       {/* Tab Content */}
       {activeSubTab === "instances" ? (

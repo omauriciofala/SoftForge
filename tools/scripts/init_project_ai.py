@@ -31,6 +31,7 @@ def sync_ai_guidelines(target_dir: Path) -> None:
         (".agents/rules/vertical-slices.md", target_dir / ".agents" / "rules" / "vertical-slices.md"),
         (".agents/rules/file-locking.md", target_dir / ".agents" / "rules" / "file-locking.md"),
         ("AGENTS.md", target_dir / "AGENTS.md"),
+        ("DESIGN.md", target_dir / "DESIGN.md"),
         ("CLAUDE.md", target_dir / "CLAUDE.md"),
         (".github/copilot-instructions.md", target_dir / ".github" / "copilot-instructions.md"),
     ]

@@ -579,9 +579,15 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                 }
             }
 
-            // Regra Registry: Todo *View.tsx deve exportar FEATURE_META ou estar mapeado em DEFAULT_FEATURE_META no registry.tsx
+            // Regra Registry & Tabler PageHeader: Todo *View.tsx deve exportar FEATURE_META (ou constar em DEFAULT_FEATURE_META) e usar <PageHeader /> ou <ListingHeader />
             if file_name.ends_with("View.tsx") {
                 registered_views += 1;
+                if !content.contains("<PageHeader") && !content.contains("<ListingHeader") {
+                    violations.push(format!(
+                        "{}: View '{}' não utiliza <PageHeader /> nem <ListingHeader /> (Padrão Tabler obrigatório do DESIGN.md).",
+                        rel, parent_folder
+                    ));
+                }
                 let in_default_registry =
                     registry_content.contains(&format!("{}: {{", parent_folder));
                 let has_local_meta = content.contains("FEATURE_META");

@@ -4,7 +4,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { IconDatabase, IconUpload } from "@tabler/icons-react";
 import {
   ClipboardPaste,
   Crop,
@@ -147,35 +149,19 @@ export const StorageView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Cabeçalho Principal */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <HardDrive className="h-6 w-6 text-primary" />
-            Hub de Storage, Anexos & Mídias
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Central multi-módulo de anexos, documentos e imagens com miniaturas WebP, colagem{" "}
-            <kbd className="px-1.5 py-0.5 text-[11px] font-mono bg-muted border rounded">Ctrl+V</kbd>{" "}
-            e ferramenta de recorte (Crop).
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            onClick={() => {
-              setActiveFileForModal(null);
-              setPastedFileForModal(null);
-              setModalOpen(true);
-            }}
-            className="gap-2 font-semibold shadow-sm"
-          >
-            <Upload className="h-4 w-4" />
-            Novo Anexo (Ctrl + V)
-          </Button>
-        </div>
-      </div>
+      <ListingHeader
+        pretitle="Acervo Persistente • /var/repo & S3"
+        title="Hub de Storage, Anexos & Mídias"
+        subtitle="Central multi-módulo de anexos, documentos e imagens com miniaturas WebP, colagem Ctrl+V e ferramenta de recorte (Crop)."
+        icon={<IconDatabase size={22} />}
+        primaryActionLabel="Novo Anexo (Ctrl + V)"
+        primaryActionIcon={<IconUpload size={15} stroke={2} />}
+        onPrimaryAction={() => {
+          setActiveFileForModal(null);
+          setPastedFileForModal(null);
+          setModalOpen(true);
+        }}
+      />
 
       {/* Cards de Indicadores do Storage */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
