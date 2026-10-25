@@ -58,7 +58,6 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
           (item) =>
             item.title.toLowerCase().includes(q) ||
             item.id.toLowerCase().includes(q) ||
-            (item.badge && item.badge.toLowerCase().includes(q)) ||
             (item.summary && item.summary.toLowerCase().includes(q))
         ),
       }))
@@ -219,19 +218,6 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                       )}
                       <span className="truncate leading-tight">{item.title}</span>
                     </span>
-
-                    {item.badge && (
-                      <span
-                        className={cn(
-                          "rounded px-1.5 py-0.2 font-mono text-[9px] shrink-0",
-                          isActive
-                            ? "bg-primary/15 text-primary font-bold"
-                            : "bg-muted text-muted-foreground"
-                        )}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
                   </a>
                 );
               })}
@@ -245,9 +231,6 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
         <div className="px-2.5 py-1.5 border-t border-border bg-card/50 flex items-center justify-between text-[9px] font-mono text-muted-foreground shrink-0">
           <span className="truncate">
             /{featureSlug}/{activeSubId}
-          </span>
-          <span className="uppercase text-[8px] px-1.5 py-0.2 rounded bg-muted border border-border">
-            Sub-Nav
           </span>
         </div>
       )}

@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { updateDocumentTitle, useRouter } from "@/core/router";
@@ -141,11 +140,8 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
             <span>⚡</span> SoftForge
           </span>
           <span className="text-muted-foreground">/</span>
-          <Badge variant="outline" className="font-mono text-xs">
+          <span className="text-xs font-semibold text-foreground">
             Docs & Manual
-          </Badge>
-          <span className="hidden sm:inline-block font-mono text-[11px] text-muted-foreground bg-muted px-2 py-0.5 rounded border border-border">
-            /docs/{activeArticle.id}
           </span>
         </div>
 
@@ -227,10 +223,10 @@ export const DocsViewer: React.FC<DocsViewerProps> = ({ onClose }) => {
 
         {/* Article Content Viewer */}
         <main className="flex-1 p-6 md:p-10 max-w-4xl space-y-6">
-          <div className="space-y-2">
-            <Badge variant="secondary" className="text-xs">
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wider text-primary">
               {activeArticle.category}
-            </Badge>
+            </span>
             <h1 className="text-3xl font-extrabold tracking-tight text-foreground">
               {activeArticle.title}
             </h1>

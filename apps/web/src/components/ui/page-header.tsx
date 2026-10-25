@@ -8,7 +8,6 @@ export interface PageHeaderProps {
   title: string;
   subtitle?: string;
   icon?: React.ReactNode;
-  badge?: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
 }
@@ -17,7 +16,6 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   subtitle,
   icon,
-  badge,
   actions,
   className,
 }) => {
@@ -39,7 +37,6 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
             <h1 className="text-sm font-bold uppercase tracking-wide text-foreground truncate">
               {title}
             </h1>
-            {badge}
           </div>
           {subtitle && (
             <p className="text-xs text-muted-foreground truncate mt-0.5">{subtitle}</p>
@@ -139,15 +136,8 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
               {tab.icon}
               <span>{tab.label}</span>
               {tab.count !== undefined && (
-                <span
-                  className={cn(
-                    "rounded-full px-1.5 py-0.2 font-mono text-[10px]",
-                    isActive
-                      ? "bg-primary/15 text-primary font-bold"
-                      : "bg-muted text-muted-foreground"
-                  )}
-                >
-                  {tab.count}
+                <span className="font-mono text-[10px] opacity-75">
+                  ({tab.count})
                 </span>
               )}
             </button>

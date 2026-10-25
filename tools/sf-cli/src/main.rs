@@ -508,6 +508,36 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         violations.push("Arquivo obrigatório '/DESIGN.md' ausente na raiz do repositório.".to_string());
     }
 
+    // 1.1 Regra Pétrea DESIGN.md: Proibição absoluta de Badges em Sidebars, Sub-Sidebars, Menus/Selects e PageHeaders
+    let badge_free_files = [
+        "apps/web/src/features/dashboard/DashboardLayout.tsx",
+        "apps/web/src/components/ui/secondary-sidebar.tsx",
+        "apps/web/src/components/ui/searchable-select.tsx",
+        "apps/web/src/components/ui/page-header.tsx",
+        "apps/web/src/features/registry.tsx",
+    ];
+    for rel_file in &badge_free_files {
+        let full_path = repo_root.join(rel_file);
+        if let Ok(content) = fs::read_to_string(&full_path) {
+            for (line_idx, line) in content.lines().enumerate() {
+                let trimmed = line.trim();
+                if !trimmed.starts_with("//")
+                    && !trimmed.starts_with('*')
+                    && (trimmed.contains("<Badge")
+                        || trimmed.contains("<StatusBadge")
+                        || trimmed.contains("badge?:")
+                        || trimmed.contains(".badge"))
+                {
+                    violations.push(format!(
+                        "{}:{}: Uso proibido de Badge em Sidebar/Menu/Select/Header (Regra Pétrea DESIGN.md: zero badges em menus/cabeçalhos).",
+                        rel_file,
+                        line_idx + 1
+                    ));
+                }
+            }
+        }
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =

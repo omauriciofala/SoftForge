@@ -19,7 +19,6 @@ import {
 export interface SubNavItem {
   id: string;
   title: string;
-  badge?: string;
   summary?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon?: React.ComponentType<any>;

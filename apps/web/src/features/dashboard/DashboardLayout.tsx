@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -178,9 +177,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                 </span>
               </div>
             </a>
-            <Badge variant="outline" className="text-[9px] font-mono px-1.5 py-0 border-border text-muted-foreground">
-              {activeTheme?.theme_engine || "tabler"}
-            </Badge>
           </div>
 
           {/* Workspace Switcher - Linha única compacta */}
@@ -276,9 +272,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                     />
                     <span className="truncate leading-tight">{item.label}</span>
                   </span>
-                  <span className="text-[9px] font-mono opacity-0 group-hover:opacity-60 transition-opacity shrink-0">
-                    /{item.slug}
-                  </span>
                 </a>
               );
             })}
@@ -328,7 +321,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         <header className="h-14 sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
           {/* Breadcrumb / Title */}
           <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground font-medium">Dashboard</span>
+            <span className="text-muted-foreground font-medium">
+              {activeWorkspace ? activeWorkspace.name : "Dashboard"}
+            </span>
             <IconChevronRight size={14} className="text-muted-foreground" stroke={1.5} />
             <span className="font-semibold text-foreground">
               {currentNav?.label || "Geral"}
@@ -340,14 +335,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   {activeSubItem?.title || segments[1]}
                 </span>
               </>
-            )}
-            <span className="hidden sm:inline-block ml-1 font-mono text-[10px] bg-muted/60 text-muted-foreground px-1.5 py-0.5 rounded border border-border">
-              {pathname}
-            </span>
-            {activeWorkspace && (
-              <span className="ml-1 font-mono text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20">
-                {activeWorkspace.name}
-              </span>
             )}
           </div>
 

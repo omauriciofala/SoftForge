@@ -103,31 +103,26 @@ const SAMPLE_CITIES: SearchableOption[] = [
     value: "sp-capital",
     label: "São Paulo — SP",
     subtitle: "Regional Sudeste • Hub Principal",
-    badge: "SP",
   },
   {
     value: "bh-mg",
     label: "Belo Horizonte — MG",
     subtitle: "Regional Sudeste • Base Operacional",
-    badge: "MG",
   },
   {
     value: "curitiba-pr",
     label: "Curitiba — PR",
     subtitle: "Regional Sul • Fibra & Backbone",
-    badge: "PR",
   },
   {
     value: "recife-pe",
     label: "Recife — PE",
     subtitle: "Regional Nordeste • POP Atlântico",
-    badge: "PE",
   },
   {
     value: "goiania-go",
     label: "Goiânia — GO",
     subtitle: "Regional Centro-Oeste • Frotas & Campo",
-    badge: "GO",
   },
 ];
 
@@ -263,7 +258,6 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
           <span className="font-mono text-xs font-semibold text-foreground break-words">
             {title}
           </span>
-          <StatusBadge variant="neutral">Quebra de Linha Natural • Sem Scroll Interno</StatusBadge>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -534,19 +528,8 @@ export const DesignSystemView: React.FC = () => {
         title="DESIGN.MD — Catálogo de Componentes, Templates & UX/UI"
         subtitle="Governança visual e biblioteca viva de componentes (@/components/ui/) para desenvolvedores e agentes autônomos."
         icon={<IconLayout size={19} />}
-        badge={<StatusBadge variant="primary" dot>Core Slice</StatusBadge>}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="hidden xl:flex items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1 text-[11px]">
-              <span
-                className="h-3 w-3 rounded-full border border-border"
-                style={{ backgroundColor: currentPrimaryColor }}
-              />
-              <span className="font-mono text-muted-foreground">
-                {currentPrimaryColor} • raio {currentRadius}
-              </span>
-            </div>
-
             <Button
               size="sm"
               variant="outline"
@@ -577,12 +560,9 @@ export const DesignSystemView: React.FC = () => {
           <Card className="border-border shadow-2xs">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <StatusBadge variant="primary">{activeSection.badge}</StatusBadge>
-                  <code className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded border border-border">
-                    /design-system/{activeSection.id}
-                  </code>
-                </div>
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  /design-system/{activeSection.id}
+                </span>
                 <span className="text-[11px] text-muted-foreground font-mono">
                   Arquivo base: <code>/DESIGN.md</code>
                 </span>
@@ -600,9 +580,10 @@ export const DesignSystemView: React.FC = () => {
                 <Card className="border-border">
                   <CardHeader className="pb-2">
                     <div className="flex items-center justify-between">
-                      <StatusBadge variant="info" icon={<IconPalette size={12} />}>
-                        /temas (Operador)
-                      </StatusBadge>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+                        <IconPalette size={14} />
+                        <span>/temas (Operador)</span>
+                      </span>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -632,9 +613,10 @@ export const DesignSystemView: React.FC = () => {
                 <Card className="border-primary/40 bg-primary/5">
                   <CardHeader className="pb-2">
                     <div className="flex items-center justify-between">
-                      <StatusBadge variant="primary" icon={<IconLayout size={12} />}>
-                        /design-system (Devs & IA)
-                      </StatusBadge>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
+                        <IconLayout size={14} />
+                        <span>/design-system (Devs & IA)</span>
+                      </span>
                       <span className="font-mono text-[10px] text-primary font-semibold">
                         Você está aqui
                       </span>
@@ -753,10 +735,10 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Badges Semânticos Suaves (&lt;StatusBadge /&gt;)
+                    Badges Semânticos Suaves (&lt;StatusBadge /&gt;) — Uso Exclusivo sob Pedido Explícito
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Pílulas semânticas de alto contraste compatíveis com Light e Dark mode para status de tabelas e cards.
+                    <strong>Regra Pétrea:</strong> É estritamente proibido usar Badges em Sidebars, Sub-Sidebars, Menus, Selects, PageHeaders ou CardHeaders. Utilize apenas quando explicitamente solicitado pelo usuário (ex.: coluna de status de tabela).
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -958,9 +940,9 @@ export const DesignSystemView: React.FC = () => {
                       <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
                         Máscaras Brasileiras e Técnicas (&lt;MaskedInput /&gt;)
                       </h4>
-                      <StatusBadge variant="warning">
+                      <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400">
                         Proibido &lt;input type=&quot;date&quot;&gt; nativo
-                      </StatusBadge>
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1235,9 +1217,9 @@ export const DesignSystemView: React.FC = () => {
                         Gatilho quadrado <code>h-8 w-8</code> sem caret. Obrigatório na 1ª coluna de tabelas e no canto direito da barra de filtros.
                       </CardDescription>
                     </div>
-                    <StatusBadge variant="danger">
+                    <span className="font-mono text-[10px] font-semibold text-destructive">
                       Regra Pétrea: Ícone + Rótulo Obrigatórios
-                    </StatusBadge>
+                    </span>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -1301,12 +1283,12 @@ export const DesignSystemView: React.FC = () => {
                     <CardTitle className="text-sm font-bold">
                       Sub-Sidebar Contextual do Shell (&lt;SecondarySidebar /&gt; / FEATURE_META.subNav)
                     </CardTitle>
-                    <StatusBadge variant="primary" dot>
-                      Entre a Sidebar e o Conteúdo
-                    </StatusBadge>
+                    <span className="font-mono text-[10px] font-semibold text-primary">
+                      Entre a Sidebar e o Conteúdo • Sem Badges
+                    </span>
                   </div>
                   <CardDescription className="text-xs">
-                    A barra lateral secundária que você está usando à esquerda fica <strong>fora da área de conteúdo (<code>&lt;main&gt;</code>)</strong>, posicionada entre a Sidebar Principal (<code>w-64</code>) e o bloco <code>[Topbar + Conteúdo]</code>, com topo <code>h-16</code> alinhado e opção de recolher.
+                    A barra lateral secundária que você está usando à esquerda fica <strong>fora da área de conteúdo (<code>&lt;main&gt;</code>)</strong>, posicionada abaixo da Topbar existente, entre a Sidebar Principal (<code>w-60</code>) e o Conteúdo, sem nenhum Badge nos itens de menu.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1323,7 +1305,7 @@ export const DesignSystemView: React.FC = () => {
                     1. Topo Geral (&lt;PageHeader /&gt;) e Topo de Listagem (&lt;ListingHeader /&gt;)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Altura mínima padronizada de <code>60px</code>, ícone temático, título em caixa alta, badge e slot de ações.
+                    Altura mínima padronizada de <code>60px</code>, ícone temático, título em caixa alta limpo (sem badges) e slot de ações.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -1331,7 +1313,6 @@ export const DesignSystemView: React.FC = () => {
                     title="Gestão de Ordens de Serviço e Campo"
                     subtitle="Acompanhamento em tempo real de equipes, SLA e materiais aplicados"
                     icon={<IconFolders size={18} />}
-                    badge={<StatusBadge variant="success" dot>Operacional</StatusBadge>}
                     primaryActionLabel="Nova Ordem de Serviço"
                     onPrimaryAction={() =>
                       setLastActionFeedback("Botão + Nova Ordem de Serviço clicado")
@@ -1665,9 +1646,13 @@ export const DesignSystemView: React.FC = () => {
                           </td>
                           <td className="px-3 py-2.5">
                             {feat.category === "core" ? (
-                              <StatusBadge variant="primary">Core</StatusBadge>
+                              <span className="font-mono text-[11px] font-semibold text-primary">
+                                Core
+                              </span>
                             ) : (
-                              <StatusBadge variant="purple">Addon Opcional</StatusBadge>
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                Addon Opcional
+                              </span>
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-right">
