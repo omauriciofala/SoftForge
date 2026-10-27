@@ -1,7 +1,5 @@
-import hashlib
 import io
 import re
-import struct
 import uuid
 from pathlib import Path
 from typing import Any
@@ -10,6 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.core.accel import extract_image_dimensions, sha256_bytes
 from src.core.errors import AppException, NotFoundException
 from src.slices.auth.models import User
 from src.slices.storage.models import StoredFile
@@ -23,8 +22,8 @@ def sanitize_filename(filename: str) -> str:
 
 
 def compute_sha256(data: bytes) -> str:
-    """Calcula o hash SHA-256 dos bytes do arquivo para integridade e cache-busting."""
-    return hashlib.sha256(data).hexdigest()
+    """Calcula o hash SHA-256 dos bytes do arquivo via motor nativo Rust (sf_accel)."""
+    return sha256_bytes(data)
 
 
 def get_local_storage_root() -> Path:
@@ -77,30 +76,8 @@ def delete_bytes(storage_path: str | None) -> None:
 
 
 def _extract_dimensions_fallback(data: bytes) -> tuple[int | None, int | None]:
-    """Extrai dimensões (width, height) de cabeçalhos PNG, GIF ou JPEG em Python puro."""
-    if len(data) >= 24 and data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR":
-        w, h = struct.unpack(">II", data[16:24])
-        return (w if w > 0 else None, h if h > 0 else None)
-    if len(data) >= 10 and data[:6] in (b"GIF87a", b"GIF89a"):
-        w, h = struct.unpack("<HH", data[6:10])
-        return (w if w > 0 else None, h if h > 0 else None)
-    if len(data) > 4 and data.startswith(b"\xff\xd8"):
-        idx = 2
-        while idx + 9 < len(data):
-            if data[idx] != 0xFF:
-                idx += 1
-                continue
-            marker = data[idx + 1]
-            if marker in (0xC0, 0xC1, 0xC2, 0xC3):
-                h, w = struct.unpack(">HH", data[idx + 5 : idx + 9])
-                return (w if w > 0 else None, h if h > 0 else None)
-            if idx + 4 > len(data):
-                break
-            seg_len = struct.unpack(">H", data[idx + 2 : idx + 4])[0]
-            if seg_len < 2:
-                break
-            idx += 2 + seg_len
-    return None, None
+    """Extrai dimensões (width, height) de PNG, GIF, JPEG ou WebP via motor Rust (sf_accel)."""
+    return extract_image_dimensions(data)
 
 
 def process_image_and_thumbnail(

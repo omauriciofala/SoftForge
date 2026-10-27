@@ -3,7 +3,9 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Bell, Check, CheckCheck, Filter, Radio, Sparkles } from "lucide-react";
+import { PageHeader } from "@/components/ui/page-header";
+import { IconBell } from "@tabler/icons-react";
+import { Check, CheckCheck, Filter, Radio, Sparkles } from "lucide-react";
 
 interface NotificationItem {
   id: string;
@@ -78,36 +80,32 @@ export const NotificationsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Bell className="h-6 w-6 text-primary" />
-            Central de Notificações
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Avisos de sistema, eventos assíncronos e atualizações entregues via WebSockets.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setUnreadOnly(!unreadOnly)}
-            className="gap-1.5"
-          >
-            <Filter className="h-4 w-4" />
-            {unreadOnly ? "Mostrando Apenas Não Lidas" : "Todas as Notificações"}
-          </Button>
-
-          {unreadCount > 0 && (
-            <Button size="sm" onClick={handleMarkAllRead} className="gap-1.5">
-              <CheckCheck className="h-4 w-4" />
-              Marcar Todas como Lidas
+      <PageHeader
+        pretitle="Tempo Real • WebSocket"
+        title="Central de Notificações"
+        subtitle="Avisos de sistema, eventos assíncronos e atualizações entregues via WebSockets."
+        icon={<IconBell size={22} />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setUnreadOnly(!unreadOnly)}
+              className="gap-1.5 h-8 text-xs"
+            >
+              <Filter className="h-4 w-4" />
+              {unreadOnly ? "Mostrando Apenas Não Lidas" : "Todas as Notificações"}
             </Button>
-          )}
-        </div>
-      </div>
+
+            {unreadCount > 0 && (
+              <Button size="sm" onClick={handleMarkAllRead} className="gap-1.5 h-8 text-xs">
+                <CheckCheck className="h-4 w-4" />
+                Marcar Todas como Lidas
+              </Button>
+            )}
+          </div>
+        }
+      />
 
       <div className="flex items-center gap-2 bg-muted/40 p-3 rounded-lg border text-xs text-muted-foreground">
         <Radio className="h-4 w-4 text-green-500 animate-pulse" />

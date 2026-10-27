@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { FolderGit2, Plus, Sparkles } from "lucide-react";
+import { IconFolders } from "@tabler/icons-react";
+import { Sparkles } from "lucide-react";
 
 interface Task {
   id: string;
@@ -111,21 +112,14 @@ export const ProjectsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <FolderGit2 className="h-6 w-6 text-primary" />
-            Projetos & Tarefas
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA.
-          </p>
-        </div>
-        <Button onClick={() => setIsCreatingProject(!isCreatingProject)} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Novo Projeto
-        </Button>
-      </div>
+      <ListingHeader
+        pretitle="Workspace • Gestão de Produto"
+        title="Projetos & Tarefas"
+        subtitle="Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA."
+        icon={<IconFolders size={22} />}
+        primaryActionLabel="Novo Projeto"
+        onPrimaryAction={() => setIsCreatingProject(!isCreatingProject)}
+      />
 
       {isCreatingProject && (
         <Card className="border-primary/40 bg-card/60 backdrop-blur shadow-sm">
@@ -194,9 +188,9 @@ export const ProjectsView: React.FC = () => {
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <CardTitle className="text-base font-semibold truncate">{proj.name}</CardTitle>
-                    <Badge variant="outline" className="text-xs shrink-0">
+                    <span className="text-xs font-mono text-muted-foreground shrink-0">
                       {proj.tasks_count} tarefas
-                    </Badge>
+                    </span>
                   </div>
                   {proj.description && (
                     <CardDescription className="text-xs line-clamp-2">{proj.description}</CardDescription>
@@ -229,7 +223,7 @@ export const ProjectsView: React.FC = () => {
                         </Button>
                       </form>
 
-                      <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                      <div className="space-y-1.5">
                         {tasks.length === 0 ? (
                           <p className="text-[11px] text-muted-foreground text-center py-2">
                             Nenhuma tarefa ativa.
@@ -241,9 +235,9 @@ export const ProjectsView: React.FC = () => {
                               className="flex items-center justify-between bg-muted/40 px-2 py-1.5 rounded text-xs"
                             >
                               <span className="truncate">{task.title}</span>
-                              <Badge variant="secondary" className="text-[10px] shrink-0">
+                              <span className="font-mono text-[10px] uppercase text-muted-foreground shrink-0">
                                 {task.status}
-                              </Badge>
+                              </span>
                             </div>
                           ))
                         )}

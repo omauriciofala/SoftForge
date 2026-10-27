@@ -87,3 +87,8 @@ staging/*
 !staging/.gitkeep
 !staging/README.md
 !staging/TEMPLATE_EXTRACTION.md
+
+# Rust Surgical Tooling & Native Accelerator (ADR-0005)
+target/
+!apps/api/src/core/bin/
+!apps/api/src/core/bin/libsf_accel.so

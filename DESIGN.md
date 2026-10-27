@@ -1,0 +1,122 @@
+# SoftForge — Design System & UI/UX Specification (`DESIGN.md`)
+
+> **Fonte Única de Verdade Visual para Desenvolvedores e Agentes de IA (`Antigravity` & `Hermes`)**  
+> **Vitrine Interativa ao Vivo:** `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`)  
+> **Painel do Operador (White-Labeling por Tenant):** `/temas` (`apps/web/src/features/themes/ThemesView.tsx`)
+
+---
+
+## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
+
+1. **`/temas` (Opções do Tema — Operador do Workspace):**
+   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Logotipo** e **CSS Customizado**.
+   - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--primary`, `--radius`) em todo o DOM.
+2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
+   - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
+   - Todo componente de `@/components/ui/` obedece automaticamente aos tokens definidos em `/temas` (ex.: se o operador escolher `0px` em `/temas`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
+
+---
+
+## 2. Regras Inegociáveis de Tokens e Cores
+
+- **Proibição de Cores Fixas Arbitrárias:** NUNCA utilize cores hardcoded (`bg-blue-600`, `#1abb9c`, `#2A3F54`) para elementos estruturais ou ações primárias. Utilize sempre os tokens semânticos do tema:
+  - `bg-primary text-primary-foreground` (Ação primária do tenant)
+  - `bg-card text-card-foreground border-border` (Superfícies e containers)
+  - `bg-muted text-muted-foreground` (Fundos secundários, cabeçalhos de tabela e estados neutros)
+  - `bg-destructive text-destructive-foreground` (Exclusão e erros críticos)
+- **Regra Pétrea sobre Uso de Badges (`<StatusBadge />` / `<Badge />`) — Opt-In Estrito:**
+  - **PROIBIÇÃO ABSOLUTA EM SIDEBARS, MENUS E CABEÇALHOS:** NUNCA utilize Badges ou pílulas decorativas em Sidebars (`DashboardLayout`), Sub-Sidebars (`SecondarySidebar`), Topbar, Menus/Selects (`SearchableSelect`, `ActionMenu`), `PageHeader` ou `CardHeader`.
+  - **USO EXCLUSIVO SOB PEDIDO EXPLÍCITO:** O componente `<StatusBadge />` existe apenas para quando o usuário **pedir explicitamente** um indicador de status (ex.: na coluna `Status` de uma tabela). Agentes e desenvolvedores nunca devem espalhar badges decorativos pelo site sem necessidade.
+
+### 2.1 Matriz Oficial de Tipografia e Tamanho de Fontes/Ícones (Padrão Tabler)
+
+| Componente / Região da UI | Tamanho (`px` / `rem`) | Ícone `@tabler/icons-react` | Classe Tailwind Oficial |
+| :--- | :--- | :--- | :--- |
+| **`PageHeader` — Título Principal (`<h1>`)** | `20px–24px` (`1.25rem–1.5rem`) | `22px` (`stroke 1.8`) | `text-xl sm:text-2xl font-bold tracking-tight text-foreground` |
+| **`PageHeader` — Pretitle (Kicker Superior)** | `11px` (`0.6875rem`) | — | `text-[11px] font-semibold uppercase tracking-wider text-muted-foreground` |
+| **`PageHeader` — Subtitle Descritivo** | `12px–14px` (`0.75rem–0.875rem`) | — | `text-xs sm:text-sm text-muted-foreground` |
+| **Sidebar Principal (`DashboardLayout.tsx` — Menu)** | **`14px` (`0.875rem`)** | **`18px` (`stroke 1.7 / 2.0`)** | `text-sm` (`font-semibold` quando ativo) |
+| **Sub-Sidebar Contextual (`secondary-sidebar.tsx` — Itens)** | **`13px` (`0.8125rem`)** | **`15px` (`stroke 1.7 / 2.0`)** | `text-[13px]` (`font-semibold` quando ativo) |
+| **Sub-Sidebar Contextual — Rótulo de Grupo** | `10px` (`0.625rem`) | — | `text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85` |
+| **Topbar Global — Breadcrumb Ativo** | `14px` (`0.875rem`) | `16px` (`stroke 1.8`) | `text-sm font-semibold text-foreground` |
+| **`CardHeader` / Modal — Título de Seção** | `14px–16px` (`0.875rem–1rem`) | `16px–18px` | `text-sm sm:text-base font-bold text-foreground` |
+| **Inputs, Selects & Botões Operacionais** | `12px–14px` (`0.75rem–0.875rem`) | `14px–16px` | `text-xs sm:text-sm font-medium` |
+| **`DataTableCard` — Cabeçalho (`<th>`)** | `11px` (`0.6875rem`) | — | `text-[11px] font-bold uppercase tracking-wider text-muted-foreground` |
+| **`DataTableCard` — Células (`<td>`)** | `12px–13px` (`0.75rem–0.8125rem`) | `15px` (Kebab `32x32px`) | `text-xs text-foreground` |
+| **Monospace Técnico (`#001`, Datas, Moeda, LPU)** | `11px–12px` (`0.6875rem–0.75rem`) | — | `font-mono text-xs font-semibold text-primary` |
+
+---
+
+## 3. Formulários, Inputs e Controles de Entrada (`@/components/ui/`)
+
+| Necessidade | Componente Canônico Obrigatório | Regras Estritas de UX/UI |
+| :--- | :--- | :--- |
+| **Busca ou Texto Limpável** | `<ClearableInput />` | Exibe ícone opcional à esquerda e botão rápido `×` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar. |
+| **Datas (`DD/MM/AAAA`)** | `<MaskedInput mask="date" />` | **É proibido usar `<input type="date">` nativo do navegador.** Sempre use máscara `DD/MM/AAAA` (`maxLength={10}`, `font-mono`) ou `mask="datetime"` (`DD/MM/AAAA HH:mm`). |
+| **Documentos, Moeda e Códigos** | `<MaskedInput mask="cpf_cnpj \| phone \| cep \| currency \| lpu" />` | Formatação automática em tempo real; para `currency` (`R$`) e `lpu` (`0.0.00`), aplique alinhamento numérico e tipografia `font-mono`. |
+| **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo por opção (sem badges). Proibido `<select>` nativo em listas com mais de 7 itens. |
+| **Alternador Booleano** | `<Switch />` | Switch moderno acessível (`role="switch"`, `aria-checked`) com suporte a rótulo e descrição lateral. |
+| **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
+
+---
+
+## 4. Botões, Ações e Menu Kebab (`<ActionMenu />`)
+
+1. **Hierarquia de Botões (`<Button />`):**
+   - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda (`<IconPlus size={16} /> Novo Registro`).
+   - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
+2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
+   - Botão quadrado `32x32px` (`h-8 w-8`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
+   - **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+
+---
+
+## 5. Sub-Sidebar Contextual do Shell (`<SecondarySidebar />`), Topos e Filtros (`58px` / `60px` / `64px`)
+
+0. **Sidebar Principal & Sub-Sidebar Contextual Responsivas (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
+   - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60 sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
+   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal (`~510px` de altura total) quanto a Sub-Sidebar (`~425px` dentro de `calc(100vh-3.5rem)`) possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
+   - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
+1. **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
+   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (`DashboardLayout`, `Projetos`, `Tarefas IA`, `Auditoria`, `Design.md`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
+   - **Zero Scroll Artificial em Caixas Internas:** É estritamente proibido aplicar `max-h-* overflow-y-auto` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (`<pre>`, `<code>`, `DESIGN.md`) deve quebrar a linha normalmente com `whitespace-pre-wrap break-words`.
+2. **Topo de Página Padrão Tabler (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4`):**
+   - **Proibido encaixotar o PageHeader em Card (`bg-card border rounded-lg`) ou criar cabeçalhos `<h2>` manuais avulsos:** 100% das `*View.tsx` em `apps/web/src/features/` devem utilizar obrigatoriamente `<PageHeader />` ou `<ListingHeader />` de `@/components/ui/page-header`.
+   - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (`border-b border-border pb-4`).
+     - **Lado Esquerdo:** `pretitle` opcional (`text-[11px] font-semibold uppercase tracking-wider text-muted-foreground`), `title` em `<h1>` (`text-xl sm:text-2xl font-bold tracking-tight text-foreground`) com ícone opcional de `@tabler/icons-react` ao lado (`text-primary`), e `subtitle` descritivo abaixo (`text-xs sm:text-sm text-muted-foreground`).
+     - **Lado Direito:** Slot de ações e botões contextuais (`actions` / `primaryActionLabel`).
+   - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/design-system`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
+3. **Barra de Filtros de Listagem (`<ListingFilters />`):**
+   - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` (nunca aninhada dentro do card da tabela).
+   - **Lado Esquerdo:** Abas de atalho segmentadas com contador (`Todas (42)`, `Ativas (38)`, `Pendentes (4)`).
+   - **Lado Direito:** `<ClearableInput />` de busca rápida com lupa, filtros complementares e `<ActionMenu />` (Kebab) para ações globais da listagem (Exportar CSV/PDF, Atualizar, Colunas).
+4. **Cabeçalho de Card Operacional (`<CardHeader />`):**
+   - Em painéis de detalhes e widgets lado a lado, mantenha cabeçalhos compactos e alinhados horizontalmente, posicionando barras de progresso ou textos longos dentro do `<CardContent />`.
+
+---
+
+## 6. Tabelas e Grids Canônicas (`<DataTableCard />`)
+
+1. **Coluna de Ações Fixa na Extremidade Esquerda (`w-12` / `50px`):**
+   - A primeira coluna à esquerda (`<th>Ações</th>`) é reservada exclusivamente ao `<ActionMenu />` (Kebab `32x32px`), garantindo posição previsível mesmo em tabelas largas.
+2. **Zebra Striping Suave e Destaque em Amarelo da Linha Ativa (`.row-active`):**
+   - Linhas alternam sutilmente entre `bg-card` e `bg-muted/25`, com hover em `bg-muted/50`.
+   - Quando o operador abre o menu Kebab de uma linha ou seleciona o registro, a linha inteira recebe destaque em **amarelo suave** (`bg-amber-50/90 dark:bg-amber-950/30`), identificando sem ambiguidade qual linha está sendo manipulada.
+3. **Rodapé de Paginação Externo ao Card da Tabela:**
+   - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
+4. **Estado Vazio (`<EmptyState />`):**
+   - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
+
+---
+
+## 7. Checklist Obrigatório para Agentes de IA
+
+Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features/`:
+- [ ] Todos os botões, cards e inputs respeitam `--sf-radius` e `--sf-color-primary` sem cores hardcoded?
+- [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
+- [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
+- [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
+- [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto**?
+- [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
+- [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
+- [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?

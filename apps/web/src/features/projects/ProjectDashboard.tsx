@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -225,9 +224,9 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onOpenDocs }
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-2xl font-bold tracking-tight">{activeWorkspace.name}</h1>
-                <Badge variant="secondary" className="uppercase font-mono text-[10px]">
-                  {activeWorkspace.role}
-                </Badge>
+                <span className="uppercase font-mono text-[10px] text-muted-foreground">
+                  ({activeWorkspace.role})
+                </span>
               </div>
               <p className="text-sm text-muted-foreground">
                 Slug: <code className="bg-muted px-1.5 py-0.5 rounded">{activeWorkspace.slug}</code>
@@ -303,7 +302,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onOpenDocs }
                     <CardHeader>
                       <div className="flex items-start justify-between">
                         <CardTitle className="text-lg font-semibold">{project.name}</CardTitle>
-                        <Badge variant="outline">{project.tasks_count} tarefas</Badge>
+                        <span className="text-xs font-mono text-muted-foreground">{project.tasks_count} tarefas</span>
                       </div>
                       <CardDescription className="line-clamp-2">
                         {project.description || "Sem descrição informada."}
@@ -314,16 +313,16 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onOpenDocs }
                       {activeProjectForTask === project.id && (
                         <div className="border-t pt-3 space-y-2">
                           <p className="text-xs font-semibold text-muted-foreground uppercase">Tarefas do Projeto:</p>
-                          <div className="space-y-1 max-h-40 overflow-y-auto">
+                          <div className="space-y-1">
                             {(projectTasks[project.id] || []).map((t) => (
                               <div
                                 key={t.id}
                                 className="flex items-center justify-between text-xs p-1.5 rounded bg-muted/50 border"
                               >
                                 <span className="font-medium">{t.title}</span>
-                                <Badge variant="secondary" className="text-[9px]">
+                                <span className="font-mono text-[9px] uppercase text-muted-foreground">
                                   {t.status}
-                                </Badge>
+                                </span>
                               </div>
                             ))}
                             {(projectTasks[project.id] || []).length === 0 && (

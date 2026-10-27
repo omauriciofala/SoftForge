@@ -35,10 +35,11 @@ async def test_dev_tasks_api_lifecycle(client: AsyncClient) -> None:
     assert ws_res.status_code == 201
     workspace_id = ws_res.json()["id"]
 
-    # 3. Cria tarefa de desenvolvimento
+    # 3. Cria tarefa de desenvolvimento (Agente Autônomo)
     create_payload = {
         "title": "Criar slice de testes e MCP",
-        "description": "Implementar endpoints REST e protocolo stdio MCP",
+        "instruction": "Implementar endpoints REST e protocolo stdio MCP na fatia dev_tasks",
+        "slice_name": "dev_tasks",
         "task_type": "feature",
         "priority": "high",
         "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
@@ -54,24 +55,36 @@ async def test_dev_tasks_api_lifecycle(client: AsyncClient) -> None:
     assert task_res.status_code == 201, task_res.text
     task_data = task_res.json()
     assert task_data["title"] == create_payload["title"]
+    assert task_data["task_number"] == 1
+    assert task_data["formatted_number"] == "#001"
+    assert task_data["slice_name"] == "dev_tasks"
+    assert task_data["instruction"] == create_payload["instruction"]
     assert task_data["status"] == "todo"
     task_id = task_data["id"]
 
-    # 4. Listar tarefas com filtros
+    # 4. Listar tarefas com filtros (incluindo slice_name)
     list_res = await client.get(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks?status=todo&priority=high",
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks?status=todo&priority=high&slice_name=dev_tasks",
         headers=headers,
     )
     assert list_res.status_code == 200
     assert list_res.json()["total"] >= 1
 
-    # 5. Obter detalhes da tarefa
+    # 5. Obter detalhes da tarefa pelo UUID e também pelo número sequencial (1)
     get_res = await client.get(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}",
         headers=headers,
     )
     assert get_res.status_code == 200
     assert get_res.json()["id"] == task_id
+
+    get_by_num = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/1",
+        headers=headers,
+    )
+    assert get_by_num.status_code == 200
+    assert get_by_num.json()["id"] == task_id
+    assert get_by_num.json()["formatted_number"] == "#001"
 
     # 6. Atualizar tarefa
     patch_res = await client.patch(
@@ -229,45 +242,51 @@ async def test_dev_tasks_mcp_tools(client: AsyncClient) -> None:
         {
             "workspace_id": workspace_id,
             "title": "Tarefa criada via MCP",
-            "description": "Criada pelo agente através do protocolo MCP",
+            "instruction": "Criada pelo agente através do protocolo MCP",
+            "slice_name": "storage",
+            "task_type": "refactor",
+            "priority": "high",
             "verification_command": "echo MCP_OK",
         },
     )
     assert not create_call.get("isError")
     task_created = json.loads(create_call["content"][0]["text"])
-    task_id = task_created["id"]
+    assert task_created["task_number"] == 1
+    assert task_created["formatted_number"] == "#001"
+    assert task_created["slice_name"] == "storage"
+    assert task_created["instruction"] == "Criada pelo agente através do protocolo MCP"
 
-    # 3. Chamar ferramenta MCP claim_dev_task
+    # 3. Chamar ferramenta MCP claim_dev_task usando o número sequencial (#001)
     claim_call = await handle_tool_call(
         "claim_dev_task",
         {
             "workspace_id": workspace_id,
-            "task_id": task_id,
-            "agent_name": "claude-code",
+            "task_id": "#001",
+            "agent_name": "antigravity",
         },
     )
     assert not claim_call.get("isError")
     claimed_task = json.loads(claim_call["content"][0]["text"])
     assert claimed_task["status"] == "in_progress"
 
-    # 4. Chamar ferramenta MCP log_dev_task_progress
+    # 4. Chamar ferramenta MCP log_dev_task_progress pelo número "1"
     note_call = await handle_tool_call(
         "log_dev_task_progress",
         {
             "workspace_id": workspace_id,
-            "task_id": task_id,
+            "task_id": "1",
             "content": "Progresso registrado via MCP",
-            "author": "claude-code",
+            "author": "antigravity",
         },
     )
     assert not note_call.get("isError")
 
-    # 5. Chamar ferramenta MCP complete_dev_task
+    # 5. Chamar ferramenta MCP complete_dev_task pelo número "1"
     complete_call = await handle_tool_call(
         "complete_dev_task",
         {
             "workspace_id": workspace_id,
-            "task_id": task_id,
+            "task_id": "1",
             "summary": "Finalizado via MCP",
         },
     )

@@ -1,0 +1,16 @@
+[package]
+name = "sf_accel"
+version = "1.0.0"
+edition = "2021"
+description = "SoftForge Native Rust Accelerator (GIL-Free cdylib for Storage SHA-256/Images, Knowledge RAG Chunking, and ETL UUIDv5)"
+authors = ["SoftForge Engineering"]
+
+[lib]
+name = "sf_accel"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

@@ -28,11 +28,22 @@ async def create_dev_task(
     req: DevTaskCreate,
     created_by_id: uuid.UUID | None = None,
 ) -> DevTask:
+    max_num_stmt = select(func.coalesce(func.max(DevTask.task_number), 0)).where(
+        DevTask.workspace_id == workspace_id
+    )
+    max_num_res = await session.execute(max_num_stmt)
+    next_number = int(max_num_res.scalar_one() or 0) + 1
+
+    instruction_text = req.instruction if req.instruction is not None else req.description
+    slice_clean = (req.slice_name or "core").strip().lower()
+
     task = DevTask(
         workspace_id=workspace_id,
         project_id=req.project_id,
+        task_number=next_number,
+        slice_name=slice_clean,
         title=req.title,
-        description=req.description,
+        description=instruction_text,
         task_type=req.task_type.value,
         priority=req.priority.value,
         status=DevTaskStatus.TODO.value,
@@ -54,6 +65,8 @@ async def list_dev_tasks(
     workspace_id: uuid.UUID,
     status: str | None = None,
     priority: str | None = None,
+    slice_name: str | None = None,
+    task_type: str | None = None,
     project_id: uuid.UUID | None = None,
     limit: int = 50,
     offset: int = 0,
@@ -67,6 +80,12 @@ async def list_dev_tasks(
     if priority:
         base_stmt = base_stmt.where(DevTask.priority == priority)
         count_stmt = count_stmt.where(DevTask.priority == priority)
+    if slice_name:
+        base_stmt = base_stmt.where(DevTask.slice_name == slice_name.strip().lower())
+        count_stmt = count_stmt.where(DevTask.slice_name == slice_name.strip().lower())
+    if task_type:
+        base_stmt = base_stmt.where(DevTask.task_type == task_type.strip().lower())
+        count_stmt = count_stmt.where(DevTask.task_type == task_type.strip().lower())
     if project_id:
         base_stmt = base_stmt.where(DevTask.project_id == project_id)
         count_stmt = count_stmt.where(DevTask.project_id == project_id)
@@ -75,13 +94,46 @@ async def list_dev_tasks(
     total = total_result.scalar_one()
 
     stmt = (
-        base_stmt.order_by(DevTask.created_at.desc())
+        base_stmt.order_by(DevTask.task_number.desc(), DevTask.created_at.desc())
         .limit(limit)
         .offset(offset)
     )
     result = await session.execute(stmt)
     tasks = result.scalars().all()
     return tasks, total
+
+
+async def resolve_dev_task_by_ref(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_ref: str | uuid.UUID | int,
+) -> DevTask:
+    if isinstance(task_ref, uuid.UUID):
+        return await get_dev_task(session, workspace_id, task_ref)
+
+    raw = str(task_ref).strip().lstrip("#")
+    if raw.isdigit():
+        num = int(raw)
+        stmt = select(DevTask).where(
+            DevTask.workspace_id == workspace_id,
+            DevTask.task_number == num,
+        )
+        res = await session.execute(stmt)
+        task = res.scalars().first()
+        if not task:
+            raise NotFoundException(
+                message=f"Tarefa de desenvolvimento #{num:03d} não encontrada neste workspace."
+            )
+        return task
+
+    try:
+        parsed_uuid = uuid.UUID(str(task_ref).strip())
+    except ValueError as exc:
+        raise NotFoundException(
+            message=f"Referência de tarefa inválida ('{task_ref}'). Informe o número (#001) ou o UUID."
+        ) from exc
+
+    return await get_dev_task(session, workspace_id, parsed_uuid)
 
 
 async def get_dev_task(
@@ -103,15 +155,19 @@ async def get_dev_task(
 async def update_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
     req: DevTaskUpdate,
 ) -> DevTask:
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
     if req.title is not None:
         task.title = req.title
-    if req.description is not None:
+    if req.instruction is not None:
+        task.description = req.instruction
+    elif req.description is not None:
         task.description = req.description
+    if req.slice_name is not None:
+        task.slice_name = req.slice_name.strip().lower()
     if req.project_id is not None:
         task.project_id = req.project_id
     if req.task_type is not None:
@@ -139,9 +195,9 @@ async def update_dev_task(
 async def delete_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
 ) -> None:
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     await session.delete(task)
     await session.flush()
 
@@ -149,10 +205,10 @@ async def delete_dev_task(
 async def claim_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
     agent_name: str,
 ) -> DevTask:
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     task.assigned_agent = agent_name
     task.status = DevTaskStatus.IN_PROGRESS.value
 
@@ -160,7 +216,7 @@ async def claim_dev_task(
         task_id=task.id,
         author=agent_name,
         note_type=DevTaskNoteType.PROGRESS.value,
-        content=f"Tarefa assumida pelo agente '{agent_name}'.",
+        content=f"Tarefa {task.formatted_number} assumida pelo agente '{agent_name}'.",
     )
     session.add(note)
     await session.flush()
@@ -171,10 +227,10 @@ async def claim_dev_task(
 async def add_dev_task_note(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
     req: DevTaskNoteCreate,
 ) -> DevTaskNote:
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     note = DevTaskNote(
         task_id=task.id,
         author=req.author,
@@ -190,11 +246,11 @@ async def add_dev_task_note(
 async def complete_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
     summary: str,
     execute_verification: bool = True,
 ) -> DevTask:
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
     # Execução estrita do comando de verificação se configurado
     if task.verification_command and execute_verification:
@@ -266,12 +322,12 @@ async def complete_dev_task(
 async def fail_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    task_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
     reason: str,
     is_blocked: bool = False,
     blocker_details: str | None = None,
 ) -> DevTask:
-    task = await get_dev_task(session, workspace_id, task_id)
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     new_status = DevTaskStatus.BLOCKED.value if is_blocked else DevTaskStatus.FAILED.value
     task.status = new_status
 

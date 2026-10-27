@@ -6,9 +6,11 @@ source: community-adapted-softforge
 date_added: "2026-10-11"
 ---
 
-# Radix UI & Design System Patterns (SoftForge)
+# Radix UI & Tabler Design System Patterns (SoftForge — `DESIGN.md`)
 
-Guia de desenvolvimento de componentes de interface para o SoftForge em `apps/web/src/components/ui/`, combinando **Radix UI Primitives + Tailwind CSS + Class Variance Authority (CVA) + CSS Variables**.
+> **Fonte Única da Verdade Visual:** Leia obrigatoriamente [`/DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) antes de criar ou alterar qualquer componente ou View.
+
+Guia de desenvolvimento de componentes de interface para o SoftForge em `apps/web/src/components/ui/`, combinando o **Padrão Visual Tabler (`@tabler/icons-react` + `<PageHeader />` com `border-b pb-4` + `<DataTableCard />`) + Radix UI Primitives + Tailwind CSS + Class Variance Authority (CVA) + CSS Variables**.
 
 ---
 

@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +62,12 @@ def main() -> None:
     print("=" * 60)
 
     success = True
+
+    # 0. Auditoria Estática Nativa em Rust (sf audit-design — < 5ms)
+    sf_bin = shutil.which("sf") or str(root_dir / "tools" / "sf-cli" / "target" / "release" / "sf")
+    if Path(sf_bin).exists():
+        if not run_step("Rust Static Design & Slice Audit (sf audit-design)", [sf_bin, "audit-design"], cwd=root_dir):
+            success = False
 
     # 1. Exportação e Validação Estática do OpenAPI 3.1
     export_script = root_dir / "tools" / "scripts" / "export_openapi.py"

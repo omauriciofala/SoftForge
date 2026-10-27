@@ -7,6 +7,7 @@ import {
   IconDatabase,
   IconFolders,
   IconKey,
+  IconLayout,
   IconPalette,
   IconPuzzle,
   IconRobot,
@@ -15,8 +16,24 @@ import {
   IconWebhook,
 } from "@tabler/icons-react";
 
+export interface SubNavItem {
+  id: string;
+  title: string;
+  summary?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  icon?: React.ComponentType<any>;
+}
+
+export interface SubNavGroup {
+  id: string;
+  label: string;
+  items: SubNavItem[];
+}
+
 export interface FeatureMetadata {
   id: string;
+  slug: string;
+  aliases?: string[];
   label: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon: React.ComponentType<any>;
@@ -24,6 +41,8 @@ export interface FeatureMetadata {
   category: "core" | "addon";
   order: number;
   showInSidebar?: boolean;
+  subNav?: SubNavGroup[];
+  subNavSearchPlaceholder?: string;
 }
 
 export interface RegisteredFeature extends FeatureMetadata {
@@ -39,6 +58,8 @@ export interface RegisteredFeature extends FeatureMetadata {
 const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   projects: {
     id: "projects",
+    slug: "projetos",
+    aliases: ["projects"],
     label: "Projetos",
     icon: IconFolders,
     exportName: "ProjectsView",
@@ -48,6 +69,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   dev_tasks: {
     id: "dev_tasks",
+    slug: "tarefas-ia",
+    aliases: ["dev_tasks", "dev-tasks"],
     label: "Tarefas de IA",
     icon: IconRobot,
     exportName: "DevTasksView",
@@ -57,6 +80,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   knowledge: {
     id: "knowledge",
+    slug: "conhecimento",
+    aliases: ["knowledge", "pgvector"],
     label: "Base & pgvector",
     icon: IconBrain,
     exportName: "KnowledgeView",
@@ -66,6 +91,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   whatsapp: {
     id: "whatsapp",
+    slug: "whatsapp",
+    aliases: ["wpp"],
     label: "WhatsApp",
     icon: IconBrandWhatsapp,
     exportName: "WhatsAppView",
@@ -75,6 +102,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   billing: {
     id: "billing",
+    slug: "faturamento",
+    aliases: ["billing", "pix"],
     label: "Billing & Pix",
     icon: IconCreditCard,
     exportName: "BillingView",
@@ -84,6 +113,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   notifications: {
     id: "notifications",
+    slug: "notificacoes",
+    aliases: ["notifications"],
     label: "Notificações",
     icon: IconBell,
     exportName: "NotificationsView",
@@ -93,6 +124,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   audit: {
     id: "audit",
+    slug: "auditoria",
+    aliases: ["audit"],
     label: "Auditoria",
     icon: IconShieldCheck,
     exportName: "AuditView",
@@ -102,6 +135,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   webhooks: {
     id: "webhooks",
+    slug: "webhooks",
+    aliases: ["webhook"],
     label: "Webhooks",
     icon: IconWebhook,
     exportName: "WebhooksView",
@@ -111,6 +146,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   apikeys: {
     id: "apikeys",
+    slug: "chaves-api",
+    aliases: ["apikeys", "api-keys"],
     label: "Chaves de API",
     icon: IconKey,
     exportName: "ApiKeysView",
@@ -120,6 +157,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   members: {
     id: "members",
+    slug: "equipe",
+    aliases: ["members", "rbac"],
     label: "Equipe & RBAC",
     icon: IconUsers,
     exportName: "MembersView",
@@ -129,6 +168,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   storage: {
     id: "storage",
+    slug: "storage",
+    aliases: ["arquivos", "anexos", "files"],
     label: "Arquivos & Storage",
     icon: IconDatabase,
     exportName: "StorageView",
@@ -138,11 +179,24 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   themes: {
     id: "themes",
+    slug: "temas",
+    aliases: ["themes", "cores"],
     label: "Temas & Cores",
     icon: IconPalette,
     exportName: "ThemesView",
     category: "core",
     order: 110,
+    showInSidebar: true,
+  },
+  design_system: {
+    id: "design_system",
+    slug: "design-system",
+    aliases: ["design", "design_system", "design-md", "ui"],
+    label: "Design.md & UI",
+    icon: IconLayout,
+    exportName: "DesignSystemView",
+    category: "core",
+    order: 115,
     showInSidebar: true,
   },
 };
@@ -157,6 +211,10 @@ function humanizeSliceName(sliceId: string): string {
     .split(/[_-]/)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function slugifySliceName(sliceId: string): string {
+  return sliceId.trim().toLowerCase().replace(/_/g, "-");
 }
 
 export function getRegisteredFeatures(): RegisteredFeature[] {
@@ -195,18 +253,47 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     if (!Component) continue;
 
     const customMeta = (mod.FEATURE_META as Partial<FeatureMetadata> | undefined) || {};
+    const canonicalSlug =
+      customMeta.slug || catalogEntry?.slug || slugifySliceName(featureId);
+    const aliasSet = new Set<string>([
+      featureId.toLowerCase(),
+      slugifySliceName(featureId),
+      ...(catalogEntry?.aliases || []),
+      ...(customMeta.aliases || []),
+    ]);
+    aliasSet.delete(canonicalSlug);
 
     discovered.set(featureId, {
       id: featureId,
+      slug: canonicalSlug,
+      aliases: Array.from(aliasSet),
       label: customMeta.label || catalogEntry?.label || humanizeSliceName(featureId),
       icon: customMeta.icon || catalogEntry?.icon || IconPuzzle,
       exportName: exportName || "default",
       category: customMeta.category || catalogEntry?.category || "addon",
       order: customMeta.order ?? catalogEntry?.order ?? 45,
       showInSidebar: customMeta.showInSidebar ?? catalogEntry?.showInSidebar ?? true,
+      subNav: customMeta.subNav ?? catalogEntry?.subNav,
+      subNavSearchPlaceholder:
+        customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,
       Component,
     });
   }
 
   return Array.from(discovered.values()).sort((a, b) => a.order - b.order);
+}
+
+export function resolveFeatureBySlug(
+  slugOrId: string | undefined,
+  features?: RegisteredFeature[]
+): RegisteredFeature | undefined {
+  if (!slugOrId) return undefined;
+  const normalized = slugOrId.trim().toLowerCase();
+  const list = features ?? getRegisteredFeatures();
+  return list.find(
+    (f) =>
+      f.slug.toLowerCase() === normalized ||
+      f.id.toLowerCase() === normalized ||
+      (f.aliases && f.aliases.some((a) => a.toLowerCase() === normalized))
+  );
 }

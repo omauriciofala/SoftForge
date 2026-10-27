@@ -1,9 +1,12 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { updateDocumentTitle, useRouter } from "@/core/router";
 import { useAuth, type User } from "./AuthContext";
+
+const REGISTER_SLUGS = new Set(["registro", "register", "criar-conta"]);
 
 export interface AuthFormsProps {
   onOpenDocs?: () => void;
@@ -11,12 +14,29 @@ export interface AuthFormsProps {
 
 export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
   const { login } = useAuth();
-  const [isRegister, setIsRegister] = useState(false);
+  const { segments, navigate } = useRouter();
+  const isRegisterRoute = REGISTER_SLUGS.has(segments[0] || "");
+  const [isRegister, setIsRegister] = useState(isRegisterRoute);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setIsRegister(isRegisterRoute);
+  }, [isRegisterRoute]);
+
+  useEffect(() => {
+    updateDocumentTitle(isRegister ? "Criar Conta" : "Entrar");
+  }, [isRegister]);
+
+  const toggleMode = () => {
+    const nextRegister = !isRegister;
+    setIsRegister(nextRegister);
+    setError(null);
+    navigate(nextRegister ? "/registro" : "/login");
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,6 +149,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
                   className="text-xs text-emerald-600 hover:text-emerald-700 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 rounded-md py-1.5 px-3 w-full font-medium transition-colors flex items-center justify-center gap-1.5"
                   onClick={() => {
                     setIsRegister(false);
+                    navigate("/login");
                     setEmail("dev@softforge.com");
                     setPassword("Password123!");
                     setError(null);
@@ -142,10 +163,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
               <button
                 type="button"
                 className="text-sm text-primary hover:underline block w-full"
-                onClick={() => {
-                  setIsRegister(!isRegister);
-                  setError(null);
-                }}
+                onClick={toggleMode}
               >
                 {isRegister
                   ? "Já possui uma conta? Faça login"

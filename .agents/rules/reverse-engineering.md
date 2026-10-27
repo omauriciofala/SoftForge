@@ -36,11 +36,12 @@ O objetivo da engenharia reversa **NÃO É PORTAR CÓDIGO**, mas sim **RECONSTRU
 1. **Zero Distorção Visual:**
    - A interface do usuário DEVE manter 100% da identidade visual e coerência do SoftForge.
    - NUNCA copie folhas de estilo legadas (`.css`, `.scss`, `.less`), classes inline ou bibliotecas de terceiros (Bootstrap, Ant Design, MUI, Materialize, Bulma, jQuery).
-2. **Componentização Oficial:**
-   - Toda nova tela em `apps/web/src/features/<fatia>/` deve ser montada exclusivamente com:
-     - Componentes base de `@/components/ui/` (`Card`, `Button`, `Badge`, `Dialog`, `Input`, `Table`, etc.).
+2. **Componentização Oficial (`DESIGN.md` — Padrão Tabler):**
+   - Toda nova tela em `apps/web/src/features/<fatia>/*View.tsx` deve seguir estritamente [`/DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e ser montada exclusivamente com:
+     - Topo de página Tabler obrigatório (`<PageHeader />` ou `<ListingHeader />` com `border-b pb-4`, sem encaixotar em Card), `<ListingFilters />` e `<DataTableCard />` de `@/components/ui/`.
      - Classes utilitárias do Tailwind CSS e tokens do tema ativo (`bg-background`, `text-foreground`, `border-border`).
-     - Ícones do `lucide-react`.
+     - Ícones oficiais do Tabler (`@tabler/icons-react`).
+     - Proibição estrita de Badges decorativos em sidebars, menus, selects e cabeçalhos.
      - Cliente HTTP oficial (`@/lib/api-client`).
 
 ---
