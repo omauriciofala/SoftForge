@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useAuth, USER_FONT_SCALE_STORAGE_KEY } from "@/features/auth/AuthContext";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export interface ThemeManifest {
@@ -90,10 +91,43 @@ function hexToHsl(hex: string): string | null {
   return `${Math.round(h)} ${(s * 100).toFixed(1)}% ${(l * 100).toFixed(1)}%`;
 }
 
-function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
-  if (!themeData) return;
+function parseScaleFactorString(rawScale: unknown): string | null {
+  if (rawScale === undefined || rawScale === null) return null;
+  const str = String(rawScale).trim();
+  if (!str) return null;
+  let factor = 1;
+  if (str.endsWith("%")) {
+    const parsed = parseFloat(str.slice(0, -1));
+    if (isNaN(parsed)) return null;
+    factor = parsed / 100;
+  } else {
+    const parsed = parseFloat(str);
+    if (isNaN(parsed)) return null;
+    factor = parsed > 10 ? parsed / 100 : parsed;
+  }
+  const clamped = Math.min(1.5, Math.max(0.75, Number(factor.toFixed(4))));
+  return String(clamped);
+}
 
+function applyCssTokensToDom(
+  themeData: WorkspaceThemeData | null,
+  userPreferredScale?: string | null
+) {
   const root = document.documentElement;
+  const cachedUserScale =
+    userPreferredScale !== undefined
+      ? userPreferredScale
+      : typeof window !== "undefined"
+        ? localStorage.getItem(USER_FONT_SCALE_STORAGE_KEY)
+        : null;
+
+  if (!themeData) {
+    const userFactor = parseScaleFactorString(cachedUserScale);
+    if (userFactor) {
+      root.style.setProperty("--sf-font-scale", userFactor);
+    }
+    return;
+  }
 
   // 1. Injetar todas as variáveis universais (--sf-*)
   if (themeData.css_variables) {
@@ -119,25 +153,15 @@ function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
   }
 
   // 2.1 Escala dinâmica de tipografia (--sf-font-scale)
+  // Precedência: Escala Individual do Usuário (/perfil) > Escala Global do Workspace (/temas) > Padrão (1)
   const rawScale =
+    (cachedUserScale && cachedUserScale.trim() !== "" ? cachedUserScale : null) ||
     themeData.tokens_override?.typography?.font_scale ||
     themeData.tokens?.typography?.font_scale ||
     themeData.css_variables?.["--sf-font-scale"];
-  if (rawScale !== undefined && rawScale !== null && String(rawScale).trim() !== "") {
-    const str = String(rawScale).trim();
-    let factor = 1;
-    if (str.endsWith("%")) {
-      const parsed = parseFloat(str.slice(0, -1));
-      if (!isNaN(parsed)) factor = parsed / 100;
-    } else {
-      const parsed = parseFloat(str);
-      if (!isNaN(parsed)) factor = parsed > 10 ? parsed / 100 : parsed;
-    }
-    const clamped = Math.min(1.5, Math.max(0.75, Number(factor.toFixed(4))));
-    root.style.setProperty("--sf-font-scale", String(clamped));
-  } else {
-    root.style.setProperty("--sf-font-scale", "1");
-  }
+
+  const resolvedFactor = parseScaleFactorString(rawScale) || "1";
+  root.style.setProperty("--sf-font-scale", resolvedFactor);
 
   // 3. Injetar CSS customizado do tenant se existir
   let styleEl = document.getElementById("sf-workspace-custom-css") as HTMLStyleElement | null;
@@ -155,6 +179,7 @@ function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { activeWorkspace } = useWorkspaces();
+  const { user } = useAuth();
   const [activeTheme, setActiveTheme] = useState<WorkspaceThemeData | null>(null);
   const [systemThemes, setSystemThemes] = useState<ThemeManifest[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -165,6 +190,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .then((res) => setSystemThemes(res.data))
       .catch((err) => console.warn("Não foi possível carregar temas do sistema:", err));
   }, []);
+
+  // Reaplica escala quando a preferência individual do usuário muda
+  useEffect(() => {
+    applyCssTokensToDom(activeTheme, user?.preferred_font_scale);
+  }, [activeTheme, user?.preferred_font_scale]);
 
   // Busca e aplica o tema ativo toda vez que o workspace ativo muda
   const fetchWorkspaceTheme = async () => {
@@ -178,7 +208,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         `/api/v1/workspaces/${activeWorkspace.id}/theme`
       );
       setActiveTheme(res.data);
-      applyCssTokensToDom(res.data);
+      applyCssTokensToDom(res.data, user?.preferred_font_scale);
     } catch (err) {
       console.warn("Erro ao buscar tema do workspace:", err);
     } finally {
@@ -205,7 +235,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         data
       );
       setActiveTheme(res.data);
-      applyCssTokensToDom(res.data);
+      applyCssTokensToDom(res.data, user?.preferred_font_scale);
     } finally {
       setIsLoading(false);
     }

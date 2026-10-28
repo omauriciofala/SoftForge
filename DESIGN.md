@@ -8,8 +8,9 @@
 
 ## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
 
-1. **`/temas` (Opções do Tema — Operador do Workspace):**
-   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Logotipo** e **CSS Customizado**.
+1. **`/temas` (Opções do Tema — Operador do Workspace) & `/perfil` (Preferência Individual da Sessão):**
+   - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Logotipo** e **CSS Customizado**.
+   - `/perfil` permite que cada usuário ajuste sua própria **Escala Individual de Fontes (`preferred_font_scale` de `85%` a `125%`)** exclusivamente para a sua conta/sessão, sobrescrevendo o valor global de `/temas` (ou voltando a herdar com 1 clique).
    - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--sf-font-scale`, `--primary`, `--radius`) em todo o DOM.
 2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
    - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.

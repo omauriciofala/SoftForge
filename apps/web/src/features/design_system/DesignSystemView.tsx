@@ -12,6 +12,7 @@ import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { getRegisteredFeatures, type FeatureMetadata } from "@/features/registry";
+import { useAuth } from "@/features/auth/AuthContext";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import {
@@ -455,6 +456,7 @@ const DoDontGrid: React.FC<{ dos: string[]; donts: string[] }> = ({ dos, donts }
 export const DesignSystemView: React.FC = () => {
   const { segments, navigate } = useRouter();
   const { activeTheme } = useTheme();
+  const { user } = useAuth();
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
 
   // Sub-rota ativa (/design-system/<secao>)
@@ -534,11 +536,17 @@ export const DesignSystemView: React.FC = () => {
     activeTheme?.css_variables?.["--sf-radius"] ||
     "8px";
   const currentFontScale =
+    (user?.preferred_font_scale && user.preferred_font_scale.trim() !== ""
+      ? user.preferred_font_scale.trim()
+      : null) ||
     activeTheme?.tokens_override?.typography?.font_scale ||
     activeTheme?.tokens?.typography?.font_scale ||
     (activeTheme?.css_variables?.["--sf-font-scale"]
       ? `${Math.round(parseFloat(activeTheme.css_variables["--sf-font-scale"]) * 100)}%`
       : "100%");
+  const isUserFontOverride = Boolean(
+    user?.preferred_font_scale && user.preferred_font_scale.trim() !== ""
+  );
   const currentFontFactor = useMemo(() => {
     const raw = String(currentFontScale).trim();
     if (raw.endsWith("%")) {
@@ -813,15 +821,28 @@ export const DesignSystemView: React.FC = () => {
                           Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Escala ativa em <code>/temas</code>: <strong>{currentFontScale}</strong> (<code>--sf-font-scale: {Number(currentFontFactor.toFixed(2))}</code> • base <code>{Number((16 * currentFontFactor).toFixed(1))}px</code>).
                         </CardDescription>
                       </div>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => navigate("/temas")}
-                        className="h-8 text-xs gap-1.5 shrink-0"
-                      >
-                        <IconTypography size={14} className="text-primary" />
-                        <span>Ajustar Escala ({currentFontScale}) em /temas</span>
-                      </Button>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate("/perfil")}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <IconUserEdit size={14} className="text-primary" />
+                          <span>
+                            Minha Sessão (/perfil{isUserFontOverride ? `: ${currentFontScale}` : ""})
+                          </span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate("/temas")}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <IconTypography size={14} className="text-primary" />
+                          <span>Escala Global (/temas)</span>
+                        </Button>
+                      </div>
                     </div>
                 </CardHeader>
                 <CardContent className="p-0">
