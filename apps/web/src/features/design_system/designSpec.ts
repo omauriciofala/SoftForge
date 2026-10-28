@@ -118,8 +118,8 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 ## 1. Separação Arquitetural: \`/temas\` (Operador) vs. \`/design-system\` (Engenharia & Agentes)
 
 1. **\`/temas\` (Opções do Tema — Operador do Workspace):**
-   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (\`border-radius\` de \`0px\` a \`24px\`)**, **Logotipo** e **CSS Customizado**.
-   - Propaga instantaneamente as variáveis CSS universais (\`--sf-color-primary\`, \`--sf-radius\`, \`--primary\`, \`--radius\`) em todo o DOM.
+   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (\`border-radius\` de \`0px\` a \`24px\`)**, **Escala Global de Tipografia (\`font_scale\` de \`85%\` a \`125%\`)**, **Logotipo** e **CSS Customizado**.
+   - Propaga instantaneamente as variáveis CSS universais (\`--sf-color-primary\`, \`--sf-radius\`, \`--sf-font-scale\`, \`--primary\`, \`--radius\`) em todo o DOM.
 2. **\`/design-system\` (\`DESIGN.md\` — Engenharia, Templates e UX/UI):**
    - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
    - Todo componente de \`@/components/ui/\` obedece automaticamente aos tokens definidos em \`/temas\` (ex.: se o operador escolher \`0px\` em \`/temas\`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
@@ -161,7 +161,8 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 ## 5. Shell, Sub-Sidebar Contextual (\`<SecondarySidebar />\`), Topos e Tabelas
 
 - **Sidebar Principal & Sub-Sidebar Contextual Responsivas (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
-  - **Limite Superior na Topbar Existente:** A Sidebar Principal (\`w-60 sticky top-0 h-screen\`) vai do topo ao rodapé da janela à esquerda; a Topbar (\`h-14 sticky top-0\`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (\`<SecondarySidebar />\`) fica posicionada abaixo da Topbar existente** (\`sticky top-14 h-[calc(100vh-3.5rem)]\`), fora da área de conteúdo (\`<main>\`), entre a Sidebar Principal e \`<main>\`.
+  - **Limite Superior na Topbar Existente:** A Sidebar Principal (\`w-60\` expandida / \`w-14\` colapsada, \`sticky top-0 h-screen\`) vai do topo ao rodapé da janela à esquerda; a Topbar (\`h-14 sticky top-0\`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (\`<SecondarySidebar />\`) fica posicionada abaixo da Topbar existente** (\`sticky top-14 h-[calc(100vh-3.5rem)]\`), fora da área de conteúdo (\`<main>\`), entre a Sidebar Principal e \`<main>\`.
+  - **Recolhimento Padronizado (\`IconLayoutSidebarLeftCollapse\` / \`IconLayoutSidebarLeftExpand\`):** Tanto a Sidebar Principal (\`softforge_primary_sidebar_collapsed\`) quanto a Sub-Sidebar (\`softforge_secondary_sidebar_collapsed\`) possuem botão de recolher/expandir no cabeçalho utilizando \`IconLayoutSidebarLeftCollapse\` e \`IconLayoutSidebarLeftExpand\` (à direita quando expandida e centralizado no topo quando colapsada, exibindo ícones com \`title\` tooltip).
   - **Tamanhos Oficiais de Fonte nos Menus Laterais:** A Sidebar Principal utiliza **\`14px\` (\`text-sm\`, ícone \`18px\`)** nos itens de navegação, e a Sub-Sidebar Contextual utiliza **\`13px\` (\`text-[13px]\`, ícone \`15px\`)** nos itens e **\`10px\` (\`text-[10px] font-bold uppercase tracking-wider\`)** nos rótulos de grupo.
   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal quanto a Sub-Sidebar possuem densidade vertical adaptativa (\`[@media(max-height:860px)]:py-1\`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
 - **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**

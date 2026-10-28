@@ -41,6 +41,7 @@ DEFAULT_FALLBACK_MANIFEST = ThemeManifest(
         typography={
             "font_family": "Inter, system-ui, -apple-system, sans-serif",
             "font_size_base": "16px",
+            "font_scale": "100%",
             "line_height": "1.5",
         },
         geometry={
@@ -140,6 +141,27 @@ class ThemeService:
         font_family = typography.get(
             "font_family", "system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
         )
+        font_size_base = str(typography.get("font_size_base", "16px")).strip()
+        raw_scale = str(typography.get("font_scale", "")).strip()
+
+        scale_factor = 1.0
+        if raw_scale:
+            try:
+                if raw_scale.endswith("%"):
+                    scale_factor = float(raw_scale[:-1].strip()) / 100.0
+                else:
+                    val = float(raw_scale)
+                    scale_factor = val / 100.0 if val > 10 else val
+            except ValueError:
+                scale_factor = 1.0
+        elif font_size_base.lower().endswith("px"):
+            try:
+                scale_factor = float(font_size_base[:-2].strip()) / 16.0
+            except ValueError:
+                scale_factor = 1.0
+
+        scale_factor = max(0.75, min(1.5, round(scale_factor, 4)))
+        effective_base_px = f"{round(16 * scale_factor, 2):g}px"
 
         return {
             "--sf-color-primary": primary,
@@ -154,6 +176,8 @@ class ThemeService:
             "--sf-color-accent": accent,
             "--sf-radius": radius,
             "--sf-font-family": font_family,
+            "--sf-font-scale": f"{scale_factor:g}",
+            "--sf-font-size-base": effective_base_px,
         }
 
     @classmethod

@@ -28,6 +28,8 @@ import {
   IconBrandWhatsapp,
   IconCalendar,
   IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
   IconCode,
   IconCopy,
   IconCreditCard,
@@ -42,6 +44,8 @@ import {
   IconInfoCircle,
   IconKey,
   IconLayout,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
   IconPalette,
   IconPaperclip,
   IconPlus,
@@ -54,6 +58,7 @@ import {
   IconTrash,
   IconTypography,
   IconUpload,
+  IconUserEdit,
   IconUsers,
   IconWebhook,
   IconX,
@@ -82,9 +87,22 @@ const ICON_SHOWCASE = [
   { name: "IconWebhook", Component: IconWebhook, usage: "Webhooks & Eventos" },
   { name: "IconKey", Component: IconKey, usage: "Chaves de API" },
   { name: "IconUsers", Component: IconUsers, usage: "Equipe & RBAC" },
+  { name: "IconUserEdit", Component: IconUserEdit, usage: "Editar Perfil (/perfil)" },
   { name: "IconDatabase", Component: IconDatabase, usage: "Storage & Banco" },
   { name: "IconPalette", Component: IconPalette, usage: "Temas & Cores (/temas)" },
   { name: "IconLayout", Component: IconLayout, usage: "Design System (/design-system)" },
+  {
+    name: "IconLayoutSidebarLeftCollapse",
+    Component: IconLayoutSidebarLeftCollapse,
+    usage: "Recolher Sidebar / Sub-Sidebar",
+  },
+  {
+    name: "IconLayoutSidebarLeftExpand",
+    Component: IconLayoutSidebarLeftExpand,
+    usage: "Expandir Sidebar / Sub-Sidebar",
+  },
+  { name: "IconChevronLeft", Component: IconChevronLeft, usage: "Seta Esquerda / Voltar" },
+  { name: "IconChevronRight", Component: IconChevronRight, usage: "Seta Direita / Breadcrumb" },
   { name: "IconSearch", Component: IconSearch, usage: "Busca & Selects com Lupa" },
   { name: "IconFilter", Component: IconFilter, usage: "Filtros de Listagem" },
   { name: "IconPlus", Component: IconPlus, usage: "Ação Primária (+ Novo)" },
@@ -515,6 +533,21 @@ export const DesignSystemView: React.FC = () => {
     activeTheme?.tokens?.geometry?.border_radius ||
     activeTheme?.css_variables?.["--sf-radius"] ||
     "8px";
+  const currentFontScale =
+    activeTheme?.tokens_override?.typography?.font_scale ||
+    activeTheme?.tokens?.typography?.font_scale ||
+    (activeTheme?.css_variables?.["--sf-font-scale"]
+      ? `${Math.round(parseFloat(activeTheme.css_variables["--sf-font-scale"]) * 100)}%`
+      : "100%");
+  const currentFontFactor = useMemo(() => {
+    const raw = String(currentFontScale).trim();
+    if (raw.endsWith("%")) {
+      const v = parseFloat(raw.slice(0, -1));
+      return isNaN(v) ? 1 : v / 100;
+    }
+    const v = parseFloat(raw);
+    return isNaN(v) ? 1 : v > 10 ? v / 100 : v;
+  }, [currentFontScale]);
 
   const copyDesignMd = () => {
     navigator.clipboard.writeText(DESIGN_MD_RAW);
@@ -591,6 +624,7 @@ export const DesignSystemView: React.FC = () => {
                     <ul className="list-disc ml-4 space-y-1">
                       <li>Cor primária do tenant (ex.: <code>{currentPrimaryColor}</code>)</li>
                       <li>Intensidade de arredondamento (<code>border-radius: {currentRadius}</code>, de <code>0px</code> reto a <code>24px</code>)</li>
+                      <li>Escala global de tipografia (<code>--sf-font-scale: {currentFontScale}</code>, de <code>85%</code> a <code>125%</code>)</li>
                       <li>Logotipo customizado e CSS de override por workspace</li>
                     </ul>
                   </CardContent>
@@ -770,12 +804,25 @@ export const DesignSystemView: React.FC = () => {
             <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
-                  <CardTitle className="text-sm font-bold">
-                    Matriz Oficial de Tamanhos de Fonte e Ícones por Componente (Padrão Tabler)
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Clique em qualquer classe Tailwind na direita para copiá-la.
-                  </CardDescription>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <CardTitle className="text-sm font-bold">
+                          Matriz Oficial de Tamanhos de Fonte e Ícones por Componente (Padrão Tabler)
+                        </CardTitle>
+                        <CardDescription className="text-xs mt-0.5">
+                          Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Escala ativa em <code>/temas</code>: <strong>{currentFontScale}</strong> (<code>--sf-font-scale: {Number(currentFontFactor.toFixed(2))}</code> • base <code>{Number((16 * currentFontFactor).toFixed(1))}px</code>).
+                        </CardDescription>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => navigate("/temas")}
+                        className="h-8 text-xs gap-1.5 shrink-0"
+                      >
+                        <IconTypography size={14} className="text-primary" />
+                        <span>Ajustar Escala ({currentFontScale}) em /temas</span>
+                      </Button>
+                    </div>
                 </CardHeader>
                 <CardContent className="p-0">
                   <div className="overflow-x-auto">

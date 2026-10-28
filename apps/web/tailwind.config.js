@@ -53,6 +53,40 @@ export default {
         "3xl": "calc(var(--radius) * 2.5)",
         full: "9999px",
       },
+      fontSize: {
+        xs: [
+          "calc(0.75rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(1rem * var(--sf-font-scale, 1))" },
+        ],
+        sm: [
+          "calc(0.875rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(1.25rem * var(--sf-font-scale, 1))" },
+        ],
+        base: [
+          "calc(1rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(1.5rem * var(--sf-font-scale, 1))" },
+        ],
+        lg: [
+          "calc(1.125rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(1.75rem * var(--sf-font-scale, 1))" },
+        ],
+        xl: [
+          "calc(1.25rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(1.75rem * var(--sf-font-scale, 1))" },
+        ],
+        "2xl": [
+          "calc(1.5rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(2rem * var(--sf-font-scale, 1))" },
+        ],
+        "3xl": [
+          "calc(1.875rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(2.25rem * var(--sf-font-scale, 1))" },
+        ],
+        "4xl": [
+          "calc(2.25rem * var(--sf-font-scale, 1))",
+          { lineHeight: "calc(2.5rem * var(--sf-font-scale, 1))" },
+        ],
+      },
     },
   },
   plugins: [require("tailwindcss-animate")],

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,12 +17,17 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconBook,
   IconChevronRight,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
   IconLogout,
   IconMoon,
   IconPlus,
   IconSearch,
   IconSun,
+  IconUserEdit,
 } from "@tabler/icons-react";
+
+const STORAGE_PRIMARY_COLLAPSED_KEY = "softforge_primary_sidebar_collapsed";
 
 export type DashboardTab = string;
 
@@ -93,12 +99,26 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem(STORAGE_PRIMARY_COLLAPSED_KEY) === "1";
+    }
+    return false;
+  });
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       return document.documentElement.classList.contains("dark");
     }
     return false;
   });
+
+  const toggleSidebarCollapsed = () => {
+    const next = !sidebarCollapsed;
+    setSidebarCollapsed(next);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_PRIMARY_COLLAPSED_KEY, next ? "1" : "0");
+    }
+  };
 
   const toggleDarkMode = () => {
     const next = !isDark;
@@ -143,102 +163,137 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   return (
     <div className="flex min-h-screen bg-background text-foreground font-sans">
       {/* Sidebar Navigation - Compactada responsivamente (~510px) para caber em 100% da altura da tela sem scroll */}
-      <aside className="w-60 sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm z-20">
+      <aside
+        aria-label="Navegação principal"
+        className={`${
+          sidebarCollapsed ? "w-14" : "w-60"
+        } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-20`}
+      >
         <div className="flex flex-col min-h-0">
           {/* Brand Header (h-14 / 56px alinhado com Sub-Sidebar e Topbar) */}
-          <div className="h-14 px-3.5 border-b border-border flex items-center justify-between shrink-0">
-            <a
-              href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                  e.preventDefault();
-                  if (defaultFeature) navigate(`/${defaultFeature.slug}`);
-                }
-              }}
-              className="flex items-center gap-2 truncate"
-            >
-              {activeTheme?.custom_logo_url ? (
-                <img
-                  src={activeTheme.custom_logo_url}
-                  alt="Logo Tenant"
-                  className="h-7 w-7 object-contain rounded-md"
-                />
-              ) : (
-                <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
-                  ⚡
+          <div
+            className={`h-14 border-b border-border flex items-center shrink-0 ${
+              sidebarCollapsed ? "justify-center px-1" : "justify-between px-3.5"
+            }`}
+          >
+            {!sidebarCollapsed && (
+              <a
+                href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    if (defaultFeature) navigate(`/${defaultFeature.slug}`);
+                  }
+                }}
+                className="flex items-center gap-2 truncate min-w-0 pr-2"
+              >
+                {activeTheme?.custom_logo_url ? (
+                  <img
+                    src={activeTheme.custom_logo_url}
+                    alt="Logo Tenant"
+                    className="h-7 w-7 object-contain rounded-md"
+                  />
+                ) : (
+                  <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
+                    ⚡
+                  </div>
+                )}
+                <div className="flex flex-col leading-tight truncate">
+                  <span className="font-bold text-sm tracking-tight truncate">
+                    {activeTheme?.theme_name ? activeTheme.theme_name.split(" ")[0] : "SoftForge"}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
+                    Dashboard
+                  </span>
                 </div>
+              </a>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              title={
+                sidebarCollapsed
+                  ? "Expandir barra lateral principal"
+                  : "Recolher barra lateral principal"
+              }
+              aria-label={
+                sidebarCollapsed
+                  ? "Expandir barra lateral principal"
+                  : "Recolher barra lateral principal"
+              }
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
+            >
+              {sidebarCollapsed ? (
+                <IconLayoutSidebarLeftExpand size={15} stroke={1.8} />
+              ) : (
+                <IconLayoutSidebarLeftCollapse size={15} stroke={1.8} />
               )}
-              <div className="flex flex-col leading-tight truncate">
-                <span className="font-bold text-sm tracking-tight truncate">
-                  {activeTheme?.theme_name ? activeTheme.theme_name.split(" ")[0] : "SoftForge"}
-                </span>
-                <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
-                  Dashboard
-                </span>
-              </div>
-            </a>
+            </button>
           </div>
 
-          {/* Workspace Switcher - Linha única compacta */}
-          <div className="px-2.5 py-2 border-b border-border bg-muted/30 shrink-0">
-            {isCreatingWs ? (
-              <form onSubmit={handleCreateWorkspace} className="space-y-1.5">
-                <Input
-                  placeholder="Nome do Workspace..."
-                  value={newWsName}
-                  onChange={(e) => setNewWsName(e.target.value)}
-                  className="h-7 text-xs bg-background"
-                  autoFocus
-                />
-                <div className="flex gap-1">
-                  <Button type="submit" size="sm" className="h-6 text-[10px] flex-1">
-                    Criar
-                  </Button>
-                  <Button
+          {/* Workspace Switcher - Linha única compacta (oculto quando colapsado; visível no Breadcrumb) */}
+          {!sidebarCollapsed && (
+            <div className="px-2.5 py-2 border-b border-border bg-muted/30 shrink-0">
+              {isCreatingWs ? (
+                <form onSubmit={handleCreateWorkspace} className="space-y-1.5">
+                  <Input
+                    placeholder="Nome do Workspace..."
+                    value={newWsName}
+                    onChange={(e) => setNewWsName(e.target.value)}
+                    className="h-7 text-xs bg-background"
+                    autoFocus
+                  />
+                  <div className="flex gap-1">
+                    <Button type="submit" size="sm" className="h-6 text-[10px] flex-1">
+                      Criar
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 text-[10px]"
+                      onClick={() => setIsCreatingWs(false)}
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  {workspaces.length > 0 ? (
+                    <select
+                      value={activeWorkspace?.id || ""}
+                      onChange={(e) => {
+                        const ws = workspaces.find((w) => w.id === e.target.value);
+                        if (ws) setActiveWorkspace(ws);
+                      }}
+                      title="Selecionar Workspace ativo"
+                      className="flex-1 min-w-0 h-7 bg-background border border-border rounded-md px-2 text-xs font-medium focus:ring-1 focus:ring-primary focus:outline-none truncate shadow-2xs transition-colors"
+                    >
+                      {workspaces.map((ws) => (
+                        <option key={ws.id} value={ws.id}>
+                          {ws.name} ({ws.role})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="flex-1 text-xs text-muted-foreground truncate">
+                      Sem workspace
+                    </span>
+                  )}
+                  <button
                     type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 text-[10px]"
-                    onClick={() => setIsCreatingWs(false)}
+                    onClick={() => setIsCreatingWs(true)}
+                    title="Criar novo Workspace"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-primary hover:bg-primary/10 transition-colors shadow-2xs"
                   >
-                    Cancelar
-                  </Button>
+                    <IconPlus size={13} stroke={2.2} />
+                  </button>
                 </div>
-              </form>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                {workspaces.length > 0 ? (
-                  <select
-                    value={activeWorkspace?.id || ""}
-                    onChange={(e) => {
-                      const ws = workspaces.find((w) => w.id === e.target.value);
-                      if (ws) setActiveWorkspace(ws);
-                    }}
-                    title="Selecionar Workspace ativo"
-                    className="flex-1 min-w-0 h-7 bg-background border border-border rounded-md px-2 text-xs font-medium focus:ring-1 focus:ring-primary focus:outline-none truncate shadow-2xs transition-colors"
-                  >
-                    {workspaces.map((ws) => (
-                      <option key={ws.id} value={ws.id}>
-                        {ws.name} ({ws.role})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="flex-1 text-xs text-muted-foreground truncate">
-                    Sem workspace
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsCreatingWs(true)}
-                  title="Criar novo Workspace"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-primary hover:bg-primary/10 transition-colors shadow-2xs"
-                >
-                  <IconPlus size={13} stroke={2.2} />
-                </button>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           {/* Navigation Items - Densidade responsiva para caber em 100% da tela */}
           <nav className="px-2 py-1.5 space-y-0.5">
@@ -246,6 +301,37 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               const href = `/${item.slug}`;
+
+              if (sidebarCollapsed) {
+                return (
+                  <a
+                    key={item.id}
+                    href={href}
+                    title={item.label}
+                    aria-label={item.label}
+                    onClick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                        e.preventDefault();
+                        navigate(href);
+                      }
+                    }}
+                    className={`mx-auto flex h-8 w-8 items-center justify-center rounded-md transition-all ${
+                      isActive
+                        ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
+                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                    }`}
+                  >
+                    <Icon
+                      size={18}
+                      stroke={isActive ? 2 : 1.7}
+                      className={`shrink-0 transition-transform ${
+                        isActive ? "text-primary" : "text-muted-foreground"
+                      }`}
+                    />
+                  </a>
+                );
+              }
+
               return (
                 <a
                   key={item.id}
@@ -278,40 +364,127 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </nav>
         </div>
 
-        {/* Sidebar Footer - Linha única compacta com Usuário + Docs + Logout */}
-        <div className="px-2.5 py-2 border-t border-border bg-muted/20 flex items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20">
-              {userInitials}
-            </div>
-            <div className="truncate min-w-0">
-              <p className="text-[11px] font-semibold truncate leading-tight">{user?.full_name}</p>
-              <p className="text-[9px] text-muted-foreground truncate leading-tight">{user?.email}</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {onOpenDocs && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onOpenDocs}
-                className="h-7 w-7 p-0 border-border bg-background text-muted-foreground hover:text-primary hover:bg-muted"
-                title="Documentação OpenAPI (/docs)"
+        {/* Sidebar Footer - Menu Contextual de Perfil do Usuário + Docs + Logout */}
+        <div
+          className={`border-t border-border bg-muted/20 flex shrink-0 ${
+            sidebarCollapsed
+              ? "flex-col items-center gap-1.5 px-1 py-2"
+              : "items-center justify-between gap-1.5 px-2.5 py-2"
+          }`}
+        >
+          {sidebarCollapsed ? (
+            <>
+              <a
+                href="/perfil"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    navigate("/perfil");
+                  }
+                }}
+                title={`Editar perfil: ${user?.full_name || "Usuário"}${user?.email ? ` (${user.email})` : ""}`}
+                className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20 overflow-hidden hover:ring-2 hover:ring-primary/40 transition-all"
               >
-                <IconBook size={14} stroke={1.7} />
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={logout}
-              className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-              title="Encerrar Sessão"
-            >
-              <IconLogout size={15} stroke={1.7} />
-            </Button>
-          </div>
+                {user?.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.full_name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span>{userInitials}</span>
+                )}
+              </a>
+
+              <ActionMenu
+                side="top"
+                align="left"
+                title="Menu da conta do usuário"
+              >
+                <ActionMenuItem
+                  icon={<IconUserEdit size={14} />}
+                  label="Editar Meu Perfil"
+                  onClick={() => navigate("/perfil")}
+                />
+                {onOpenDocs && (
+                  <ActionMenuItem
+                    icon={<IconBook size={14} />}
+                    label="Documentação OpenAPI (/docs)"
+                    onClick={onOpenDocs}
+                  />
+                )}
+                <ActionMenuSeparator />
+                <ActionMenuItem
+                  icon={<IconLogout size={14} />}
+                  label="Encerrar Sessão"
+                  variant="danger"
+                  onClick={logout}
+                />
+              </ActionMenu>
+            </>
+          ) : (
+            <>
+              <a
+                href="/perfil"
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    navigate("/perfil");
+                  }
+                }}
+                title="Abrir Meu Perfil (/perfil)"
+                className="flex items-center gap-2 min-w-0 flex-1 rounded-md p-1 -m-1 hover:bg-muted/70 transition-colors group"
+              >
+                <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20 overflow-hidden group-hover:border-primary/50 transition-colors">
+                  {user?.avatar_url ? (
+                    <img
+                      src={user.avatar_url}
+                      alt={user.full_name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span>{userInitials}</span>
+                  )}
+                </div>
+                <div className="truncate min-w-0">
+                  <p className="text-[11px] font-semibold truncate leading-tight group-hover:text-primary transition-colors">
+                    {user?.full_name}
+                  </p>
+                  <p className="text-[9px] text-muted-foreground truncate leading-tight">
+                    {user?.email}
+                  </p>
+                </div>
+              </a>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <ActionMenu
+                  side="top"
+                  align="right"
+                  title="Menu da conta do usuário"
+                >
+                  <ActionMenuItem
+                    icon={<IconUserEdit size={14} />}
+                    label="Editar Meu Perfil"
+                    onClick={() => navigate("/perfil")}
+                  />
+                  {onOpenDocs && (
+                    <ActionMenuItem
+                      icon={<IconBook size={14} />}
+                      label="Documentação OpenAPI (/docs)"
+                      onClick={onOpenDocs}
+                    />
+                  )}
+                  <ActionMenuSeparator />
+                  <ActionMenuItem
+                    icon={<IconLogout size={14} />}
+                    label="Encerrar Sessão"
+                    variant="danger"
+                    onClick={logout}
+                  />
+                </ActionMenu>
+              </div>
+            </>
+          )}
         </div>
       </aside>
 

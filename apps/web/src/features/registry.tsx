@@ -12,6 +12,7 @@ import {
   IconPuzzle,
   IconRobot,
   IconShieldCheck,
+  IconUser,
   IconUsers,
   IconWebhook,
 } from "@tabler/icons-react";
@@ -198,6 +199,17 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 115,
     showInSidebar: true,
+  },
+  profile: {
+    id: "profile",
+    slug: "perfil",
+    aliases: ["profile", "meu-perfil", "minha-conta"],
+    label: "Meu Perfil",
+    icon: IconUser,
+    exportName: "ProfileView",
+    category: "core",
+    order: 120,
+    showInSidebar: false,
   },
 };
 
