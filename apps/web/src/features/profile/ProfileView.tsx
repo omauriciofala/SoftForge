@@ -4,7 +4,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
-import { useAuth, type User } from "@/features/auth/AuthContext";
+import { useTheme } from "@/core/theme";
+import { useAuth, USER_FONT_SCALE_STORAGE_KEY, type User } from "@/features/auth/AuthContext";
 import type { FeatureMetadata } from "@/features/registry";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import {
@@ -13,8 +14,10 @@ import {
   IconCheck,
   IconKey,
   IconMail,
+  IconRefresh,
   IconShieldCheck,
   IconTrash,
+  IconTypography,
   IconUpload,
   IconUser,
   IconUserEdit,
@@ -41,13 +44,42 @@ function formatBrDate(iso?: string): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+function parseFontScaleToPct(scaleStr: string | undefined | null): number {
+  if (!scaleStr) return 100;
+  const trimmed = String(scaleStr).trim().toLowerCase();
+  if (trimmed.endsWith("%")) {
+    const val = parseFloat(trimmed);
+    return isNaN(val) ? 100 : Math.min(125, Math.max(85, Math.round(val)));
+  }
+  const val = parseFloat(trimmed);
+  if (isNaN(val)) return 100;
+  const pct = val > 10 ? val : val * 100;
+  return Math.min(125, Math.max(85, Math.round(pct)));
+}
+
 export const ProfileView: React.FC = () => {
   const { user, updateUser, refreshUser } = useAuth();
+  const { activeTheme } = useTheme();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const globalThemeScalePct = parseFontScaleToPct(
+    activeTheme?.tokens_override?.typography?.font_scale ||
+      activeTheme?.tokens?.typography?.font_scale ||
+      activeTheme?.css_variables?.["--sf-font-scale"]
+  );
 
   const [fullName, setFullName] = useState(user?.full_name || "");
   const [email, setEmail] = useState(user?.email || "");
   const [avatarUrl, setAvatarUrl] = useState(user?.avatar_url || "");
+  const [hasCustomFontScale, setHasCustomFontScale] = useState<boolean>(
+    Boolean(user?.preferred_font_scale && user.preferred_font_scale.trim() !== "")
+  );
+  const [userFontScalePct, setUserFontScalePct] = useState<number>(() => {
+    if (user?.preferred_font_scale && user.preferred_font_scale.trim() !== "") {
+      return parseFontScaleToPct(user.preferred_font_scale);
+    }
+    return globalThemeScalePct;
+  });
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
@@ -65,8 +97,52 @@ export const ProfileView: React.FC = () => {
       setFullName(user.full_name || "");
       setEmail(user.email || "");
       setAvatarUrl(user.avatar_url || "");
+      if (user.preferred_font_scale && user.preferred_font_scale.trim() !== "") {
+        setHasCustomFontScale(true);
+        setUserFontScalePct(parseFontScaleToPct(user.preferred_font_scale));
+      } else {
+        setHasCustomFontScale(false);
+        setUserFontScalePct(globalThemeScalePct);
+      }
     }
-  }, [user]);
+  }, [user, globalThemeScalePct]);
+
+  const handleUserFontScaleChange = (nextPct: number) => {
+    const clamped = Math.min(125, Math.max(85, nextPct));
+    setHasCustomFontScale(true);
+    setUserFontScalePct(clamped);
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty(
+        "--sf-font-scale",
+        String(Number((clamped / 100).toFixed(4)))
+      );
+      localStorage.setItem(USER_FONT_SCALE_STORAGE_KEY, `${clamped}%`);
+    }
+  };
+
+  const handleResetToGlobalThemeScale = async () => {
+    setHasCustomFontScale(false);
+    setUserFontScalePct(globalThemeScalePct);
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty(
+        "--sf-font-scale",
+        String(Number((globalThemeScalePct / 100).toFixed(4)))
+      );
+      localStorage.removeItem(USER_FONT_SCALE_STORAGE_KEY);
+    }
+    try {
+      const res = await AXIOS_INSTANCE.patch<User>("/api/v1/auth/me", {
+        preferred_font_scale: "",
+      });
+      updateUser(res.data);
+      setProfileSuccess(
+        `Escala individual restaurada para seguir o tema global (/temas: ${globalThemeScalePct}%).`
+      );
+      setTimeout(() => setProfileSuccess(null), 3500);
+    } catch {
+      // ignora silenciosamente se falhar
+    }
+  };
 
   const userInitials = (fullName || user?.full_name || "U")
     .split(" ")
@@ -96,6 +172,7 @@ export const ProfileView: React.FC = () => {
         full_name: fullName.trim(),
         email: email.trim(),
         avatar_url: avatarUrl.trim() || "",
+        preferred_font_scale: hasCustomFontScale ? `${userFontScalePct}%` : "",
       });
       updateUser(res.data);
       setProfileSuccess("Dados do perfil atualizados com sucesso!");
@@ -332,6 +409,98 @@ export const ProfileView: React.FC = () => {
                   leftIcon={<IconCamera size={14} />}
                   placeholder="https://... ou /api/v1/storage/files/.../download"
                 />
+              </div>
+
+              <hr className="border-border" />
+
+              {/* Escala Individual de Tipografia (Apenas Minha Sessão/Conta) */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <label className="text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1.5">
+                      <IconTypography size={16} className="text-primary" />
+                      <span>Escala de Fontes da Minha Sessão (Apenas Meu Perfil)</span>
+                    </label>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {hasCustomFontScale ? (
+                        <>
+                          Escala individual ativa (<strong>{userFontScalePct}%</strong>), sobrescrevendo o padrão global do workspace (<code>/temas: {globalThemeScalePct}%</code>) apenas para você.
+                        </>
+                      ) : (
+                        <>
+                          Seguindo atualmente o padrão global configurado no workspace (<code>/temas: {globalThemeScalePct}%</code>).
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {hasCustomFontScale && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleResetToGlobalThemeScale}
+                        className="h-8 text-xs gap-1"
+                        title="Voltar a usar a escala definida globalmente em /temas"
+                      >
+                        <IconRefresh size={13} />
+                        <span>Seguir Padrão Global ({globalThemeScalePct}%)</span>
+                      </Button>
+                    )}
+
+                    <div className="flex items-center">
+                      <input
+                        type="number"
+                        min={85}
+                        max={125}
+                        value={userFontScalePct}
+                        onChange={(e) => {
+                          const val = parseInt(e.target.value) || 100;
+                          handleUserFontScaleChange(val);
+                        }}
+                        className="w-16 h-8 px-2 text-center text-xs font-mono font-semibold rounded border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                      />
+                      <span className="text-xs font-mono text-muted-foreground ml-1">%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 bg-muted/20 p-3 rounded-lg border border-border/60">
+                  <div className="flex-1 space-y-1">
+                    <input
+                      type="range"
+                      min={85}
+                      max={125}
+                      step={1}
+                      value={userFontScalePct}
+                      onChange={(e) => handleUserFontScaleChange(parseInt(e.target.value))}
+                      className="w-full accent-primary h-2 bg-muted rounded-lg cursor-pointer"
+                    />
+                    <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
+                      <span>85% (Compacta)</span>
+                      <span>95%</span>
+                      <span>100% (Padrão 16px)</span>
+                      <span>110%</span>
+                      <span>125% (Ampliada)</span>
+                    </div>
+                  </div>
+
+                  {/* Mini preview da escala individual */}
+                  <div className="flex flex-col items-center gap-1 pl-3 border-l border-border/60">
+                    <div className="w-10 h-10 rounded-md bg-primary/20 border-2 border-primary flex items-center justify-center transition-all duration-150">
+                      <span
+                        className="font-bold text-primary leading-none select-none transition-all duration-150"
+                        style={{ fontSize: `${Math.round(14 * (userFontScalePct / 100))}px` }}
+                      >
+                        Aa
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {userFontScalePct}%
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-md border border-border/70 bg-muted/20 p-3 text-xs">

@@ -42,6 +42,7 @@ class UserResponse(BaseModel):
     email: EmailStr
     full_name: str
     avatar_url: str | None = None
+    preferred_font_scale: str | None = None
     is_active: bool
     is_superuser: bool
     created_at: datetime
@@ -56,6 +57,11 @@ class UserProfileUpdateRequest(BaseModel):
     email: EmailStr | None = Field(default=None, description="Novo endereço de e-mail")
     avatar_url: str | None = Field(
         default=None, max_length=500, description="URL da foto/avatar do usuário (ou vazio para remover)"
+    )
+    preferred_font_scale: str | None = Field(
+        default=None,
+        max_length=20,
+        description="Escala de fonte individual do usuário (ex: '110%'), ou vazio/null para seguir o tema global (/temas)",
     )
 
 

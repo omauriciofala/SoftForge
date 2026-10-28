@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
+import { useAuth } from "@/features/auth/AuthContext";
 import { IconLayout, IconPalette, IconTypography } from "@tabler/icons-react";
 import {
   Check,
@@ -55,6 +56,7 @@ function parseFontScaleToPct(scaleStr: string | undefined | null): number {
 
 export const ThemesView: React.FC = () => {
   const { activeTheme, systemThemes, updateTheme } = useTheme();
+  const { user } = useAuth();
   const { navigate } = useRouter();
 
   const [selectedSlug, setSelectedSlug] = useState(activeTheme?.theme_slug || "default-react");
@@ -442,7 +444,22 @@ export const ThemesView: React.FC = () => {
                 </div>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Cresce ou diminui proporcionalmente todas as fontes da Matriz Oficial (<code>--sf-font-scale</code> em títulos, menus laterais, tabelas, inputs e códigos) sem alterar as larguras estruturais do layout.
+                Define a escala global padrão para todos os usuários do workspace (<code>--sf-font-scale</code> em títulos, menus laterais, tabelas, inputs e códigos) sem alterar as larguras estruturais do layout. Cada usuário também pode ajustar uma escala exclusiva para a própria sessão em{" "}
+                <button
+                  type="button"
+                  onClick={() => navigate("/perfil")}
+                  className="text-primary font-semibold underline hover:opacity-80"
+                >
+                  /perfil
+                </button>
+                {user?.preferred_font_scale ? (
+                  <span>
+                    {" "}
+                    (sua sessão atual usa override individual de <code>{user.preferred_font_scale}</code>).
+                  </span>
+                ) : (
+                  "."
+                )}
               </p>
             </div>
 

@@ -241,6 +241,10 @@ async def update_user_profile(
         cleaned_avatar = (req.avatar_url or "").strip()
         user.avatar_url = cleaned_avatar if cleaned_avatar else None
 
+    if "preferred_font_scale" in req.model_fields_set:
+        cleaned_scale = (req.preferred_font_scale or "").strip()
+        user.preferred_font_scale = cleaned_scale if cleaned_scale else None
+
     await session.commit()
     await session.refresh(user)
     return user
