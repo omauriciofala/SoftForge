@@ -5,7 +5,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useTheme } from "@/core/theme";
-import { useAuth, USER_FONT_SCALE_STORAGE_KEY, type User } from "@/features/auth/AuthContext";
+import { useAuth, type User } from "@/features/auth/AuthContext";
 import type { FeatureMetadata } from "@/features/registry";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import {
@@ -116,7 +116,6 @@ export const ProfileView: React.FC = () => {
         "--sf-font-scale",
         String(Number((clamped / 100).toFixed(4)))
       );
-      localStorage.setItem(USER_FONT_SCALE_STORAGE_KEY, `${clamped}%`);
     }
   };
 
@@ -128,7 +127,6 @@ export const ProfileView: React.FC = () => {
         "--sf-font-scale",
         String(Number((globalThemeScalePct / 100).toFixed(4)))
       );
-      localStorage.removeItem(USER_FONT_SCALE_STORAGE_KEY);
     }
     try {
       const res = await AXIOS_INSTANCE.patch<User>("/api/v1/auth/me", {

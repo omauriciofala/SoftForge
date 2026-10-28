@@ -1,8 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
-export const USER_FONT_SCALE_STORAGE_KEY = "softforge_user_font_scale";
-
 export interface User {
   id: string;
   email: string;
@@ -29,23 +27,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const syncUserFontScaleCache = (userData: User | null) => {
-    if (typeof window === "undefined") return;
-    if (userData?.preferred_font_scale && userData.preferred_font_scale.trim() !== "") {
-      localStorage.setItem(USER_FONT_SCALE_STORAGE_KEY, userData.preferred_font_scale.trim());
-    } else {
-      localStorage.removeItem(USER_FONT_SCALE_STORAGE_KEY);
-    }
-  };
-
   const fetchCurrentUser = async () => {
     try {
       const res = await AXIOS_INSTANCE.get<User>("/api/v1/auth/me");
-      syncUserFontScaleCache(res.data);
       setUser(res.data);
     } catch {
       localStorage.removeItem("softforge_access_token");
-      localStorage.removeItem(USER_FONT_SCALE_STORAGE_KEY);
       setUser(null);
     } finally {
       setIsLoading(false);
@@ -58,7 +45,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = (token: string, userData: User) => {
     localStorage.setItem("softforge_access_token", token);
-    syncUserFontScaleCache(userData);
     setUser(userData);
   };
 
@@ -67,14 +53,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await AXIOS_INSTANCE.post("/api/v1/auth/logout");
     } finally {
       localStorage.removeItem("softforge_access_token");
-      localStorage.removeItem(USER_FONT_SCALE_STORAGE_KEY);
       setUser(null);
     }
-  };
-
-  const handleUpdateUser = (userData: User) => {
-    syncUserFontScaleCache(userData);
-    setUser(userData);
   };
 
   return (
@@ -85,7 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         logout,
         refreshUser: fetchCurrentUser,
-        updateUser: handleUpdateUser,
+        updateUser: setUser,
       }}
     >
       {children}
