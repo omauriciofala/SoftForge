@@ -13,6 +13,7 @@ const ActionMenuContext = React.createContext<ActionMenuContextValue>({
 export interface ActionMenuProps {
   children: React.ReactNode;
   align?: "left" | "right";
+  side?: "bottom" | "top";
   title?: string;
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -21,6 +22,7 @@ export interface ActionMenuProps {
 export const ActionMenu: React.FC<ActionMenuProps> = ({
   children,
   align = "left",
+  side = "bottom",
   title = "Ações do registro",
   onOpenChange,
   className,
@@ -71,7 +73,8 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
         {open && (
           <div
             className={cn(
-              "absolute top-[calc(100%+4px)] z-50 min-w-48 rounded-md border border-border bg-card p-1 shadow-lg animate-in fade-in duration-100",
+              "absolute z-50 min-w-48 rounded-md border border-border bg-card p-1 shadow-lg animate-in fade-in duration-100",
+              side === "top" ? "bottom-[calc(100%+4px)]" : "top-[calc(100%+4px)]",
               align === "left" ? "left-0" : "right-0"
             )}
           >

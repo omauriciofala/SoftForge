@@ -118,6 +118,27 @@ function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
     root.style.setProperty("--radius", sfRadius);
   }
 
+  // 2.1 Escala dinâmica de tipografia (--sf-font-scale)
+  const rawScale =
+    themeData.tokens_override?.typography?.font_scale ||
+    themeData.tokens?.typography?.font_scale ||
+    themeData.css_variables?.["--sf-font-scale"];
+  if (rawScale !== undefined && rawScale !== null && String(rawScale).trim() !== "") {
+    const str = String(rawScale).trim();
+    let factor = 1;
+    if (str.endsWith("%")) {
+      const parsed = parseFloat(str.slice(0, -1));
+      if (!isNaN(parsed)) factor = parsed / 100;
+    } else {
+      const parsed = parseFloat(str);
+      if (!isNaN(parsed)) factor = parsed > 10 ? parsed / 100 : parsed;
+    }
+    const clamped = Math.min(1.5, Math.max(0.75, Number(factor.toFixed(4))));
+    root.style.setProperty("--sf-font-scale", String(clamped));
+  } else {
+    root.style.setProperty("--sf-font-scale", "1");
+  }
+
   // 3. Injetar CSS customizado do tenant se existir
   let styleEl = document.getElementById("sf-workspace-custom-css") as HTMLStyleElement | null;
   if (themeData.custom_css) {

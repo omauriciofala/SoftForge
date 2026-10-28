@@ -1,7 +1,7 @@
 import * as React from "react";
 import {
-  IconChevronLeft,
-  IconChevronRight,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
   IconSearch,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
@@ -112,9 +112,9 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
           >
             {collapsed ? (
-              <IconChevronRight size={13} stroke={2} />
+              <IconLayoutSidebarLeftExpand size={14} stroke={1.8} />
             ) : (
-              <IconChevronLeft size={13} stroke={2} />
+              <IconLayoutSidebarLeftCollapse size={14} stroke={1.8} />
             )}
           </button>
         </div>

@@ -195,3 +195,65 @@ def test_settings_reconciles_database_url_with_postgres_password() -> None:
     )
 
 
+@pytest.mark.asyncio
+async def test_update_profile_and_change_password(client: AsyncClient) -> None:
+    """Valida edição de perfil (nome, e-mail, avatar_url) e alteração de senha autenticada."""
+    reg_res = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "profile_user@softforge.com",
+            "password": "OldPassword123!",
+            "full_name": "Nome Inicial",
+        },
+    )
+    assert reg_res.status_code == 201
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "profile_user@softforge.com", "password": "OldPassword123!"},
+    )
+    assert login_res.status_code == 200
+    headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # 1. Atualizar nome, e-mail e avatar_url
+    patch_res = await client.patch(
+        "/api/v1/auth/me",
+        headers=headers,
+        json={
+            "full_name": "Maurício Rede Pronta",
+            "email": "profile_updated@softforge.com",
+            "avatar_url": "https://cdn.softforge.com/avatars/u1.webp",
+        },
+    )
+    assert patch_res.status_code == 200
+    patched = patch_res.json()
+    assert patched["full_name"] == "Maurício Rede Pronta"
+    assert patched["email"] == "profile_updated@softforge.com"
+    assert patched["avatar_url"] == "https://cdn.softforge.com/avatars/u1.webp"
+
+    # 2. Tentar trocar senha com senha atual errada -> HTTP 400
+    bad_pw_res = await client.post(
+        "/api/v1/auth/me/password",
+        headers=headers,
+        json={"current_password": "WrongOldPassword!", "new_password": "NewPassword456!"},
+    )
+    assert bad_pw_res.status_code == 400
+    assert bad_pw_res.json()["error"] == "INVALID_CURRENT_PASSWORD"
+
+    # 3. Trocar senha com senha atual correta -> HTTP 200
+    ok_pw_res = await client.post(
+        "/api/v1/auth/me/password",
+        headers=headers,
+        json={"current_password": "OldPassword123!", "new_password": "NewPassword456!"},
+    )
+    assert ok_pw_res.status_code == 200
+
+    # 4. Login com a nova senha funciona
+    new_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "profile_updated@softforge.com", "password": "NewPassword456!"},
+    )
+    assert new_login.status_code == 200
+
+
+

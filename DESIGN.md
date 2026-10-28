@@ -9,8 +9,8 @@
 ## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
 
 1. **`/temas` (Opções do Tema — Operador do Workspace):**
-   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Logotipo** e **CSS Customizado**.
-   - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--primary`, `--radius`) em todo o DOM.
+   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Logotipo** e **CSS Customizado**.
+   - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--sf-font-scale`, `--primary`, `--radius`) em todo o DOM.
 2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
    - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
    - Todo componente de `@/components/ui/` obedece automaticamente aos tokens definidos em `/temas` (ex.: se o operador escolher `0px` em `/temas`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
@@ -74,7 +74,8 @@
 ## 5. Sub-Sidebar Contextual do Shell (`<SecondarySidebar />`), Topos e Filtros (`58px` / `60px` / `64px`)
 
 0. **Sidebar Principal & Sub-Sidebar Contextual Responsivas (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
-   - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60 sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
+   - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60` expandida / `w-14` colapsada, `sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
+   - **Recolhimento Padronizado (`IconLayoutSidebarLeftCollapse` / `IconLayoutSidebarLeftExpand`):** Tanto a Sidebar Principal (`softforge_primary_sidebar_collapsed`) quanto a Sub-Sidebar (`softforge_secondary_sidebar_collapsed`) possuem botão de recolher/expandir no cabeçalho utilizando `IconLayoutSidebarLeftCollapse` e `IconLayoutSidebarLeftExpand` (posicionado à direita quando expandida e centralizado no topo quando colapsada, ocultando o seletor de Workspace/busca e mantendo ícones centralizados com `title` tooltip).
    - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal (`~510px` de altura total) quanto a Sub-Sidebar (`~425px` dentro de `calc(100vh-3.5rem)`) possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
    - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
 1. **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**

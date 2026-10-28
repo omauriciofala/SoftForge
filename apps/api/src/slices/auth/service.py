@@ -18,6 +18,8 @@ from src.slices.auth.oauth import OAuthUserInfo
 from src.slices.auth.schemas import (
     TokenResponse,
     UserLoginRequest,
+    UserPasswordChangeRequest,
+    UserProfileUpdateRequest,
     UserRegisterRequest,
 )
 
@@ -205,4 +207,64 @@ async def revoke_refresh_token(session: AsyncSession, refresh_token_str: str) ->
         return False
     except Exception:
         return False
+
+
+async def update_user_profile(
+    session: AsyncSession,
+    user: User,
+    req: UserProfileUpdateRequest,
+) -> User:
+    """Atualiza nome completo, e-mail e avatar do usuário autenticado."""
+    if req.email is not None:
+        normalized_email = req.email.lower().strip()
+        if normalized_email != user.email.lower():
+            existing = await get_user_by_email(session, normalized_email)
+            if existing and existing.id != user.id:
+                raise AppException(
+                    message=f"O e-mail '{normalized_email}' já está em uso por outra conta.",
+                    status_code=409,
+                    code="EMAIL_ALREADY_EXISTS",
+                )
+            user.email = normalized_email
+
+    if req.full_name is not None:
+        cleaned_name = req.full_name.strip()
+        if len(cleaned_name) < 2:
+            raise AppException(
+                message="O nome completo deve ter pelo menos 2 caracteres.",
+                status_code=400,
+                code="INVALID_FULL_NAME",
+            )
+        user.full_name = cleaned_name
+
+    if "avatar_url" in req.model_fields_set:
+        cleaned_avatar = (req.avatar_url or "").strip()
+        user.avatar_url = cleaned_avatar if cleaned_avatar else None
+
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+async def change_user_password(
+    session: AsyncSession,
+    user: User,
+    req: UserPasswordChangeRequest,
+) -> User:
+    """Altera a senha do usuário autenticado mediante confirmação da senha atual."""
+    if user.hashed_password:
+        if not req.current_password or not verify_password(
+            req.current_password, user.hashed_password
+        ):
+            raise AppException(
+                message="A senha atual informada está incorreta.",
+                status_code=400,
+                code="INVALID_CURRENT_PASSWORD",
+            )
+
+    user.hashed_password = get_password_hash(req.new_password)
+    await session.commit()
+    await session.refresh(user)
+    return user
+
 
