@@ -104,6 +104,7 @@ export interface ListingFiltersProps {
   tabs?: FilterShortcutTab[];
   activeTab?: string;
   onTabChange?: (tabId: string) => void;
+  leftSlot?: React.ReactNode;
   searchValue?: string;
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
@@ -116,6 +117,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   tabs = [],
   activeTab,
   onTabChange,
+  leftSlot,
   searchValue = "",
   onSearchChange,
   searchPlaceholder = "Buscar registros...",
@@ -130,33 +132,37 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
         className
       )}
     >
-      {/* Lado Esquerdo: Abas Segmentadas com Contadores */}
-      <div className="flex items-center flex-wrap gap-1 rounded-md bg-muted/50 p-1 border border-border/60">
-        {tabs.map((tab) => {
-          const isActive = tab.id === activeTab;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onTabChange?.(tab.id)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-all",
-                isActive
-                  ? "bg-background text-primary shadow-2xs border border-border"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-              {tab.count !== undefined && (
-                <span className="font-mono text-[10px] opacity-75">
-                  ({tab.count})
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* Lado Esquerdo: Abas Segmentadas com Contadores ou Slot Contextual */}
+      {tabs.length > 0 ? (
+        <div className="flex items-center flex-wrap gap-1 rounded-md bg-muted/50 p-1 border border-border/60">
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange?.(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-all",
+                  isActive
+                    ? "bg-background text-primary shadow-2xs border border-border"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span className="font-mono text-[10px] opacity-75">
+                    ({tab.count})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        leftSlot ?? <div className="hidden lg:block" />
+      )}
 
       {/* Lado Direito: Busca com Lupa + Filtros Extras + Menu Kebab Global */}
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">

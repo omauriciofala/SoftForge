@@ -1,23 +1,83 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  IconAlertTriangle,
   IconCheck,
+  IconCircleCheck,
+  IconClock,
   IconCopy,
   IconEye,
   IconFileCode,
   IconHistory,
+  IconListCheck,
+  IconPlayerPlay,
   IconRefresh,
   IconRobot,
   IconTerminal2,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+
+export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
+  {
+    id: "status-tarefa",
+    label: "Status da Tarefa",
+    items: [
+      { id: "todas", title: "Todas", icon: IconListCheck },
+      { id: "pendentes", title: "Pendentes", icon: IconClock },
+      { id: "em-execucao", title: "Em Execução", icon: IconPlayerPlay },
+      { id: "concluidas", title: "Concluídas", icon: IconCircleCheck },
+      { id: "bloqueadas", title: "Bloqueadas / Falhas", icon: IconAlertTriangle },
+    ],
+  },
+];
+
+export const FEATURE_META: Partial<FeatureMetadata> = {
+  id: "dev_tasks",
+  slug: "tarefas-ia",
+  aliases: ["dev_tasks", "dev-tasks", "tarefas", "agent-tasks"],
+  label: "Tarefas de IA (#001)",
+  icon: IconRobot,
+  category: "core",
+  order: 8,
+  showInSidebar: true,
+  subNavSearchPlaceholder: "Filtrar status...",
+  subNav: DEV_TASKS_SUB_NAV,
+};
+
+type StatusFilterKey = "all" | "todo" | "in_progress" | "completed" | "blocked";
+
+const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
+  todas: "all",
+  all: "all",
+  pendentes: "todo",
+  todo: "todo",
+  "em-execucao": "in_progress",
+  in_progress: "in_progress",
+  concluidas: "completed",
+  completed: "completed",
+  bloqueadas: "blocked",
+  blocked: "blocked",
+};
+
+const STATUS_FILTER_META: Record<
+  StatusFilterKey,
+  { slug: string; label: string }
+> = {
+  all: { slug: "todas", label: "Todas" },
+  todo: { slug: "pendentes", label: "Pendentes" },
+  in_progress: { slug: "em-execucao", label: "Em Execução" },
+  completed: { slug: "concluidas", label: "Concluídas" },
+  blocked: { slug: "bloqueadas", label: "Bloqueadas / Falhas" },
+};
 
 export interface DevTaskNote {
   id: string;
@@ -125,12 +185,17 @@ function getTaskInstruction(task: DevTask): string {
 
 export const DevTasksView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
+  const { segments, navigate } = useRouter();
   const [tasks, setTasks] = useState<DevTask[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Filtro de Status controlado pela Sub-Sidebar esquerda (<SecondarySidebar />) via URL
+  const activeSubRoute = segments[1] || "todas";
+  const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
+  const activeStatusMeta = STATUS_FILTER_META[statusTab] || STATUS_FILTER_META.all;
+
   // Filtros e Paginação Canônica
-  const [statusTab, setStatusTab] = useState<string>("all");
   const [sliceFilter, setSliceFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -279,10 +344,12 @@ export const DevTasksView: React.FC = () => {
   };
 
   const resetFilters = () => {
-    setStatusTab("all");
     setSliceFilter("");
     setTypeFilter("");
     setSearchQuery("");
+    if (statusTab !== "all") {
+      navigate("/tarefas-ia/todas");
+    }
   };
 
   return (
@@ -313,17 +380,21 @@ export const DevTasksView: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Barra de Filtros Canônica (<ListingFilters />) */}
+      {/* 2. Barra de Filtros Canônica (<ListingFilters /> — Status na Sub-Sidebar Esquerda) */}
       <ListingFilters
-        tabs={[
-          { id: "all", label: "Todas", count: counts.all },
-          { id: "todo", label: "Pendentes", count: counts.todo },
-          { id: "in_progress", label: "Em Execução", count: counts.in_progress },
-          { id: "completed", label: "Concluídas", count: counts.completed },
-          { id: "blocked", label: "Bloqueadas / Falhas", count: counts.blocked },
-        ]}
-        activeTab={statusTab}
-        onTabChange={setStatusTab}
+        leftSlot={
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              Status:
+            </span>
+            <span className="font-semibold text-foreground">
+              {activeStatusMeta.label}
+            </span>
+            <span className="font-mono text-[11px] text-muted-foreground">
+              ({counts[statusTab]} de {counts.all})
+            </span>
+          </div>
+        }
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder="Buscar por #001, título, instrução ou slice..."
