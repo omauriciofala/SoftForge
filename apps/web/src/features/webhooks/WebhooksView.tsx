@@ -92,7 +92,6 @@ export const WebhooksView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Integrações • Eventos Outbound"
         title="Webhooks Outbound"
         subtitle="Despacho assíncrono via Arq com assinatura HMAC-SHA256 e proteção anti-replay."
         icon={<IconWebhook size={22} />}

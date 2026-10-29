@@ -73,7 +73,6 @@ export const WhatsAppView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Comunicação Omnichannel • Motor whatsmeow (Go)"
         title="WhatsApp & Atendimento"
         subtitle="Gerencie instâncias conectadas via QR Code, sessões persistentes e chat de teste em tempo real."
         icon={<IconBrandWhatsapp size={22} />}

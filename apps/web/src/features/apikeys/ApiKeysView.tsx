@@ -112,7 +112,6 @@ export const ApiKeysView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Segurança • Machine-to-Machine"
         title="Chaves de API & Tokens PAT"
         subtitle="Autenticação Machine-to-Machine para agentes externos de IA, scripts e pipelines CI/CD."
         icon={<IconKey size={22} />}

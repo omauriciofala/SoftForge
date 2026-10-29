@@ -170,7 +170,6 @@ export const ThemesView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Operador do Tenant • Identidade Visual"
         title="Temas & White-Labeling Agnóstico"
         subtitle="Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant."
         icon={<IconPalette size={22} />}

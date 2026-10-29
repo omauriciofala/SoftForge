@@ -569,7 +569,6 @@ export const DesignSystemView: React.FC = () => {
     <div className="space-y-5">
       {/* Topo Canônico Tabler da Seção Ativa (border-b pb-4, sem Card empilhado abaixo) */}
       <PageHeader
-        pretitle={`DESIGN.MD • ${activeSection.groupId.toUpperCase()} (/design-system/${activeSection.id})`}
         title={activeSection.title}
         subtitle={activeSection.summary}
         icon={<IconLayout size={22} />}
@@ -871,18 +870,6 @@ export const DesignSystemView: React.FC = () => {
                               <span className="inline-flex items-center gap-2 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
                                 <IconLayout size={22} className="text-primary shrink-0" />
                                 Gestão de Projetos
-                              </span>
-                            ),
-                          },
-                          {
-                            region: "PageHeader — Pretitle (Kicker Superior)",
-                            fileRef: "page-header.tsx",
-                            sizeSpec: "11px (0.6875rem) • Semibold Uppercase",
-                            iconSpec: "—",
-                            tailwindClass: "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
-                            preview: (
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                DESIGN.MD • FUNDAÇÃO (/DESIGN-SYSTEM)
                               </span>
                             ),
                           },
@@ -1525,12 +1512,11 @@ export const DesignSystemView: React.FC = () => {
                     1. Topo de Página Padrão Tabler (&lt;PageHeader /&gt; e &lt;ListingHeader /&gt; com border-b pb-4)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, <code>pretitle</code> opcional, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> e slot de ações à direita.
+                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> e slot de ações à direita.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <ListingHeader
-                    pretitle="Operacional • Atendimento de Campo"
                     title="Gestão de Ordens de Serviço e Campo"
                     subtitle="Acompanhamento em tempo real de equipes, SLA e materiais aplicados"
                     icon={<IconFolders size={22} />}

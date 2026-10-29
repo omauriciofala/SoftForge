@@ -5,8 +5,6 @@ import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 
 export interface PageHeaderProps {
-  /** Rótulo contextual superior no padrão Tabler (page-pretitle) */
-  pretitle?: string;
   /** Título principal da página em h1 (page-title) */
   title: string;
   /** Subtítulo descritivo abaixo do título principal */
@@ -20,11 +18,10 @@ export interface PageHeaderProps {
 
 /**
  * Topo de Página Canônico no Padrão Tabler (com divisor inferior 'border-b border-border pb-4').
- * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com pretitle opcional,
+ * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com
  * h1 de alto contraste e subtítulo à esquerda, e ações contextuais à direita.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
-  pretitle,
   title,
   subtitle,
   icon,
@@ -39,11 +36,6 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       )}
     >
       <div className="min-w-0 space-y-0.5">
-        {pretitle && (
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {pretitle}
-          </div>
-        )}
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
           {icon && <span className="text-primary shrink-0 flex items-center">{icon}</span>}
           <span className="truncate">{title}</span>
