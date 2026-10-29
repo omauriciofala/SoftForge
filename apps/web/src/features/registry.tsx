@@ -84,9 +84,9 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   dev_tasks: {
     id: "dev_tasks",
-    slug: "tarefas-ia",
-    aliases: ["dev_tasks", "dev-tasks"],
-    label: "Tarefas de IA",
+    slug: "tarefas",
+    aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
+    label: "Tarefas",
     icon: IconRobot,
     exportName: "DevTasksView",
     category: "addon",
