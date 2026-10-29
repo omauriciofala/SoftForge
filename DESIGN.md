@@ -68,7 +68,8 @@
    - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
 2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
    - Botão quadrado `32x32px` (`h-8 w-8`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
-   - **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+   - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+   - **REGRA PÉTREA 2 (Renderização em Portal `position: fixed` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do `<ActionMenu />` **DEVE** ser renderizado via React Portal (`createPortal(..., document.body)`) com posicionamento `fixed` calculado a partir do botão (`getBoundingClientRect()`) e **inversão automática para cima** quando próximo ao limite inferior da janela. É estritamente proibido posicionar o menu Kebab com `position: absolute` preso dentro da célula da tabela (`<td>`) ou gerar barra de rolagem interna no `<DataTableCard />` ao abrir o menu da última linha da grid.
 
 ---
 
@@ -118,7 +119,7 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
 - [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
-- [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto**?
+- [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
 - [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?

@@ -155,7 +155,8 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 - **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
 - **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`32x32px\` (\`h-8 w-8\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
-- **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
+- **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
+- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do \`<ActionMenu />\` **DEVE** ser renderizado via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do botão (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela, flutuando por cima da moldura do \`<DataTableCard />\` sem jamais gerar scroll na última linha da grid.
 
 ---
 
