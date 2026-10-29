@@ -63,7 +63,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     id: "ai_chat",
     slug: "inicio",
     aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "home"],
-    label: "Início & Chat IA",
+    label: "Início",
     icon: IconSparkles,
     exportName: "AiChatView",
     category: "addon",
