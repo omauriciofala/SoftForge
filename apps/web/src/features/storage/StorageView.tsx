@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconDatabase, IconUpload } from "@tabler/icons-react";
+import { IconUpload } from "@tabler/icons-react";
 import {
   ClipboardPaste,
   Crop,
@@ -150,10 +150,8 @@ export const StorageView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Acervo Persistente • /var/repo & S3"
         title="Hub de Storage, Anexos & Mídias"
-        subtitle="Central multi-módulo de anexos, documentos e imagens com miniaturas WebP, colagem Ctrl+V e ferramenta de recorte (Crop)."
-        icon={<IconDatabase size={22} />}
+        subtitle="Repositório central de arquivos, imagens e anexos."
         primaryActionLabel="Novo Anexo (Ctrl + V)"
         primaryActionIcon={<IconUpload size={15} stroke={2} />}
         onPrimaryAction={() => {

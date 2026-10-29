@@ -558,6 +558,51 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                     .to_string(),
             );
         }
+        if sub_content.contains("IconLayoutSidebarLeftCollapse") {
+            violations.push(
+                "apps/web/src/components/ui/secondary-sidebar.tsx: Sub-Sidebar não deve ter botão de recolher nem cabeçalho redundante conforme DESIGN.md Seção 5.0."
+                    .to_string(),
+            );
+        }
+    }
+
+    // 1.3 Regra Pétrea DESIGN.md Seção 4.2: ActionMenu (Kebab) deve usar createPortal + position fixed para nunca gerar scroll na grid
+    if let Ok(kebab_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/action-menu.tsx"))
+    {
+        if !kebab_content.contains("createPortal") || !kebab_content.contains("fixed z-") {
+            violations.push(
+                "apps/web/src/components/ui/action-menu.tsx: ActionMenu (Kebab) deve renderizar via createPortal com 'fixed' e auto-flip conforme DESIGN.md Seção 4.2 para nunca gerar scroll na tabela."
+                    .to_string(),
+            );
+        }
+    }
+
+    // 1.4 Regra Pétrea DESIGN.md Seção 5.2: PageHeader subtitle sempre em 1 linha (truncate) e sem ícone duplicado (icon?:)
+    if let Ok(header_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/page-header.tsx"))
+    {
+        if !header_content.contains("text-muted-foreground truncate") {
+            violations.push(
+                "apps/web/src/components/ui/page-header.tsx: O 'subtitle' do PageHeader deve conter 'truncate' para garantir exibição sempre em 1 linha conforme DESIGN.md Seção 5.2."
+                    .to_string(),
+            );
+        }
+        if header_content.contains("{icon && <span") {
+            violations.push(
+                "apps/web/src/components/ui/page-header.tsx: O PageHeader não deve renderizar ícone ao lado do <h1> (redundante com o ícone da Sidebar Principal) conforme DESIGN.md Seção 5.2."
+                    .to_string(),
+            );
+        }
+    }
+
+    // 1.5 Regra Pétrea DESIGN.md Seção 3: Componente canônico <MarkdownRenderer /> obrigatório
+    let md_renderer = repo_root.join("apps/web/src/components/ui/markdown-renderer.tsx");
+    if !md_renderer.exists() {
+        violations.push(
+            "apps/web/src/components/ui/markdown-renderer.tsx: Componente canônico <MarkdownRenderer /> ausente (obrigatório conforme DESIGN.md Seção 3)."
+                .to_string(),
+        );
     }
 
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
@@ -601,14 +646,38 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                 }
             }
 
-            // Regra Registry & Tabler PageHeader: Todo *View.tsx deve exportar FEATURE_META (ou constar em DEFAULT_FEATURE_META) e usar <PageHeader /> ou <ListingHeader />
+            // Regra Registry & Tabler PageHeader: Todo *View.tsx deve exportar FEATURE_META (ou constar em DEFAULT_FEATURE_META) e usar <PageHeader /> ou <ListingHeader /> (exceto views de canvas imersivo customShellLayout: true)
             if file_name.ends_with("View.tsx") {
                 registered_views += 1;
-                if !content.contains("<PageHeader") && !content.contains("<ListingHeader") {
+                let is_custom_canvas = content.contains("customShellLayout: true");
+                if !is_custom_canvas && !content.contains("<PageHeader") && !content.contains("<ListingHeader") {
                     violations.push(format!(
                         "{}: View '{}' não utiliza <PageHeader /> nem <ListingHeader /> (Padrão Tabler obrigatório do DESIGN.md).",
                         rel, parent_folder
                     ));
+                }
+                if content.contains("pretitle=") {
+                    violations.push(format!(
+                        "{}: View '{}' utiliza propriedade proibida 'pretitle=' em <PageHeader /> / <ListingHeader /> (removida do DESIGN.md).",
+                        rel, parent_folder
+                    ));
+                }
+                for (line_idx, line) in content.lines().enumerate() {
+                    if let Some(pos) = line.find("subtitle=\"") {
+                        let rest = &line[pos + 10..];
+                        if let Some(end_q) = rest.find('"') {
+                            let sub_val = &rest[..end_q];
+                            let char_len = sub_val.chars().count();
+                            if char_len > 65 {
+                                violations.push(format!(
+                                    "{}:{}: 'subtitle' muito extenso ({} chars > máx 65 chars). Use frase concisa em 1 linha conforme DESIGN.md Seção 5.2.",
+                                    rel,
+                                    line_idx + 1,
+                                    char_len
+                                ));
+                            }
+                        }
+                    }
                 }
                 let in_default_registry =
                     registry_content.contains(&format!("{}: {{", parent_folder));

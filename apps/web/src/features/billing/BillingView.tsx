@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconCreditCard } from "@tabler/icons-react";
 import { Check, CheckCircle2, Copy, QrCode, Shield, Zap } from "lucide-react";
 
 interface Plan {
@@ -97,10 +96,8 @@ export const BillingView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Workspace • Faturamento & Quotas"
         title="Planos & Assinaturas"
-        subtitle="Gerencie o faturamento do seu Workspace com Pix transparente via Mercado Pago e controle de quotas."
-        icon={<IconCreditCard size={22} />}
+        subtitle="Plano ativo, consumo de quotas e pagamentos via Pix."
       />
 
       {/* Modal / Card de Checkout Pix */}

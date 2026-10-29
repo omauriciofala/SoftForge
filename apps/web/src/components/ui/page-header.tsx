@@ -1,64 +1,119 @@
 import * as React from "react";
-import { IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconPlus, IconSearch, IconSettings } from "@tabler/icons-react";
+import { useRouter } from "@/core/router";
+import { resolveFeatureBySlug } from "@/features/registry";
+import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
+import { SliceSettingsDrawer } from "./slice-settings-drawer";
 
 export interface PageHeaderProps {
-  /** Rótulo contextual superior no padrão Tabler (page-pretitle) */
-  pretitle?: string;
   /** Título principal da página em h1 (page-title) */
   title: string;
   /** Subtítulo descritivo abaixo do título principal */
   subtitle?: string;
-  /** Ícone opcional renderizado de forma limpa ao lado do título */
-  icon?: React.ReactNode;
   /** Slot de botões e ações alinhado à direita */
   actions?: React.ReactNode;
+  /** ID explícito do slice para o Drawer de engrenagem do Owner (detectado da URL se omitido) */
+  sliceId?: string;
+  /** Rótulo explícito do slice para o Drawer de engrenagem */
+  sliceLabel?: string;
+  /** Slug explícito do slice */
+  sliceSlug?: string;
+  /** Slot opcional para injetar parâmetros customizados da fatia dentro do Drawer Central do Slice */
+  sliceSettingsSlot?: React.ReactNode;
+  /** Oculta o botão de engrenagem caso seja uma visualização interna de exemplo */
+  hideSliceSettings?: boolean;
   className?: string;
 }
 
 /**
  * Topo de Página Canônico no Padrão Tabler (com divisor inferior 'border-b border-border pb-4').
- * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com pretitle opcional,
- * h1 de alto contraste e subtítulo à esquerda, e ações contextuais à direita.
+ * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com
+ * h1 de alto contraste (sem ícone duplicado) e subtítulo em 1 linha à esquerda,
+ * ações contextuais à direita e botão de engrenagem exclusivo para Owner abrindo o Drawer Central do Slice.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
-  pretitle,
   title,
   subtitle,
-  icon,
   actions,
+  sliceId,
+  sliceLabel,
+  sliceSlug,
+  sliceSettingsSlot,
+  hideSliceSettings = false,
   className,
 }) => {
+  const wsCtx = useOptionalWorkspaces();
+  const activeWorkspace = wsCtx?.activeWorkspace ?? null;
+  const { segments } = useRouter();
+  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
+
+  const resolvedFeature = React.useMemo(
+    () => resolveFeatureBySlug(sliceId || segments[0]),
+    [sliceId, segments]
+  );
+
+  const effectiveSliceId = sliceId || resolvedFeature?.id || segments[0] || "core";
+  const effectiveSliceLabel = sliceLabel || resolvedFeature?.label || title;
+  const effectiveSliceSlug = sliceSlug || resolvedFeature?.slug || segments[0] || "";
+  const isOwner = activeWorkspace?.role === "owner";
+  const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
+
   return (
-    <div
-      className={cn(
-        "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4",
-        className
-      )}
-    >
-      <div className="min-w-0 space-y-0.5">
-        {pretitle && (
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {pretitle}
-          </div>
+    <>
+      <div
+        className={cn(
+          "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4",
+          className
         )}
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-          {icon && <span className="text-primary shrink-0 flex items-center">{icon}</span>}
-          <span className="truncate">{title}</span>
-        </h1>
-        {subtitle && (
-          <p className="text-xs sm:text-sm text-muted-foreground">{subtitle}</p>
+      >
+        <div className="min-w-0 space-y-0.5">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
+            {title}
+          </h1>
+          {subtitle && (
+            <p
+              className="text-xs sm:text-sm text-muted-foreground truncate"
+              title={subtitle}
+            >
+              {subtitle}
+            </p>
+          )}
+        </div>
+
+        {(actions || showOwnerGear) && (
+          <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+            {actions}
+            {showOwnerGear && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsSliceDrawerOpen(true)}
+                title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
+                aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-primary hover:border-primary/50 shadow-2xs"
+              >
+                <IconSettings size={16} stroke={1.9} />
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
-      {actions && (
-        <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
-          {actions}
-        </div>
+      {showOwnerGear && (
+        <SliceSettingsDrawer
+          open={isSliceDrawerOpen}
+          onClose={() => setIsSliceDrawerOpen(false)}
+          sliceId={effectiveSliceId}
+          sliceLabel={effectiveSliceLabel}
+          sliceSlug={effectiveSliceSlug}
+          customSlot={sliceSettingsSlot}
+        />
       )}
-    </div>
+    </>
   );
 };
 
@@ -104,6 +159,7 @@ export interface ListingFiltersProps {
   tabs?: FilterShortcutTab[];
   activeTab?: string;
   onTabChange?: (tabId: string) => void;
+  leftSlot?: React.ReactNode;
   searchValue?: string;
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
@@ -116,6 +172,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   tabs = [],
   activeTab,
   onTabChange,
+  leftSlot,
   searchValue = "",
   onSearchChange,
   searchPlaceholder = "Buscar registros...",
@@ -130,33 +187,37 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
         className
       )}
     >
-      {/* Lado Esquerdo: Abas Segmentadas com Contadores */}
-      <div className="flex items-center flex-wrap gap-1 rounded-md bg-muted/50 p-1 border border-border/60">
-        {tabs.map((tab) => {
-          const isActive = tab.id === activeTab;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onTabChange?.(tab.id)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-all",
-                isActive
-                  ? "bg-background text-primary shadow-2xs border border-border"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-              {tab.count !== undefined && (
-                <span className="font-mono text-[10px] opacity-75">
-                  ({tab.count})
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {/* Lado Esquerdo: Abas Segmentadas com Contadores ou Slot Contextual */}
+      {tabs.length > 0 ? (
+        <div className="flex items-center flex-wrap gap-1 rounded-md bg-muted/50 p-1 border border-border/60">
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onTabChange?.(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-all",
+                  isActive
+                    ? "bg-background text-primary shadow-2xs border border-border"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span className="font-mono text-[10px] opacity-75">
+                    ({tab.count})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        leftSlot ?? <div className="hidden lg:block" />
+      )}
 
       {/* Lado Direito: Busca com Lupa + Filtros Extras + Menu Kebab Global */}
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">

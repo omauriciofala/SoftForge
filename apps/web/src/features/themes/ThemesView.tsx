@@ -5,7 +5,8 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
-import { IconLayout, IconPalette } from "@tabler/icons-react";
+import { useAuth } from "@/features/auth/AuthContext";
+import { IconTypography } from "@tabler/icons-react";
 import {
   Check,
   CheckCircle2,
@@ -40,8 +41,22 @@ function parseRadiusToPx(radiusStr: string | undefined | null): number {
   return isNaN(val) ? 8 : Math.round(val);
 }
 
+function parseFontScaleToPct(scaleStr: string | undefined | null): number {
+  if (!scaleStr) return 100;
+  const trimmed = String(scaleStr).trim().toLowerCase();
+  if (trimmed.endsWith("%")) {
+    const val = parseFloat(trimmed);
+    return isNaN(val) ? 100 : Math.min(125, Math.max(85, Math.round(val)));
+  }
+  const val = parseFloat(trimmed);
+  if (isNaN(val)) return 100;
+  const pct = val > 10 ? val : val * 100;
+  return Math.min(125, Math.max(85, Math.round(pct)));
+}
+
 export const ThemesView: React.FC = () => {
   const { activeTheme, systemThemes, updateTheme } = useTheme();
+  const { user } = useAuth();
   const { navigate } = useRouter();
 
   const [selectedSlug, setSelectedSlug] = useState(activeTheme?.theme_slug || "default-react");
@@ -56,6 +71,13 @@ export const ThemesView: React.FC = () => {
       activeTheme?.tokens?.geometry?.border_radius ||
       activeTheme?.css_variables?.["--sf-radius"];
     return parseRadiusToPx(r);
+  });
+  const [fontScalePct, setFontScalePct] = useState<number>(() => {
+    const s =
+      activeTheme?.tokens_override?.typography?.font_scale ||
+      activeTheme?.tokens?.typography?.font_scale ||
+      activeTheme?.css_variables?.["--sf-font-scale"];
+    return parseFontScaleToPct(s);
   });
   const [logoUrl, setLogoUrl] = useState(activeTheme?.custom_logo_url || "");
   const [customCss, setCustomCss] = useState(activeTheme?.custom_css || "");
@@ -80,8 +102,26 @@ export const ThemesView: React.FC = () => {
       if (r !== undefined && r !== null) {
         setRadiusPx(parseRadiusToPx(r));
       }
+      const s =
+        activeTheme.tokens_override?.typography?.font_scale ||
+        activeTheme.tokens?.typography?.font_scale ||
+        activeTheme.css_variables?.["--sf-font-scale"];
+      if (s !== undefined && s !== null) {
+        setFontScalePct(parseFontScaleToPct(s));
+      }
     }
   }, [activeTheme]);
+
+  const handleFontScaleChange = (nextPct: number) => {
+    const clamped = Math.min(125, Math.max(85, nextPct));
+    setFontScalePct(clamped);
+    if (typeof document !== "undefined") {
+      document.documentElement.style.setProperty(
+        "--sf-font-scale",
+        String(Number((clamped / 100).toFixed(4)))
+      );
+    }
+  };
 
   const handleSaveTheme = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,11 +129,19 @@ export const ThemesView: React.FC = () => {
     setSavedSuccess(false);
     try {
       const existingGeometry = activeTheme?.tokens_override?.geometry || {};
+      const existingTypography = activeTheme?.tokens_override?.typography || {};
+      const scaleFactor = Number((fontScalePct / 100).toFixed(4));
+      const basePx = `${Number((16 * scaleFactor).toFixed(1))}px`;
       const updatedTokensOverride = {
         ...(activeTheme?.tokens_override || {}),
         geometry: {
           ...existingGeometry,
           border_radius: `${radiusPx}px`,
+        },
+        typography: {
+          ...existingTypography,
+          font_scale: `${fontScalePct}%`,
+          font_size_base: basePx,
         },
       };
 
@@ -122,22 +170,8 @@ export const ThemesView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Operador do Tenant • Identidade Visual"
         title="Temas & White-Labeling Agnóstico"
-        subtitle="Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant."
-        icon={<IconPalette size={22} />}
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => navigate("/design-system")}
-            className="text-xs h-8 gap-1.5 shrink-0"
-          >
-            <IconLayout size={14} className="text-primary" />
-            <span>Catálogo Design.md & UI (/design-system)</span>
-          </Button>
-        }
+        subtitle="Personalização global de cores, bordas, fontes e marca."
       />
 
       {savedSuccess && (
@@ -331,6 +365,87 @@ export const ThemesView: React.FC = () => {
               </div>
               <p className="text-[11px] text-muted-foreground">
                 Controla o arredondamento dos elementos no site inteiro (cards, botões, inputs, modais e abas). Ao selecionar <code>0px</code>, todos os cantos ficam 100% quadrados.
+              </p>
+            </div>
+
+            {/* Escala Global de Tipografia / Tamanho das Fontes */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <label className="text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1.5">
+                  <IconTypography size={16} />
+                  Escala Global de Tipografia (Tamanho das Fontes)
+                </label>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground font-mono">
+                    Base ({Number((16 * (fontScalePct / 100)).toFixed(1))}px):
+                  </span>
+                  <div className="flex items-center">
+                    <input
+                      type="number"
+                      min={85}
+                      max={125}
+                      value={fontScalePct}
+                      onChange={(e) => {
+                        const val = parseInt(e.target.value) || 100;
+                        handleFontScaleChange(val);
+                      }}
+                      className="w-16 h-8 px-2 text-center text-xs font-mono font-semibold rounded border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                    />
+                    <span className="text-xs font-mono text-muted-foreground ml-1">%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4 bg-muted/20 p-3 rounded-lg border border-border/60">
+                <div className="flex-1 space-y-1">
+                  <input
+                    type="range"
+                    min={85}
+                    max={125}
+                    step={1}
+                    value={fontScalePct}
+                    onChange={(e) => handleFontScaleChange(parseInt(e.target.value))}
+                    className="w-full accent-primary h-2 bg-muted rounded-lg cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
+                    <span>85% (Compacta)</span>
+                    <span>95%</span>
+                    <span>100% (Padrão 16px)</span>
+                    <span>110%</span>
+                    <span>125% (Ampliada)</span>
+                  </div>
+                </div>
+
+                {/* Mini preview da escala de fonte */}
+                <div className="flex flex-col items-center gap-1 pl-3 border-l border-border/60">
+                  <div className="w-10 h-10 rounded-md bg-primary/20 border-2 border-primary flex items-center justify-center transition-all duration-150">
+                    <span
+                      className="font-bold text-primary leading-none select-none transition-all duration-150"
+                      style={{ fontSize: `${Math.round(14 * (fontScalePct / 100))}px` }}
+                    >
+                      Aa
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-muted-foreground">{fontScalePct}%</span>
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Define a escala global padrão para todos os usuários do workspace (<code>--sf-font-scale</code> em títulos, menus laterais, tabelas, inputs e códigos) sem alterar as larguras estruturais do layout. Cada usuário também pode ajustar uma escala exclusiva para a própria sessão em{" "}
+                <button
+                  type="button"
+                  onClick={() => navigate("/perfil")}
+                  className="text-primary font-semibold underline hover:opacity-80"
+                >
+                  /perfil
+                </button>
+                {user?.preferred_font_scale ? (
+                  <span>
+                    {" "}
+                    (sua sessão atual usa override individual de <code>{user.preferred_font_scale}</code>).
+                  </span>
+                ) : (
+                  "."
+                )}
               </p>
             </div>
 

@@ -42,9 +42,38 @@ class UserResponse(BaseModel):
     email: EmailStr
     full_name: str
     avatar_url: str | None = None
+    preferred_font_scale: str | None = None
     is_active: bool
     is_superuser: bool
     created_at: datetime
+
+
+class UserProfileUpdateRequest(BaseModel):
+    """Schema para atualização dos dados cadastrais e avatar do usuário autenticado."""
+
+    full_name: str | None = Field(
+        default=None, min_length=2, max_length=100, description="Nome completo de exibição"
+    )
+    email: EmailStr | None = Field(default=None, description="Novo endereço de e-mail")
+    avatar_url: str | None = Field(
+        default=None, max_length=500, description="URL da foto/avatar do usuário (ou vazio para remover)"
+    )
+    preferred_font_scale: str | None = Field(
+        default=None,
+        max_length=20,
+        description="Escala de fonte individual do usuário (ex: '110%'), ou vazio/null para seguir o tema global (/temas)",
+    )
+
+
+class UserPasswordChangeRequest(BaseModel):
+    """Schema para alteração de senha do usuário autenticado."""
+
+    current_password: str = Field(
+        default="", description="Senha atual (obrigatória para contas com senha cadastrada)"
+    )
+    new_password: str = Field(
+        min_length=8, max_length=128, description="Nova senha de acesso (mínimo 8 caracteres)"
+    )
 
 
 class OAuthAuthorizeResponse(BaseModel):

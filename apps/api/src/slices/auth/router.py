@@ -18,16 +18,20 @@ from src.slices.auth.schemas import (
     RefreshTokenRequest,
     TokenResponse,
     UserLoginRequest,
+    UserPasswordChangeRequest,
+    UserProfileUpdateRequest,
     UserRegisterRequest,
     UserResponse,
 )
 from src.slices.auth.service import (
     authenticate_or_link_oauth_user,
     authenticate_user,
+    change_user_password,
     create_tokens_for_user,
     create_user,
     refresh_tokens,
     revoke_refresh_token,
+    update_user_profile,
 )
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
@@ -154,6 +158,54 @@ async def get_me(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> UserResponse:
     return UserResponse.model_validate(current_user)
+
+
+@router.patch(
+    "/me",
+    response_model=UserResponse,
+    summary="Atualizar perfil do usuário autenticado",
+    description="Atualiza nome completo, endereço de e-mail e URL de foto/avatar do usuário logado.",
+)
+async def update_me(
+    req: UserProfileUpdateRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> UserResponse:
+    updated_user = await update_user_profile(session, current_user, req)
+    await log_audit_event(
+        action="auth.profile_update",
+        resource_type="user",
+        resource_id=str(updated_user.id),
+        user_id=updated_user.id,
+        user_email=updated_user.email,
+        request=request,
+    )
+    return UserResponse.model_validate(updated_user)
+
+
+@router.post(
+    "/me/password",
+    status_code=status.HTTP_200_OK,
+    summary="Alterar senha do usuário autenticado",
+    description="Valida a senha atual e define uma nova senha de acesso para o usuário logado.",
+)
+async def update_my_password(
+    req: UserPasswordChangeRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, str]:
+    await change_user_password(session, current_user, req)
+    await log_audit_event(
+        action="auth.password_change",
+        resource_type="user",
+        resource_id=str(current_user.id),
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return {"message": "Senha de acesso atualizada com sucesso."}
 
 
 # ==========================================

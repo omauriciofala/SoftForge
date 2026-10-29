@@ -10,8 +10,10 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { getRegisteredFeatures, type FeatureMetadata } from "@/features/registry";
+import { useAuth } from "@/features/auth/AuthContext";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import {
@@ -28,6 +30,8 @@ import {
   IconBrandWhatsapp,
   IconCalendar,
   IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
   IconCode,
   IconCopy,
   IconCreditCard,
@@ -39,9 +43,12 @@ import {
   IconFileText,
   IconFilter,
   IconFolders,
+  IconGridDots,
   IconInfoCircle,
   IconKey,
   IconLayout,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
   IconPalette,
   IconPaperclip,
   IconPlus,
@@ -54,6 +61,7 @@ import {
   IconTrash,
   IconTypography,
   IconUpload,
+  IconUserEdit,
   IconUsers,
   IconWebhook,
   IconX,
@@ -82,9 +90,23 @@ const ICON_SHOWCASE = [
   { name: "IconWebhook", Component: IconWebhook, usage: "Webhooks & Eventos" },
   { name: "IconKey", Component: IconKey, usage: "Chaves de API" },
   { name: "IconUsers", Component: IconUsers, usage: "Equipe & RBAC" },
+  { name: "IconUserEdit", Component: IconUserEdit, usage: "Editar Perfil (/perfil)" },
   { name: "IconDatabase", Component: IconDatabase, usage: "Storage & Banco" },
   { name: "IconPalette", Component: IconPalette, usage: "Temas & Cores (/temas)" },
   { name: "IconLayout", Component: IconLayout, usage: "Design System (/design-system)" },
+  { name: "IconGridDots", Component: IconGridDots, usage: "Menu de Apps (Ladrilho Topbar)" },
+  {
+    name: "IconLayoutSidebarLeftCollapse",
+    Component: IconLayoutSidebarLeftCollapse,
+    usage: "Recolher Sidebar / Sub-Sidebar",
+  },
+  {
+    name: "IconLayoutSidebarLeftExpand",
+    Component: IconLayoutSidebarLeftExpand,
+    usage: "Expandir Sidebar / Sub-Sidebar",
+  },
+  { name: "IconChevronLeft", Component: IconChevronLeft, usage: "Seta Esquerda / Voltar" },
+  { name: "IconChevronRight", Component: IconChevronRight, usage: "Seta Direita / Breadcrumb" },
   { name: "IconSearch", Component: IconSearch, usage: "Busca & Selects com Lupa" },
   { name: "IconFilter", Component: IconFilter, usage: "Filtros de Listagem" },
   { name: "IconPlus", Component: IconPlus, usage: "Ação Primária (+ Novo)" },
@@ -212,44 +234,11 @@ const CodeSnippetBlock: React.FC<{ title: string; code: string }> = ({ title, co
   );
 };
 
-const renderInlineMarkdown = (text: string): React.ReactNode[] => {
-  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return tokens.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={idx} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code
-          key={idx}
-          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-primary border border-border/60 break-words"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-};
-
 const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
   title,
   markdown,
 }) => {
-  const [viewMode, setViewMode] = useState<"raw" | "formatted">("raw");
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(markdown);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const lines = useMemo(() => markdown.trim().split("\n"), [markdown]);
+  const [viewMode, setViewMode] = useState<"raw" | "formatted">("formatted");
 
   return (
     <Card className="border-border shadow-2xs">
@@ -261,50 +250,29 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setViewMode("raw")}
-              className={`px-2.5 py-1 rounded transition-colors font-medium ${
-                viewMode === "raw"
-                  ? "bg-primary text-primary-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Fonte Markdown (DESIGN.md)
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("formatted")}
-              className={`px-2.5 py-1 rounded transition-colors font-medium ${
-                viewMode === "formatted"
-                  ? "bg-primary text-primary-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Texto Formatado
-            </button>
-          </div>
-
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleCopy}
-            className="h-7 px-2.5 text-[11px] gap-1"
+        <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setViewMode("formatted")}
+            className={`px-2.5 py-1 rounded transition-colors font-medium ${
+              viewMode === "formatted"
+                ? "bg-primary text-primary-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
           >
-            {copied ? (
-              <>
-                <IconCheck size={13} className="text-emerald-600" />
-                <span className="text-emerald-600">Copiado!</span>
-              </>
-            ) : (
-              <>
-                <IconCopy size={13} />
-                <span>Copiar Markdown</span>
-              </>
-            )}
-          </Button>
+            Formatado (&lt;MarkdownRenderer /&gt;)
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("raw")}
+            className={`px-2.5 py-1 rounded transition-colors font-medium ${
+              viewMode === "raw"
+                ? "bg-primary text-primary-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Fonte Markdown (Raw)
+          </button>
         </div>
       </div>
 
@@ -315,85 +283,8 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
           </pre>
         </div>
       ) : (
-        <CardContent className="p-5 space-y-2.5 text-xs leading-relaxed break-words">
-          {lines.map((line, idx) => {
-            const trimmed = line.trim();
-            if (!trimmed) {
-              return <div key={idx} className="h-1" />;
-            }
-            if (trimmed === "---") {
-              return <hr key={idx} className="my-3 border-border" />;
-            }
-            if (trimmed.startsWith("# ")) {
-              return (
-                <h2
-                  key={idx}
-                  className="text-base font-bold text-foreground tracking-tight pb-1 border-b border-border"
-                >
-                  {renderInlineMarkdown(trimmed.slice(2))}
-                </h2>
-              );
-            }
-            if (trimmed.startsWith("## ")) {
-              return (
-                <h3
-                  key={idx}
-                  className="text-sm font-bold text-foreground pt-2"
-                >
-                  {renderInlineMarkdown(trimmed.slice(3))}
-                </h3>
-              );
-            }
-            if (trimmed.startsWith("> ")) {
-              return (
-                <div
-                  key={idx}
-                  className="border-l-2 border-primary bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground rounded-r"
-                >
-                  {renderInlineMarkdown(trimmed.slice(2))}
-                </div>
-              );
-            }
-            const isSubBullet = line.startsWith("  - ") || line.startsWith("   - ");
-            if (isSubBullet) {
-              return (
-                <div key={idx} className="pl-6 flex items-start gap-2 text-muted-foreground">
-                  <span className="text-primary font-bold">◦</span>
-                  <span className="flex-1 break-words">
-                    {renderInlineMarkdown(trimmed.replace(/^-\s+/, ""))}
-                  </span>
-                </div>
-              );
-            }
-            if (trimmed.startsWith("- ")) {
-              return (
-                <div key={idx} className="pl-2 flex items-start gap-2 text-muted-foreground">
-                  <span className="text-primary font-bold">•</span>
-                  <span className="flex-1 break-words">
-                    {renderInlineMarkdown(trimmed.slice(2))}
-                  </span>
-                </div>
-              );
-            }
-            if (/^\d+\.\s/.test(trimmed)) {
-              const match = trimmed.match(/^(\d+\.)\s+(.*)$/);
-              return (
-                <div key={idx} className="pl-2 flex items-start gap-2 text-muted-foreground">
-                  <span className="font-mono font-bold text-primary shrink-0">
-                    {match ? match[1] : "•"}
-                  </span>
-                  <span className="flex-1 break-words">
-                    {renderInlineMarkdown(match ? match[2] : trimmed)}
-                  </span>
-                </div>
-              );
-            }
-            return (
-              <p key={idx} className="text-muted-foreground break-words">
-                {renderInlineMarkdown(trimmed)}
-              </p>
-            );
-          })}
+        <CardContent className="p-5">
+          <MarkdownRenderer content={markdown} size="sm" />
         </CardContent>
       )}
     </Card>
@@ -437,6 +328,7 @@ const DoDontGrid: React.FC<{ dos: string[]; donts: string[] }> = ({ dos, donts }
 export const DesignSystemView: React.FC = () => {
   const { segments, navigate } = useRouter();
   const { activeTheme } = useTheme();
+  const { user } = useAuth();
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
 
   // Sub-rota ativa (/design-system/<secao>)
@@ -515,6 +407,27 @@ export const DesignSystemView: React.FC = () => {
     activeTheme?.tokens?.geometry?.border_radius ||
     activeTheme?.css_variables?.["--sf-radius"] ||
     "8px";
+  const currentFontScale =
+    (user?.preferred_font_scale && user.preferred_font_scale.trim() !== ""
+      ? user.preferred_font_scale.trim()
+      : null) ||
+    activeTheme?.tokens_override?.typography?.font_scale ||
+    activeTheme?.tokens?.typography?.font_scale ||
+    (activeTheme?.css_variables?.["--sf-font-scale"]
+      ? `${Math.round(parseFloat(activeTheme.css_variables["--sf-font-scale"]) * 100)}%`
+      : "100%");
+  const isUserFontOverride = Boolean(
+    user?.preferred_font_scale && user.preferred_font_scale.trim() !== ""
+  );
+  const currentFontFactor = useMemo(() => {
+    const raw = String(currentFontScale).trim();
+    if (raw.endsWith("%")) {
+      const v = parseFloat(raw.slice(0, -1));
+      return isNaN(v) ? 1 : v / 100;
+    }
+    const v = parseFloat(raw);
+    return isNaN(v) ? 1 : v > 10 ? v / 100 : v;
+  }, [currentFontScale]);
 
   const copyDesignMd = () => {
     navigator.clipboard.writeText(DESIGN_MD_RAW);
@@ -526,32 +439,17 @@ export const DesignSystemView: React.FC = () => {
     <div className="space-y-5">
       {/* Topo Canônico Tabler da Seção Ativa (border-b pb-4, sem Card empilhado abaixo) */}
       <PageHeader
-        pretitle={`DESIGN.MD • ${activeSection.groupId.toUpperCase()} (/design-system/${activeSection.id})`}
         title={activeSection.title}
         subtitle={activeSection.summary}
-        icon={<IconLayout size={22} />}
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => navigate("/temas")}
-              className="h-8 text-xs gap-1.5"
-              title="Ir para configurações do operador (/temas)"
-            >
-              <IconPalette size={14} />
-              <span>Opções do Tema (/temas)</span>
-            </Button>
-
-            <Button
-              size="sm"
-              onClick={copyDesignMd}
-              className="h-8 text-xs gap-1.5"
-            >
-              {copiedMd ? <IconCheck size={14} /> : <IconCopy size={14} />}
-              <span>{copiedMd ? "DESIGN.md Copiado!" : "Copiar DESIGN.md"}</span>
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            onClick={copyDesignMd}
+            className="h-8 text-xs gap-1.5"
+          >
+            {copiedMd ? <IconCheck size={14} /> : <IconCopy size={14} />}
+            <span>{copiedMd ? "DESIGN.md Copiado!" : "Copiar DESIGN.md"}</span>
+          </Button>
         }
       />
 
@@ -591,6 +489,7 @@ export const DesignSystemView: React.FC = () => {
                     <ul className="list-disc ml-4 space-y-1">
                       <li>Cor primária do tenant (ex.: <code>{currentPrimaryColor}</code>)</li>
                       <li>Intensidade de arredondamento (<code>border-radius: {currentRadius}</code>, de <code>0px</code> reto a <code>24px</code>)</li>
+                      <li>Escala global de tipografia (<code>--sf-font-scale: {currentFontScale}</code>, de <code>85%</code> a <code>125%</code>)</li>
                       <li>Logotipo customizado e CSS de override por workspace</li>
                     </ul>
                   </CardContent>
@@ -770,12 +669,38 @@ export const DesignSystemView: React.FC = () => {
             <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
-                  <CardTitle className="text-sm font-bold">
-                    Matriz Oficial de Tamanhos de Fonte e Ícones por Componente (Padrão Tabler)
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Clique em qualquer classe Tailwind na direita para copiá-la.
-                  </CardDescription>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <CardTitle className="text-sm font-bold">
+                          Matriz Oficial de Tamanhos de Fonte e Ícones por Componente (Padrão Tabler)
+                        </CardTitle>
+                        <CardDescription className="text-xs mt-0.5">
+                          Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Escala ativa em <code>/temas</code>: <strong>{currentFontScale}</strong> (<code>--sf-font-scale: {Number(currentFontFactor.toFixed(2))}</code> • base <code>{Number((16 * currentFontFactor).toFixed(1))}px</code>).
+                        </CardDescription>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate("/perfil")}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <IconUserEdit size={14} className="text-primary" />
+                          <span>
+                            Minha Sessão (/perfil{isUserFontOverride ? `: ${currentFontScale}` : ""})
+                          </span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => navigate("/temas")}
+                          className="h-8 text-xs gap-1.5 shrink-0"
+                        >
+                          <IconTypography size={14} className="text-primary" />
+                          <span>Escala Global (/temas)</span>
+                        </Button>
+                      </div>
+                    </div>
                 </CardHeader>
                 <CardContent className="p-0">
                   <div className="overflow-x-auto">
@@ -795,36 +720,23 @@ export const DesignSystemView: React.FC = () => {
                             region: "PageHeader — Título Principal (<h1>)",
                             fileRef: "page-header.tsx",
                             sizeSpec: "20px–24px (1.25rem–1.5rem) • Bold",
-                            iconSpec: "22px (stroke 1.8)",
-                            tailwindClass: "text-xl sm:text-2xl font-bold tracking-tight text-foreground",
+                            iconSpec: "— (Sem ícone duplicado)",
+                            tailwindClass: "text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate",
                             preview: (
-                              <span className="inline-flex items-center gap-2 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-                                <IconLayout size={22} className="text-primary shrink-0" />
+                              <span className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
                                 Gestão de Projetos
                               </span>
                             ),
                           },
                           {
-                            region: "PageHeader — Pretitle (Kicker Superior)",
+                            region: "PageHeader — Subtitle Descritivo (1 Linha)",
                             fileRef: "page-header.tsx",
-                            sizeSpec: "11px (0.6875rem) • Semibold Uppercase",
+                            sizeSpec: "12px–14px (0.75rem–0.875rem) • Regular (máx. 60 chars)",
                             iconSpec: "—",
-                            tailwindClass: "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
+                            tailwindClass: "text-xs sm:text-sm text-muted-foreground truncate",
                             preview: (
-                              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                                DESIGN.MD • FUNDAÇÃO (/DESIGN-SYSTEM)
-                              </span>
-                            ),
-                          },
-                          {
-                            region: "PageHeader — Subtitle Descritivo",
-                            fileRef: "page-header.tsx",
-                            sizeSpec: "12px–14px (0.75rem–0.875rem) • Regular",
-                            iconSpec: "—",
-                            tailwindClass: "text-xs sm:text-sm text-muted-foreground",
-                            preview: (
-                              <span className="text-xs sm:text-sm text-muted-foreground">
-                                Gerencie o portfólio de projetos e tarefas do workspace.
+                              <span className="text-xs sm:text-sm text-muted-foreground truncate">
+                                Gestão de projetos, metas e entregas do workspace.
                               </span>
                             ),
                           },
@@ -1455,16 +1367,15 @@ export const DesignSystemView: React.FC = () => {
                     1. Topo de Página Padrão Tabler (&lt;PageHeader /&gt; e &lt;ListingHeader /&gt; com border-b pb-4)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, <code>pretitle</code> opcional, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> e slot de ações à direita.
+                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> conciso em 1 linha (<code>truncate</code>, máx. ~60 chars) e slot de ações à direita.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <ListingHeader
-                    pretitle="Operacional • Atendimento de Campo"
                     title="Gestão de Ordens de Serviço e Campo"
-                    subtitle="Acompanhamento em tempo real de equipes, SLA e materiais aplicados"
-                    icon={<IconFolders size={22} />}
+                    subtitle="Controle operacional de equipes, SLA e ordens de campo."
                     primaryActionLabel="Nova Ordem de Serviço"
+                    hideSliceSettings
                     onPrimaryAction={() =>
                       setLastActionFeedback("Botão + Nova Ordem de Serviço clicado")
                     }

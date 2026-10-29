@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
@@ -143,10 +144,8 @@ export const KnowledgeView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Inteligência Artificial • Busca Vetorial"
         title="Base de Conhecimento & RAG (pgvector)"
-        subtitle="Armazenamento vetorial com HNSW de alta dimensão (1536d) para busca semântica e suporte a agentes de IA."
-        icon={<IconBrain size={22} />}
+        subtitle="Documentos indexados e busca semântica para agentes."
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex bg-muted/60 p-1 rounded-lg border border-border">
@@ -409,9 +408,9 @@ export const KnowledgeView: React.FC = () => {
                         {(res.similarity * 100).toFixed(1)}% Similaridade
                       </Badge>
                     </div>
-                    <p className="text-xs leading-relaxed text-muted-foreground whitespace-pre-wrap bg-muted/30 p-2.5 rounded border border-border/50 font-mono">
-                      {res.content}
-                    </p>
+                    <div className="bg-muted/30 p-3 rounded border border-border/50">
+                      <MarkdownRenderer size="sm" content={res.content} />
+                    </div>
                   </CardContent>
                 </Card>
               ))

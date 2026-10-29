@@ -10,6 +10,7 @@ export interface Workspace {
   slug: string;
   owner_id: string;
   role: "owner" | "admin" | "member" | "viewer";
+  custom_role_key?: string | null;
   created_at: string;
 }
 
@@ -17,6 +18,7 @@ interface WorkspaceContextType {
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
   isLoading: boolean;
+  hasInitialized: boolean;
   setActiveWorkspace: (ws: Workspace) => void;
   createWorkspace: (name: string) => Promise<Workspace>;
   refreshWorkspaces: () => Promise<void>;
@@ -28,7 +30,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const { user } = useAuth();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspaceState] = useState<Workspace | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [initializedForUserId, setInitializedForUserId] = useState<string | null>(null);
 
   const setActiveWorkspace = useCallback((ws: Workspace) => {
     setActiveWorkspaceState(ws);
@@ -41,6 +44,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!user) {
       setWorkspaces([]);
       setActiveWorkspaceState(null);
+      setInitializedForUserId(null);
+      setIsLoading(false);
       return;
     }
     setIsLoading(true);
@@ -64,13 +69,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } catch (err) {
       console.error("Erro ao carregar workspaces:", err);
     } finally {
+      setInitializedForUserId(user.id);
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
     fetchWorkspaces();
-  }, [user]);
+  }, [user?.id]);
 
   const createWorkspace = async (name: string): Promise<Workspace> => {
     const res = await AXIOS_INSTANCE.post<Workspace>("/api/v1/workspaces", { name });
@@ -80,12 +86,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return newWs;
   };
 
+  const hasInitialized = !user || initializedForUserId === user.id;
+
   return (
     <WorkspaceContext.Provider
       value={{
         workspaces,
         activeWorkspace,
         isLoading,
+        hasInitialized,
         setActiveWorkspace,
         createWorkspace,
         refreshWorkspaces: fetchWorkspaces,
@@ -102,4 +111,8 @@ export const useWorkspaces = (): WorkspaceContextType => {
     throw new Error("useWorkspaces deve ser utilizado dentro de um WorkspaceProvider");
   }
   return context;
+};
+
+export const useOptionalWorkspaces = (): WorkspaceContextType | undefined => {
+  return useContext(WorkspaceContext);
 };

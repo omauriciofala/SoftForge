@@ -12,6 +12,8 @@ import {
   IconPuzzle,
   IconRobot,
   IconShieldCheck,
+  IconSparkles,
+  IconUser,
   IconUsers,
   IconWebhook,
 } from "@tabler/icons-react";
@@ -20,7 +22,6 @@ export interface SubNavItem {
   id: string;
   title: string;
   summary?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon?: React.ComponentType<any>;
 }
 
@@ -35,12 +36,12 @@ export interface FeatureMetadata {
   slug: string;
   aliases?: string[];
   label: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon: React.ComponentType<any>;
   exportName: string;
   category: "core" | "addon";
   order: number;
   showInSidebar?: boolean;
+  customShellLayout?: boolean;
   subNav?: SubNavGroup[];
   subNavSearchPlaceholder?: string;
 }
@@ -52,10 +53,22 @@ export interface RegisteredFeature extends FeatureMetadata {
 /**
  * Catálogo declarativo de features conhecidas do SoftForge.
  * O carregamento real do componente ocorre via `import.meta.glob` para passar no Deletion Test:
- * se uma pasta de fatia opcional (ex: `billing`, `whatsapp`, `knowledge`, `projects`, `dev_tasks`)
+ * se uma pasta de fatia opcional (ex: `ai_chat`, `billing`, `whatsapp`, `knowledge`, `projects`, `dev_tasks`)
  * for removida pelo `prune_slices.py`, o build do Vite/TypeScript continua 100% íntegro.
  */
 const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
+  ai_chat: {
+    id: "ai_chat",
+    slug: "inicio",
+    aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "home"],
+    label: "Início",
+    icon: IconSparkles,
+    exportName: "AiChatView",
+    category: "addon",
+    order: 1,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
   projects: {
     id: "projects",
     slug: "projetos",
@@ -69,9 +82,9 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   dev_tasks: {
     id: "dev_tasks",
-    slug: "tarefas-ia",
-    aliases: ["dev_tasks", "dev-tasks"],
-    label: "Tarefas de IA",
+    slug: "tarefas",
+    aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
+    label: "Tarefas",
     icon: IconRobot,
     exportName: "DevTasksView",
     category: "addon",
@@ -199,6 +212,17 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 115,
     showInSidebar: true,
   },
+  profile: {
+    id: "profile",
+    slug: "perfil",
+    aliases: ["profile", "meu-perfil", "minha-conta"],
+    label: "Meu Perfil",
+    icon: IconUser,
+    exportName: "ProfileView",
+    category: "core",
+    order: 120,
+    showInSidebar: false,
+  },
 };
 
 // Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx
@@ -273,6 +297,8 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
       category: customMeta.category || catalogEntry?.category || "addon",
       order: customMeta.order ?? catalogEntry?.order ?? 45,
       showInSidebar: customMeta.showInSidebar ?? catalogEntry?.showInSidebar ?? true,
+      customShellLayout:
+        customMeta.customShellLayout ?? catalogEntry?.customShellLayout ?? false,
       subNav: customMeta.subNav ?? catalogEntry?.subNav,
       subNavSearchPlaceholder:
         customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,

@@ -21,19 +21,32 @@ from src.slices.workspaces.schemas import (
     WorkspaceInviteResponse,
     WorkspaceMemberResponse,
     WorkspaceResponse,
+    WorkspaceRoleDefinitionCreate,
+    WorkspaceRoleDefinitionResponse,
+    WorkspaceRoleDefinitionUpdate,
+    WorkspaceSliceConfigResponse,
+    WorkspaceSliceSettingsResponse,
+    WorkspaceSliceSettingsUpdate,
 )
 from src.slices.workspaces.service import (
     accept_workspace_invite,
     add_workspace_member,
     create_workspace,
     create_workspace_invite,
+    create_workspace_role,
+    delete_workspace_role,
     get_workspace,
+    get_workspace_slice_settings,
     list_user_workspaces,
     list_workspace_invites,
     list_workspace_members,
+    list_workspace_roles,
+    list_workspace_slice_configs,
     remove_workspace_member,
     revoke_workspace_invite,
     update_workspace_member_role,
+    update_workspace_role,
+    update_workspace_slice_settings,
 )
 
 router = APIRouter(prefix="/workspaces", tags=["Workspaces, Equipes & RBAC"])
@@ -120,6 +133,7 @@ async def accept_invite(
         slug=ws.slug,
         owner_id=ws.owner_id,
         role=member.role,
+        custom_role_key=member.custom_role_key,
         created_at=ws.created_at,
     )
 
@@ -142,6 +156,7 @@ async def get_workspace_details(
         slug=ws.slug,
         owner_id=ws.owner_id,
         role=membership.role,
+        custom_role_key=membership.custom_role_key,
         created_at=ws.created_at,
     )
 
@@ -380,3 +395,173 @@ async def revoke_invite(
     )
 
     return WorkspaceInviteResponse.model_validate(invite)
+
+
+# --- Endpoints de Papéis (Roles), Matriz de Permissões e Configurações Centralizadas por Slice ---
+
+
+@router.get(
+    "/{workspace_id}/roles",
+    response_model=list[WorkspaceRoleDefinitionResponse],
+    summary="Listar papéis (nativos e customizados) e matriz de permissões",
+    description="Retorna os papéis configurados no workspace e a matriz de permissões por slice. Requer Viewer.",
+)
+async def get_roles(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[WorkspaceRoleDefinitionResponse]:
+    _ = membership
+    return await list_workspace_roles(session, workspace_id)
+
+
+@router.post(
+    "/{workspace_id}/roles",
+    response_model=WorkspaceRoleDefinitionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar novo papel customizado no workspace",
+    description="Permite criar papéis personalizados (ex: Financeiro, Operador IA) com permissões por módulo. Requer Admin.",
+)
+async def create_role(
+    workspace_id: uuid.UUID,
+    req: WorkspaceRoleDefinitionCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,
+) -> WorkspaceRoleDefinitionResponse:
+    _ = membership
+    role_def = await create_workspace_role(session, workspace_id, req)
+
+    await log_audit_event(
+        action="role.created",
+        resource_type="workspace_role",
+        resource_id=role_def.role_key,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+    return role_def
+
+
+@router.patch(
+    "/{workspace_id}/roles/{role_key}",
+    response_model=WorkspaceRoleDefinitionResponse,
+    summary="Atualizar papel e matriz de permissões",
+    description="Atualiza nome, descrição, base_role ou permissões por slice de um papel. Requer Admin.",
+)
+async def patch_role(
+    workspace_id: uuid.UUID,
+    role_key: str,
+    req: WorkspaceRoleDefinitionUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,
+) -> WorkspaceRoleDefinitionResponse:
+    _ = membership
+    role_def = await update_workspace_role(session, workspace_id, role_key, req)
+
+    await log_audit_event(
+        action="role.updated",
+        resource_type="workspace_role",
+        resource_id=role_def.role_key,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+    return role_def
+
+
+@router.delete(
+    "/{workspace_id}/roles/{role_key}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir papel customizado do workspace",
+    description="Remove um papel customizado e reverte os membros vinculados para o papel base equivalente. Requer Admin.",
+)
+async def remove_role(
+    workspace_id: uuid.UUID,
+    role_key: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,
+) -> None:
+    _ = membership
+    await delete_workspace_role(session, workspace_id, role_key)
+
+    await log_audit_event(
+        action="role.deleted",
+        resource_type="workspace_role",
+        resource_id=role_key,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+
+@router.get(
+    "/{workspace_id}/slices",
+    response_model=list[WorkspaceSliceConfigResponse],
+    summary="Listar configurações de todos os slices do workspace",
+    description="Retorna visibilidade e flags de governança de cada slice do workspace. Requer Viewer.",
+)
+async def get_slice_configs(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[WorkspaceSliceConfigResponse]:
+    _ = membership
+    return await list_workspace_slice_configs(session, workspace_id)
+
+
+@router.get(
+    "/{workspace_id}/slices/{slice_id}/settings",
+    response_model=WorkspaceSliceSettingsResponse,
+    summary="Obter configurações e permissões de um slice específico",
+    description="Retorna os parâmetros do slice e a matriz de permissões de todos os papéis para este módulo. Requer Viewer.",
+)
+async def get_slice_settings(
+    workspace_id: uuid.UUID,
+    slice_id: str,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceSliceSettingsResponse:
+    _ = membership
+    return await get_workspace_slice_settings(session, workspace_id, slice_id)
+
+
+@router.put(
+    "/{workspace_id}/slices/{slice_id}/settings",
+    response_model=WorkspaceSliceSettingsResponse,
+    summary="Atualizar configurações e permissões do slice (Exclusivo Owner)",
+    description="Salva visibilidade, auditoria, webhooks, parâmetros do módulo e permissões por papel no Drawer Central do Slice. Requer Owner.",
+)
+async def put_slice_settings(
+    workspace_id: uuid.UUID,
+    slice_id: str,
+    req: WorkspaceSliceSettingsUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.OWNER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,
+) -> WorkspaceSliceSettingsResponse:
+    _ = membership
+    updated = await update_workspace_slice_settings(session, workspace_id, slice_id, req)
+
+    await log_audit_event(
+        action="slice.settings_updated",
+        resource_type="workspace_slice",
+        resource_id=slice_id,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+    return updated

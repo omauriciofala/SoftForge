@@ -23,77 +23,77 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     title: "DESIGN.md & Regras IA",
     groupId: "fundamentos",
     summary:
-      "Contrato oficial de UI/UX do SoftForge para desenvolvedores e agentes autônomos, sincronizado com o arquivo DESIGN.md na raiz do projeto.",
+      "Regras visuais e padrões de UI/UX para humanos e agentes.",
   },
   {
     id: "cores-tokens",
     title: "Cores, Tokens & Status",
     groupId: "fundamentos",
     summary:
-      "Paleta semântica dinâmica (--sf-color-primary, --sf-radius), reflexo em tempo real do módulo /temas e regras de uso restrito de <StatusBadge />.",
+      "Tokens semânticos de cores, bordas e uso de StatusBadge.",
   },
   {
     id: "tipografia-icones",
     title: "Tipografia & Ícones",
     groupId: "fundamentos",
     summary:
-      "Escala tipográfica Inter + JetBrains Mono, alinhamento numérico para tabelas e catálogo pesquisável de ícones @tabler/icons-react.",
+      "Matriz de tamanhos de fonte, escala e catálogo de ícones.",
   },
   {
     id: "formularios-inputs",
     title: "Formulários & Inputs",
     groupId: "formularios",
     summary:
-      "Controles de entrada canônicos: <Input />, <ClearableInput /> com botão rápido (×), <MaskedInput /> (DD/MM/AAAA, CPF/CNPJ, Telefone, CEP, R$, LPU) e Textarea.",
+      "Campos de texto, limpeza rápida (×) e máscaras de entrada.",
   },
   {
     id: "selects-switches",
     title: "Selects (Lupa) & Switches",
     groupId: "formularios",
     summary:
-      "Dropdown pesquisável <SearchableSelect /> com lupa integrada, limpeza rápida e subtítulos, além de <Switch /> moderno acessível e checkboxes.",
+      "Seletores pesquisáveis com lupa, switches e caixas de opção.",
   },
   {
     id: "upload-midia",
     title: "Anexos, Upload & Paste",
     groupId: "formularios",
     summary:
-      "Padrão de upload polimórfico com colagem direta via Ctrl+V, Drag & Drop, fila múltipla, miniatura WebP e ferramenta de recorte (Crop).",
+      "Envio de arquivos com colagem Ctrl+V, miniaturas e recorte.",
   },
   {
     id: "botoes-acoes",
     title: "Botões & Menu Kebab",
     groupId: "componentes",
     summary:
-      "Variantes de <Button /> (CVA) e o menu contextual canônico <ActionMenu /> (32x32px sem caret) com regra obrigatória de Ícone + Rótulo textual.",
+      "Variantes de botões e menu de ações Kebab em Portal.",
   },
   {
     id: "topos-filtros",
     title: "Topos & Barra de Filtros",
     groupId: "componentes",
     summary:
-      "Cabeçalhos canônicos <PageHeader />, <ListingHeader /> e barra <ListingFilters /> com abas segmentadas, contadores, busca com lupa e Kebab global.",
+      "Cabeçalhos de página canônicos e barra de filtros de lista.",
   },
   {
     id: "tabelas-grids",
     title: "Tabelas & Grids Canônicas",
     groupId: "componentes",
     summary:
-      "Container <DataTableCard /> com coluna de ações fixa à esquerda (w-12), Zebra Striping suave, linha ativa em amarelo (.row-active), paginação externa e <EmptyState />.",
+      "Tabelas padronizadas com ações fixas, zebra e paginação.",
   },
   {
     id: "modais-feedback",
     title: "Cards, Alertas & Modais",
     groupId: "componentes",
     summary:
-      "Cabeçalhos de cards operacionais padronizados, alertas contextuais fixos sem botão flutuante desalinhado e diálogos modais acessíveis.",
+      "Cabeçalhos de cards, alertas contextuais e janelas modais.",
   },
   {
     id: "inventario-telas",
     title: "Inventário de Fatias & Rotas",
     groupId: "governanca",
     summary:
-      "Mapeamento automático em tempo real das fatias verticais instaladas via registry.tsx, exibindo slugs canônicos, aliases e classificação Core vs. Addon.",
+      "Catálogo automático de rotas e módulos ativos no sistema.",
   },
 ];
 
@@ -117,9 +117,10 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 ## 1. Separação Arquitetural: \`/temas\` (Operador) vs. \`/design-system\` (Engenharia & Agentes)
 
-1. **\`/temas\` (Opções do Tema — Operador do Workspace):**
-   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (\`border-radius\` de \`0px\` a \`24px\`)**, **Logotipo** e **CSS Customizado**.
-   - Propaga instantaneamente as variáveis CSS universais (\`--sf-color-primary\`, \`--sf-radius\`, \`--primary\`, \`--radius\`) em todo o DOM.
+1. **\`/temas\` (Opções do Tema — Operador do Workspace) & \`/perfil\` (Preferência Individual da Sessão):**
+   - \`/temas\` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (\`border-radius\` de \`0px\` a \`24px\`)**, **Escala Global de Tipografia (\`font_scale\` de \`85%\` a \`125%\`)**, **Logotipo** e **CSS Customizado**.
+   - \`/perfil\` permite que cada usuário ajuste sua própria **Escala Individual de Fontes (\`preferred_font_scale\` de \`85%\` a \`125%\`)** exclusivamente para a sua conta/sessão, sobrescrevendo o valor global de \`/temas\`.
+   - Propaga instantaneamente as variáveis CSS universais (\`--sf-color-primary\`, \`--sf-radius\`, \`--sf-font-scale\`, \`--primary\`, \`--radius\`) em todo o DOM.
 2. **\`/design-system\` (\`DESIGN.md\` — Engenharia, Templates e UX/UI):**
    - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
    - Todo componente de \`@/components/ui/\` obedece automaticamente aos tokens definidos em \`/temas\` (ex.: se o operador escolher \`0px\` em \`/temas\`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
@@ -154,22 +155,25 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 - **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
 - **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`32x32px\` (\`h-8 w-8\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
-- **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
+- **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
+- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do \`<ActionMenu />\` **DEVE** ser renderizado via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do botão (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela, flutuando por cima da moldura do \`<DataTableCard />\` sem jamais gerar scroll na última linha da grid.
 
 ---
 
 ## 5. Shell, Sub-Sidebar Contextual (\`<SecondarySidebar />\`), Topos e Tabelas
 
 - **Sidebar Principal & Sub-Sidebar Contextual Responsivas (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
-  - **Limite Superior na Topbar Existente:** A Sidebar Principal (\`w-60 sticky top-0 h-screen\`) vai do topo ao rodapé da janela à esquerda; a Topbar (\`h-14 sticky top-0\`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (\`<SecondarySidebar />\`) fica posicionada abaixo da Topbar existente** (\`sticky top-14 h-[calc(100vh-3.5rem)]\`), fora da área de conteúdo (\`<main>\`), entre a Sidebar Principal e \`<main>\`.
+  - **Limite Superior na Topbar Existente:** A Sidebar Principal (\`w-60\` expandida / \`w-14\` colapsada, \`sticky top-0 h-screen\`) vai do topo ao rodapé da janela à esquerda; a Topbar (\`h-14 sticky top-0\`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (\`<SecondarySidebar />\`) fica posicionada abaixo da Topbar existente** (\`sticky top-14 h-[calc(100vh-3.5rem)]\`), fora da área de conteúdo (\`<main>\`), entre a Sidebar Principal e \`<main>\`.
+  - **Recolhimento Exclusivo na Sidebar Principal, Sub-Sidebar Fixa & Limpa, e Menu de Apps na Topbar (\`<AppLauncher />\` — \`IconGridDots\`):** O botão para colapsar/expandir a Sidebar Principal fica no início da **Topbar** (à esquerda do Breadcrumb, que só exibe o nome do Workspace quando a Sidebar está colapsada). A **Sub-Sidebar (\`<SecondarySidebar />\` e Sub-Sidebar do \`/inicio\`) é sempre fixa (\`w-56\`/\`w-60\`), sem botão de recolher, sem cabeçalho de título/ícone/slug e sem rodapé de rota**, iniciando diretamente na ação/busca do topo e lista de itens. No bloco direito da Topbar fica o **Menu de Apps (\`<AppLauncher />\`)** acionado pelo ícone de ladrilho (\`IconGridDots\` ou \`Ctrl+K\` / \`⌘K\`).
+  - **Regra Pétrea de Minimalismo ("1 Função = 1 Lugar"):** É estritamente proibido duplicar o mesmo botão ou ação em dois lugares da mesma tela.
   - **Tamanhos Oficiais de Fonte nos Menus Laterais:** A Sidebar Principal utiliza **\`14px\` (\`text-sm\`, ícone \`18px\`)** nos itens de navegação, e a Sub-Sidebar Contextual utiliza **\`13px\` (\`text-[13px]\`, ícone \`15px\`)** nos itens e **\`10px\` (\`text-[10px] font-bold uppercase tracking-wider\`)** nos rótulos de grupo.
   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal quanto a Sub-Sidebar possuem densidade vertical adaptativa (\`[@media(max-height:860px)]:py-1\`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
 - **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (\`DashboardLayout\`, \`Projetos\`, \`Tarefas IA\`, \`Auditoria\`, \`Design.md\`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
   - **Zero Scroll Artificial em Caixas Internas:** É proibido usar \`max-h-* overflow-y-auto\` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (\`<pre>\`, \`<code>\`, \`DESIGN.md\`) deve quebrar a linha normalmente com \`whitespace-pre-wrap break-words\`.
 - **Topo de Página Padrão Tabler (\`<PageHeader />\` / \`<ListingHeader />\` com \`border-b pb-4\`):**
-  - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** 100% das \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\`.
-  - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), \`pretitle\` opcional (\`text-[11px] uppercase\`), \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight\`), \`subtitle\` discreto abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
+  - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** Todas as \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\` (exceto views de canvas imersivo \`customShellLayout: true\` como \`/inicio\`, onde o canvas de chat abre 100% limpo sem \`<PageHeader />\`).
+  - **Anatomia Canônica Minimalista (Sem \`pretitle\` e Sem \`icon\` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight truncate\`) **sem repetir o ícone da Sidebar**, **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
@@ -263,12 +267,11 @@ import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
   listingTemplate: `import { ListingHeader, ListingFilters } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
-import { IconFolders, IconEdit, IconTrash } from "@tabler/icons-react";
+import { IconEdit, IconTrash } from "@tabler/icons-react";
 
 <ListingHeader
   title="Catálogo de Projetos"
-  subtitle="Gerenciamento padronizado com filtros segmentados e grid canônica"
-  icon={<IconFolders size={18} />}
+  subtitle="Gestão de registros com filtros e tabela padronizada."
   primaryActionLabel="Novo Projeto"
   onPrimaryAction={() => {}}
 />

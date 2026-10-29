@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { IconDotsVertical } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +14,7 @@ const ActionMenuContext = React.createContext<ActionMenuContextValue>({
 export interface ActionMenuProps {
   children: React.ReactNode;
   align?: "left" | "right";
+  side?: "bottom" | "top";
   title?: string;
   onOpenChange?: (open: boolean) => void;
   className?: string;
@@ -21,12 +23,20 @@ export interface ActionMenuProps {
 export const ActionMenu: React.FC<ActionMenuProps> = ({
   children,
   align = "left",
+  side = "bottom",
   title = "Ações do registro",
   onOpenChange,
   className,
 }) => {
   const [open, setOpen] = React.useState(false);
-  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const [coords, setCoords] = React.useState<{
+    top?: number;
+    bottom?: number;
+    left?: number;
+    right?: number;
+  }>({});
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const menuRef = React.useRef<HTMLDivElement | null>(null);
 
   const updateOpen = React.useCallback(
     (next: boolean) => {
@@ -36,22 +46,86 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     [onOpenChange]
   );
 
+  const updatePosition = React.useCallback(() => {
+    if (!triggerRef.current || typeof window === "undefined") return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const estimatedHeight = menuRef.current?.offsetHeight || 150;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+
+    const shouldOpenTop =
+      side === "top" || (spaceBelow < estimatedHeight + 16 && spaceAbove > spaceBelow);
+
+    const nextCoords: {
+      top?: number;
+      bottom?: number;
+      left?: number;
+      right?: number;
+    } = {};
+
+    if (shouldOpenTop) {
+      nextCoords.bottom = Math.max(8, window.innerHeight - rect.top + 4);
+    } else {
+      nextCoords.top = Math.max(8, rect.bottom + 4);
+    }
+
+    if (align === "right") {
+      nextCoords.right = Math.max(8, window.innerWidth - rect.right);
+    } else {
+      nextCoords.left = Math.max(8, Math.min(rect.left, window.innerWidth - 208));
+    }
+
+    setCoords(nextCoords);
+  }, [align, side]);
+
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, updatePosition]);
+
   React.useEffect(() => {
+    if (!open) return;
+
     const handleOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        triggerRef.current &&
+        !triggerRef.current.contains(target) &&
+        menuRef.current &&
+        !menuRef.current.contains(target)
+      ) {
         updateOpen(false);
       }
     };
-    if (open) {
-      document.addEventListener("mousedown", handleOutside);
-    }
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [open, updateOpen]);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        updateOpen(false);
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      updatePosition();
+    };
+
+    document.addEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open, updateOpen, updatePosition]);
 
   return (
     <ActionMenuContext.Provider value={{ closeMenu: () => updateOpen(false) }}>
-      <div ref={containerRef} className={cn("relative inline-flex", className)}>
+      <div className={cn("relative inline-flex", className)}>
         <button
+          ref={triggerRef}
           type="button"
           title={title}
           aria-label={title}
@@ -68,16 +142,19 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           <IconDotsVertical size={16} stroke={1.8} />
         </button>
 
-        {open && (
-          <div
-            className={cn(
-              "absolute top-[calc(100%+4px)] z-50 min-w-48 rounded-md border border-border bg-card p-1 shadow-lg animate-in fade-in duration-100",
-              align === "left" ? "left-0" : "right-0"
-            )}
-          >
-            {children}
-          </div>
-        )}
+        {open &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              ref={menuRef}
+              style={coords}
+              onClick={(e) => e.stopPropagation()}
+              className="fixed z-[100] min-w-48 rounded-md border border-border bg-card p-1 text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
+            >
+              {children}
+            </div>,
+            document.body
+          )}
       </div>
     </ActionMenuContext.Provider>
   );

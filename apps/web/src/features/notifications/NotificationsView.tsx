@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { IconBell } from "@tabler/icons-react";
 import { Check, CheckCheck, Filter, Radio, Sparkles } from "lucide-react";
 
 interface NotificationItem {
@@ -81,10 +80,8 @@ export const NotificationsView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Tempo Real • WebSocket"
         title="Central de Notificações"
-        subtitle="Avisos de sistema, eventos assíncronos e atualizações entregues via WebSockets."
-        icon={<IconBell size={22} />}
+        subtitle="Central de alertas e avisos em tempo real."
         actions={
           <div className="flex items-center gap-2">
             <Button

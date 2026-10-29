@@ -7,7 +7,7 @@ import type { WhatsAppInstance } from "./types";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
 import { WhatsAppChatTab } from "./components/WhatsAppChatTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
-import { IconBrandWhatsapp, IconMessageDots, IconServer } from "@tabler/icons-react";
+import { IconMessageDots, IconServer } from "@tabler/icons-react";
 
 export const WhatsAppView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
@@ -73,10 +73,8 @@ export const WhatsAppView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Comunicação Omnichannel • Motor whatsmeow (Go)"
         title="WhatsApp & Atendimento"
-        subtitle="Gerencie instâncias conectadas via QR Code, sessões persistentes e chat de teste em tempo real."
-        icon={<IconBrandWhatsapp size={22} />}
+        subtitle="Instâncias conectadas, QR Code e envio de mensagens."
         actions={
           <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">
             <button

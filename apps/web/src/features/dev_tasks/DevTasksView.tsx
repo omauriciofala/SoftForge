@@ -1,23 +1,72 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  IconAlertTriangle,
   IconCheck,
+  IconCircleCheck,
+  IconClock,
   IconCopy,
   IconEye,
   IconFileCode,
   IconHistory,
+  IconListCheck,
+  IconPlayerPlay,
   IconRefresh,
   IconRobot,
   IconTerminal2,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+
+export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
+  {
+    id: "status-tarefa",
+    label: "Status da Tarefa",
+    items: [
+      { id: "todas", title: "Todas", icon: IconListCheck },
+      { id: "pendentes", title: "Pendentes", icon: IconClock },
+      { id: "em-execucao", title: "Em Execução", icon: IconPlayerPlay },
+      { id: "concluidas", title: "Concluídas", icon: IconCircleCheck },
+      { id: "bloqueadas", title: "Bloqueadas / Falhas", icon: IconAlertTriangle },
+    ],
+  },
+];
+
+export const FEATURE_META: Partial<FeatureMetadata> = {
+  id: "dev_tasks",
+  slug: "tarefas",
+  aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
+  label: "Tarefas",
+  icon: IconRobot,
+  category: "core",
+  order: 8,
+  showInSidebar: true,
+  subNavSearchPlaceholder: "Filtrar status...",
+  subNav: DEV_TASKS_SUB_NAV,
+};
+
+type StatusFilterKey = "all" | "todo" | "in_progress" | "completed" | "blocked";
+
+const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
+  todas: "all",
+  all: "all",
+  pendentes: "todo",
+  todo: "todo",
+  "em-execucao": "in_progress",
+  in_progress: "in_progress",
+  concluidas: "completed",
+  completed: "completed",
+  bloqueadas: "blocked",
+  blocked: "blocked",
+};
 
 export interface DevTaskNote {
   id: string;
@@ -125,12 +174,16 @@ function getTaskInstruction(task: DevTask): string {
 
 export const DevTasksView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
+  const { segments, navigate } = useRouter();
   const [tasks, setTasks] = useState<DevTask[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Filtro de Status controlado pela Sub-Sidebar esquerda (<SecondarySidebar />) via URL
+  const activeSubRoute = segments[1] || "todas";
+  const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
+
   // Filtros e Paginação Canônica
-  const [statusTab, setStatusTab] = useState<string>("all");
   const [sliceFilter, setSliceFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -202,17 +255,6 @@ export const DevTasksView: React.FC = () => {
     []
   );
 
-  // Contadores por aba de status
-  const counts = useMemo(() => {
-    return {
-      all: tasks.length,
-      todo: tasks.filter((t) => t.status === "todo").length,
-      in_progress: tasks.filter((t) => t.status === "in_progress" || t.status === "review").length,
-      completed: tasks.filter((t) => t.status === "completed").length,
-      blocked: tasks.filter((t) => t.status === "blocked" || t.status === "failed").length,
-    };
-  }, [tasks]);
-
   // Filtragem local instantânea
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -271,6 +313,18 @@ export const DevTasksView: React.FC = () => {
     [tasks, selectedTaskId]
   );
 
+  // Fecha o Drawer lateral ao pressionar a tecla ESC
+  useEffect(() => {
+    if (!selectedTaskId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedTaskId(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedTaskId]);
+
   const handleCopyCliRef = (task: DevTask) => {
     const cmd = `python tools/scripts/dev_tasks.py get ${task.task_number || task.id}`;
     navigator.clipboard.writeText(cmd);
@@ -279,20 +333,20 @@ export const DevTasksView: React.FC = () => {
   };
 
   const resetFilters = () => {
-    setStatusTab("all");
     setSliceFilter("");
     setTypeFilter("");
     setSearchQuery("");
+    if (statusTab !== "all") {
+      navigate("/tarefas/todas");
+    }
   };
 
   return (
     <div className="space-y-4">
-      {/* 1. Topo Canônico Tabler (<PageHeader /> com border-b pb-4, sem botão de criação manual humana) */}
+      {/* 1. Topo Canônico Tabler (<PageHeader /> com border-b pb-4) */}
       <PageHeader
-        pretitle="Agentes Autônomos • CLI & MCP"
-        title="Tarefas de IA — Fila de Execução Autônoma"
-        subtitle="Tarefas criadas e executadas pelos próprios agentes autônomos com número sequencial, título, instrução, tipo, prioridade e slice."
-        icon={<IconRobot size={22} />}
+        title="Tarefas"
+        subtitle="Fila de tarefas e execuções autônomas dos agentes."
         actions={
           <Button
             size="sm"
@@ -313,17 +367,8 @@ export const DevTasksView: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Barra de Filtros Canônica (<ListingFilters />) */}
+      {/* 2. Barra de Filtros Canônica (<ListingFilters /> — Status na Sub-Sidebar Esquerda) */}
       <ListingFilters
-        tabs={[
-          { id: "all", label: "Todas", count: counts.all },
-          { id: "todo", label: "Pendentes", count: counts.todo },
-          { id: "in_progress", label: "Em Execução", count: counts.in_progress },
-          { id: "completed", label: "Concluídas", count: counts.completed },
-          { id: "blocked", label: "Bloqueadas / Falhas", count: counts.blocked },
-        ]}
-        activeTab={statusTab}
-        onTabChange={setStatusTab}
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder="Buscar por #001, título, instrução ou slice..."
@@ -350,12 +395,7 @@ export const DevTasksView: React.FC = () => {
           </div>
         }
         kebabMenu={
-          <ActionMenu align="right" title="Ações globais da fila de tarefas">
-            <ActionMenuItem
-              icon={<IconRefresh size={14} />}
-              label="Recarregar Fila do Banco"
-              onClick={fetchTasks}
-            />
+          <ActionMenu align="right" title="Ações dos filtros">
             <ActionMenuItem
               icon={<IconX size={14} />}
               label="Limpar Todos os Filtros"
@@ -457,18 +497,18 @@ export const DevTasksView: React.FC = () => {
                     {priorityInfo.label}
                   </td>
 
-                  {/* 6ª Coluna: Título e Instrução para o Agente Executar */}
+                  {/* 6ª Coluna: Título e Resumo de 1 Linha da Instrução (conteúdo completo abre no Drawer lateral) */}
                   <td className="px-3 py-2.5 align-top min-w-[280px]">
                     <div className="font-semibold text-foreground leading-snug break-words">
                       {task.title}
                     </div>
                     {instructionText ? (
-                      <p className="mt-1 text-[11px] text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                      <p className="mt-0.5 text-[11px] text-muted-foreground line-clamp-1 leading-relaxed">
                         {instructionText}
                       </p>
                     ) : (
                       <p className="mt-0.5 text-[11px] italic text-muted-foreground/70">
-                        Sem instrução detalhada informada pelo agente.
+                        Sem instrução detalhada informada.
                       </p>
                     )}
                   </td>
@@ -494,7 +534,6 @@ export const DevTasksView: React.FC = () => {
 
         {filteredTasks.length === 0 && !loading && (
           <EmptyState
-            icon={<IconRobot size={22} />}
             title="Nenhuma tarefa autônoma registrada para este filtro"
             description="As tarefas são criadas pelo próprio agente de IA via CLI ('python tools/scripts/dev_tasks.py create --slice ... --title ... --instruction ...') ou via servidor MCP ('create_dev_task')."
             actionLabel={
@@ -511,183 +550,231 @@ export const DevTasksView: React.FC = () => {
         )}
       </DataTableCard>
 
-      {/* 4. Painel de Inspeção da Tarefa Selecionada (Instrução Completa, Arquivos, Critérios e Log do Agente) */}
+      {/* 4. Drawer Lateral na Direita (Slide-Over sobreposto com backdrop suave) para visualizar o conteúdo da Tarefa */}
       {selectedTask && (
-        <Card className="border-primary/40 bg-card shadow-sm">
-          <CardHeader className="pb-3 border-b border-border bg-muted/20">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2.5 flex-wrap text-xs">
-                <span className="font-mono text-sm font-bold text-primary">
-                  {formatTaskNumber(selectedTask)}
-                </span>
-                <span className="text-muted-foreground">•</span>
-                <span className="font-mono font-semibold text-foreground">
-                  Slice: {selectedTask.slice_name || "core"}
-                </span>
-                <span className="text-muted-foreground">•</span>
-                <span className="font-mono uppercase text-muted-foreground">
-                  Tipo: {TASK_TYPE_LABELS[selectedTask.task_type] || selectedTask.task_type}
-                </span>
-                <span className="text-muted-foreground">•</span>
-                <span
-                  className={
-                    (PRIORITY_META[selectedTask.priority] || PRIORITY_META.medium).className
-                  }
-                >
-                  Prioridade: {(PRIORITY_META[selectedTask.priority] || PRIORITY_META.medium).label}
-                </span>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Conteúdo da tarefa ${formatTaskNumber(selectedTask)}`}
+          className="fixed inset-0 z-50 flex justify-end"
+        >
+          {/* Backdrop suave — fecha ao clicar fora */}
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
+            onClick={() => setSelectedTaskId(null)}
+          />
+
+          {/* Painel do Drawer Lateral Direito */}
+          <aside className="relative z-10 w-full max-w-xl h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+            {/* Cabeçalho fixo do Drawer */}
+            <div className="p-4 border-b border-border bg-muted/20 shrink-0 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap text-xs">
+                  <span className="font-mono text-sm font-bold text-primary">
+                    {formatTaskNumber(selectedTask)}
+                  </span>
+                  <span className="text-muted-foreground">•</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        (STATUS_META[selectedTask.status] || STATUS_META.todo).dotClass
+                      }`}
+                    />
+                    <span
+                      className={
+                        (STATUS_META[selectedTask.status] || STATUS_META.todo).textClass
+                      }
+                    >
+                      {(STATUS_META[selectedTask.status] || STATUS_META.todo).label}
+                    </span>
+                  </span>
+                  <span className="text-muted-foreground">•</span>
+                  <span className="font-mono font-semibold text-foreground">
+                    Slice: {selectedTask.slice_name || "core"}
+                  </span>
+                  <span className="text-muted-foreground">•</span>
+                  <span className="font-mono uppercase text-muted-foreground">
+                    {TASK_TYPE_LABELS[selectedTask.task_type] || selectedTask.task_type}
+                  </span>
+                  <span className="text-muted-foreground">•</span>
+                  <span
+                    className={
+                      (PRIORITY_META[selectedTask.priority] || PRIORITY_META.medium).className
+                    }
+                  >
+                    {(PRIORITY_META[selectedTask.priority] || PRIORITY_META.medium).label}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => handleCopyCliRef(selectedTask)}
+                    className="h-7 px-2.5 text-[11px] gap-1"
+                  >
+                    {copiedRef === selectedTask.id ? (
+                      <>
+                        <IconCheck size={13} className="text-emerald-500" />
+                        <span>Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconCopy size={13} />
+                        <span>Copiar CLI ({formatTaskNumber(selectedTask)})</span>
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setSelectedTaskId(null)}
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                    title="Fechar Drawer (ESC)"
+                    aria-label="Fechar Drawer"
+                  >
+                    <IconX size={15} />
+                  </Button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleCopyCliRef(selectedTask)}
-                  className="h-7 px-2.5 text-[11px] gap-1"
-                >
-                  {copiedRef === selectedTask.id ? (
-                    <>
-                      <IconCheck size={13} className="text-emerald-500" />
-                      <span>Comando Copiado!</span>
-                    </>
-                  ) : (
-                    <>
-                      <IconCopy size={13} />
-                      <span>Copiar CLI ({formatTaskNumber(selectedTask)})</span>
-                    </>
-                  )}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSelectedTaskId(null)}
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                  title="Fechar inspeção"
-                >
-                  <IconX size={14} />
-                </Button>
-              </div>
+              <h2 className="text-base font-bold text-foreground leading-snug break-words">
+                {selectedTask.title}
+              </h2>
+
+              <p className="text-[11px] font-mono text-muted-foreground break-words">
+                UUID: {selectedTask.id} • Criada em{" "}
+                {new Date(selectedTask.created_at).toLocaleString("pt-BR")} • Agente:{" "}
+                {selectedTask.assigned_agent || "autônomo"}
+              </p>
             </div>
-            <CardTitle className="text-base font-bold mt-1.5 break-words">
-              {selectedTask.title}
-            </CardTitle>
-            <CardDescription className="text-[11px] font-mono">
-              UUID: {selectedTask.id} • Criada em{" "}
-              {new Date(selectedTask.created_at).toLocaleString("pt-BR")} • Agente:{" "}
-              {selectedTask.assigned_agent || "autônomo"}
-            </CardDescription>
-          </CardHeader>
 
-          <CardContent className="pt-4 space-y-4 text-xs">
-            {/* Bloco Principal: Instrução Completa para o Agente Executar (Quebra de linha natural, sem scroll artificial) */}
-            <div className="space-y-1.5">
-              <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
-                Instrução para o Agente Executar a Tarefa:
+            {/* Corpo do Drawer com o conteúdo detalhado da Tarefa */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              {/* Bloco Principal: Instrução Completa */}
+              <div className="space-y-1.5">
+                <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
+                  Instrução & Conteúdo da Tarefa:
+                </div>
+                <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground">
+                  <MarkdownRenderer
+                    size="sm"
+                    content={
+                      getTaskInstruction(selectedTask) ||
+                      "Nenhuma instrução detalhada registrada para esta tarefa."
+                    }
+                  />
+                </div>
               </div>
-              <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground whitespace-pre-wrap break-words leading-relaxed">
-                {getTaskInstruction(selectedTask) ||
-                  "Nenhuma instrução detalhada registrada pelo agente."}
-              </div>
-            </div>
 
-            {/* Arquivos-Alvo e Critérios de Aceite (se informados pelo agente) */}
-            {(selectedTask.target_files?.length > 0 ||
-              selectedTask.acceptance_criteria?.length > 0) && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {selectedTask.target_files && selectedTask.target_files.length > 0 && (
-                  <div className="rounded-md border border-border bg-card p-3 space-y-1.5">
+              {/* Arquivos-Alvo e Critérios de Aceite */}
+              {selectedTask.target_files && selectedTask.target_files.length > 0 && (
+                <div className="rounded-md border border-border bg-card p-3.5 space-y-2">
+                  <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                    <IconFileCode size={14} className="text-primary" />
+                    <span>Arquivos-Alvo Mapeados:</span>
+                  </div>
+                  <ul className="space-y-1 font-mono text-[11px] text-foreground">
+                    {selectedTask.target_files.map((file, idx) => (
+                      <li key={idx} className="break-all">
+                        • {file}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {selectedTask.acceptance_criteria &&
+                selectedTask.acceptance_criteria.length > 0 && (
+                  <div className="rounded-md border border-border bg-card p-3.5 space-y-2">
                     <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
-                      <IconFileCode size={14} className="text-primary" />
-                      <span>Arquivos-Alvo Mapeados pelo Agente:</span>
+                      <IconCheck size={14} className="text-emerald-500" />
+                      <span>Critérios de Aceite:</span>
                     </div>
-                    <ul className="space-y-1 font-mono text-[11px] text-foreground">
-                      {selectedTask.target_files.map((file, idx) => (
-                        <li key={idx} className="break-all">
-                          • {file}
+                    <ul className="space-y-1 text-foreground">
+                      {selectedTask.acceptance_criteria.map((crit, idx) => (
+                        <li key={idx} className="break-words">
+                          • {crit}
                         </li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                {selectedTask.acceptance_criteria &&
-                  selectedTask.acceptance_criteria.length > 0 && (
-                    <div className="rounded-md border border-border bg-card p-3 space-y-1.5">
-                      <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
-                        <IconCheck size={14} className="text-emerald-500" />
-                        <span>Critérios de Aceite:</span>
-                      </div>
-                      <ul className="space-y-1 text-foreground">
-                        {selectedTask.acceptance_criteria.map((crit, idx) => (
-                          <li key={idx} className="break-words">
-                            • {crit}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-              </div>
-            )}
-
-            {/* Comando de Verificação e Saída do Guardrail */}
-            {selectedTask.verification_command && (
-              <div className="space-y-1.5">
-                <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
-                  <IconTerminal2 size={14} className="text-primary" />
-                  <span>Comando de Verificação Estrita (Guardrail):</span>
-                </div>
-                <pre className="whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-xs text-emerald-400 border border-zinc-800">
-                  $ {selectedTask.verification_command}
-                </pre>
-              </div>
-            )}
-
-            {selectedTask.verification_output && (
-              <div className="space-y-1.5">
-                <div className="font-semibold text-muted-foreground">
-                  Saída da Última Verificação Automática:
-                </div>
-                <pre className="whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-[11px] text-zinc-200 border border-zinc-800">
-                  {selectedTask.verification_output}
-                </pre>
-              </div>
-            )}
-
-            {/* Histórico de Notas de Progresso do Agente */}
-            <div className="space-y-2 pt-2 border-t border-border">
-              <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
-                <IconHistory size={14} className="text-primary" />
-                <span>
-                  Log de Execução do Agente ({selectedTask.notes?.length || 0} registros):
-                </span>
-              </div>
-              {!selectedTask.notes || selectedTask.notes.length === 0 ? (
-                <p className="text-muted-foreground italic">
-                  Nenhuma nota de execução registrada para esta tarefa até o momento.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {selectedTask.notes.map((n) => (
-                    <div
-                      key={n.id}
-                      className="rounded-md border border-border bg-muted/25 p-2.5 space-y-1"
-                    >
-                      <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-                        <span className="font-semibold text-foreground">
-                          {n.author} • {n.note_type}
-                        </span>
-                        <span>{new Date(n.created_at).toLocaleString("pt-BR")}</span>
-                      </div>
-                      <p className="whitespace-pre-wrap break-words text-foreground">
-                        {n.content}
-                      </p>
-                    </div>
-                  ))}
+              {/* Comando de Verificação e Saída do Guardrail */}
+              {selectedTask.verification_command && (
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                    <IconTerminal2 size={14} className="text-primary" />
+                    <span>Comando de Verificação Estrita (Guardrail):</span>
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-xs text-emerald-400 border border-zinc-800">
+                    $ {selectedTask.verification_command}
+                  </pre>
                 </div>
               )}
+
+              {selectedTask.verification_output && (
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-muted-foreground">
+                    Saída da Última Verificação Automática:
+                  </div>
+                  <pre className="whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-[11px] text-zinc-200 border border-zinc-800">
+                    {selectedTask.verification_output}
+                  </pre>
+                </div>
+              )}
+
+              {/* Histórico de Notas de Progresso */}
+              <div className="space-y-2 pt-3 border-t border-border">
+                <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                  <IconHistory size={14} className="text-primary" />
+                  <span>
+                    Log de Execução ({selectedTask.notes?.length || 0} registros):
+                  </span>
+                </div>
+                {!selectedTask.notes || selectedTask.notes.length === 0 ? (
+                  <p className="text-muted-foreground italic">
+                    Nenhuma nota de execução registrada para esta tarefa até o momento.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedTask.notes.map((n) => (
+                      <div
+                        key={n.id}
+                        className="rounded-md border border-border bg-muted/25 p-2.5 space-y-1"
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+                          <span className="font-semibold text-foreground">
+                            {n.author} • {n.note_type}
+                          </span>
+                          <span>{new Date(n.created_at).toLocaleString("pt-BR")}</span>
+                        </div>
+                        <MarkdownRenderer size="sm" content={n.content} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </CardContent>
-        </Card>
+
+            {/* Rodapé do Drawer */}
+            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-between shrink-0">
+              <span className="text-[11px] text-muted-foreground font-mono">
+                Pressione ESC ou clique fora para fechar
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedTaskId(null)}
+                className="h-7 text-xs"
+              >
+                Fechar
+              </Button>
+            </div>
+          </aside>
+        </div>
       )}
     </div>
   );

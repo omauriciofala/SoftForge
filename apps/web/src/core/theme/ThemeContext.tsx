@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useAuth } from "@/features/auth/AuthContext";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export interface ThemeManifest {
@@ -37,6 +38,7 @@ export interface ThemeContextType {
   activeTheme: WorkspaceThemeData | null;
   systemThemes: ThemeManifest[];
   isLoading: boolean;
+  isThemeReady: boolean;
   refreshTheme: () => Promise<void>;
   updateTheme: (data: {
     theme_slug?: string;
@@ -90,10 +92,37 @@ function hexToHsl(hex: string): string | null {
   return `${Math.round(h)} ${(s * 100).toFixed(1)}% ${(l * 100).toFixed(1)}%`;
 }
 
-function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
-  if (!themeData) return;
+function parseScaleFactorString(rawScale: unknown): string | null {
+  if (rawScale === undefined || rawScale === null) return null;
+  const str = String(rawScale).trim();
+  if (!str) return null;
+  let factor = 1;
+  if (str.endsWith("%")) {
+    const parsed = parseFloat(str.slice(0, -1));
+    if (isNaN(parsed)) return null;
+    factor = parsed / 100;
+  } else {
+    const parsed = parseFloat(str);
+    if (isNaN(parsed)) return null;
+    factor = parsed > 10 ? parsed / 100 : parsed;
+  }
+  const clamped = Math.min(1.5, Math.max(0.75, Number(factor.toFixed(4))));
+  return String(clamped);
+}
 
+function applyCssTokensToDom(
+  themeData: WorkspaceThemeData | null,
+  userPreferredScale?: string | null
+) {
   const root = document.documentElement;
+
+  if (!themeData) {
+    const userFactor = parseScaleFactorString(userPreferredScale);
+    if (userFactor) {
+      root.style.setProperty("--sf-font-scale", userFactor);
+    }
+    return;
+  }
 
   // 1. Injetar todas as variáveis universais (--sf-*)
   if (themeData.css_variables) {
@@ -118,6 +147,18 @@ function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
     root.style.setProperty("--radius", sfRadius);
   }
 
+  // 2.1 Escala dinâmica de tipografia (--sf-font-scale)
+  // Precedência única resolvida antes de exibir o DashboardLayout:
+  // Escala Individual do Usuário (/perfil) > Escala Global do Workspace (/temas) > Padrão (1)
+  const rawScale =
+    (userPreferredScale && userPreferredScale.trim() !== "" ? userPreferredScale : null) ||
+    themeData.tokens_override?.typography?.font_scale ||
+    themeData.tokens?.typography?.font_scale ||
+    themeData.css_variables?.["--sf-font-scale"];
+
+  const resolvedFactor = parseScaleFactorString(rawScale) || "1";
+  root.style.setProperty("--sf-font-scale", resolvedFactor);
+
   // 3. Injetar CSS customizado do tenant se existir
   let styleEl = document.getElementById("sf-workspace-custom-css") as HTMLStyleElement | null;
   if (themeData.custom_css) {
@@ -133,10 +174,12 @@ function applyCssTokensToDom(themeData: WorkspaceThemeData | null) {
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { activeWorkspace } = useWorkspaces();
+  const { activeWorkspace, hasInitialized } = useWorkspaces();
+  const { user } = useAuth();
   const [activeTheme, setActiveTheme] = useState<WorkspaceThemeData | null>(null);
   const [systemThemes, setSystemThemes] = useState<ThemeManifest[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadedWorkspaceId, setLoadedWorkspaceId] = useState<string | null>(null);
 
   // Carrega catálogo de temas disponíveis no sistema uma vez
   useEffect(() => {
@@ -145,22 +188,34 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .catch((err) => console.warn("Não foi possível carregar temas do sistema:", err));
   }, []);
 
+  // Reaplica escala quando a preferência individual do usuário muda após o tema já ter sido carregado
+  useEffect(() => {
+    if (activeTheme) {
+      applyCssTokensToDom(activeTheme, user?.preferred_font_scale);
+    }
+  }, [activeTheme, user?.preferred_font_scale]);
+
   // Busca e aplica o tema ativo toda vez que o workspace ativo muda
   const fetchWorkspaceTheme = async () => {
     if (!activeWorkspace) {
       setActiveTheme(null);
+      setLoadedWorkspaceId(null);
       return;
     }
+    const targetWsId = activeWorkspace.id;
     setIsLoading(true);
     try {
       const res = await AXIOS_INSTANCE.get<WorkspaceThemeData>(
-        `/api/v1/workspaces/${activeWorkspace.id}/theme`
+        `/api/v1/workspaces/${targetWsId}/theme`
       );
+      // Aplica todos os tokens CSS (--sf-font-scale de /perfil ou /temas, --primary, --radius) ANTES de liberar a renderização do DashboardLayout
+      applyCssTokensToDom(res.data, user?.preferred_font_scale);
       setActiveTheme(res.data);
-      applyCssTokensToDom(res.data);
     } catch (err) {
       console.warn("Erro ao buscar tema do workspace:", err);
+      applyCssTokensToDom(null, user?.preferred_font_scale);
     } finally {
+      setLoadedWorkspaceId(targetWsId);
       setIsLoading(false);
     }
   };
@@ -183,12 +238,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         `/api/v1/workspaces/${activeWorkspace.id}/theme`,
         data
       );
+      applyCssTokensToDom(res.data, user?.preferred_font_scale);
       setActiveTheme(res.data);
-      applyCssTokensToDom(res.data);
     } finally {
       setIsLoading(false);
     }
   };
+
+  const isThemeReady =
+    hasInitialized && (!activeWorkspace || loadedWorkspaceId === activeWorkspace.id);
 
   return (
     <ThemeContext.Provider
@@ -196,6 +254,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeTheme,
         systemThemes,
         isLoading,
+        isThemeReady,
         refreshTheme: fetchWorkspaceTheme,
         updateTheme,
       }}

@@ -8,9 +8,10 @@
 
 ## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
 
-1. **`/temas` (Opções do Tema — Operador do Workspace):**
-   - Destinado ao administrador do tenant para configurar **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Logotipo** e **CSS Customizado**.
-   - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--primary`, `--radius`) em todo o DOM.
+1. **`/temas` (Opções do Tema — Operador do Workspace) & `/perfil` (Preferência Individual da Sessão):**
+   - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Logotipo** e **CSS Customizado**.
+   - `/perfil` permite que cada usuário ajuste sua própria **Escala Individual de Fontes (`preferred_font_scale` de `85%` a `125%`)** exclusivamente para a sua conta/sessão, sobrescrevendo o valor global de `/temas` (ou voltando a herdar com 1 clique).
+   - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--sf-font-scale`, `--primary`, `--radius`) em todo o DOM.
 2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
    - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
    - Todo componente de `@/components/ui/` obedece automaticamente aos tokens definidos em `/temas` (ex.: se o operador escolher `0px` em `/temas`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
@@ -32,9 +33,8 @@
 
 | Componente / Região da UI | Tamanho (`px` / `rem`) | Ícone `@tabler/icons-react` | Classe Tailwind Oficial |
 | :--- | :--- | :--- | :--- |
-| **`PageHeader` — Título Principal (`<h1>`)** | `20px–24px` (`1.25rem–1.5rem`) | `22px` (`stroke 1.8`) | `text-xl sm:text-2xl font-bold tracking-tight text-foreground` |
-| **`PageHeader` — Pretitle (Kicker Superior)** | `11px` (`0.6875rem`) | — | `text-[11px] font-semibold uppercase tracking-wider text-muted-foreground` |
-| **`PageHeader` — Subtitle Descritivo** | `12px–14px` (`0.75rem–0.875rem`) | — | `text-xs sm:text-sm text-muted-foreground` |
+| **`PageHeader` — Título Principal (`<h1>`)** | `20px–24px` (`1.25rem–1.5rem`) | — (Sem ícone duplicado) | `text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate` |
+| **`PageHeader` — Subtitle Descritivo (1 Linha, máx. ~60 chars)** | `12px–14px` (`0.75rem–0.875rem`) | — | `text-xs sm:text-sm text-muted-foreground truncate` |
 | **Sidebar Principal (`DashboardLayout.tsx` — Menu)** | **`14px` (`0.875rem`)** | **`18px` (`stroke 1.7 / 2.0`)** | `text-sm` (`font-semibold` quando ativo) |
 | **Sub-Sidebar Contextual (`secondary-sidebar.tsx` — Itens)** | **`13px` (`0.8125rem`)** | **`15px` (`stroke 1.7 / 2.0`)** | `text-[13px]` (`font-semibold` quando ativo) |
 | **Sub-Sidebar Contextual — Rótulo de Grupo** | `10px` (`0.625rem`) | — | `text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85` |
@@ -57,6 +57,7 @@
 | **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo por opção (sem badges). Proibido `<select>` nativo em listas com mais de 7 itens. |
 | **Alternador Booleano** | `<Switch />` | Switch moderno acessível (`role="switch"`, `aria-checked`) com suporte a rótulo e descrição lateral. |
 | **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
+| **Formatação Markdown (GFM)** | `<MarkdownRenderer />` (`@/components/ui/markdown-renderer`) | Obrigatório para renderizar respostas de IA (`/inicio`), instruções/notas de tarefas (`/tarefas`), trechos RAG (`/conhecimento`) e documentação técnica. Suporta GFM (títulos, negrito/itálico, listas, tabelas, citações, links seguros e blocos de código com botão `Copiar`) sem `dangerouslySetInnerHTML`. |
 
 ---
 
@@ -67,25 +68,32 @@
    - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
 2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
    - Botão quadrado `32x32px` (`h-8 w-8`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
-   - **REGRA PÉTREA (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+   - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+   - **REGRA PÉTREA 2 (Renderização em Portal `position: fixed` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do `<ActionMenu />` **DEVE** ser renderizado via React Portal (`createPortal(..., document.body)`) com posicionamento `fixed` calculado a partir do botão (`getBoundingClientRect()`) e **inversão automática para cima** quando próximo ao limite inferior da janela. É estritamente proibido posicionar o menu Kebab com `position: absolute` preso dentro da célula da tabela (`<td>`) ou gerar barra de rolagem interna no `<DataTableCard />` ao abrir o menu da última linha da grid.
 
 ---
 
 ## 5. Sub-Sidebar Contextual do Shell (`<SecondarySidebar />`), Topos e Filtros (`58px` / `60px` / `64px`)
 
 0. **Sidebar Principal & Sub-Sidebar Contextual Responsivas (`<SecondarySidebar />` / `FEATURE_META.subNav`):**
-   - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60 sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
-   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal (`~510px` de altura total) quanto a Sub-Sidebar (`~425px` dentro de `calc(100vh-3.5rem)`) possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
+   - **Limite Superior na Topbar Existente:** A Sidebar Principal (`w-60` expandida / `w-14` colapsada, `sticky top-0 h-screen`) vai do topo ao rodapé da janela à esquerda; a Topbar (`h-14 sticky top-0`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (`<SecondarySidebar />`) fica posicionada abaixo da Topbar existente** (`sticky top-14 h-[calc(100vh-3.5rem)]`), fora da área de conteúdo (`<main>`), entre a Sidebar Principal e `<main>`.
+   - **Recolhimento Exclusivo na Sidebar Principal (`IconLayoutSidebarLeftCollapse` / `IconLayoutSidebarLeftExpand`), Sub-Sidebar Fixa & Limpa, e Menu de Apps na Topbar (`<AppLauncher />` — `IconGridDots`):**
+     - O botão para colapsar/expandir a Sidebar Principal (`softforge_primary_sidebar_collapsed`) fica no início da **Topbar** (à esquerda do Breadcrumb). O Breadcrumb da Topbar só exibe o nome do Workspace quando a Sidebar Principal está colapsada (evitando repetir o nome já visível no seletor da Sidebar).
+     - A **Sub-Sidebar (`<SecondarySidebar />` e Sub-Sidebar do `/inicio`)** é **sempre fixa (`w-56` / `w-60`), sem botão de recolher, sem cabeçalho redundante de título/ícone/slug (`/inicio • 0 salvas`) e sem rodapé de URL (`/tarefas/todas`)**, iniciando diretamente na ação/busca do topo e lista de itens.
+     - No bloco direito da Topbar fica o **Menu de Apps (`<AppLauncher />`)** acionado pelo ícone de ladrilho (`IconGridDots` ou `Ctrl+K` / `⌘K`).
+   - **Regra Pétrea de Minimalismo ("1 Função = 1 Lugar"):** É estritamente proibido duplicar o mesmo botão ou ação em dois lugares da mesma tela (ex.: proibido colocar `+ Nova Conversa` ou `Configurar IA` na Sub-Sidebar e repetir no `<PageHeader />`; proibido colocar `Atualizar` no `<PageHeader />` e repetir no Kebab de `<ListingFilters />`).
+   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal quanto a Sub-Sidebar possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
    - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
 1. **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
-   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (`DashboardLayout`, `Projetos`, `Tarefas IA`, `Auditoria`, `Design.md`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
+   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (`DashboardLayout`, `Projetos`, `Tarefas`, `Auditoria`, `Design.md`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
    - **Zero Scroll Artificial em Caixas Internas:** É estritamente proibido aplicar `max-h-* overflow-y-auto` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (`<pre>`, `<code>`, `DESIGN.md`) deve quebrar a linha normalmente com `whitespace-pre-wrap break-words`.
 2. **Topo de Página Padrão Tabler (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4`):**
-   - **Proibido encaixotar o PageHeader em Card (`bg-card border rounded-lg`) ou criar cabeçalhos `<h2>` manuais avulsos:** 100% das `*View.tsx` em `apps/web/src/features/` devem utilizar obrigatoriamente `<PageHeader />` ou `<ListingHeader />` de `@/components/ui/page-header`.
-   - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (`border-b border-border pb-4`).
-     - **Lado Esquerdo:** `pretitle` opcional (`text-[11px] font-semibold uppercase tracking-wider text-muted-foreground`), `title` em `<h1>` (`text-xl sm:text-2xl font-bold tracking-tight text-foreground`) com ícone opcional de `@tabler/icons-react` ao lado (`text-primary`), e `subtitle` descritivo abaixo (`text-xs sm:text-sm text-muted-foreground`).
-     - **Lado Direito:** Slot de ações e botões contextuais (`actions` / `primaryActionLabel`).
-   - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/design-system`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
+   - **Proibido encaixotar o PageHeader em Card (`bg-card border rounded-lg`) ou criar cabeçalhos `<h2>` manuais avulsos:** Todas as `*View.tsx` em `apps/web/src/features/` devem utilizar obrigatoriamente `<PageHeader />` ou `<ListingHeader />` de `@/components/ui/page-header` (exceto views de canvas imersivo `customShellLayout: true` como `/inicio`, onde o canvas de chat abre 100% limpo sem `<PageHeader />`).
+   - **Anatomia Canônica Minimalista (Sem `pretitle` e Sem `icon` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (`border-b border-border pb-4`).
+     - **Lado Esquerdo:** `title` em `<h1>` (`text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate`) **sem ícone ao lado** (pois o ícone do módulo já reside na Sidebar Principal), e **`subtitle` conciso sempre em 1 linha (`text-xs sm:text-sm text-muted-foreground truncate`, máximo de ~60 caracteres)**.
+     - **Lado Direito:** Slot de ações e botões contextuais exclusivos da página (`actions` / `primaryActionLabel`), sem botões de navegação redundantes para outras rotas da Sidebar.
+     - **Drawer Central de Configurações por Slice (`<SliceSettingsDrawer />` — Exclusivo Owner):** Todo `<PageHeader />` e `<ListingHeader />` exibe automaticamente à direita das ações um botão de engrenagem (`<IconSettings />`) visível exclusivamente quando o usuário possui o papel de **`owner`** no Workspace (bem como na Sub-Sidebar de `/inicio`). Ao ser acionado, abre um Drawer Lateral Direito padronizado (`@/components/ui/slice-settings-drawer`) contendo: 1) Permissões rápidas do Slice por papel RBAC (sincronizadas com `/equipe/permissoes`), 2) Parâmetros específicos do módulo (`custom_params` + `sliceSettingsSlot`) e 3) Visibilidade do módulo na Sidebar do Workspace (`is_enabled`).
+   - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/design-system` e `/equipe`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
 3. **Barra de Filtros de Listagem (`<ListingFilters />`):**
    - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` (nunca aninhada dentro do card da tabela).
    - **Lado Esquerdo:** Abas de atalho segmentadas com contador (`Todas (42)`, `Ativas (38)`, `Pendentes (4)`).
@@ -116,7 +124,7 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
 - [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
-- [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto**?
+- [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
 - [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?

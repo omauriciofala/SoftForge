@@ -72,8 +72,9 @@ async def test_workspace_theme_lifecycle_and_branding(client: AsyncClient) -> No
     assert initial_data["custom_logo_url"] is None
     assert "--sf-color-primary" in initial_data["css_variables"]
     assert "--sf-radius" in initial_data["css_variables"]
+    assert initial_data["css_variables"]["--sf-font-scale"] == "1"
 
-    # 4. Atualização de White-Labeling (altera cor primária, logo, css customizado e override de geometria)
+    # 4. Atualização de White-Labeling (altera cor primária, logo, css customizado e override de geometria e tipografia)
     custom_color = "#ff5500"
     custom_logo = "https://cdn.example.com/logo-client.png"
     update_resp = await client.patch(
@@ -85,6 +86,7 @@ async def test_workspace_theme_lifecycle_and_branding(client: AsyncClient) -> No
             "custom_css": "body { letter-spacing: 0.5px; }",
             "tokens_override": {
                 "geometry": {"border_radius": "1rem"},
+                "typography": {"font_scale": "115%", "font_size_base": "18.4px"},
             },
         },
         headers=headers,
@@ -98,8 +100,10 @@ async def test_workspace_theme_lifecycle_and_branding(client: AsyncClient) -> No
     assert updated_data["custom_css"] == "body { letter-spacing: 0.5px; }"
     # Confirma precedência da cor primária customizada nas variáveis CSS
     assert updated_data["css_variables"]["--sf-color-primary"] == custom_color
-    # Confirma override do raio de borda
+    # Confirma override do raio de borda e da escala de fonte
     assert updated_data["css_variables"]["--sf-radius"] == "1rem"
+    assert updated_data["css_variables"]["--sf-font-scale"] == "1.15"
+    assert updated_data["css_variables"]["--sf-font-size-base"] == "18.4px"
 
     # 5. Tentativa de atribuir slug inexistente deve retornar HTTP 400 THEME_NOT_FOUND
     invalid_slug_resp = await client.patch(

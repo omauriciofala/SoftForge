@@ -5,7 +5,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconFolders } from "@tabler/icons-react";
 import { Sparkles } from "lucide-react";
 
 interface Task {
@@ -113,10 +112,8 @@ export const ProjectsView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Workspace • Gestão de Produto"
         title="Projetos & Tarefas"
-        subtitle="Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA."
-        icon={<IconFolders size={22} />}
+        subtitle="Gestão de projetos, metas e entregas do workspace."
         primaryActionLabel="Novo Projeto"
         onPrimaryAction={() => setIsCreatingProject(!isCreatingProject)}
       />

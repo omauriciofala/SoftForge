@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
 import { RouterProvider, useRouter } from "./core/router";
-import { ThemeProvider } from "./core/theme";
+import { ThemeProvider, useTheme } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthForms } from "./features/auth/AuthForms";
 import { DashboardLayout } from "./features/dashboard/DashboardLayout";
@@ -21,6 +21,23 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+const LoadingScreen: React.FC = () => (
+  <div className="flex h-screen items-center justify-center bg-background">
+    <div className="flex flex-col items-center space-y-3">
+      <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <p className="text-sm font-medium text-muted-foreground">Iniciando SoftForge...</p>
+    </div>
+  </div>
+);
+
+const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }) => {
+  const { isThemeReady } = useTheme();
+  if (!isThemeReady) {
+    return <LoadingScreen />;
+  }
+  return <DashboardLayout onOpenDocs={onOpenDocs} />;
+};
 
 const AppContent: React.FC = () => {
   const { user, isLoading } = useAuth();
@@ -84,14 +101,7 @@ const AppContent: React.FC = () => {
   }
 
   if (isLoading) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-background">
-        <div className="flex flex-col items-center space-y-3">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
-          <p className="text-sm font-medium text-muted-foreground">Iniciando SoftForge...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   if (!user) {
@@ -108,7 +118,7 @@ const AppContent: React.FC = () => {
   return (
     <WorkspaceProvider>
       <ThemeProvider>
-        <DashboardLayout onOpenDocs={openDocs} />
+        <AuthenticatedShell onOpenDocs={openDocs} />
       </ThemeProvider>
     </WorkspaceProvider>
   );
