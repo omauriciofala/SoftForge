@@ -22,6 +22,7 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
@@ -822,9 +823,10 @@ export const AiChatView: React.FC = () => {
                               : "bg-muted/40 border border-border text-foreground rounded-tl-xs"
                           )}
                         >
-                          <div className="whitespace-pre-wrap break-words leading-relaxed">
-                            {msg.content}
-                          </div>
+                          <MarkdownRenderer
+                            content={msg.content}
+                            variant={isUser ? "inverted" : "default"}
+                          />
 
                           {!isUser && (
                             <div className="pt-1.5 border-t border-border/60 flex items-center justify-between gap-4 text-[10px] text-muted-foreground">

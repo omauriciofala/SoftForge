@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { getRegisteredFeatures, type FeatureMetadata } from "@/features/registry";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -233,44 +234,11 @@ const CodeSnippetBlock: React.FC<{ title: string; code: string }> = ({ title, co
   );
 };
 
-const renderInlineMarkdown = (text: string): React.ReactNode[] => {
-  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return tokens.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={idx} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code
-          key={idx}
-          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-primary border border-border/60 break-words"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-};
-
 const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
   title,
   markdown,
 }) => {
-  const [viewMode, setViewMode] = useState<"raw" | "formatted">("raw");
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(markdown);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const lines = useMemo(() => markdown.trim().split("\n"), [markdown]);
+  const [viewMode, setViewMode] = useState<"raw" | "formatted">("formatted");
 
   return (
     <Card className="border-border shadow-2xs">
@@ -282,50 +250,29 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setViewMode("raw")}
-              className={`px-2.5 py-1 rounded transition-colors font-medium ${
-                viewMode === "raw"
-                  ? "bg-primary text-primary-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Fonte Markdown (DESIGN.md)
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("formatted")}
-              className={`px-2.5 py-1 rounded transition-colors font-medium ${
-                viewMode === "formatted"
-                  ? "bg-primary text-primary-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Texto Formatado
-            </button>
-          </div>
-
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleCopy}
-            className="h-7 px-2.5 text-[11px] gap-1"
+        <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setViewMode("formatted")}
+            className={`px-2.5 py-1 rounded transition-colors font-medium ${
+              viewMode === "formatted"
+                ? "bg-primary text-primary-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
           >
-            {copied ? (
-              <>
-                <IconCheck size={13} className="text-emerald-600" />
-                <span className="text-emerald-600">Copiado!</span>
-              </>
-            ) : (
-              <>
-                <IconCopy size={13} />
-                <span>Copiar Markdown</span>
-              </>
-            )}
-          </Button>
+            Formatado (&lt;MarkdownRenderer /&gt;)
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("raw")}
+            className={`px-2.5 py-1 rounded transition-colors font-medium ${
+              viewMode === "raw"
+                ? "bg-primary text-primary-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Fonte Markdown (Raw)
+          </button>
         </div>
       </div>
 
@@ -336,85 +283,8 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
           </pre>
         </div>
       ) : (
-        <CardContent className="p-5 space-y-2.5 text-xs leading-relaxed break-words">
-          {lines.map((line, idx) => {
-            const trimmed = line.trim();
-            if (!trimmed) {
-              return <div key={idx} className="h-1" />;
-            }
-            if (trimmed === "---") {
-              return <hr key={idx} className="my-3 border-border" />;
-            }
-            if (trimmed.startsWith("# ")) {
-              return (
-                <h2
-                  key={idx}
-                  className="text-base font-bold text-foreground tracking-tight pb-1 border-b border-border"
-                >
-                  {renderInlineMarkdown(trimmed.slice(2))}
-                </h2>
-              );
-            }
-            if (trimmed.startsWith("## ")) {
-              return (
-                <h3
-                  key={idx}
-                  className="text-sm font-bold text-foreground pt-2"
-                >
-                  {renderInlineMarkdown(trimmed.slice(3))}
-                </h3>
-              );
-            }
-            if (trimmed.startsWith("> ")) {
-              return (
-                <div
-                  key={idx}
-                  className="border-l-2 border-primary bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground rounded-r"
-                >
-                  {renderInlineMarkdown(trimmed.slice(2))}
-                </div>
-              );
-            }
-            const isSubBullet = line.startsWith("  - ") || line.startsWith("   - ");
-            if (isSubBullet) {
-              return (
-                <div key={idx} className="pl-6 flex items-start gap-2 text-muted-foreground">
-                  <span className="text-primary font-bold">◦</span>
-                  <span className="flex-1 break-words">
-                    {renderInlineMarkdown(trimmed.replace(/^-\s+/, ""))}
-                  </span>
-                </div>
-              );
-            }
-            if (trimmed.startsWith("- ")) {
-              return (
-                <div key={idx} className="pl-2 flex items-start gap-2 text-muted-foreground">
-                  <span className="text-primary font-bold">•</span>
-                  <span className="flex-1 break-words">
-                    {renderInlineMarkdown(trimmed.slice(2))}
-                  </span>
-                </div>
-              );
-            }
-            if (/^\d+\.\s/.test(trimmed)) {
-              const match = trimmed.match(/^(\d+\.)\s+(.*)$/);
-              return (
-                <div key={idx} className="pl-2 flex items-start gap-2 text-muted-foreground">
-                  <span className="font-mono font-bold text-primary shrink-0">
-                    {match ? match[1] : "•"}
-                  </span>
-                  <span className="flex-1 break-words">
-                    {renderInlineMarkdown(match ? match[2] : trimmed)}
-                  </span>
-                </div>
-              );
-            }
-            return (
-              <p key={idx} className="text-muted-foreground break-words">
-                {renderInlineMarkdown(trimmed)}
-              </p>
-            );
-          })}
+        <CardContent className="p-5">
+          <MarkdownRenderer content={markdown} size="sm" />
         </CardContent>
       )}
     </Card>
