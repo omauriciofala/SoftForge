@@ -572,6 +572,18 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         }
     }
 
+    // 1.4 Regra Pétrea DESIGN.md Seção 5.2: PageHeader subtitle sempre em 1 linha (truncate)
+    if let Ok(header_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/page-header.tsx"))
+    {
+        if !header_content.contains("text-muted-foreground truncate") {
+            violations.push(
+                "apps/web/src/components/ui/page-header.tsx: O 'subtitle' do PageHeader deve conter 'truncate' para garantir exibição sempre em 1 linha conforme DESIGN.md Seção 5.2."
+                    .to_string(),
+            );
+        }
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =
@@ -627,6 +639,23 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                         "{}: View '{}' utiliza propriedade proibida 'pretitle=' em <PageHeader /> / <ListingHeader /> (removida do DESIGN.md).",
                         rel, parent_folder
                     ));
+                }
+                for (line_idx, line) in content.lines().enumerate() {
+                    if let Some(pos) = line.find("subtitle=\"") {
+                        let rest = &line[pos + 10..];
+                        if let Some(end_q) = rest.find('"') {
+                            let sub_val = &rest[..end_q];
+                            let char_len = sub_val.chars().count();
+                            if char_len > 65 {
+                                violations.push(format!(
+                                    "{}:{}: 'subtitle' muito extenso ({} chars > máx 65 chars). Use frase concisa em 1 linha conforme DESIGN.md Seção 5.2.",
+                                    rel,
+                                    line_idx + 1,
+                                    char_len
+                                ));
+                            }
+                        }
+                    }
                 }
                 let in_default_registry =
                     registry_content.contains(&format!("{}: {{", parent_folder));

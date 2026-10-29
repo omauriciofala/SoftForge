@@ -93,7 +93,7 @@ export const WebhooksView: React.FC = () => {
     <div className="space-y-6">
       <ListingHeader
         title="Webhooks Outbound"
-        subtitle="Despacho assíncrono via Arq com assinatura HMAC-SHA256 e proteção anti-replay."
+        subtitle="Endpoints externos e disparo de eventos assinados."
         icon={<IconWebhook size={22} />}
         primaryActionLabel="Novo Endpoint"
         onPrimaryAction={() => setIsCreating(!isCreating)}

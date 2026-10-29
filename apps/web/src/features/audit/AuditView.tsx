@@ -152,7 +152,7 @@ export const AuditView: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Auditoria, Conformidade & Flight Recorder"
-        subtitle="Rastreabilidade imutável de compliance e observabilidade sob demanda de incidentes e latência."
+        subtitle="Histórico de eventos, segurança e telemetria de API."
         icon={<IconShieldCheck size={22} />}
         actions={
           <div className="flex bg-muted/60 p-1 rounded-lg border border-border self-start sm:self-auto">

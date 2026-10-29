@@ -114,7 +114,7 @@ export const ProjectsView: React.FC = () => {
     <div className="space-y-6">
       <ListingHeader
         title="Projetos & Tarefas"
-        subtitle="Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA."
+        subtitle="Gestão de projetos, metas e entregas do workspace."
         icon={<IconFolders size={22} />}
         primaryActionLabel="Novo Projeto"
         onPrimaryAction={() => setIsCreatingProject(!isCreatingProject)}

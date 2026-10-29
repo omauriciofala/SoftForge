@@ -23,77 +23,77 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     title: "DESIGN.md & Regras IA",
     groupId: "fundamentos",
     summary:
-      "Contrato oficial de UI/UX do SoftForge para desenvolvedores e agentes autônomos, sincronizado com o arquivo DESIGN.md na raiz do projeto.",
+      "Regras visuais e padrões de UI/UX para humanos e agentes.",
   },
   {
     id: "cores-tokens",
     title: "Cores, Tokens & Status",
     groupId: "fundamentos",
     summary:
-      "Paleta semântica dinâmica (--sf-color-primary, --sf-radius), reflexo em tempo real do módulo /temas e regras de uso restrito de <StatusBadge />.",
+      "Tokens semânticos de cores, bordas e uso de StatusBadge.",
   },
   {
     id: "tipografia-icones",
     title: "Tipografia & Ícones",
     groupId: "fundamentos",
     summary:
-      "Escala tipográfica Inter + JetBrains Mono, alinhamento numérico para tabelas e catálogo pesquisável de ícones @tabler/icons-react.",
+      "Matriz de tamanhos de fonte, escala e catálogo de ícones.",
   },
   {
     id: "formularios-inputs",
     title: "Formulários & Inputs",
     groupId: "formularios",
     summary:
-      "Controles de entrada canônicos: <Input />, <ClearableInput /> com botão rápido (×), <MaskedInput /> (DD/MM/AAAA, CPF/CNPJ, Telefone, CEP, R$, LPU) e Textarea.",
+      "Campos de texto, limpeza rápida (×) e máscaras de entrada.",
   },
   {
     id: "selects-switches",
     title: "Selects (Lupa) & Switches",
     groupId: "formularios",
     summary:
-      "Dropdown pesquisável <SearchableSelect /> com lupa integrada, limpeza rápida e subtítulos, além de <Switch /> moderno acessível e checkboxes.",
+      "Seletores pesquisáveis com lupa, switches e caixas de opção.",
   },
   {
     id: "upload-midia",
     title: "Anexos, Upload & Paste",
     groupId: "formularios",
     summary:
-      "Padrão de upload polimórfico com colagem direta via Ctrl+V, Drag & Drop, fila múltipla, miniatura WebP e ferramenta de recorte (Crop).",
+      "Envio de arquivos com colagem Ctrl+V, miniaturas e recorte.",
   },
   {
     id: "botoes-acoes",
     title: "Botões & Menu Kebab",
     groupId: "componentes",
     summary:
-      "Variantes de <Button /> (CVA) e o menu contextual canônico <ActionMenu /> (32x32px sem caret) com regra obrigatória de Ícone + Rótulo textual.",
+      "Variantes de botões e menu de ações Kebab em Portal.",
   },
   {
     id: "topos-filtros",
     title: "Topos & Barra de Filtros",
     groupId: "componentes",
     summary:
-      "Cabeçalhos canônicos <PageHeader />, <ListingHeader /> e barra <ListingFilters /> com abas segmentadas, contadores, busca com lupa e Kebab global.",
+      "Cabeçalhos de página canônicos e barra de filtros de lista.",
   },
   {
     id: "tabelas-grids",
     title: "Tabelas & Grids Canônicas",
     groupId: "componentes",
     summary:
-      "Container <DataTableCard /> com coluna de ações fixa à esquerda (w-12), Zebra Striping suave, linha ativa em amarelo (.row-active), paginação externa e <EmptyState />.",
+      "Tabelas padronizadas com ações fixas, zebra e paginação.",
   },
   {
     id: "modais-feedback",
     title: "Cards, Alertas & Modais",
     groupId: "componentes",
     summary:
-      "Cabeçalhos de cards operacionais padronizados, alertas contextuais fixos sem botão flutuante desalinhado e diálogos modais acessíveis.",
+      "Cabeçalhos de cards, alertas contextuais e janelas modais.",
   },
   {
     id: "inventario-telas",
     title: "Inventário de Fatias & Rotas",
     groupId: "governanca",
     summary:
-      "Mapeamento automático em tempo real das fatias verticais instaladas via registry.tsx, exibindo slugs canônicos, aliases e classificação Core vs. Addon.",
+      "Catálogo automático de rotas e módulos ativos no sistema.",
   },
 ];
 
@@ -172,7 +172,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
   - **Zero Scroll Artificial em Caixas Internas:** É proibido usar \`max-h-* overflow-y-auto\` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (\`<pre>\`, \`<code>\`, \`DESIGN.md\`) deve quebrar a linha normalmente com \`whitespace-pre-wrap break-words\`.
 - **Topo de Página Padrão Tabler (\`<PageHeader />\` / \`<ListingHeader />\` com \`border-b pb-4\`):**
   - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** 100% das \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\`.
-  - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), **sem \`pretitle\` acima do título**, contendo apenas \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight\`), \`subtitle\` discreto abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
+  - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), **sem \`pretitle\` acima do título**, contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight\`), **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
@@ -270,7 +270,7 @@ import { IconFolders, IconEdit, IconTrash } from "@tabler/icons-react";
 
 <ListingHeader
   title="Catálogo de Projetos"
-  subtitle="Gerenciamento padronizado com filtros segmentados e grid canônica"
+  subtitle="Gestão de registros com filtros e tabela padronizada."
   icon={<IconFolders size={18} />}
   primaryActionLabel="Novo Projeto"
   onPrimaryAction={() => {}}

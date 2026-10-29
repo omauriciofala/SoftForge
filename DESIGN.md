@@ -34,7 +34,7 @@
 | Componente / Região da UI | Tamanho (`px` / `rem`) | Ícone `@tabler/icons-react` | Classe Tailwind Oficial |
 | :--- | :--- | :--- | :--- |
 | **`PageHeader` — Título Principal (`<h1>`)** | `20px–24px` (`1.25rem–1.5rem`) | `22px` (`stroke 1.8`) | `text-xl sm:text-2xl font-bold tracking-tight text-foreground` |
-| **`PageHeader` — Subtitle Descritivo** | `12px–14px` (`0.75rem–0.875rem`) | — | `text-xs sm:text-sm text-muted-foreground` |
+| **`PageHeader` — Subtitle Descritivo (1 Linha, máx. ~60 chars)** | `12px–14px` (`0.75rem–0.875rem`) | — | `text-xs sm:text-sm text-muted-foreground truncate` |
 | **Sidebar Principal (`DashboardLayout.tsx` — Menu)** | **`14px` (`0.875rem`)** | **`18px` (`stroke 1.7 / 2.0`)** | `text-sm` (`font-semibold` quando ativo) |
 | **Sub-Sidebar Contextual (`secondary-sidebar.tsx` — Itens)** | **`13px` (`0.8125rem`)** | **`15px` (`stroke 1.7 / 2.0`)** | `text-[13px]` (`font-semibold` quando ativo) |
 | **Sub-Sidebar Contextual — Rótulo de Grupo** | `10px` (`0.625rem`) | — | `text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85` |
@@ -85,7 +85,7 @@
 2. **Topo de Página Padrão Tabler (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4`):**
    - **Proibido encaixotar o PageHeader em Card (`bg-card border rounded-lg`) ou criar cabeçalhos `<h2>` manuais avulsos:** 100% das `*View.tsx` em `apps/web/src/features/` devem utilizar obrigatoriamente `<PageHeader />` ou `<ListingHeader />` de `@/components/ui/page-header`.
    - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (`border-b border-border pb-4`), **sem `pretitle` acima do título**.
-     - **Lado Esquerdo:** `title` em `<h1>` (`text-xl sm:text-2xl font-bold tracking-tight text-foreground`) com ícone opcional de `@tabler/icons-react` ao lado (`text-primary`), e `subtitle` descritivo abaixo (`text-xs sm:text-sm text-muted-foreground`).
+     - **Lado Esquerdo:** `title` em `<h1>` (`text-xl sm:text-2xl font-bold tracking-tight text-foreground`) com ícone opcional de `@tabler/icons-react` ao lado (`text-primary`), e **`subtitle` conciso sempre em 1 linha (`text-xs sm:text-sm text-muted-foreground truncate`, máximo de ~60 caracteres)**.
      - **Lado Direito:** Slot de ações e botões contextuais (`actions` / `primaryActionLabel`).
    - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/design-system`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
 3. **Barra de Filtros de Listagem (`<ListingFilters />`):**

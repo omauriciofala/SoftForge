@@ -82,7 +82,7 @@ export const NotificationsView: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Central de Notificações"
-        subtitle="Avisos de sistema, eventos assíncronos e atualizações entregues via WebSockets."
+        subtitle="Central de alertas e avisos em tempo real."
         icon={<IconBell size={22} />}
         actions={
           <div className="flex items-center gap-2">
