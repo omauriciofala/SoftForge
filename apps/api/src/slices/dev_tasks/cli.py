@@ -9,7 +9,6 @@ import asyncio
 import json
 import logging
 import sys
-import uuid
 
 from src.config import settings
 from src.core.database import AsyncSessionLocal, Base, discover_and_import_models, engine

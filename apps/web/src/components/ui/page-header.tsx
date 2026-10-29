@@ -1,8 +1,12 @@
 import * as React from "react";
-import { IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconPlus, IconSearch, IconSettings } from "@tabler/icons-react";
+import { useRouter } from "@/core/router";
+import { resolveFeatureBySlug } from "@/features/registry";
+import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
+import { SliceSettingsDrawer } from "./slice-settings-drawer";
 
 export interface PageHeaderProps {
   /** Título principal da página em h1 (page-title) */
@@ -11,47 +15,105 @@ export interface PageHeaderProps {
   subtitle?: string;
   /** Slot de botões e ações alinhado à direita */
   actions?: React.ReactNode;
+  /** ID explícito do slice para o Drawer de engrenagem do Owner (detectado da URL se omitido) */
+  sliceId?: string;
+  /** Rótulo explícito do slice para o Drawer de engrenagem */
+  sliceLabel?: string;
+  /** Slug explícito do slice */
+  sliceSlug?: string;
+  /** Slot opcional para injetar parâmetros customizados da fatia dentro do Drawer Central do Slice */
+  sliceSettingsSlot?: React.ReactNode;
+  /** Oculta o botão de engrenagem caso seja uma visualização interna de exemplo */
+  hideSliceSettings?: boolean;
   className?: string;
 }
 
 /**
  * Topo de Página Canônico no Padrão Tabler (com divisor inferior 'border-b border-border pb-4').
  * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com
- * h1 de alto contraste (sem ícone duplicado) e subtítulo em 1 linha à esquerda, e ações contextuais à direita.
+ * h1 de alto contraste (sem ícone duplicado) e subtítulo em 1 linha à esquerda,
+ * ações contextuais à direita e botão de engrenagem exclusivo para Owner abrindo o Drawer Central do Slice.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   subtitle,
   actions,
+  sliceId,
+  sliceLabel,
+  sliceSlug,
+  sliceSettingsSlot,
+  hideSliceSettings = false,
   className,
 }) => {
+  const wsCtx = useOptionalWorkspaces();
+  const activeWorkspace = wsCtx?.activeWorkspace ?? null;
+  const { segments } = useRouter();
+  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
+
+  const resolvedFeature = React.useMemo(
+    () => resolveFeatureBySlug(sliceId || segments[0]),
+    [sliceId, segments]
+  );
+
+  const effectiveSliceId = sliceId || resolvedFeature?.id || segments[0] || "core";
+  const effectiveSliceLabel = sliceLabel || resolvedFeature?.label || title;
+  const effectiveSliceSlug = sliceSlug || resolvedFeature?.slug || segments[0] || "";
+  const isOwner = activeWorkspace?.role === "owner";
+  const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
+
   return (
-    <div
-      className={cn(
-        "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4",
-        className
-      )}
-    >
-      <div className="min-w-0 space-y-0.5">
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
-          {title}
-        </h1>
-        {subtitle && (
-          <p
-            className="text-xs sm:text-sm text-muted-foreground truncate"
-            title={subtitle}
-          >
-            {subtitle}
-          </p>
+    <>
+      <div
+        className={cn(
+          "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4",
+          className
+        )}
+      >
+        <div className="min-w-0 space-y-0.5">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
+            {title}
+          </h1>
+          {subtitle && (
+            <p
+              className="text-xs sm:text-sm text-muted-foreground truncate"
+              title={subtitle}
+            >
+              {subtitle}
+            </p>
+          )}
+        </div>
+
+        {(actions || showOwnerGear) && (
+          <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+            {actions}
+            {showOwnerGear && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsSliceDrawerOpen(true)}
+                title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
+                aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-primary hover:border-primary/50 shadow-2xs"
+              >
+                <IconSettings size={16} stroke={1.9} />
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
-      {actions && (
-        <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
-          {actions}
-        </div>
+      {showOwnerGear && (
+        <SliceSettingsDrawer
+          open={isSliceDrawerOpen}
+          onClose={() => setIsSliceDrawerOpen(false)}
+          sliceId={effectiveSliceId}
+          sliceLabel={effectiveSliceLabel}
+          sliceSlug={effectiveSliceSlug}
+          customSlot={sliceSettingsSlot}
+        />
       )}
-    </div>
+    </>
   );
 };
 

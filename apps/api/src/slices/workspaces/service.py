@@ -2,6 +2,7 @@ import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,15 +16,167 @@ from src.slices.workspaces.models import (
     WorkspaceInvite,
     WorkspaceMember,
     WorkspaceRole,
+    WorkspaceRoleDefinition,
+    WorkspaceSliceConfig,
 )
 from src.slices.workspaces.schemas import (
     AddMemberRequest,
+    SlicePermissionFlags,
+    SliceRolePermissionEntry,
     UpdateMemberRoleRequest,
     WorkspaceCreate,
     WorkspaceInviteCreate,
     WorkspaceMemberResponse,
     WorkspaceResponse,
+    WorkspaceRoleDefinitionCreate,
+    WorkspaceRoleDefinitionResponse,
+    WorkspaceRoleDefinitionUpdate,
+    WorkspaceSliceConfigResponse,
+    WorkspaceSliceSettingsResponse,
+    WorkspaceSliceSettingsUpdate,
 )
+
+KNOWN_SLICES: list[str] = [
+    "ai_chat",
+    "projects",
+    "dev_tasks",
+    "knowledge",
+    "whatsapp",
+    "billing",
+    "notifications",
+    "audit",
+    "webhooks",
+    "apikeys",
+    "members",
+    "storage",
+    "themes",
+    "design_system",
+    "profile",
+]
+
+SYSTEM_ROLE_SPECS: list[dict[str, Any]] = [
+    {
+        "role_key": "owner",
+        "name": "Owner (Proprietário)",
+        "description": "Acesso irrestrito a todos os módulos, configurações de slices, faturamento e transferência de posse do Workspace.",
+        "base_role": WorkspaceRole.OWNER,
+    },
+    {
+        "role_key": "admin",
+        "name": "Admin (Administrador)",
+        "description": "Gestão operacional completa de equipe, papéis, chaves de API, webhooks, temas e módulos de negócio.",
+        "base_role": WorkspaceRole.ADMIN,
+    },
+    {
+        "role_key": "member",
+        "name": "Member (Colaborador)",
+        "description": "Operação diária nos módulos de produtividade (Chat IA, Projetos, Tarefas, Conhecimento, WhatsApp e Storage).",
+        "base_role": WorkspaceRole.MEMBER,
+    },
+    {
+        "role_key": "viewer",
+        "name": "Viewer (Leitura)",
+        "description": "Acesso somente leitura aos módulos autorizados sem permissão de criação, edição ou exclusão.",
+        "base_role": WorkspaceRole.VIEWER,
+    },
+]
+
+
+def default_slice_permissions_for_base_role(
+    base_role: WorkspaceRole,
+    slice_id: str,
+) -> dict[str, bool]:
+    if base_role == WorkspaceRole.OWNER:
+        return {
+            "view": True,
+            "create": True,
+            "edit": True,
+            "delete": True,
+            "manage": True,
+        }
+    if base_role == WorkspaceRole.ADMIN:
+        return {
+            "view": True,
+            "create": True,
+            "edit": True,
+            "delete": slice_id not in ("audit",),
+            "manage": slice_id != "billing",
+        }
+    if base_role == WorkspaceRole.MEMBER:
+        admin_only = {"apikeys", "webhooks", "themes", "billing"}
+        if slice_id in admin_only:
+            return {
+                "view": True,
+                "create": False,
+                "edit": False,
+                "delete": False,
+                "manage": False,
+            }
+        if slice_id in ("audit", "members", "design_system"):
+            return {
+                "view": True,
+                "create": False,
+                "edit": False,
+                "delete": False,
+                "manage": False,
+            }
+        return {
+            "view": True,
+            "create": True,
+            "edit": True,
+            "delete": False,
+            "manage": False,
+        }
+    # VIEWER
+    return {
+        "view": True,
+        "create": False,
+        "edit": False,
+        "delete": False,
+        "manage": False,
+    }
+
+
+def build_default_permissions_map(base_role: WorkspaceRole) -> dict[str, dict[str, bool]]:
+    return {
+        slice_id: default_slice_permissions_for_base_role(base_role, slice_id)
+        for slice_id in KNOWN_SLICES
+    }
+
+
+def normalize_permissions_map(
+    raw_permissions: dict[str, Any] | None,
+    base_role: WorkspaceRole,
+    extra_slices: list[str] | None = None,
+) -> dict[str, SlicePermissionFlags]:
+    raw = raw_permissions or {}
+    all_slices = list(dict.fromkeys([*KNOWN_SLICES, *(extra_slices or []), *list(raw.keys())]))
+    out: dict[str, SlicePermissionFlags] = {}
+    for s_id in all_slices:
+        if base_role == WorkspaceRole.OWNER:
+            out[s_id] = SlicePermissionFlags(
+                view=True,
+                create=True,
+                edit=True,
+                delete=True,
+                manage=True,
+            )
+            continue
+        fallback = default_slice_permissions_for_base_role(base_role, s_id)
+        entry = raw.get(s_id)
+        if isinstance(entry, SlicePermissionFlags):
+            out[s_id] = entry
+        elif isinstance(entry, dict):
+            out[s_id] = SlicePermissionFlags(
+                view=bool(entry.get("view", fallback["view"])),
+                create=bool(entry.get("create", fallback["create"])),
+                edit=bool(entry.get("edit", fallback["edit"])),
+                delete=bool(entry.get("delete", fallback["delete"])),
+                manage=bool(entry.get("manage", fallback["manage"])),
+            )
+        else:
+            out[s_id] = SlicePermissionFlags(**fallback)
+    return out
 
 
 def slugify(text: str) -> str:
@@ -31,6 +184,46 @@ def slugify(text: str) -> str:
     text = re.sub(r"[^\w\s-]", "", text)
     text = re.sub(r"[\s_-]+", "-", text)
     return re.sub(r"^-+|-+$", "", text)
+
+
+async def ensure_workspace_system_roles(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[WorkspaceRoleDefinition]:
+    """Garante que os 4 papéis nativos existam no workspace com matriz padrão de permissões."""
+    stmt = (
+        select(WorkspaceRoleDefinition)
+        .where(WorkspaceRoleDefinition.workspace_id == workspace_id)
+        .order_by(WorkspaceRoleDefinition.created_at.asc())
+    )
+    res = await session.execute(stmt)
+    existing = list(res.scalars().all())
+    by_key = {r.role_key: r for r in existing}
+
+    created_any = False
+    for spec in SYSTEM_ROLE_SPECS:
+        r_key = spec["role_key"]
+        if r_key not in by_key:
+            base_role: WorkspaceRole = spec["base_role"]
+            role_def = WorkspaceRoleDefinition(
+                workspace_id=workspace_id,
+                role_key=r_key,
+                name=spec["name"],
+                description=spec["description"],
+                base_role=base_role,
+                is_system=True,
+                permissions=build_default_permissions_map(base_role),
+            )
+            session.add(role_def)
+            by_key[r_key] = role_def
+            created_any = True
+
+    if created_any:
+        await session.commit()
+        res = await session.execute(stmt)
+        existing = list(res.scalars().all())
+
+    return existing
 
 
 async def create_workspace(
@@ -63,6 +256,7 @@ async def create_workspace(
         workspace_id=workspace.id,
         user_id=owner_id,
         role=WorkspaceRole.OWNER,
+        custom_role_key="owner",
     )
     session.add(membership)
     await session.flush()
@@ -73,6 +267,7 @@ async def create_workspace(
         slug=workspace.slug,
         owner_id=workspace.owner_id,
         role=WorkspaceRole.OWNER,
+        custom_role_key="owner",
         created_at=workspace.created_at,
     )
 
@@ -82,7 +277,7 @@ async def list_user_workspaces(
     user_id: uuid.UUID,
 ) -> list[WorkspaceResponse]:
     stmt = (
-        select(Workspace, WorkspaceMember.role)
+        select(Workspace, WorkspaceMember.role, WorkspaceMember.custom_role_key)
         .join(WorkspaceMember, Workspace.id == WorkspaceMember.workspace_id)
         .where(WorkspaceMember.user_id == user_id)
         .order_by(Workspace.created_at.desc())
@@ -90,7 +285,7 @@ async def list_user_workspaces(
     results = await session.execute(stmt)
 
     workspaces = []
-    for ws, role in results.all():
+    for ws, role, custom_role_key in results.all():
         workspaces.append(
             WorkspaceResponse(
                 id=ws.id,
@@ -98,6 +293,7 @@ async def list_user_workspaces(
                 slug=ws.slug,
                 owner_id=ws.owner_id,
                 role=role,
+                custom_role_key=custom_role_key or role.value,
                 created_at=ws.created_at,
             )
         )
@@ -119,8 +315,11 @@ async def list_workspace_members(
     session: AsyncSession,
     workspace_id: uuid.UUID,
 ) -> list[WorkspaceMemberResponse]:
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+    role_name_by_key = {r.role_key: r.name for r in roles}
+
     stmt = (
-        select(WorkspaceMember, User.email, User.full_name)
+        select(WorkspaceMember, User.email, User.full_name, User.avatar_url)
         .join(User, WorkspaceMember.user_id == User.id)
         .where(WorkspaceMember.workspace_id == workspace_id)
         .order_by(WorkspaceMember.created_at.asc())
@@ -128,18 +327,38 @@ async def list_workspace_members(
     results = await session.execute(stmt)
 
     members = []
-    for member, email, full_name in results.all():
+    for member, email, full_name, avatar_url in results.all():
+        effective_key = member.custom_role_key or member.role.value
         members.append(
             WorkspaceMemberResponse(
                 id=member.id,
                 user_id=member.user_id,
                 email=email,
                 full_name=full_name,
+                avatar_url=avatar_url,
                 role=member.role,
+                custom_role_key=effective_key,
+                role_label=role_name_by_key.get(effective_key, member.role.value.upper()),
                 created_at=member.created_at,
             )
         )
     return members
+
+
+async def resolve_role_assignment(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    requested_base_role: WorkspaceRole,
+    custom_role_key: str | None,
+) -> tuple[WorkspaceRole, str]:
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+    by_key = {r.role_key: r for r in roles}
+    if custom_role_key:
+        clean_key = custom_role_key.strip().lower()
+        if clean_key in by_key:
+            matched = by_key[clean_key]
+            return matched.base_role, matched.role_key
+    return requested_base_role, requested_base_role.value
 
 
 async def add_workspace_member(
@@ -151,7 +370,6 @@ async def add_workspace_member(
     if not user:
         raise NotFoundException(message=f"Usuário com e-mail '{req.email}' não cadastrado")
 
-    # Verifica se já é membro
     existing = await session.execute(
         select(WorkspaceMember).where(
             WorkspaceMember.workspace_id == workspace_id,
@@ -165,10 +383,15 @@ async def add_workspace_member(
             code="MEMBER_ALREADY_EXISTS",
         )
 
+    effective_base_role, effective_key = await resolve_role_assignment(
+        session, workspace_id, req.role, req.custom_role_key
+    )
+
     membership = WorkspaceMember(
         workspace_id=workspace_id,
         user_id=user.id,
-        role=req.role,
+        role=effective_base_role,
+        custom_role_key=effective_key,
     )
     session.add(membership)
     await session.flush()
@@ -178,7 +401,9 @@ async def add_workspace_member(
         user_id=user.id,
         email=user.email,
         full_name=user.full_name,
+        avatar_url=user.avatar_url,
         role=membership.role,
+        custom_role_key=membership.custom_role_key,
         created_at=membership.created_at,
     )
 
@@ -213,17 +438,20 @@ async def update_workspace_member_role(
     req: UpdateMemberRoleRequest,
     operator_user: User,
 ) -> WorkspaceMemberResponse:
-    """Atualiza o papel (RBAC) de um membro existente no workspace."""
+    """Atualiza o papel (RBAC base ou customizado) de um membro existente no workspace."""
     ws = await get_workspace(session, workspace_id)
-    if ws.owner_id == target_user_id and req.role != WorkspaceRole.OWNER:
+    effective_base_role, effective_key = await resolve_role_assignment(
+        session, workspace_id, req.role, req.custom_role_key
+    )
+
+    if ws.owner_id == target_user_id and effective_base_role != WorkspaceRole.OWNER:
         raise AppException(
             message="Não é permitido rebaixar o proprietário (Owner) do workspace.",
             status_code=400,
             code="CANNOT_DEMOTE_OWNER",
         )
 
-    # Se estiver tentando promover para OWNER, o operador deve ser o próprio OWNER atual
-    if req.role == WorkspaceRole.OWNER and ws.owner_id != operator_user.id:
+    if effective_base_role == WorkspaceRole.OWNER and ws.owner_id != operator_user.id:
         raise AppException(
             message="Apenas o proprietário atual pode transferir a posse do workspace.",
             status_code=403,
@@ -239,18 +467,17 @@ async def update_workspace_member_role(
     if not member:
         raise NotFoundException(message="Membro não encontrado neste workspace.")
 
-    member.role = req.role
+    member.role = effective_base_role
+    member.custom_role_key = effective_key
     session.add(member)
 
-    # Se promovido a OWNER, atualiza o workspace.owner_id
-    if req.role == WorkspaceRole.OWNER:
+    if effective_base_role == WorkspaceRole.OWNER:
         ws.owner_id = target_user_id
         session.add(ws)
 
     await session.commit()
     await session.refresh(member)
 
-    # Busca dados do usuário para resposta
     user_stmt = select(User).where(User.id == target_user_id)
     user_res = await session.execute(user_stmt)
     user = user_res.scalar_one()
@@ -262,6 +489,7 @@ async def update_workspace_member_role(
         full_name=user.full_name,
         avatar_url=user.avatar_url,
         role=member.role,
+        custom_role_key=member.custom_role_key,
         created_at=member.created_at,
     )
 
@@ -274,8 +502,10 @@ async def create_workspace_invite(
 ) -> WorkspaceInvite:
     """Emite um convite de equipe para o e-mail informado com token seguro de 7 dias."""
     email = req.email.lower().strip()
+    effective_base_role, effective_key = await resolve_role_assignment(
+        session, workspace_id, req.role, req.custom_role_key
+    )
 
-    # 1. Verifica se já é membro ativo do workspace
     existing_member_stmt = (
         select(WorkspaceMember)
         .join(User, WorkspaceMember.user_id == User.id)
@@ -292,7 +522,6 @@ async def create_workspace_invite(
             code="USER_ALREADY_MEMBER",
         )
 
-    # 2. Verifica se já existe um convite pendente para este e-mail no workspace
     existing_invite_stmt = select(WorkspaceInvite).where(
         WorkspaceInvite.workspace_id == workspace_id,
         WorkspaceInvite.email == email,
@@ -305,9 +534,9 @@ async def create_workspace_invite(
     expires_at = datetime.now(UTC) + timedelta(days=7)
 
     if existing_invite:
-        # Renova o convite pendente existente
         existing_invite.token = token
-        existing_invite.role = req.role
+        existing_invite.role = effective_base_role
+        existing_invite.custom_role_key = effective_key
         existing_invite.expires_at = expires_at
         existing_invite.invited_by_user_id = inviter_user.id
         invite = existing_invite
@@ -316,7 +545,8 @@ async def create_workspace_invite(
             workspace_id=workspace_id,
             invited_by_user_id=inviter_user.id,
             email=email,
-            role=req.role,
+            role=effective_base_role,
+            custom_role_key=effective_key,
             token=token,
             status="pending",
             expires_at=expires_at,
@@ -326,7 +556,6 @@ async def create_workspace_invite(
     await session.commit()
     await session.refresh(invite)
 
-    # 3. Dispara e-mail transacional em segundo plano via Arq Worker
     queue = await get_queue()
     try:
         await queue.enqueue(
@@ -411,7 +640,6 @@ async def accept_workspace_invite(
             code="INVITE_EXPIRED",
         )
 
-    # Verifica se o usuário já é membro do workspace
     existing_membership_stmt = select(WorkspaceMember).where(
         WorkspaceMember.workspace_id == invite.workspace_id,
         WorkspaceMember.user_id == user.id,
@@ -424,6 +652,7 @@ async def accept_workspace_invite(
             workspace_id=invite.workspace_id,
             user_id=user.id,
             role=invite.role,
+            custom_role_key=invite.custom_role_key or invite.role.value,
         )
         session.add(membership)
 
@@ -437,3 +666,333 @@ async def accept_workspace_invite(
     ws = await get_workspace(session, invite.workspace_id)
     return ws, membership
 
+
+# --- Gestão de Papéis (Roles), Matriz de Permissões e Configurações por Slice ---
+
+
+def _serialize_role_definition(
+    role_def: WorkspaceRoleDefinition,
+    members_count: int = 0,
+) -> WorkspaceRoleDefinitionResponse:
+    perms = normalize_permissions_map(role_def.permissions, role_def.base_role)
+    return WorkspaceRoleDefinitionResponse(
+        id=role_def.id,
+        workspace_id=role_def.workspace_id,
+        role_key=role_def.role_key,
+        name=role_def.name,
+        description=role_def.description,
+        base_role=role_def.base_role,
+        is_system=role_def.is_system,
+        permissions=perms,
+        members_count=members_count,
+        created_at=role_def.created_at,
+        updated_at=role_def.updated_at,
+    )
+
+
+async def list_workspace_roles(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[WorkspaceRoleDefinitionResponse]:
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+
+    member_stmt = select(WorkspaceMember).where(WorkspaceMember.workspace_id == workspace_id)
+    member_res = await session.execute(member_stmt)
+    members = list(member_res.scalars().all())
+
+    counts: dict[str, int] = {}
+    for m in members:
+        key = m.custom_role_key or m.role.value
+        counts[key] = counts.get(key, 0) + 1
+
+    # Ordena: owner -> admin -> member -> viewer -> customizados
+    system_order = {"owner": 0, "admin": 1, "member": 2, "viewer": 3}
+    sorted_roles = sorted(
+        roles,
+        key=lambda r: (0 if r.is_system else 1, system_order.get(r.role_key, 99), r.name.lower()),
+    )
+    return [_serialize_role_definition(r, counts.get(r.role_key, 0)) for r in sorted_roles]
+
+
+async def create_workspace_role(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: WorkspaceRoleDefinitionCreate,
+) -> WorkspaceRoleDefinitionResponse:
+    await ensure_workspace_system_roles(session, workspace_id)
+
+    if req.base_role == WorkspaceRole.OWNER:
+        raise AppException(
+            message="Papéis customizados não podem ter nível hierárquico de Owner.",
+            status_code=400,
+            code="INVALID_BASE_ROLE",
+        )
+
+    role_key = req.role_key.strip().lower() if req.role_key else slugify(req.name)
+    if not role_key or len(role_key) < 2:
+        raise AppException(
+            message="Identificador (role_key) inválido para o papel.",
+            status_code=400,
+            code="INVALID_ROLE_KEY",
+        )
+
+    existing_stmt = select(WorkspaceRoleDefinition).where(
+        WorkspaceRoleDefinition.workspace_id == workspace_id,
+        WorkspaceRoleDefinition.role_key == role_key,
+    )
+    existing_res = await session.execute(existing_stmt)
+    if existing_res.scalar_one_or_none():
+        raise AppException(
+            message=f"Já existe um papel com o identificador '{role_key}' neste workspace.",
+            status_code=409,
+            code="ROLE_ALREADY_EXISTS",
+        )
+
+    base_perms = build_default_permissions_map(req.base_role)
+    for s_id, flags in req.permissions.items():
+        base_perms[s_id] = flags.model_dump()
+
+    new_role = WorkspaceRoleDefinition(
+        workspace_id=workspace_id,
+        role_key=role_key,
+        name=req.name.strip(),
+        description=req.description.strip() if req.description else None,
+        base_role=req.base_role,
+        is_system=False,
+        permissions=base_perms,
+    )
+    session.add(new_role)
+    await session.commit()
+    await session.refresh(new_role)
+    return _serialize_role_definition(new_role, 0)
+
+
+async def update_workspace_role(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    role_key: str,
+    req: WorkspaceRoleDefinitionUpdate,
+) -> WorkspaceRoleDefinitionResponse:
+    await ensure_workspace_system_roles(session, workspace_id)
+
+    clean_key = role_key.strip().lower()
+    stmt = select(WorkspaceRoleDefinition).where(
+        WorkspaceRoleDefinition.workspace_id == workspace_id,
+        WorkspaceRoleDefinition.role_key == clean_key,
+    )
+    res = await session.execute(stmt)
+    role_def = res.scalar_one_or_none()
+    if not role_def:
+        raise NotFoundException(message=f"Papel '{role_key}' não encontrado no workspace.")
+
+    if req.name is not None:
+        role_def.name = req.name.strip()
+    if req.description is not None:
+        role_def.description = req.description.strip() if req.description else None
+
+    if req.base_role is not None and not role_def.is_system:
+        if req.base_role == WorkspaceRole.OWNER:
+            raise AppException(
+                message="Papéis customizados não podem usar nível base Owner.",
+                status_code=400,
+                code="INVALID_BASE_ROLE",
+            )
+        role_def.base_role = req.base_role
+        # Atualiza também os membros que possuem este custom_role_key
+        member_stmt = select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.custom_role_key == clean_key,
+        )
+        member_res = await session.execute(member_stmt)
+        for m in member_res.scalars().all():
+            m.role = req.base_role
+            session.add(m)
+
+    if req.permissions is not None and role_def.role_key != "owner":
+        merged = dict(role_def.permissions or {})
+        for s_id, flags in req.permissions.items():
+            merged[s_id] = flags.model_dump()
+        role_def.permissions = merged
+
+    session.add(role_def)
+    await session.commit()
+    await session.refresh(role_def)
+
+    count_stmt = select(func.count(WorkspaceMember.id)).where(
+        WorkspaceMember.workspace_id == workspace_id,
+        WorkspaceMember.custom_role_key == clean_key,
+    )
+    count_res = await session.execute(count_stmt)
+    members_count = int(count_res.scalar() or 0)
+    return _serialize_role_definition(role_def, members_count)
+
+
+async def delete_workspace_role(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    role_key: str,
+) -> None:
+    await ensure_workspace_system_roles(session, workspace_id)
+
+    clean_key = role_key.strip().lower()
+    stmt = select(WorkspaceRoleDefinition).where(
+        WorkspaceRoleDefinition.workspace_id == workspace_id,
+        WorkspaceRoleDefinition.role_key == clean_key,
+    )
+    res = await session.execute(stmt)
+    role_def = res.scalar_one_or_none()
+    if not role_def:
+        raise NotFoundException(message=f"Papel '{role_key}' não encontrado.")
+
+    if role_def.is_system:
+        raise AppException(
+            message="Papéis nativos do sistema (Owner, Admin, Member, Viewer) não podem ser excluídos.",
+            status_code=400,
+            code="CANNOT_DELETE_SYSTEM_ROLE",
+        )
+
+    # Reverte membros vinculados a este papel customizado para o seu base_role
+    member_stmt = select(WorkspaceMember).where(
+        WorkspaceMember.workspace_id == workspace_id,
+        WorkspaceMember.custom_role_key == clean_key,
+    )
+    member_res = await session.execute(member_stmt)
+    for m in member_res.scalars().all():
+        m.custom_role_key = m.role.value
+        session.add(m)
+
+    await session.delete(role_def)
+    await session.commit()
+
+
+async def list_workspace_slice_configs(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[WorkspaceSliceConfigResponse]:
+    stmt = select(WorkspaceSliceConfig).where(WorkspaceSliceConfig.workspace_id == workspace_id)
+    res = await session.execute(stmt)
+    configs = {c.slice_id: c for c in res.scalars().all()}
+
+    all_slice_ids = list(dict.fromkeys([*KNOWN_SLICES, *list(configs.keys())]))
+    out: list[WorkspaceSliceConfigResponse] = []
+    for s_id in all_slice_ids:
+        cfg = configs.get(s_id)
+        if cfg:
+            out.append(
+                WorkspaceSliceConfigResponse(
+                    slice_id=cfg.slice_id,
+                    is_enabled=cfg.is_enabled,
+                    audit_mutations=cfg.audit_mutations,
+                    emit_webhooks=cfg.emit_webhooks,
+                    custom_params=dict(cfg.custom_params or {}),
+                )
+            )
+        else:
+            out.append(
+                WorkspaceSliceConfigResponse(
+                    slice_id=s_id,
+                    is_enabled=True,
+                    audit_mutations=True,
+                    emit_webhooks=True,
+                    custom_params={},
+                )
+            )
+    return out
+
+
+async def get_workspace_slice_settings(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    slice_id: str,
+) -> WorkspaceSliceSettingsResponse:
+    clean_slice = slice_id.strip().lower()
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+
+    cfg_stmt = select(WorkspaceSliceConfig).where(
+        WorkspaceSliceConfig.workspace_id == workspace_id,
+        WorkspaceSliceConfig.slice_id == clean_slice,
+    )
+    cfg_res = await session.execute(cfg_stmt)
+    cfg = cfg_res.scalar_one_or_none()
+
+    system_order = {"owner": 0, "admin": 1, "member": 2, "viewer": 3}
+    sorted_roles = sorted(
+        roles,
+        key=lambda r: (0 if r.is_system else 1, system_order.get(r.role_key, 99), r.name.lower()),
+    )
+
+    role_entries: list[SliceRolePermissionEntry] = []
+    for r in sorted_roles:
+        norm_map = normalize_permissions_map(r.permissions, r.base_role, [clean_slice])
+        role_entries.append(
+            SliceRolePermissionEntry(
+                role_key=r.role_key,
+                role_name=r.name,
+                base_role=r.base_role,
+                is_system=r.is_system,
+                permissions=norm_map[clean_slice],
+            )
+        )
+
+    return WorkspaceSliceSettingsResponse(
+        workspace_id=workspace_id,
+        slice_id=clean_slice,
+        is_enabled=cfg.is_enabled if cfg else True,
+        audit_mutations=cfg.audit_mutations if cfg else True,
+        emit_webhooks=cfg.emit_webhooks if cfg else True,
+        custom_params=dict(cfg.custom_params or {}) if cfg else {},
+        role_permissions=role_entries,
+    )
+
+
+async def update_workspace_slice_settings(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    slice_id: str,
+    req: WorkspaceSliceSettingsUpdate,
+) -> WorkspaceSliceSettingsResponse:
+    clean_slice = slice_id.strip().lower()
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+
+    cfg_stmt = select(WorkspaceSliceConfig).where(
+        WorkspaceSliceConfig.workspace_id == workspace_id,
+        WorkspaceSliceConfig.slice_id == clean_slice,
+    )
+    cfg_res = await session.execute(cfg_stmt)
+    cfg = cfg_res.scalar_one_or_none()
+
+    if not cfg:
+        cfg = WorkspaceSliceConfig(
+            workspace_id=workspace_id,
+            slice_id=clean_slice,
+            is_enabled=req.is_enabled if req.is_enabled is not None else True,
+            audit_mutations=req.audit_mutations if req.audit_mutations is not None else True,
+            emit_webhooks=req.emit_webhooks if req.emit_webhooks is not None else True,
+            custom_params=req.custom_params if req.custom_params is not None else {},
+        )
+        session.add(cfg)
+    else:
+        if req.is_enabled is not None:
+            cfg.is_enabled = req.is_enabled
+        if req.audit_mutations is not None:
+            cfg.audit_mutations = req.audit_mutations
+        if req.emit_webhooks is not None:
+            cfg.emit_webhooks = req.emit_webhooks
+        if req.custom_params is not None:
+            cfg.custom_params = req.custom_params
+        session.add(cfg)
+
+    if req.role_permissions is not None:
+        by_key = {r.role_key: r for r in roles}
+        for r_key, flags in req.role_permissions.items():
+            clean_r_key = r_key.strip().lower()
+            if clean_r_key == "owner" or clean_r_key not in by_key:
+                continue
+            target_role = by_key[clean_r_key]
+            updated_perms = dict(target_role.permissions or {})
+            updated_perms[clean_slice] = flags.model_dump()
+            target_role.permissions = updated_perms
+            session.add(target_role)
+
+    await session.commit()
+    return await get_workspace_slice_settings(session, workspace_id, clean_slice)

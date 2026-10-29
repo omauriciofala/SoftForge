@@ -10,6 +10,7 @@ export interface Workspace {
   slug: string;
   owner_id: string;
   role: "owner" | "admin" | "member" | "viewer";
+  custom_role_key?: string | null;
   created_at: string;
 }
 
@@ -110,4 +111,8 @@ export const useWorkspaces = (): WorkspaceContextType => {
     throw new Error("useWorkspaces deve ser utilizado dentro de um WorkspaceProvider");
   }
   return context;
+};
+
+export const useOptionalWorkspaces = (): WorkspaceContextType | undefined => {
+  return useContext(WorkspaceContext);
 };

@@ -24,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -214,6 +215,7 @@ export const AiChatView: React.FC = () => {
 
   // Modal de Configuração da Conexão de IA (Híbrido: Workspace Global vs. Override Pessoal)
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
+  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
   const [configScope, setConfigScope] = useState<"workspace" | "user">("workspace");
   const [cfgProvider, setCfgProvider] = useState<AiProviderType>("openai");
   const [cfgModel, setCfgModel] = useState("gpt-4o-mini");
@@ -584,17 +586,32 @@ export const AiChatView: React.FC = () => {
         className="w-60 sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
       >
         <div className="flex flex-col min-h-0">
-          {/* Topo Direto: Botão + Nova Conversa & Busca Rápida */}
+          {/* Topo Direto: Botão + Nova Conversa & Engrenagem do Slice (Owner) & Busca Rápida */}
           <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleCreateNewConversation}
-              className="w-full h-8 text-xs gap-1.5 shadow-2xs"
-            >
-              <IconMessagePlus size={15} stroke={2} />
-              Nova Conversa
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleCreateNewConversation}
+                className="flex-1 h-8 text-xs gap-1.5 shadow-2xs"
+              >
+                <IconMessagePlus size={15} stroke={2} />
+                Nova Conversa
+              </Button>
+              {activeWorkspace?.role === "owner" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title="Configurações do Slice: Início (Exclusivo Owner)"
+                  aria-label="Configurações do Slice Início"
+                  className="h-8 w-8 p-0 shrink-0 text-muted-foreground hover:text-primary hover:border-primary/50 shadow-2xs"
+                >
+                  <IconSettings size={16} stroke={1.9} />
+                </Button>
+              )}
+            </div>
             <ClearableInput
               value={historyFilter}
               onChange={(e) => setHistoryFilter(e.target.value)}
@@ -1198,6 +1215,43 @@ export const AiChatView: React.FC = () => {
             </form>
           </Card>
         </div>
+      )}
+
+      {activeWorkspace?.role === "owner" && (
+        <SliceSettingsDrawer
+          open={isSliceDrawerOpen}
+          onClose={() => setIsSliceDrawerOpen(false)}
+          sliceId="ai_chat"
+          sliceLabel="Início (Chat IA)"
+          sliceSlug="inicio"
+          customSlot={
+            <div className="flex items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="font-semibold text-foreground">
+                  Provedor & Chave de API Global do Chat IA
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {isConfigured
+                    ? `Conectado: ${providerDisplayName(settings?.effective_provider)} (${settings?.effective_model})`
+                    : "Nenhuma chave configurada no Workspace"}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setIsSliceDrawerOpen(false);
+                  handleOpenConfigModal("workspace");
+                }}
+                className="h-7 text-xs gap-1.5 shrink-0"
+              >
+                <IconKey size={13} />
+                <span>Configurar Chave</span>
+              </Button>
+            </div>
+          }
+        />
       )}
     </div>
   );

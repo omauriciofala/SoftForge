@@ -1,11 +1,14 @@
-from collections.abc import AsyncGenerator
 import os
+import uuid
+from collections.abc import AsyncGenerator
 from typing import Any
-import pytest
+
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+import src.core.database as core_db
 from src.core.database import Base, discover_and_import_models, get_db
 from src.main import app
 
@@ -35,6 +38,17 @@ TestingSessionLocal = async_sessionmaker(
     autocommit=False,
     autoflush=False,
 )
+
+# Garante que módulos que usam AsyncSessionLocal diretamente (como MCP server) usem o banco de teste
+core_db.engine = test_engine
+core_db.AsyncSessionLocal = TestingSessionLocal
+try:
+    import src.slices.dev_tasks.mcp as dev_tasks_mcp
+
+    dev_tasks_mcp.engine = test_engine
+    dev_tasks_mcp.AsyncSessionLocal = TestingSessionLocal
+except Exception:
+    pass
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
@@ -70,3 +84,29 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, Any]:
         yield ac
 
     app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def auth_headers(client: AsyncClient) -> dict[str, str]:
+    """Fixture utilitária que registra e autentica um usuário retornando cabeçalho JWT."""
+    email = f"fixture_{uuid.uuid4().hex[:8]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Fixture User"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    return {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+
+@pytest_asyncio.fixture
+async def test_workspace(client: AsyncClient, auth_headers: dict[str, str]) -> dict[str, Any]:
+    """Fixture utilitária que cria um workspace para o usuário autenticado."""
+    res = await client.post(
+        "/api/v1/workspaces",
+        json={"name": f"Workspace {uuid.uuid4().hex[:6]}"},
+        headers=auth_headers,
+    )
+    return res.json()

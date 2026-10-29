@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
@@ -42,9 +43,50 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   const { pathname, segments, navigate } = useRouter();
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
+  const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
+
+  const fetchSliceConfigs = useCallback(async () => {
+    if (!activeWorkspace) {
+      setDisabledSlices(new Set());
+      return;
+    }
+    try {
+      const res = await AXIOS_INSTANCE.get<Array<{ slice_id: string; is_enabled: boolean }>>(
+        `/api/v1/workspaces/${activeWorkspace.id}/slices`
+      );
+      if (Array.isArray(res.data)) {
+        const disabled = new Set<string>(
+          res.data.filter((s) => s.is_enabled === false).map((s) => s.slice_id)
+        );
+        setDisabledSlices(disabled);
+      }
+    } catch {
+      // Fallback silencioso
+    }
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    fetchSliceConfigs();
+  }, [fetchSliceConfigs]);
+
+  useEffect(() => {
+    const handler = () => {
+      fetchSliceConfigs();
+    };
+    window.addEventListener("softforge:slice-settings-updated", handler);
+    return () => window.removeEventListener("softforge:slice-settings-updated", handler);
+  }, [fetchSliceConfigs]);
+
   const navItems = useMemo(
-    () => registeredFeatures.filter((f) => f.showInSidebar !== false),
-    [registeredFeatures]
+    () =>
+      registeredFeatures.filter((f) => {
+        if (f.showInSidebar === false) return false;
+        if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
+          return false;
+        }
+        return true;
+      }),
+    [registeredFeatures, activeWorkspace?.role, disabledSlices]
   );
 
   const defaultFeature = navItems[0] || registeredFeatures[0];

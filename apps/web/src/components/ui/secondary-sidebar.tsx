@@ -7,7 +7,6 @@ import { ClearableInput } from "./clearable-input";
 export interface SecondarySidebarProps {
   title: string;
   featureSlug: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon?: React.ComponentType<any>;
   groups: SubNavGroup[];
   activeSubId: string;

@@ -1,9 +1,9 @@
 import enum
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, Uuid
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, UniqueConstraint, Uuid
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -65,6 +65,7 @@ class WorkspaceMember(Base):
         default=WorkspaceRole.MEMBER,
         nullable=False,
     )
+    custom_role_key: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="members")
     user: Mapped["User"] = relationship("User", lazy="joined")
@@ -93,6 +94,7 @@ class WorkspaceInvite(Base):
         default=WorkspaceRole.MEMBER,
         nullable=False,
     )
+    custom_role_key: Mapped[str | None] = mapped_column(String(60), nullable=True)
     token: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -100,3 +102,58 @@ class WorkspaceInvite(Base):
 
     workspace: Mapped["Workspace"] = relationship("Workspace", lazy="selectin")
     invited_by: Mapped["User"] = relationship("User", lazy="joined")
+
+
+class WorkspaceRoleDefinition(Base):
+    """Definição de papel RBAC (nativo ou customizado) e matriz de permissões por slice."""
+
+    __tablename__ = "workspace_role_definitions"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "role_key", name="uq_workspace_role_def_key"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    role_key: Mapped[str] = mapped_column(String(60), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    base_role: Mapped[WorkspaceRole] = mapped_column(
+        SQLEnum(WorkspaceRole, native_enum=False, length=20),
+        default=WorkspaceRole.MEMBER,
+        nullable=False,
+    )
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    permissions: Mapped[dict[str, dict[str, bool]]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
+
+
+class WorkspaceSliceConfig(Base):
+    """Configuração central de cada slice (módulo) por workspace controlada pelo Owner."""
+
+    __tablename__ = "workspace_slice_configs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slice_id", name="uq_workspace_slice_config"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    slice_id: Mapped[str] = mapped_column(String(60), index=True, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    audit_mutations: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    emit_webhooks: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    custom_params: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
