@@ -103,7 +103,6 @@ export const MembersView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Workspace • Governança de Acesso"
         title="Equipe & Controle de Acesso (RBAC)"
         subtitle="Gerencie os membros da sua organização e envie convites por e-mail com tokens de 7 dias."
         icon={<IconUsers size={22} />}

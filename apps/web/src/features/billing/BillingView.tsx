@@ -97,7 +97,6 @@ export const BillingView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Workspace • Faturamento & Quotas"
         title="Planos & Assinaturas"
         subtitle="Gerencie o faturamento do seu Workspace com Pix transparente via Mercado Pago e controle de quotas."
         icon={<IconCreditCard size={22} />}

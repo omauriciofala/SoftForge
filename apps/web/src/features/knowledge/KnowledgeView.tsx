@@ -143,7 +143,6 @@ export const KnowledgeView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Inteligência Artificial • Busca Vetorial"
         title="Base de Conhecimento & RAG (pgvector)"
         subtitle="Armazenamento vetorial com HNSW de alta dimensão (1536d) para busca semântica e suporte a agentes de IA."
         icon={<IconBrain size={22} />}

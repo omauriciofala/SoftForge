@@ -113,7 +113,6 @@ export const ProjectsView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Workspace • Gestão de Produto"
         title="Projetos & Tarefas"
         subtitle="Gerencie fatias de negócio, metas e tarefas operadas por humanos e agentes de IA."
         icon={<IconFolders size={22} />}

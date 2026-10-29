@@ -832,7 +832,6 @@ export const AiChatView: React.FC = () => {
       <main className="flex-1 p-6 bg-background min-w-0">
         <div className="max-w-5xl mx-auto space-y-5">
           <PageHeader
-            pretitle="Dashboard de Produtividade & Assistente Inteligente"
             title={activeConversation?.title || "Chat de IA"}
             subtitle={connectionSubtitle}
             icon={<IconSparkles size={22} stroke={1.8} />}

@@ -622,6 +622,12 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                         rel, parent_folder
                     ));
                 }
+                if content.contains("pretitle=") {
+                    violations.push(format!(
+                        "{}: View '{}' utiliza propriedade proibida 'pretitle=' em <PageHeader /> / <ListingHeader /> (removida do DESIGN.md).",
+                        rel, parent_folder
+                    ));
+                }
                 let in_default_registry =
                     registry_content.contains(&format!("{}: {{", parent_folder));
                 let has_local_meta = content.contains("FEATURE_META");

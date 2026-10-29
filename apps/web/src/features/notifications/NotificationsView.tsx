@@ -81,7 +81,6 @@ export const NotificationsView: React.FC = () => {
   return (
     <div className="space-y-6">
       <PageHeader
-        pretitle="Tempo Real • WebSocket"
         title="Central de Notificações"
         subtitle="Avisos de sistema, eventos assíncronos e atualizações entregues via WebSockets."
         icon={<IconBell size={22} />}

@@ -150,7 +150,6 @@ export const StorageView: React.FC = () => {
   return (
     <div className="space-y-6">
       <ListingHeader
-        pretitle="Acervo Persistente • /var/repo & S3"
         title="Hub de Storage, Anexos & Mídias"
         subtitle="Central multi-módulo de anexos, documentos e imagens com miniaturas WebP, colagem Ctrl+V e ferramenta de recorte (Crop)."
         icon={<IconDatabase size={22} />}
