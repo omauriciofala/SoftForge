@@ -545,43 +545,54 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
         {/* Área abaixo da Topbar: Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo) + Dynamic Body */}
         <div className="flex-1 flex min-w-0">
-          {activeFeature?.subNav && activeFeature.subNav.length > 0 && activeWorkspace && (
-            <SecondarySidebar
-              title={activeFeature.label}
-              featureSlug={activeFeature.slug}
-              icon={activeFeature.icon}
-              groups={activeFeature.subNav}
-              activeSubId={activeSubItem?.id || segments[1] || ""}
-              onNavigate={(to) => navigate(to)}
-              searchPlaceholder={
-                activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
-              }
-            />
-          )}
-
-          <main className="flex-1 p-6 bg-background min-w-0">
-            <div className="max-w-6xl mx-auto space-y-6">
-              {!activeWorkspace ? (
-                <Card className="text-center py-16 border-border shadow-sm">
-                  <CardHeader>
-                    <CardTitle className="text-xl font-bold">Nenhum Workspace Selecionado</CardTitle>
-                    <CardDescription>
-                      Crie ou selecione um tenant na barra lateral para começar a gerenciar sua aplicação.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <Button onClick={() => setIsCreatingWs(true)} className="gap-1.5 shadow-sm">
-                      <IconPlus size={16} stroke={2} /> Criar Workspace
-                    </Button>
-                  </CardContent>
-                </Card>
-              ) : (
-                <ErrorBoundary fallbackTitle="Falha ao carregar visão">
-                  {renderActiveView()}
-                </ErrorBoundary>
+          {activeFeature?.customShellLayout && activeWorkspace ? (
+            <ErrorBoundary fallbackTitle="Falha ao carregar visão">
+              {renderActiveView()}
+            </ErrorBoundary>
+          ) : (
+            <>
+              {activeFeature?.subNav && activeFeature.subNav.length > 0 && activeWorkspace && (
+                <SecondarySidebar
+                  title={activeFeature.label}
+                  featureSlug={activeFeature.slug}
+                  icon={activeFeature.icon}
+                  groups={activeFeature.subNav}
+                  activeSubId={activeSubItem?.id || segments[1] || ""}
+                  onNavigate={(to) => navigate(to)}
+                  searchPlaceholder={
+                    activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
+                  }
+                />
               )}
-            </div>
-          </main>
+
+              <main className="flex-1 p-6 bg-background min-w-0">
+                <div className="max-w-6xl mx-auto space-y-6">
+                  {!activeWorkspace ? (
+                    <Card className="text-center py-16 border-border shadow-sm">
+                      <CardHeader>
+                        <CardTitle className="text-xl font-bold">
+                          Nenhum Workspace Selecionado
+                        </CardTitle>
+                        <CardDescription>
+                          Crie ou selecione um tenant na barra lateral para começar a gerenciar sua
+                          aplicação.
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent>
+                        <Button onClick={() => setIsCreatingWs(true)} className="gap-1.5 shadow-sm">
+                          <IconPlus size={16} stroke={2} /> Criar Workspace
+                        </Button>
+                      </CardContent>
+                    </Card>
+                  ) : (
+                    <ErrorBoundary fallbackTitle="Falha ao carregar visão">
+                      {renderActiveView()}
+                    </ErrorBoundary>
+                  )}
+                </div>
+              </main>
+            </>
+          )}
         </div>
       </div>
     </div>

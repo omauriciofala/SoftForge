@@ -32,6 +32,7 @@ CORE_SLICES: tuple[str, ...] = (
 )
 
 OPTIONAL_SLICES: tuple[str, ...] = (
+    "ai_chat",
     "projects",
     "dev_tasks",
     "knowledge",
@@ -46,6 +47,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0013_add_whatsapp_slice": "whatsapp",
     "0014_add_whatsapp_media_and_conversations": "whatsapp",
     "0016_add_knowledge_slice_and_pgvector": "knowledge",
+    "0020_add_ai_chat_slice": "ai_chat",
 }
 
 
