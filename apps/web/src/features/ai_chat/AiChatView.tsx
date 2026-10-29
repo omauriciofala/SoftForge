@@ -598,14 +598,14 @@ export const AiChatView: React.FC = () => {
 
   const connectionSubtitle = useMemo(() => {
     if (!settings || settings.active_source === "unconfigured") {
-      return "Nenhuma Chave de API configurada — configure a conexão do Workspace ou da sua sessão para iniciar.";
+      return "Assistente de IA — configure uma chave de API para iniciar.";
     }
     const prov = providerDisplayName(settings.effective_provider);
     const scopeText =
       settings.active_source === "user_override"
-        ? "Minha Chave Pessoal (Override da Sessão)"
-        : "Conexão Global do Workspace";
-    return `Conectado a ${prov} · Modelo ${settings.effective_model} (${scopeText})`;
+        ? "Sessão"
+        : "Workspace";
+    return `Conectado a ${prov} · ${settings.effective_model} (${scopeText})`;
   }, [settings]);
 
   return (

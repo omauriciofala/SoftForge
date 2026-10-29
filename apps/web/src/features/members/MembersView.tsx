@@ -104,7 +104,7 @@ export const MembersView: React.FC = () => {
     <div className="space-y-6">
       <ListingHeader
         title="Equipe & Controle de Acesso (RBAC)"
-        subtitle="Gerencie os membros da sua organização e envie convites por e-mail com tokens de 7 dias."
+        subtitle="Usuários, permissões de acesso e convites da equipe."
         icon={<IconUsers size={22} />}
         primaryActionLabel="Convidar Membro"
         onPrimaryAction={() => setIsInviting(!isInviting)}

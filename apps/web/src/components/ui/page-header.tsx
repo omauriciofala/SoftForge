@@ -41,7 +41,12 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           <span className="truncate">{title}</span>
         </h1>
         {subtitle && (
-          <p className="text-xs sm:text-sm text-muted-foreground">{subtitle}</p>
+          <p
+            className="text-xs sm:text-sm text-muted-foreground truncate"
+            title={subtitle}
+          >
+            {subtitle}
+          </p>
         )}
       </div>
 

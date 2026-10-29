@@ -277,7 +277,7 @@ export const ProfileView: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Meu Perfil & Credenciais"
-        subtitle="Edite seu nome de exibição, endereço de e-mail, foto de perfil (avatar) e senha de acesso."
+        subtitle="Dados pessoais, foto de perfil, senha e escala da sessão."
         icon={<IconUserEdit size={22} />}
       />
 

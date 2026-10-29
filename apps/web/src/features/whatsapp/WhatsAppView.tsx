@@ -74,7 +74,7 @@ export const WhatsAppView: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="WhatsApp & Atendimento"
-        subtitle="Gerencie instâncias conectadas via QR Code, sessões persistentes e chat de teste em tempo real."
+        subtitle="Instâncias conectadas, QR Code e envio de mensagens."
         icon={<IconBrandWhatsapp size={22} />}
         actions={
           <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">

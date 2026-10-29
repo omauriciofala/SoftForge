@@ -874,14 +874,14 @@ export const DesignSystemView: React.FC = () => {
                             ),
                           },
                           {
-                            region: "PageHeader — Subtitle Descritivo",
+                            region: "PageHeader — Subtitle Descritivo (1 Linha)",
                             fileRef: "page-header.tsx",
-                            sizeSpec: "12px–14px (0.75rem–0.875rem) • Regular",
+                            sizeSpec: "12px–14px (0.75rem–0.875rem) • Regular (máx. 60 chars)",
                             iconSpec: "—",
-                            tailwindClass: "text-xs sm:text-sm text-muted-foreground",
+                            tailwindClass: "text-xs sm:text-sm text-muted-foreground truncate",
                             preview: (
-                              <span className="text-xs sm:text-sm text-muted-foreground">
-                                Gerencie o portfólio de projetos e tarefas do workspace.
+                              <span className="text-xs sm:text-sm text-muted-foreground truncate">
+                                Gestão de projetos, metas e entregas do workspace.
                               </span>
                             ),
                           },
@@ -1512,13 +1512,13 @@ export const DesignSystemView: React.FC = () => {
                     1. Topo de Página Padrão Tabler (&lt;PageHeader /&gt; e &lt;ListingHeader /&gt; com border-b pb-4)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> e slot de ações à direita.
+                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> conciso em 1 linha (<code>truncate</code>, máx. ~60 chars) e slot de ações à direita.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <ListingHeader
                     title="Gestão de Ordens de Serviço e Campo"
-                    subtitle="Acompanhamento em tempo real de equipes, SLA e materiais aplicados"
+                    subtitle="Controle operacional de equipes, SLA e ordens de campo."
                     icon={<IconFolders size={22} />}
                     primaryActionLabel="Nova Ordem de Serviço"
                     onPrimaryAction={() =>

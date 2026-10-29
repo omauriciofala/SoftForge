@@ -151,7 +151,7 @@ export const StorageView: React.FC = () => {
     <div className="space-y-6">
       <ListingHeader
         title="Hub de Storage, Anexos & Mídias"
-        subtitle="Central multi-módulo de anexos, documentos e imagens com miniaturas WebP, colagem Ctrl+V e ferramenta de recorte (Crop)."
+        subtitle="Repositório central de arquivos, imagens e anexos."
         icon={<IconDatabase size={22} />}
         primaryActionLabel="Novo Anexo (Ctrl + V)"
         primaryActionIcon={<IconUpload size={15} stroke={2} />}

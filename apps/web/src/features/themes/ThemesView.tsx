@@ -171,7 +171,7 @@ export const ThemesView: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Temas & White-Labeling Agnóstico"
-        subtitle="Conecte múltiplos motores visuais (React, Vue, Svelte, micro-frontends) e personalize cores, logo e estilos por tenant."
+        subtitle="Personalização global de cores, bordas, fontes e marca."
         icon={<IconPalette size={22} />}
         actions={
           <Button

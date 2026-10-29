@@ -368,7 +368,7 @@ export const DevTasksView: React.FC = () => {
       {/* 1. Topo Canônico Tabler (<PageHeader /> com border-b pb-4) */}
       <PageHeader
         title="Tarefas"
-        subtitle="Clique em qualquer tarefa da listagem para abrir o conteúdo completo, instruções e histórico no Drawer lateral à direita."
+        subtitle="Fila de tarefas e execuções autônomas dos agentes."
         icon={<IconRobot size={22} />}
         actions={
           <Button

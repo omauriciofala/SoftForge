@@ -113,7 +113,7 @@ export const ApiKeysView: React.FC = () => {
     <div className="space-y-6">
       <ListingHeader
         title="Chaves de API & Tokens PAT"
-        subtitle="Autenticação Machine-to-Machine para agentes externos de IA, scripts e pipelines CI/CD."
+        subtitle="Credenciais de acesso para integrações e agentes."
         icon={<IconKey size={22} />}
         primaryActionLabel="Gerar Chave de API"
         onPrimaryAction={() => setIsCreating(!isCreating)}
