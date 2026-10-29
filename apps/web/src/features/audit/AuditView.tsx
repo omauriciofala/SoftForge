@@ -6,7 +6,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconShieldCheck } from "@tabler/icons-react";
 import {
   Activity,
   AlertTriangle,
@@ -153,7 +152,6 @@ export const AuditView: React.FC = () => {
       <PageHeader
         title="Auditoria, Conformidade & Flight Recorder"
         subtitle="Histórico de eventos, segurança e telemetria de API."
-        icon={<IconShieldCheck size={22} />}
         actions={
           <div className="flex bg-muted/60 p-1 rounded-lg border border-border self-start sm:self-auto">
             <button

@@ -164,15 +164,16 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 - **Sidebar Principal & Sub-Sidebar Contextual Responsivas (\`<SecondarySidebar />\` / \`FEATURE_META.subNav\`):**
   - **Limite Superior na Topbar Existente:** A Sidebar Principal (\`w-60\` expandida / \`w-14\` colapsada, \`sticky top-0 h-screen\`) vai do topo ao rodapé da janela à esquerda; a Topbar (\`h-14 sticky top-0\`) estende-se da Sidebar Principal até a borda direita da tela; e a **Sub-Sidebar (\`<SecondarySidebar />\`) fica posicionada abaixo da Topbar existente** (\`sticky top-14 h-[calc(100vh-3.5rem)]\`), fora da área de conteúdo (\`<main>\`), entre a Sidebar Principal e \`<main>\`.
-  - **Recolhimento Padronizado (\`IconLayoutSidebarLeftCollapse\` / \`IconLayoutSidebarLeftExpand\`) e Menu de Apps na Topbar (\`<AppLauncher />\` — \`IconGridDots\`):** O botão para colapsar/expandir a Sidebar Principal (\`softforge_primary_sidebar_collapsed\`) fica posicionado no início da **Topbar** (à esquerda do Breadcrumb), deixando o topo da Sidebar dedicado exclusivamente à marca/logo; a Sub-Sidebar (\`softforge_secondary_sidebar_collapsed\`) mantém seu próprio botão de recolher/expandir no cabeçalho. No bloco direito da Topbar fica o **Menu de Apps (\`<AppLauncher />\`)** acionado pelo ícone de ladrilho (\`IconGridDots\` ou atalho \`Ctrl+K\` / \`⌘K\`), abrindo um Popover com caixa de pesquisa (\`<ClearableInput />\`) e grade de 3 colunas com os aplicativos do sistema.
+  - **Recolhimento Exclusivo na Sidebar Principal, Sub-Sidebar Fixa & Limpa, e Menu de Apps na Topbar (\`<AppLauncher />\` — \`IconGridDots\`):** O botão para colapsar/expandir a Sidebar Principal fica no início da **Topbar** (à esquerda do Breadcrumb, que só exibe o nome do Workspace quando a Sidebar está colapsada). A **Sub-Sidebar (\`<SecondarySidebar />\` e Sub-Sidebar do \`/inicio\`) é sempre fixa (\`w-56\`/\`w-60\`), sem botão de recolher, sem cabeçalho de título/ícone/slug e sem rodapé de rota**, iniciando diretamente na ação/busca do topo e lista de itens. No bloco direito da Topbar fica o **Menu de Apps (\`<AppLauncher />\`)** acionado pelo ícone de ladrilho (\`IconGridDots\` ou \`Ctrl+K\` / \`⌘K\`).
+  - **Regra Pétrea de Minimalismo ("1 Função = 1 Lugar"):** É estritamente proibido duplicar o mesmo botão ou ação em dois lugares da mesma tela.
   - **Tamanhos Oficiais de Fonte nos Menus Laterais:** A Sidebar Principal utiliza **\`14px\` (\`text-sm\`, ícone \`18px\`)** nos itens de navegação, e a Sub-Sidebar Contextual utiliza **\`13px\` (\`text-[13px]\`, ícone \`15px\`)** nos itens e **\`10px\` (\`text-[10px] font-bold uppercase tracking-wider\`)** nos rótulos de grupo.
   - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal quanto a Sub-Sidebar possuem densidade vertical adaptativa (\`[@media(max-height:860px)]:py-1\`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
 - **Regra Global de Scroll no Sistema Inteiro e Quebra de Linha Natural:**
   - **Scroll Vertical Somente Quando Necessário:** Em todo o sistema (\`DashboardLayout\`, \`Projetos\`, \`Tarefas IA\`, \`Auditoria\`, \`Design.md\`, etc.), o scroll vertical da janela só deve existir quando o conteúdo real da página ultrapassar a altura da tela.
   - **Zero Scroll Artificial em Caixas Internas:** É proibido usar \`max-h-* overflow-y-auto\` em listas internas de cards, saídas de verificação ou logs, e toda caixa de texto ou código (\`<pre>\`, \`<code>\`, \`DESIGN.md\`) deve quebrar a linha normalmente com \`whitespace-pre-wrap break-words\`.
 - **Topo de Página Padrão Tabler (\`<PageHeader />\` / \`<ListingHeader />\` com \`border-b pb-4\`):**
-  - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** 100% das \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\`.
-  - **Anatomia Canônica Tabler:** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), **sem \`pretitle\` acima do título**, contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight\`), **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
+  - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** Todas as \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\` (exceto views de canvas imersivo \`customShellLayout: true\` como \`/inicio\`, onde o canvas de chat abre 100% limpo sem \`<PageHeader />\`).
+  - **Anatomia Canônica Minimalista (Sem \`pretitle\` e Sem \`icon\` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight truncate\`) **sem repetir o ícone da Sidebar**, **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
@@ -266,12 +267,11 @@ import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
   listingTemplate: `import { ListingHeader, ListingFilters } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
-import { IconFolders, IconEdit, IconTrash } from "@tabler/icons-react";
+import { IconEdit, IconTrash } from "@tabler/icons-react";
 
 <ListingHeader
   title="Catálogo de Projetos"
   subtitle="Gestão de registros com filtros e tabela padronizada."
-  icon={<IconFolders size={18} />}
   primaryActionLabel="Novo Projeto"
   onPrimaryAction={() => {}}
 />

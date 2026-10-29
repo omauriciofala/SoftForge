@@ -145,7 +145,6 @@ export const KnowledgeView: React.FC = () => {
       <PageHeader
         title="Base de Conhecimento & RAG (pgvector)"
         subtitle="Documentos indexados e busca semântica para agentes."
-        icon={<IconBrain size={22} />}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex bg-muted/60 p-1 rounded-lg border border-border">

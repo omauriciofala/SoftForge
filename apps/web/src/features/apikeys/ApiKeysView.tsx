@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconKey } from "@tabler/icons-react";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 
 interface ApiKeyItem {
@@ -114,7 +113,6 @@ export const ApiKeysView: React.FC = () => {
       <ListingHeader
         title="Chaves de API & Tokens PAT"
         subtitle="Credenciais de acesso para integrações e agentes."
-        icon={<IconKey size={22} />}
         primaryActionLabel="Gerar Chave de API"
         onPrimaryAction={() => setIsCreating(!isCreating)}
       />

@@ -500,10 +500,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             <div className="h-4 w-px bg-border shrink-0" />
 
             <div className="flex items-center gap-2 truncate min-w-0">
-              <span className="text-muted-foreground font-medium truncate">
-                {activeWorkspace ? activeWorkspace.name : "Dashboard"}
-              </span>
-              <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+              {sidebarCollapsed && activeWorkspace && (
+                <>
+                  <span className="text-muted-foreground font-medium truncate">
+                    {activeWorkspace.name}
+                  </span>
+                  <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+                </>
+              )}
               <span className="font-semibold text-foreground truncate">
                 {currentNav?.label || "Geral"}
               </span>

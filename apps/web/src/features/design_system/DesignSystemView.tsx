@@ -571,29 +571,15 @@ export const DesignSystemView: React.FC = () => {
       <PageHeader
         title={activeSection.title}
         subtitle={activeSection.summary}
-        icon={<IconLayout size={22} />}
         actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => navigate("/temas")}
-              className="h-8 text-xs gap-1.5"
-              title="Ir para configurações do operador (/temas)"
-            >
-              <IconPalette size={14} />
-              <span>Opções do Tema (/temas)</span>
-            </Button>
-
-            <Button
-              size="sm"
-              onClick={copyDesignMd}
-              className="h-8 text-xs gap-1.5"
-            >
-              {copiedMd ? <IconCheck size={14} /> : <IconCopy size={14} />}
-              <span>{copiedMd ? "DESIGN.md Copiado!" : "Copiar DESIGN.md"}</span>
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            onClick={copyDesignMd}
+            className="h-8 text-xs gap-1.5"
+          >
+            {copiedMd ? <IconCheck size={14} /> : <IconCopy size={14} />}
+            <span>{copiedMd ? "DESIGN.md Copiado!" : "Copiar DESIGN.md"}</span>
+          </Button>
         }
       />
 
@@ -864,11 +850,10 @@ export const DesignSystemView: React.FC = () => {
                             region: "PageHeader — Título Principal (<h1>)",
                             fileRef: "page-header.tsx",
                             sizeSpec: "20px–24px (1.25rem–1.5rem) • Bold",
-                            iconSpec: "22px (stroke 1.8)",
-                            tailwindClass: "text-xl sm:text-2xl font-bold tracking-tight text-foreground",
+                            iconSpec: "— (Sem ícone duplicado)",
+                            tailwindClass: "text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate",
                             preview: (
-                              <span className="inline-flex items-center gap-2 text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-                                <IconLayout size={22} className="text-primary shrink-0" />
+                              <span className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
                                 Gestão de Projetos
                               </span>
                             ),
@@ -1519,7 +1504,6 @@ export const DesignSystemView: React.FC = () => {
                   <ListingHeader
                     title="Gestão de Ordens de Serviço e Campo"
                     subtitle="Controle operacional de equipes, SLA e ordens de campo."
-                    icon={<IconFolders size={22} />}
                     primaryActionLabel="Nova Ordem de Serviço"
                     onPrimaryAction={() =>
                       setLastActionFeedback("Botão + Nova Ordem de Serviço clicado")

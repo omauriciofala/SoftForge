@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconWebhook } from "@tabler/icons-react";
 import { Eye, EyeOff, Trash2, Webhook } from "lucide-react";
 
 interface WebhookEndpoint {
@@ -94,7 +93,6 @@ export const WebhooksView: React.FC = () => {
       <ListingHeader
         title="Webhooks Outbound"
         subtitle="Endpoints externos e disparo de eventos assinados."
-        icon={<IconWebhook size={22} />}
         primaryActionLabel="Novo Endpoint"
         onPrimaryAction={() => setIsCreating(!isCreating)}
       />

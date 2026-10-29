@@ -7,7 +7,7 @@ import type { WhatsAppInstance } from "./types";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
 import { WhatsAppChatTab } from "./components/WhatsAppChatTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
-import { IconBrandWhatsapp, IconMessageDots, IconServer } from "@tabler/icons-react";
+import { IconMessageDots, IconServer } from "@tabler/icons-react";
 
 export const WhatsAppView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
@@ -75,7 +75,6 @@ export const WhatsAppView: React.FC = () => {
       <PageHeader
         title="WhatsApp & Atendimento"
         subtitle="Instâncias conectadas, QR Code e envio de mensagens."
-        icon={<IconBrandWhatsapp size={22} />}
         actions={
           <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">
             <button

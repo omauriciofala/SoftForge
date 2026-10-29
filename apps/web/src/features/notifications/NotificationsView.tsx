@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { IconBell } from "@tabler/icons-react";
 import { Check, CheckCheck, Filter, Radio, Sparkles } from "lucide-react";
 
 interface NotificationItem {
@@ -83,7 +82,6 @@ export const NotificationsView: React.FC = () => {
       <PageHeader
         title="Central de Notificações"
         subtitle="Central de alertas e avisos em tempo real."
-        icon={<IconBell size={22} />}
         actions={
           <div className="flex items-center gap-2">
             <Button

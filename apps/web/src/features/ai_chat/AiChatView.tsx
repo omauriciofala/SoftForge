@@ -5,12 +5,8 @@ import {
   IconCopy,
   IconEdit,
   IconKey,
-  IconLayoutSidebarLeftCollapse,
-  IconLayoutSidebarLeftExpand,
   IconMessagePlus,
-  IconMessages,
   IconPlayerPlay,
-  IconPlus,
   IconRefresh,
   IconRobot,
   IconSearch,
@@ -26,15 +22,12 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-
-const STORAGE_COLLAPSED_KEY = "softforge_secondary_sidebar_collapsed";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "ai_chat",
@@ -197,12 +190,6 @@ export const AiChatView: React.FC = () => {
   const wsId = activeWorkspace?.id;
 
   // Sub-Sidebar de Histórico de Conversas
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem(STORAGE_COLLAPSED_KEY) === "1";
-    }
-    return false;
-  });
   const [historyFilter, setHistoryFilter] = useState("");
 
   // Estado das Configurações e Conversas
@@ -239,14 +226,6 @@ export const AiChatView: React.FC = () => {
     type: "success" | "error";
     text: string;
   } | null>(null);
-
-  const toggleSidebarCollapsed = () => {
-    const next = !sidebarCollapsed;
-    setSidebarCollapsed(next);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_COLLAPSED_KEY, next ? "1" : "0");
-    }
-  };
 
   const syncFormWithScope = useCallback(
     (scope: "workspace" | "user", currentSettings: AiSettingsOverview | null) => {
@@ -596,119 +575,42 @@ export const AiChatView: React.FC = () => {
   const currentScopeConfig =
     configScope === "workspace" ? settings?.workspace_config : settings?.user_config;
 
-  const connectionSubtitle = useMemo(() => {
-    if (!settings || settings.active_source === "unconfigured") {
-      return "Assistente de IA — configure uma chave de API para iniciar.";
-    }
-    const prov = providerDisplayName(settings.effective_provider);
-    const scopeText =
-      settings.active_source === "user_override"
-        ? "Sessão"
-        : "Workspace";
-    return `Conectado a ${prov} · ${settings.effective_model} (${scopeText})`;
-  }, [settings]);
-
   return (
     <div className="flex-1 flex min-w-0">
-      {/* Sub-Sidebar Esquerda Colapsável: Histórico de Conversas do Chat de IA */}
+      {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico + Conexão IA */}
       <aside
         aria-label="Histórico de conversas de IA"
-        className={cn(
-          "sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/25 dark:bg-card/50 flex flex-col justify-between shrink-0 transition-all duration-200 z-10",
-          sidebarCollapsed ? "w-13" : "w-60"
-        )}
+        className="w-60 sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
       >
         <div className="flex flex-col min-h-0">
-          {/* Topo da Sub-Sidebar */}
-          <div
-            className={cn(
-              "py-2 border-b border-border bg-card/70 flex items-center shrink-0",
-              sidebarCollapsed ? "justify-center px-1" : "justify-between px-3"
-            )}
-          >
-            {!sidebarCollapsed && (
-              <div className="flex items-center gap-2 min-w-0 pr-2">
-                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary border border-primary/20">
-                  <IconMessages size={14} stroke={1.8} />
-                </div>
-                <div className="flex flex-col leading-tight min-w-0">
-                  <span className="text-xs font-bold tracking-tight text-foreground truncate">
-                    Conversas de IA
-                  </span>
-                  <span className="text-[9px] font-mono text-muted-foreground truncate">
-                    /inicio • {conversations.length} salvas
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <button
+          {/* Topo Direto: Botão + Nova Conversa & Busca Rápida */}
+          <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
+            <Button
               type="button"
-              onClick={toggleSidebarCollapsed}
-              title={
-                sidebarCollapsed
-                  ? "Expandir histórico de conversas"
-                  : "Recolher histórico de conversas"
-              }
-              aria-label={
-                sidebarCollapsed
-                  ? "Expandir histórico de conversas"
-                  : "Recolher histórico de conversas"
-              }
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
+              size="sm"
+              onClick={handleCreateNewConversation}
+              className="w-full h-8 text-xs gap-1.5 shadow-2xs"
             >
-              {sidebarCollapsed ? (
-                <IconLayoutSidebarLeftExpand size={14} stroke={1.8} />
-              ) : (
-                <IconLayoutSidebarLeftCollapse size={14} stroke={1.8} />
-              )}
-            </button>
+              <IconMessagePlus size={15} stroke={2} />
+              Nova Conversa
+            </Button>
+            <ClearableInput
+              value={historyFilter}
+              onChange={(e) => setHistoryFilter(e.target.value)}
+              onClear={() => setHistoryFilter("")}
+              placeholder="Filtrar conversa..."
+              leftIcon={<IconSearch size={12} />}
+              className="h-7 text-xs"
+            />
           </div>
 
-          {/* Botão + Nova Conversa & Busca Rápida */}
-          {sidebarCollapsed ? (
-            <div className="p-1.5 border-b border-border flex justify-center">
-              <button
-                type="button"
-                onClick={handleCreateNewConversation}
-                title="Nova Conversa"
-                aria-label="Nova Conversa"
-                className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-2xs"
-              >
-                <IconPlus size={16} stroke={2} />
-              </button>
-            </div>
-          ) : (
-            <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleCreateNewConversation}
-                className="w-full h-8 text-xs gap-1.5 shadow-2xs"
-              >
-                <IconMessagePlus size={15} stroke={2} />
-                Nova Conversa
-              </Button>
-              <ClearableInput
-                value={historyFilter}
-                onChange={(e) => setHistoryFilter(e.target.value)}
-                onClear={() => setHistoryFilter("")}
-                placeholder="Filtrar conversa..."
-                leftIcon={<IconSearch size={12} />}
-                className="h-7 text-xs"
-              />
-            </div>
-          )}
-
           {/* Lista de Conversas */}
-          <nav className="px-2 py-1.5 space-y-1">
-            {!sidebarCollapsed && (
-              <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
-                Histórico Recente
-              </div>
-            )}
+          <nav className="px-2 py-2 space-y-1">
+            <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
+              Histórico Recente
+            </div>
 
-            {filteredConversations.length === 0 && !sidebarCollapsed && (
+            {filteredConversations.length === 0 && (
               <p className="px-2 py-4 text-xs text-muted-foreground text-center">
                 {historyFilter
                   ? "Nenhuma conversa encontrada."
@@ -718,25 +620,6 @@ export const AiChatView: React.FC = () => {
 
             {filteredConversations.map((conv) => {
               const isActive = activeConversation?.id === conv.id;
-
-              if (sidebarCollapsed) {
-                return (
-                  <button
-                    key={conv.id}
-                    type="button"
-                    onClick={() => loadConversationDetail(conv.id)}
-                    title={conv.title}
-                    className={cn(
-                      "mx-auto flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold transition-all",
-                      isActive
-                        ? "bg-primary text-primary-foreground shadow-2xs"
-                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                    )}
-                  >
-                    {conv.title.slice(0, 2).toUpperCase()}
-                  </button>
-                );
-              }
 
               if (renamingConvId === conv.id) {
                 return (
@@ -809,57 +692,31 @@ export const AiChatView: React.FC = () => {
           </nav>
         </div>
 
-        {/* Rodapé da Sub-Sidebar com status resumido da conexão */}
-        {!sidebarCollapsed && (
-          <div className="px-2.5 py-2 border-t border-border bg-card/50 flex items-center justify-between gap-2 text-[10px] text-muted-foreground shrink-0">
-            <span className="truncate font-mono">
+        {/* Rodapé da Sub-Sidebar: Conexão de IA (único ponto de configuração na tela) */}
+        <div className="p-2.5 border-t border-border bg-card/50 space-y-1.5 shrink-0">
+          <div className="flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
+            <span className="truncate font-mono" title={settings?.effective_model || ""}>
               {isConfigured
                 ? `${providerDisplayName(settings?.effective_provider)} · ${settings?.effective_model}`
                 : "API Key pendente"}
             </span>
-            <button
-              type="button"
-              onClick={() => handleOpenConfigModal()}
-              className="text-primary hover:underline font-semibold shrink-0"
-            >
-              Configurar
-            </button>
           </div>
-        )}
+          <Button
+            type="button"
+            variant={isConfigured ? "outline" : "default"}
+            size="sm"
+            onClick={() => handleOpenConfigModal()}
+            className="w-full h-7 text-xs gap-1.5"
+          >
+            <IconKey size={13} stroke={1.9} />
+            <span>{isConfigured ? "Configurar IA" : "Conectar Chave de API"}</span>
+          </Button>
+        </div>
       </aside>
 
-      {/* Área Principal 100% Focada no Chat de IA */}
+      {/* Canvas Principal 100% Limpo (Sem PageHeader redundante — estilo ChatGPT / Claude) */}
       <main className="flex-1 p-6 bg-background min-w-0">
-        <div className="max-w-5xl mx-auto space-y-5">
-          <PageHeader
-            title={activeConversation?.title || "Chat de IA"}
-            subtitle={connectionSubtitle}
-            icon={<IconSparkles size={22} stroke={1.8} />}
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant={isConfigured ? "outline" : "default"}
-                  size="sm"
-                  onClick={() => handleOpenConfigModal()}
-                  className="gap-1.5"
-                >
-                  <IconKey size={15} stroke={1.9} />
-                  {isConfigured ? "Configurar Conexão de IA" : "Conectar Chave de API"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCreateNewConversation}
-                  className="gap-1.5"
-                >
-                  <IconPlus size={15} stroke={2} />
-                  Nova Conversa
-                </Button>
-              </div>
-            }
-          />
+        <div className="max-w-4xl mx-auto space-y-5">
 
           {/* Aviso de Conexão Pendente caso nenhuma chave esteja configurada */}
           {!isLoadingInitial && !isConfigured && (
