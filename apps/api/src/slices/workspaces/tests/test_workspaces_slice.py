@@ -222,3 +222,164 @@ async def test_workspace_invites_flow_and_acceptance(client: AsyncClient) -> Non
         headers=dev_headers,
     )
     assert failed_accept.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
+    client: AsyncClient,
+) -> None:
+    """Valida criação de papéis customizados, matriz de permissões e Drawer Central por Slice (Owner)."""
+    owner_email = f"owner_rbac_{uuid.uuid4().hex[:6]}@company.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": owner_email, "password": "Password123!", "full_name": "RBAC Owner"},
+    )
+    owner_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": owner_email, "password": "Password123!"},
+    )
+    owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+
+    admin_email = f"admin_rbac_{uuid.uuid4().hex[:6]}@company.com"
+    admin_reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": admin_email, "password": "Password123!", "full_name": "RBAC Admin"},
+    )
+    admin_user_id = admin_reg.json()["id"]
+    admin_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": admin_email, "password": "Password123!"},
+    )
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+    ws_res = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "RBAC Matrix Corp"},
+        headers=owner_headers,
+    )
+    assert ws_res.status_code == 201
+    workspace_id = ws_res.json()["id"]
+
+    # Adiciona segundo usuário como ADMIN
+    await client.post(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        json={"email": admin_email, "role": "admin"},
+        headers=owner_headers,
+    )
+
+    # 1. Listar papéis deve retornar os 4 papéis nativos inicializados
+    roles_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/roles",
+        headers=owner_headers,
+    )
+    assert roles_res.status_code == 200
+    roles = roles_res.json()
+    role_keys = [r["role_key"] for r in roles]
+    assert "owner" in role_keys
+    assert "admin" in role_keys
+    assert "member" in role_keys
+    assert "viewer" in role_keys
+
+    # 2. Criar papel customizado "Gestor Financeiro"
+    create_role_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/roles",
+        json={
+            "name": "Gestor Financeiro",
+            "role_key": "financeiro",
+            "description": "Responsável por Billing & Pix e Auditoria financeira.",
+            "base_role": "member",
+            "permissions": {
+                "billing": {
+                    "view": True,
+                    "create": True,
+                    "edit": True,
+                    "delete": False,
+                    "manage": True,
+                }
+            },
+        },
+        headers=owner_headers,
+    )
+    assert create_role_res.status_code == 201, create_role_res.text
+    custom_role = create_role_res.json()
+    assert custom_role["role_key"] == "financeiro"
+    assert custom_role["is_system"] is False
+    assert custom_role["permissions"]["billing"]["manage"] is True
+
+    # 3. Atribuir o papel customizado ao membro
+    assign_res = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/members/{admin_user_id}",
+        json={"role": "member", "custom_role_key": "financeiro"},
+        headers=owner_headers,
+    )
+    assert assign_res.status_code == 200
+    assert assign_res.json()["custom_role_key"] == "financeiro"
+
+    # 4. Consultar configurações do Slice 'projects' (Drawer Central)
+    slice_get_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/slices/projects/settings",
+        headers=owner_headers,
+    )
+    assert slice_get_res.status_code == 200
+    slice_settings = slice_get_res.json()
+    assert slice_settings["slice_id"] == "projects"
+    assert slice_settings["is_enabled"] is True
+
+    # 5. Não-Owner não pode alterar configurações do Drawer do Slice (403 Forbidden)
+    forbidden_slice_put = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/slices/projects/settings",
+        json={"is_enabled": False},
+        headers=admin_headers,
+    )
+    assert forbidden_slice_put.status_code == 403
+
+    # 6. Owner atualiza configurações e permissões do Slice 'projects' pelo Drawer
+    owner_slice_put = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/slices/projects/settings",
+        json={
+            "is_enabled": True,
+            "audit_mutations": True,
+            "emit_webhooks": False,
+            "custom_params": {"default_task_priority": "high", "require_description": True},
+            "role_permissions": {
+                "financeiro": {
+                    "view": True,
+                    "create": False,
+                    "edit": False,
+                    "delete": False,
+                    "manage": False,
+                },
+                "member": {
+                    "view": True,
+                    "create": True,
+                    "edit": True,
+                    "delete": True,
+                    "manage": False,
+                },
+            },
+        },
+        headers=owner_headers,
+    )
+    assert owner_slice_put.status_code == 200
+    updated_slice = owner_slice_put.json()
+    assert updated_slice["emit_webhooks"] is False
+    assert updated_slice["custom_params"]["default_task_priority"] == "high"
+    fin_entry = next(
+        r for r in updated_slice["role_permissions"] if r["role_key"] == "financeiro"
+    )
+    assert fin_entry["permissions"]["create"] is False
+
+    # 7. Proteção de papéis nativos: não pode excluir 'owner' ou 'admin'
+    del_sys_res = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/roles/admin",
+        headers=owner_headers,
+    )
+    assert del_sys_res.status_code == 400
+
+    # 8. Excluir papel customizado 'financeiro'
+    del_custom_res = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/roles/financeiro",
+        headers=owner_headers,
+    )
+    assert del_custom_res.status_code == 204
+

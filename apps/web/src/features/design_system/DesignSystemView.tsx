@@ -1375,6 +1375,7 @@ export const DesignSystemView: React.FC = () => {
                     title="Gestão de Ordens de Serviço e Campo"
                     subtitle="Controle operacional de equipes, SLA e ordens de campo."
                     primaryActionLabel="Nova Ordem de Serviço"
+                    hideSliceSettings
                     onPrimaryAction={() =>
                       setLastActionFeedback("Botão + Nova Ordem de Serviço clicado")
                     }

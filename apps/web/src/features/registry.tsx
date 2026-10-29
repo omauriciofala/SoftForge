@@ -22,7 +22,6 @@ export interface SubNavItem {
   id: string;
   title: string;
   summary?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon?: React.ComponentType<any>;
 }
 
@@ -37,7 +36,6 @@ export interface FeatureMetadata {
   slug: string;
   aliases?: string[];
   label: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   icon: React.ComponentType<any>;
   exportName: string;
   category: "core" | "addon";
