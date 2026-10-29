@@ -20,7 +20,6 @@ import {
   IconTypography,
   IconUpload,
   IconUser,
-  IconUserEdit,
 } from "@tabler/icons-react";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
@@ -278,7 +277,6 @@ export const ProfileView: React.FC = () => {
       <PageHeader
         title="Meu Perfil & Credenciais"
         subtitle="Dados pessoais, foto de perfil, senha e escala da sessão."
-        icon={<IconUserEdit size={22} />}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">

@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
-import { IconLayout, IconPalette, IconTypography } from "@tabler/icons-react";
+import { IconTypography } from "@tabler/icons-react";
 import {
   Check,
   CheckCircle2,
@@ -172,19 +172,6 @@ export const ThemesView: React.FC = () => {
       <PageHeader
         title="Temas & White-Labeling Agnóstico"
         subtitle="Personalização global de cores, bordas, fontes e marca."
-        icon={<IconPalette size={22} />}
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => navigate("/design-system")}
-            className="text-xs h-8 gap-1.5 shrink-0"
-          >
-            <IconLayout size={14} className="text-primary" />
-            <span>Catálogo Design.md & UI (/design-system)</span>
-          </Button>
-        }
       />
 
       {savedSuccess && (

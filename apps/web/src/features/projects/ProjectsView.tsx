@@ -5,7 +5,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconFolders } from "@tabler/icons-react";
 import { Sparkles } from "lucide-react";
 
 interface Task {
@@ -115,7 +114,6 @@ export const ProjectsView: React.FC = () => {
       <ListingHeader
         title="Projetos & Tarefas"
         subtitle="Gestão de projetos, metas e entregas do workspace."
-        icon={<IconFolders size={22} />}
         primaryActionLabel="Novo Projeto"
         onPrimaryAction={() => setIsCreatingProject(!isCreatingProject)}
       />

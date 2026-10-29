@@ -558,6 +558,12 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                     .to_string(),
             );
         }
+        if sub_content.contains("IconLayoutSidebarLeftCollapse") {
+            violations.push(
+                "apps/web/src/components/ui/secondary-sidebar.tsx: Sub-Sidebar não deve ter botão de recolher nem cabeçalho redundante conforme DESIGN.md Seção 5.0."
+                    .to_string(),
+            );
+        }
     }
 
     // 1.3 Regra Pétrea DESIGN.md Seção 4.2: ActionMenu (Kebab) deve usar createPortal + position fixed para nunca gerar scroll na grid
@@ -572,13 +578,19 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         }
     }
 
-    // 1.4 Regra Pétrea DESIGN.md Seção 5.2: PageHeader subtitle sempre em 1 linha (truncate)
+    // 1.4 Regra Pétrea DESIGN.md Seção 5.2: PageHeader subtitle sempre em 1 linha (truncate) e sem ícone duplicado (icon?:)
     if let Ok(header_content) =
         fs::read_to_string(repo_root.join("apps/web/src/components/ui/page-header.tsx"))
     {
         if !header_content.contains("text-muted-foreground truncate") {
             violations.push(
                 "apps/web/src/components/ui/page-header.tsx: O 'subtitle' do PageHeader deve conter 'truncate' para garantir exibição sempre em 1 linha conforme DESIGN.md Seção 5.2."
+                    .to_string(),
+            );
+        }
+        if header_content.contains("{icon && <span") {
+            violations.push(
+                "apps/web/src/components/ui/page-header.tsx: O PageHeader não deve renderizar ícone ao lado do <h1> (redundante com o ícone da Sidebar Principal) conforme DESIGN.md Seção 5.2."
                     .to_string(),
             );
         }
@@ -625,10 +637,11 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                 }
             }
 
-            // Regra Registry & Tabler PageHeader: Todo *View.tsx deve exportar FEATURE_META (ou constar em DEFAULT_FEATURE_META) e usar <PageHeader /> ou <ListingHeader />
+            // Regra Registry & Tabler PageHeader: Todo *View.tsx deve exportar FEATURE_META (ou constar em DEFAULT_FEATURE_META) e usar <PageHeader /> ou <ListingHeader /> (exceto views de canvas imersivo customShellLayout: true)
             if file_name.ends_with("View.tsx") {
                 registered_views += 1;
-                if !content.contains("<PageHeader") && !content.contains("<ListingHeader") {
+                let is_custom_canvas = content.contains("customShellLayout: true");
+                if !is_custom_canvas && !content.contains("<PageHeader") && !content.contains("<ListingHeader") {
                     violations.push(format!(
                         "{}: View '{}' não utiliza <PageHeader /> nem <ListingHeader /> (Padrão Tabler obrigatório do DESIGN.md).",
                         rel, parent_folder

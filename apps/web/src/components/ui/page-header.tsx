@@ -9,8 +9,6 @@ export interface PageHeaderProps {
   title: string;
   /** Subtítulo descritivo abaixo do título principal */
   subtitle?: string;
-  /** Ícone opcional renderizado de forma limpa ao lado do título */
-  icon?: React.ReactNode;
   /** Slot de botões e ações alinhado à direita */
   actions?: React.ReactNode;
   className?: string;
@@ -19,12 +17,11 @@ export interface PageHeaderProps {
 /**
  * Topo de Página Canônico no Padrão Tabler (com divisor inferior 'border-b border-border pb-4').
  * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com
- * h1 de alto contraste e subtítulo à esquerda, e ações contextuais à direita.
+ * h1 de alto contraste (sem ícone duplicado) e subtítulo em 1 linha à esquerda, e ações contextuais à direita.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   subtitle,
-  icon,
   actions,
   className,
 }) => {
@@ -36,9 +33,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       )}
     >
       <div className="min-w-0 space-y-0.5">
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-          {icon && <span className="text-primary shrink-0 flex items-center">{icon}</span>}
-          <span className="truncate">{title}</span>
+        <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
+          {title}
         </h1>
         {subtitle && (
           <p

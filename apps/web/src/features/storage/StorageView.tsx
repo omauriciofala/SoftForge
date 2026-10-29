@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconDatabase, IconUpload } from "@tabler/icons-react";
+import { IconUpload } from "@tabler/icons-react";
 import {
   ClipboardPaste,
   Crop,
@@ -152,7 +152,6 @@ export const StorageView: React.FC = () => {
       <ListingHeader
         title="Hub de Storage, Anexos & Mídias"
         subtitle="Repositório central de arquivos, imagens e anexos."
-        icon={<IconDatabase size={22} />}
         primaryActionLabel="Novo Anexo (Ctrl + V)"
         primaryActionIcon={<IconUpload size={15} stroke={2} />}
         onPrimaryAction={() => {

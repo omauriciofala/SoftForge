@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconUsers } from "@tabler/icons-react";
 import { Mail, UserCheck } from "lucide-react";
 
 interface Member {
@@ -105,7 +104,6 @@ export const MembersView: React.FC = () => {
       <ListingHeader
         title="Equipe & Controle de Acesso (RBAC)"
         subtitle="Usuários, permissões de acesso e convites da equipe."
-        icon={<IconUsers size={22} />}
         primaryActionLabel="Convidar Membro"
         onPrimaryAction={() => setIsInviting(!isInviting)}
       />

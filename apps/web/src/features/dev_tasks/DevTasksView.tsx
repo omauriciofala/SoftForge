@@ -67,17 +67,6 @@ const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
   blocked: "blocked",
 };
 
-const STATUS_FILTER_META: Record<
-  StatusFilterKey,
-  { slug: string; label: string }
-> = {
-  all: { slug: "todas", label: "Todas" },
-  todo: { slug: "pendentes", label: "Pendentes" },
-  in_progress: { slug: "em-execucao", label: "Em Execução" },
-  completed: { slug: "concluidas", label: "Concluídas" },
-  blocked: { slug: "bloqueadas", label: "Bloqueadas / Falhas" },
-};
-
 export interface DevTaskNote {
   id: string;
   task_id: string;
@@ -192,7 +181,6 @@ export const DevTasksView: React.FC = () => {
   // Filtro de Status controlado pela Sub-Sidebar esquerda (<SecondarySidebar />) via URL
   const activeSubRoute = segments[1] || "todas";
   const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
-  const activeStatusMeta = STATUS_FILTER_META[statusTab] || STATUS_FILTER_META.all;
 
   // Filtros e Paginação Canônica
   const [sliceFilter, setSliceFilter] = useState<string>("");
@@ -265,17 +253,6 @@ export const DevTasksView: React.FC = () => {
       })),
     []
   );
-
-  // Contadores por aba de status
-  const counts = useMemo(() => {
-    return {
-      all: tasks.length,
-      todo: tasks.filter((t) => t.status === "todo").length,
-      in_progress: tasks.filter((t) => t.status === "in_progress" || t.status === "review").length,
-      completed: tasks.filter((t) => t.status === "completed").length,
-      blocked: tasks.filter((t) => t.status === "blocked" || t.status === "failed").length,
-    };
-  }, [tasks]);
 
   // Filtragem local instantânea
   const filteredTasks = useMemo(() => {
@@ -369,7 +346,6 @@ export const DevTasksView: React.FC = () => {
       <PageHeader
         title="Tarefas"
         subtitle="Fila de tarefas e execuções autônomas dos agentes."
-        icon={<IconRobot size={22} />}
         actions={
           <Button
             size="sm"
@@ -392,19 +368,6 @@ export const DevTasksView: React.FC = () => {
 
       {/* 2. Barra de Filtros Canônica (<ListingFilters /> — Status na Sub-Sidebar Esquerda) */}
       <ListingFilters
-        leftSlot={
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              Status:
-            </span>
-            <span className="font-semibold text-foreground">
-              {activeStatusMeta.label}
-            </span>
-            <span className="font-mono text-[11px] text-muted-foreground">
-              ({counts[statusTab]} de {counts.all})
-            </span>
-          </div>
-        }
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder="Buscar por #001, título, instrução ou slice..."
@@ -431,12 +394,7 @@ export const DevTasksView: React.FC = () => {
           </div>
         }
         kebabMenu={
-          <ActionMenu align="right" title="Ações globais da fila de tarefas">
-            <ActionMenuItem
-              icon={<IconRefresh size={14} />}
-              label="Recarregar Fila do Banco"
-              onClick={fetchTasks}
-            />
+          <ActionMenu align="right" title="Ações dos filtros">
             <ActionMenuItem
               icon={<IconX size={14} />}
               label="Limpar Todos os Filtros"
@@ -575,7 +533,6 @@ export const DevTasksView: React.FC = () => {
 
         {filteredTasks.length === 0 && !loading && (
           <EmptyState
-            icon={<IconRobot size={22} />}
             title="Nenhuma tarefa autônoma registrada para este filtro"
             description="As tarefas são criadas pelo próprio agente de IA via CLI ('python tools/scripts/dev_tasks.py create --slice ... --title ... --instruction ...') ou via servidor MCP ('create_dev_task')."
             actionLabel={

@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { IconCreditCard } from "@tabler/icons-react";
 import { Check, CheckCircle2, Copy, QrCode, Shield, Zap } from "lucide-react";
 
 interface Plan {
@@ -99,7 +98,6 @@ export const BillingView: React.FC = () => {
       <PageHeader
         title="Planos & Assinaturas"
         subtitle="Plano ativo, consumo de quotas e pagamentos via Pix."
-        icon={<IconCreditCard size={22} />}
       />
 
       {/* Modal / Card de Checkout Pix */}
