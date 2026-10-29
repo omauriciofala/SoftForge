@@ -560,6 +560,18 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         }
     }
 
+    // 1.3 Regra Pétrea DESIGN.md Seção 4.2: ActionMenu (Kebab) deve usar createPortal + position fixed para nunca gerar scroll na grid
+    if let Ok(kebab_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/action-menu.tsx"))
+    {
+        if !kebab_content.contains("createPortal") || !kebab_content.contains("fixed z-") {
+            violations.push(
+                "apps/web/src/components/ui/action-menu.tsx: ActionMenu (Kebab) deve renderizar via createPortal com 'fixed' e auto-flip conforme DESIGN.md Seção 4.2 para nunca gerar scroll na tabela."
+                    .to_string(),
+            );
+        }
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =
