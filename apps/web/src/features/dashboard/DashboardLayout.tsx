@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,6 @@ import {
   IconLogout,
   IconMoon,
   IconPlus,
-  IconSearch,
   IconSun,
   IconUserEdit,
 } from "@tabler/icons-react";
@@ -170,34 +170,37 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-20`}
       >
         <div className="flex flex-col min-h-0">
-          {/* Brand Header (h-14 / 56px alinhado com Sub-Sidebar e Topbar) */}
+          {/* Brand Header (h-14 / 56px alinhado com Sub-Sidebar e Topbar — dedicado exclusivamente à marca/logo) */}
           <div
             className={`h-14 border-b border-border flex items-center shrink-0 ${
-              sidebarCollapsed ? "justify-center px-1" : "justify-between px-3.5"
+              sidebarCollapsed ? "justify-center px-1" : "px-3.5"
             }`}
           >
-            {!sidebarCollapsed && (
-              <a
-                href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
-                onClick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                    e.preventDefault();
-                    if (defaultFeature) navigate(`/${defaultFeature.slug}`);
-                  }
-                }}
-                className="flex items-center gap-2 truncate min-w-0 pr-2"
-              >
-                {activeTheme?.custom_logo_url ? (
-                  <img
-                    src={activeTheme.custom_logo_url}
-                    alt="Logo Tenant"
-                    className="h-7 w-7 object-contain rounded-md"
-                  />
-                ) : (
-                  <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
-                    ⚡
-                  </div>
-                )}
+            <a
+              href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                  e.preventDefault();
+                  if (defaultFeature) navigate(`/${defaultFeature.slug}`);
+                }
+              }}
+              title={activeTheme?.theme_name || "SoftForge"}
+              className={`flex items-center truncate min-w-0 ${
+                sidebarCollapsed ? "justify-center" : "gap-2 pr-2"
+              }`}
+            >
+              {activeTheme?.custom_logo_url ? (
+                <img
+                  src={activeTheme.custom_logo_url}
+                  alt="Logo Tenant"
+                  className="h-7 w-7 object-contain rounded-md shrink-0"
+                />
+              ) : (
+                <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
+                  ⚡
+                </div>
+              )}
+              {!sidebarCollapsed && (
                 <div className="flex flex-col leading-tight truncate">
                   <span className="font-bold text-sm tracking-tight truncate">
                     {activeTheme?.theme_name ? activeTheme.theme_name.split(" ")[0] : "SoftForge"}
@@ -206,30 +209,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                     Dashboard
                   </span>
                 </div>
-              </a>
-            )}
-
-            <button
-              type="button"
-              onClick={toggleSidebarCollapsed}
-              title={
-                sidebarCollapsed
-                  ? "Expandir barra lateral principal"
-                  : "Recolher barra lateral principal"
-              }
-              aria-label={
-                sidebarCollapsed
-                  ? "Expandir barra lateral principal"
-                  : "Recolher barra lateral principal"
-              }
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
-            >
-              {sidebarCollapsed ? (
-                <IconLayoutSidebarLeftExpand size={15} stroke={1.8} />
-              ) : (
-                <IconLayoutSidebarLeftCollapse size={15} stroke={1.8} />
               )}
-            </button>
+            </a>
           </div>
 
           {/* Workspace Switcher - Linha única compacta (oculto quando colapsado; visível no Breadcrumb) */}
@@ -492,35 +473,59 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header) */}
         <header className="h-14 sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
-          {/* Breadcrumb / Title */}
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground font-medium">
-              {activeWorkspace ? activeWorkspace.name : "Dashboard"}
-            </span>
-            <IconChevronRight size={14} className="text-muted-foreground" stroke={1.5} />
-            <span className="font-semibold text-foreground">
-              {currentNav?.label || "Geral"}
-            </span>
-            {(activeSubItem || segments[1]) && (
-              <>
-                <IconChevronRight size={14} className="text-muted-foreground" stroke={1.5} />
-                <span className="font-medium text-primary">
-                  {activeSubItem?.title || segments[1]}
-                </span>
-              </>
-            )}
+          {/* Botão Colapsar/Expandir Sidebar Principal + Breadcrumb */}
+          <div className="flex items-center gap-2.5 text-xs min-w-0">
+            <button
+              type="button"
+              onClick={toggleSidebarCollapsed}
+              title={
+                sidebarCollapsed
+                  ? "Expandir barra lateral principal"
+                  : "Recolher barra lateral principal"
+              }
+              aria-label={
+                sidebarCollapsed
+                  ? "Expandir barra lateral principal"
+                  : "Recolher barra lateral principal"
+              }
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
+            >
+              {sidebarCollapsed ? (
+                <IconLayoutSidebarLeftExpand size={16} stroke={1.8} />
+              ) : (
+                <IconLayoutSidebarLeftCollapse size={16} stroke={1.8} />
+              )}
+            </button>
+
+            <div className="h-4 w-px bg-border shrink-0" />
+
+            <div className="flex items-center gap-2 truncate min-w-0">
+              <span className="text-muted-foreground font-medium truncate">
+                {activeWorkspace ? activeWorkspace.name : "Dashboard"}
+              </span>
+              <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+              <span className="font-semibold text-foreground truncate">
+                {currentNav?.label || "Geral"}
+              </span>
+              {(activeSubItem || segments[1]) && (
+                <>
+                  <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+                  <span className="font-medium text-primary truncate">
+                    {activeSubItem?.title || segments[1]}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
-          {/* Quick Search & Actions */}
-          <div className="flex items-center gap-3">
-            {/* Search Pill - Tabler Style */}
-            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-md bg-muted/40 border border-border text-xs text-muted-foreground">
-              <IconSearch size={14} stroke={1.5} />
-              <span className="text-muted-foreground">Buscar rápido...</span>
-              <kbd className="ml-2 px-1.5 py-0.2 bg-background border border-border rounded text-[10px] font-mono text-muted-foreground shadow-2xs">
-                ⌘K
-              </kbd>
-            </div>
+          {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
+          <div className="flex items-center gap-2">
+            <AppLauncher
+              features={registeredFeatures}
+              activeFeatureId={activeTab}
+              onNavigate={(to) => navigate(to)}
+              onOpenDocs={onOpenDocs}
+            />
 
             {/* Alternador Claro / Escuro */}
             <Button
