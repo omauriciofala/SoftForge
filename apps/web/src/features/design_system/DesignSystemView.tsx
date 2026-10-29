@@ -42,6 +42,7 @@ import {
   IconFileText,
   IconFilter,
   IconFolders,
+  IconGridDots,
   IconInfoCircle,
   IconKey,
   IconLayout,
@@ -92,6 +93,7 @@ const ICON_SHOWCASE = [
   { name: "IconDatabase", Component: IconDatabase, usage: "Storage & Banco" },
   { name: "IconPalette", Component: IconPalette, usage: "Temas & Cores (/temas)" },
   { name: "IconLayout", Component: IconLayout, usage: "Design System (/design-system)" },
+  { name: "IconGridDots", Component: IconGridDots, usage: "Menu de Apps (Ladrilho Topbar)" },
   {
     name: "IconLayoutSidebarLeftCollapse",
     Component: IconLayoutSidebarLeftCollapse,
