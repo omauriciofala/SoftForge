@@ -596,6 +596,15 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         }
     }
 
+    // 1.5 Regra Pétrea DESIGN.md Seção 3: Componente canônico <MarkdownRenderer /> obrigatório
+    let md_renderer = repo_root.join("apps/web/src/components/ui/markdown-renderer.tsx");
+    if !md_renderer.exists() {
+        violations.push(
+            "apps/web/src/components/ui/markdown-renderer.tsx: Componente canônico <MarkdownRenderer /> ausente (obrigatório conforme DESIGN.md Seção 3)."
+                .to_string(),
+        );
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =

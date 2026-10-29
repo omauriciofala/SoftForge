@@ -20,6 +20,7 @@ import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
@@ -655,9 +656,14 @@ export const DevTasksView: React.FC = () => {
                 <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
                   Instrução & Conteúdo da Tarefa:
                 </div>
-                <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground whitespace-pre-wrap break-words leading-relaxed">
-                  {getTaskInstruction(selectedTask) ||
-                    "Nenhuma instrução detalhada registrada para esta tarefa."}
+                <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground">
+                  <MarkdownRenderer
+                    size="sm"
+                    content={
+                      getTaskInstruction(selectedTask) ||
+                      "Nenhuma instrução detalhada registrada para esta tarefa."
+                    }
+                  />
                 </div>
               </div>
 
@@ -744,9 +750,7 @@ export const DevTasksView: React.FC = () => {
                           </span>
                           <span>{new Date(n.created_at).toLocaleString("pt-BR")}</span>
                         </div>
-                        <p className="whitespace-pre-wrap break-words text-foreground">
-                          {n.content}
-                        </p>
+                        <MarkdownRenderer size="sm" content={n.content} />
                       </div>
                     ))}
                   </div>

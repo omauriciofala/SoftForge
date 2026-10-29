@@ -57,6 +57,7 @@
 | **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo por opção (sem badges). Proibido `<select>` nativo em listas com mais de 7 itens. |
 | **Alternador Booleano** | `<Switch />` | Switch moderno acessível (`role="switch"`, `aria-checked`) com suporte a rótulo e descrição lateral. |
 | **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
+| **Formatação Markdown (GFM)** | `<MarkdownRenderer />` (`@/components/ui/markdown-renderer`) | Obrigatório para renderizar respostas de IA (`/inicio`), instruções/notas de tarefas (`/tarefas`), trechos RAG (`/conhecimento`) e documentação técnica. Suporta GFM (títulos, negrito/itálico, listas, tabelas, citações, links seguros e blocos de código com botão `Copiar`) sem `dangerouslySetInnerHTML`. |
 
 ---
 
