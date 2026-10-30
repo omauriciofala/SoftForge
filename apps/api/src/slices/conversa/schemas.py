@@ -374,3 +374,239 @@ class ConversaSocialInteractionResponse(BaseModel):
     replied_by: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+# =========================================================================
+# 7. Pipeline Kanban (`conversa_pipeline`) — Fase 3
+# =========================================================================
+
+LeadStageLiteral = Literal["novo", "qualificado", "agendado", "proposta", "ganho", "perdido"]
+BookingStatusLiteral = Literal["scheduled", "confirmed", "completed", "cancelled", "no_show"]
+MeetingProviderLiteral = Literal["google_meet", "zoom", "presencial", "whatsapp_call"]
+CapiEventNameLiteral = Literal["Lead", "QualifiedLead", "Schedule", "Purchase"]
+
+
+class ConversaLeadStageEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    lead_id: uuid.UUID
+    from_stage: str | None = None
+    to_stage: str
+    actor_type: str
+    actor_name: str
+    reason: str | None = None
+    created_at: datetime
+
+
+class ConversaLeadCreate(BaseModel):
+    contact_id: uuid.UUID
+    title: str = Field(min_length=2, max_length=180)
+    stage: LeadStageLiteral = "novo"
+    estimated_value_cents: int = Field(default=0, ge=0)
+    source: ContactSourceLiteral = "organico"
+    ctwa_clid: str | None = Field(default=None, max_length=160)
+    campaign_name: str | None = Field(default=None, max_length=160)
+    assigned_to_name: str | None = Field(default=None, max_length=140)
+    is_test: bool = False
+    notes: str | None = None
+
+
+class ConversaLeadStageMoveRequest(BaseModel):
+    to_stage: LeadStageLiteral
+    reason: str | None = Field(default=None, max_length=255)
+    actor_type: Literal["operator", "ai", "system"] = "operator"
+
+
+class ConversaLeadUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    estimated_value_cents: int | None = Field(default=None, ge=0)
+    source: ContactSourceLiteral | None = None
+    ctwa_clid: str | None = Field(default=None, max_length=160)
+    campaign_name: str | None = Field(default=None, max_length=160)
+    assigned_to_name: str | None = Field(default=None, max_length=140)
+    notes: str | None = None
+
+
+class ConversaLeadResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    contact_id: uuid.UUID
+    contact_name: str
+    contact_phone: str | None = None
+    contact_ficha: dict[str, Any] = Field(default_factory=dict)
+    title: str
+    stage: str
+    estimated_value_cents: int
+    source: str
+    ctwa_clid: str | None = None
+    campaign_name: str | None = None
+    assigned_to_name: str | None = None
+    is_test: bool
+    notes: str | None = None
+    closed_at: datetime | None = None
+    stage_events: list[ConversaLeadStageEventResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+# =========================================================================
+# 8. Agenda & Compromissos (`conversa_bookings`) — Fase 3
+# =========================================================================
+
+
+class ConversaBookingCreate(BaseModel):
+    contact_id: uuid.UUID | None = None
+    lead_id: uuid.UUID | None = None
+    title: str = Field(min_length=2, max_length=180)
+    specialist_name: str = Field(default="Especialista Principal", min_length=2, max_length=140)
+    starts_at: datetime
+    ends_at: datetime
+    meeting_provider: MeetingProviderLiteral = "google_meet"
+    meeting_url: str | None = Field(default=None, max_length=500)
+    notes: str | None = None
+
+
+class ConversaBookingUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    specialist_name: str | None = Field(default=None, min_length=2, max_length=140)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    status: BookingStatusLiteral | None = None
+    meeting_provider: MeetingProviderLiteral | None = None
+    meeting_url: str | None = Field(default=None, max_length=500)
+    notes: str | None = None
+
+
+class ConversaBookingResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    contact_id: uuid.UUID | None = None
+    contact_name: str | None = None
+    lead_id: uuid.UUID | None = None
+    title: str
+    specialist_name: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    meeting_provider: str
+    meeting_url: str | None = None
+    notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# =========================================================================
+# 9. Agente IA, Cérebros Externos e Laboratório (`conversa_agent`) — Fase 3
+# =========================================================================
+
+
+class ConversaAgentConfigUpdate(BaseModel):
+    agent_name: str | None = Field(default=None, min_length=2, max_length=120)
+    is_enabled: bool | None = None
+    model_provider: str | None = Field(default=None, max_length=40)
+    model_name: str | None = Field(default=None, max_length=80)
+    system_prompt: str | None = None
+    qualification_fields: list[str] | None = None
+    handoff_keywords: list[str] | None = None
+    coalesce_window_ms: int | None = Field(default=None, ge=0, le=30000)
+    external_bot_enabled: bool | None = None
+    external_bot_url: str | None = Field(default=None, max_length=500)
+    external_bot_token: str | None = Field(default=None, max_length=500)
+
+
+class ConversaAgentConfigResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    agent_name: str
+    is_enabled: bool
+    model_provider: str
+    model_name: str
+    system_prompt: str
+    qualification_fields: list[str]
+    handoff_keywords: list[str]
+    coalesce_window_ms: int
+    external_bot_enabled: bool
+    external_bot_url: str | None = None
+    external_bot_token_last4: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversaLabSimulationRequest(BaseModel):
+    persona_name: str = Field(default="Cliente Interessado", min_length=2, max_length=120)
+    scenario_prompt: str = Field(
+        default="Cliente buscando orçamento rápido e tirando dúvidas sobre prazo.",
+        min_length=2,
+        max_length=1000,
+    )
+    customer_message: str = Field(min_length=2, max_length=2000)
+
+
+class ConversaLabRunResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    persona_name: str
+    scenario_prompt: str
+    customer_message: str
+    agent_reply: str
+    extracted_ficha: dict[str, Any]
+    judge_score: int
+    judge_verdict: str
+    judge_feedback: str
+    is_test: bool
+    created_at: datetime
+
+
+# =========================================================================
+# 10. Resultados & Atribuição Meta Ads CAPI (`conversa_results`) — Fase 3
+# =========================================================================
+
+
+class ConversaCapiEventCreate(BaseModel):
+    lead_id: uuid.UUID | None = None
+    event_name: CapiEventNameLiteral = "Lead"
+    ctwa_clid: str | None = Field(default=None, max_length=160)
+    value_cents: int = Field(default=0, ge=0)
+    currency: str = Field(default="BRL", max_length=10)
+    pixel_id: str | None = Field(default=None, max_length=100)
+
+
+class ConversaCapiEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    lead_id: uuid.UUID | None = None
+    event_name: str
+    ctwa_clid: str | None = None
+    value_cents: int
+    currency: str
+    pixel_id: str | None = None
+    status: str
+    payload_summary: dict[str, Any]
+    created_at: datetime
+
+
+class ConversaResultsSummaryResponse(BaseModel):
+    total_leads: int
+    stage_counts: dict[str, int]
+    pipeline_value_cents: int
+    won_value_cents: int
+    conversion_rate_pct: float
+    open_threads_count: int
+    resolved_threads_count: int
+    ai_active_pct: float
+    avg_lab_judge_score: float
+    capi_events_count: int
+    ctwa_attributed_leads: int
+
