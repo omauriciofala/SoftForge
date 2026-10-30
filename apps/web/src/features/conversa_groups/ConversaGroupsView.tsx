@@ -2,6 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconBrandWhatsapp,
   IconChevronLeft,
+  IconDownload,
+  IconExternalLink,
+  IconFileCode,
+  IconFileDescription,
+  IconFileSpreadsheet,
+  IconFileText,
+  IconFileTypePdf,
+  IconFileZip,
+  IconPaperclip,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -70,6 +79,74 @@ function getGroupInitials(subject: string): string {
   return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase();
 }
 
+interface PendingGroupAttachment {
+  name: string;
+  mediaType: "image" | "video" | "audio" | "document";
+  base64: string;
+  sizeBytes: number;
+}
+
+function formatFileSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
+  if (!mediaUrl) return null;
+  const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw).trim() || null;
+  } catch {
+    return raw.trim() || null;
+  }
+}
+
+function resolveDocumentMeta(body: string, mediaUrl?: string | null) {
+  const urlName = extractFilenameFromUrl(mediaUrl);
+  const cleanBody = (body || "").trim();
+  const isPlaceholder = !cleanBody || cleanBody === "[document]";
+  const fileName = !isPlaceholder ? cleanBody : urlName || "Documento anexo";
+  const displayTitle =
+    urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
+      ? urlName
+      : fileName;
+  const caption = !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
+
+  const dotIdx = displayTitle.lastIndexOf(".");
+  const ext =
+    dotIdx > 0 && dotIdx < displayTitle.length - 1
+      ? displayTitle.slice(dotIdx + 1).toUpperCase().slice(0, 8)
+      : "DOC";
+
+  return { displayTitle, caption, ext };
+}
+
+function renderDocumentIcon(ext: string, isOutbound: boolean) {
+  const upper = ext.toUpperCase();
+  const iconClass = cn(
+    "h-5 w-5 shrink-0",
+    isOutbound ? "text-primary-foreground" : "text-primary"
+  );
+  if (upper === "PDF") return <IconFileTypePdf className={iconClass} />;
+  if (["XLS", "XLSX", "CSV", "ODS"].includes(upper)) {
+    return <IconFileSpreadsheet className={iconClass} />;
+  }
+  if (["XML", "JSON", "KML", "KMZ", "HTML"].includes(upper)) {
+    return <IconFileCode className={iconClass} />;
+  }
+  if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(upper)) {
+    return <IconFileZip className={iconClass} />;
+  }
+  if (["DOC", "DOCX", "TXT", "RTF", "ODT"].includes(upper)) {
+    return <IconFileText className={iconClass} />;
+  }
+  return <IconFileDescription className={iconClass} />;
+}
+
 export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
 
@@ -95,7 +172,9 @@ export const ConversaGroupsView: React.FC = () => {
   const [draftContent, setDraftContent] = useState("");
   const [isFromMe, setIsFromMe] = useState(true);
   const [sending, setSending] = useState(false);
+  const [pendingAttachment, setPendingAttachment] = useState<PendingGroupAttachment | null>(null);
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const fetchGroups = useCallback(async () => {
@@ -221,20 +300,48 @@ export const ConversaGroupsView: React.FC = () => {
     }
   };
 
+  const handleGroupFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = typeof reader.result === "string" ? reader.result : "";
+      if (!base64) return;
+      const mime = file.type || "application/octet-stream";
+      let mediaType: PendingGroupAttachment["mediaType"] = "document";
+      if (mime.startsWith("image/")) mediaType = "image";
+      else if (mime.startsWith("video/")) mediaType = "video";
+      else if (mime.startsWith("audio/")) mediaType = "audio";
+      setPendingAttachment({
+        name: file.name,
+        mediaType,
+        base64,
+        sizeBytes: file.size,
+      });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
   const handleSendGroupMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !activeGroup || !draftContent.trim()) return;
+    if (!activeWorkspace || !activeGroup) return;
+    if (!draftContent.trim() && !pendingAttachment) return;
     setSending(true);
     try {
       await AXIOS_INSTANCE.post(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`,
         {
           sender_name: senderName.trim() || "Operador",
-          body: draftContent.trim(),
+          body: draftContent.trim() || pendingAttachment?.name || "",
           direction: isFromMe ? "outbound" : "inbound",
+          message_type: pendingAttachment ? pendingAttachment.mediaType : "text",
+          media_data: pendingAttachment?.base64,
+          media_filename: pendingAttachment?.name,
         }
       );
       setDraftContent("");
+      setPendingAttachment(null);
       await fetchGroupMessages(activeGroup.id);
       await fetchGroups();
     } catch (err) {
@@ -546,6 +653,19 @@ export const ConversaGroupsView: React.FC = () => {
               ) : (
                 messages.map((m) => {
                   const isOutbound = m.direction === "outbound";
+                  const isDoc = m.message_type === "document";
+                  const docMeta = isDoc ? resolveDocumentMeta(m.body, m.media_url) : null;
+                  const cleanBody = (m.body || "").trim();
+                  const isGenericMediaPlaceholder = [
+                    "[document]",
+                    "[audio]",
+                    "[image]",
+                    "[video]",
+                  ].includes(cleanBody);
+                  const shouldRenderBodyText = isDoc
+                    ? Boolean(docMeta?.caption)
+                    : !isGenericMediaPlaceholder && Boolean(cleanBody);
+
                   return (
                     <div
                       key={m.id}
@@ -553,7 +673,7 @@ export const ConversaGroupsView: React.FC = () => {
                     >
                       <div
                         className={cn(
-                          "max-w-[80%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                          "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                           isOutbound
                             ? "bg-primary text-primary-foreground rounded-tr-xs"
                             : "bg-card border border-border text-foreground rounded-tl-xs"
@@ -577,9 +697,83 @@ export const ConversaGroupsView: React.FC = () => {
                         {m.media_url && m.message_type === "video" && (
                           <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
                         )}
-                        <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                          {m.body}
-                        </p>
+                        {isDoc && docMeta && (
+                          <div
+                            className={cn(
+                              "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
+                              isOutbound
+                                ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
+                                : "bg-muted/50 border-border text-foreground"
+                            )}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <div
+                                className={cn(
+                                  "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
+                                  isOutbound
+                                    ? "bg-primary-foreground/15 border-primary-foreground/25"
+                                    : "bg-background border-border"
+                                )}
+                              >
+                                {renderDocumentIcon(docMeta.ext, isOutbound)}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className="text-xs font-semibold truncate"
+                                  title={docMeta.displayTitle}
+                                >
+                                  {docMeta.displayTitle}
+                                </div>
+                                <div className="text-[10px] opacity-80 font-mono uppercase">
+                                  Documento · {docMeta.ext}
+                                </div>
+                              </div>
+                            </div>
+
+                            {m.media_url ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <a
+                                  href={m.media_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Visualizar documento em nova aba"
+                                  className={cn(
+                                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                                    isOutbound
+                                      ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
+                                      : "bg-background border-border hover:bg-muted text-foreground"
+                                  )}
+                                >
+                                  <IconExternalLink size={13} />
+                                  <span>Abrir</span>
+                                </a>
+                                <a
+                                  href={m.media_url}
+                                  download={docMeta.displayTitle}
+                                  title="Baixar arquivo"
+                                  className={cn(
+                                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                                    isOutbound
+                                      ? "bg-primary-foreground text-primary border-primary-foreground hover:opacity-90"
+                                      : "bg-primary text-primary-foreground border-primary hover:opacity-90"
+                                  )}
+                                >
+                                  <IconDownload size={13} />
+                                  <span>Baixar</span>
+                                </a>
+                              </div>
+                            ) : (
+                              <span className="text-[10px] opacity-70 italic shrink-0">
+                                Sem arquivo
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        {shouldRenderBodyText && (
+                          <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                            {isDoc ? docMeta?.caption : m.body}
+                          </p>
+                        )}
                         <div className="text-[10px] opacity-75 text-right font-mono">
                           {new Date(m.created_at).toLocaleTimeString("pt-BR", {
                             hour: "2-digit",
@@ -594,12 +788,60 @@ export const ConversaGroupsView: React.FC = () => {
               <div ref={messagesEndRef} />
             </div>
 
-            <div className="p-3 border-t border-border bg-card/60 shrink-0">
+            <div className="p-3 border-t border-border bg-card/60 space-y-2 shrink-0">
+              <input
+                ref={fileInputRef}
+                type="file"
+                onChange={handleGroupFileSelect}
+                className="hidden"
+                aria-label="Selecionar arquivo para envio no grupo"
+              />
+
+              {pendingAttachment && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {renderDocumentIcon(
+                      pendingAttachment.name.split(".").pop() || "DOC",
+                      false
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground truncate">
+                        {pendingAttachment.name}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground font-mono">
+                        {pendingAttachment.mediaType.toUpperCase()} ·{" "}
+                        {formatFileSize(pendingAttachment.sizeBytes)}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingAttachment(null)}
+                    title="Remover anexo"
+                    className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <IconX size={14} />
+                  </button>
+                </div>
+              )}
+
               <form
                 onSubmit={handleSendGroupMessage}
-                className="grid grid-cols-1 gap-2 md:grid-cols-12 items-center"
+                className="flex flex-wrap md:flex-nowrap items-center gap-2"
               >
-                <div className="md:col-span-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={sending}
+                  title="Anexar documento ou mídia no grupo"
+                  aria-label="Anexar arquivo no grupo"
+                  className="h-9 w-9 p-0 shrink-0"
+                >
+                  <IconPaperclip size={16} />
+                </Button>
+                <div className="w-36 shrink-0">
                   <ClearableInput
                     placeholder="Autor"
                     value={senderName}
@@ -607,15 +849,19 @@ export const ConversaGroupsView: React.FC = () => {
                     onClear={() => setSenderName("")}
                   />
                 </div>
-                <div className="md:col-span-5">
+                <div className="flex-1 min-w-[180px]">
                   <ClearableInput
-                    placeholder="Digite uma mensagem no grupo..."
+                    placeholder={
+                      pendingAttachment
+                        ? "Adicione uma legenda opcional para o anexo..."
+                        : "Digite uma mensagem no grupo..."
+                    }
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
                     onClear={() => setDraftContent("")}
                   />
                 </div>
-                <div className="md:col-span-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 px-1">
                   <Switch
                     checked={isFromMe}
                     onCheckedChange={setIsFromMe}
@@ -623,17 +869,15 @@ export const ConversaGroupsView: React.FC = () => {
                   />
                   <span>Equipe</span>
                 </div>
-                <div className="md:col-span-2">
-                  <Button
-                    type="submit"
-                    size="sm"
-                    className="w-full h-9"
-                    disabled={!draftContent.trim() || sending}
-                  >
-                    <IconSend className="mr-1.5 h-4 w-4" />
-                    Enviar
-                  </Button>
-                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-9 px-4 shrink-0"
+                  disabled={(!draftContent.trim() && !pendingAttachment) || sending}
+                >
+                  <IconSend className="mr-1.5 h-4 w-4" />
+                  Enviar
+                </Button>
               </form>
             </div>
           </>
