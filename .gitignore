@@ -87,6 +87,10 @@ staging/*
 !staging/.gitkeep
 !staging/README.md
 !staging/TEMPLATE_EXTRACTION.md
+!staging/conversa/
+!staging/conversa/.gitignore
+!staging/conversa/EXTRACTION_SPEC.md
+!staging/conversa/etl_migrate.py
 
 # Rust Surgical Tooling & Native Accelerator (ADR-0005)
 target/
