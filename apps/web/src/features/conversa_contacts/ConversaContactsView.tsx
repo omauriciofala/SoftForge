@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  IconBrandFacebook,
+  IconBrandInstagram,
+  IconBrandWhatsapp,
   IconEdit,
   IconMessageCircle,
   IconPlus,
@@ -14,6 +17,7 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
@@ -43,7 +47,18 @@ interface ConversaContactItem {
   source: string;
   ficha: Record<string, string>;
   notes?: string | null;
+  avatar_url?: string | null;
   created_at: string;
+}
+
+function renderContactChannelIcon(channel: string) {
+  if (channel === "instagram") {
+    return <IconBrandInstagram className="h-3 w-3 text-pink-600 shrink-0" />;
+  }
+  if (channel === "messenger") {
+    return <IconBrandFacebook className="h-3 w-3 text-blue-600 shrink-0" />;
+  }
+  return <IconBrandWhatsapp className="h-3 w-3 text-emerald-600 shrink-0" />;
 }
 
 const CHANNEL_OPTIONS: SearchableOption[] = [
@@ -354,7 +369,32 @@ export const ConversaContactsView: React.FC = () => {
                   return (
                     <tr key={c.id} className="hover:bg-muted/30 transition-colors">
                       <td className="px-4 py-3 font-medium text-foreground">
-                        {c.name}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative shrink-0">
+                            <ContactAvatar
+                              workspaceId={activeWorkspace.id}
+                              name={c.name}
+                              seed={c.phone || c.wa_identity || c.id}
+                              avatarTarget={c.phone || c.wa_identity}
+                              avatarUrl={c.avatar_url}
+                              size="md"
+                              shape="circle"
+                            />
+                            <div className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-card border border-border flex items-center justify-center shadow-2xs">
+                              {renderContactChannelIcon(c.channel)}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-foreground truncate">
+                              {c.name}
+                            </div>
+                            {c.notes && (
+                              <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                                {c.notes}
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground">
                         {c.name_source === "manual"

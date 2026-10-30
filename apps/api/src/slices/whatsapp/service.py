@@ -1,6 +1,8 @@
 import hashlib
 import hmac
+import mimetypes
 import secrets
+import urllib.parse
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -470,7 +472,7 @@ async def send_media_message(
             )
             if resp.status_code in (200, 201):
                 resp_json = resp.json()
-                media_url = resp_json.get("media_url")
+                media_url = _normalize_gateway_media_url(instance.id, resp_json.get("media_url"))
             else:
                 msg_status = "failed"
                 error_msg = resp.text
@@ -536,15 +538,31 @@ async def list_messages(
     return list(result.scalars().all())
 
 
-def _normalize_gateway_media_url(instance_id: uuid.UUID, media_url: str | None) -> str | None:
+def _normalize_gateway_media_url(instance_id: uuid.UUID | None, media_url: str | None) -> str | None:
     """Converte URLs internas do gateway (http://localhost:8085/media/...) para rota pública da API."""
     if not media_url:
         return None
-    marker = f"/media/{instance_id}/"
-    if marker in media_url:
-        filename = media_url.split(marker, 1)[1]
-        return f"/api/v1/whatsapp/media/{instance_id}/{filename}"
+    if media_url.startswith("/api/v1/whatsapp/media/"):
+        return media_url
+    if instance_id is not None:
+        marker = f"/media/{instance_id}/"
+        if marker in media_url:
+            filename = media_url.split(marker, 1)[1]
+            return f"/api/v1/whatsapp/media/{instance_id}/{filename}"
+    if "/media/" in media_url:
+        tail = media_url.split("/media/", 1)[1]
+        if "/" in tail:
+            return f"/api/v1/whatsapp/media/{tail}"
     return media_url
+
+
+def _extract_filename_from_url(media_url: str | None) -> str | None:
+    if not media_url:
+        return None
+    tail = media_url.rstrip("/").split("/")[-1]
+    if not tail:
+        return None
+    return urllib.parse.unquote(tail).strip() or None
 
 
 def _parse_iso_timestamp(ts_raw: Any) -> datetime:
@@ -613,6 +631,7 @@ async def _bridge_direct_message_to_conversa(
     media_type: str = "text",
     media_url: str | None = None,
     media_mimetype: str | None = None,
+    media_filename: str | None = None,
     is_from_me: bool = False,
     external_id: str | None = None,
     msg_time: datetime | None = None,
@@ -632,12 +651,23 @@ async def _bridge_direct_message_to_conversa(
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=UTC)
 
+    normalized_url = _normalize_gateway_media_url(None, media_url)
     msg_type = (
         media_type
         if media_type in ("text", "image", "audio", "video", "document")
         else "text"
     )
-    body_text = (content or "").strip() or f"[{msg_type}]"
+    resolved_doc_name = (media_filename or "").strip() or _extract_filename_from_url(normalized_url)
+    raw_body = (content or "").strip()
+    if msg_type == "document" and (not raw_body or raw_body == "[document]"):
+        body_text = resolved_doc_name or "[document]"
+    else:
+        body_text = raw_body or f"[{msg_type}]"
+
+    inferred_mime = media_mimetype
+    if not inferred_mime and (resolved_doc_name or normalized_url):
+        inferred_mime = mimetypes.guess_type(resolved_doc_name or normalized_url or "")[0]
+
     preview = body_text[:480]
 
     t_stmt = select(ConversaThread).where(
@@ -664,15 +694,28 @@ async def _bridge_direct_message_to_conversa(
         session.add(thread)
         await session.flush()
     else:
-        # Se já existe mensagem com mesmo external_id, evita duplicar e não incrementa unread
+        # Se já existe mensagem com mesmo external_id, evita duplicar mas repara metadados de anexo se necessário
         if external_id:
-            dup_stmt = select(ConversaThreadMessage.id).where(
+            dup_stmt = select(ConversaThreadMessage).where(
                 ConversaThreadMessage.workspace_id == workspace_id,
                 ConversaThreadMessage.thread_id == thread.id,
                 ConversaThreadMessage.external_id == external_id,
             )
             dup_res = await session.execute(dup_stmt)
-            if dup_res.scalars().first():
+            existing_msg = dup_res.scalars().first()
+            if existing_msg:
+                updated = False
+                if normalized_url and existing_msg.media_url != normalized_url:
+                    existing_msg.media_url = normalized_url
+                    updated = True
+                if inferred_mime and not existing_msg.media_mime_type:
+                    existing_msg.media_mime_type = inferred_mime
+                    updated = True
+                if existing_msg.body in ("[document]", "") and body_text != "[document]":
+                    existing_msg.body = body_text
+                    updated = True
+                if updated:
+                    session.add(existing_msg)
                 return False
 
         last_at = thread.last_message_at
@@ -701,8 +744,8 @@ async def _bridge_direct_message_to_conversa(
         sender_name="WhatsApp" if is_from_me else contact.name,
         message_type=msg_type,
         body=body_text,
-        media_url=media_url,
-        media_mime_type=media_mimetype,
+        media_url=normalized_url,
+        media_mime_type=inferred_mime,
         external_id=external_id or f"wa_{uuid.uuid4().hex[:12]}",
         status="delivered",
     )
@@ -768,28 +811,44 @@ async def _bridge_group_to_conversa(
 
     for m in messages or []:
         ext_id = m.get("message_id")
+        raw_txt = str(m.get("content") or "").strip()
+        m_type = str(m.get("media_type") or "text").strip().lower() or "text"
+        m_url = _normalize_gateway_media_url(None, m.get("media_url"))
+        m_filename = str(m.get("media_filename") or "").strip() or _extract_filename_from_url(m_url)
+
+        if not raw_txt and not m_url and not m_filename:
+            continue
+
+        if m_type == "document" and (not raw_txt or raw_txt == "[document]"):
+            body_val = m_filename or "[document]"
+        else:
+            body_val = raw_txt or f"[{m_type}]"
+
         if ext_id:
-            dup_stmt = select(ConversaWhatsAppGroupMessage.id).where(
+            dup_stmt = select(ConversaWhatsAppGroupMessage).where(
                 ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
                 ConversaWhatsAppGroupMessage.group_id == group.id,
                 ConversaWhatsAppGroupMessage.external_id == str(ext_id),
             )
             dup_res = await session.execute(dup_stmt)
-            if dup_res.scalars().first():
+            existing_gmsg = dup_res.scalars().first()
+            if existing_gmsg:
+                updated = False
+                if m_url and existing_gmsg.media_url != m_url:
+                    existing_gmsg.media_url = m_url
+                    updated = True
+                if existing_gmsg.body in ("[document]", "") and body_val != "[document]":
+                    existing_gmsg.body = body_val
+                    updated = True
+                if updated:
+                    session.add(existing_gmsg)
                 continue
-
-        raw_txt = str(m.get("content") or "").strip()
-        m_type = str(m.get("media_type") or "text").strip().lower() or "text"
-        m_url = m.get("media_url")
-        if not raw_txt and not m_url:
-            continue
 
         is_from_me = bool(m.get("is_from_me", False))
         sender_name = str(m.get("sender_name") or ("Você" if is_from_me else "Participante")).strip()
         sender_phone = str(m.get("sender_phone") or "").strip() or None
         sender_jid = str(m.get("sender_jid") or sender_phone or "unknown@s.whatsapp.net").strip()
         ts = _parse_iso_timestamp(m.get("timestamp"))
-        body_val = raw_txt or f"[{m_type}]"
 
         g_msg = ConversaWhatsAppGroupMessage(
             workspace_id=workspace_id,
@@ -909,6 +968,7 @@ async def sync_instance_data(
                             "content": w_msg.content or w_msg.caption or "",
                             "media_type": w_msg.media_type or "text",
                             "media_url": normalized_url,
+                            "media_filename": w_msg.media_filename,
                             "is_from_me": (w_msg.direction == "outbound"),
                             "sender_name": conv.contact_name or "Participante",
                             "timestamp": w_msg.created_at.isoformat() if w_msg.created_at else None,
@@ -927,6 +987,7 @@ async def sync_instance_data(
                     media_type=w_msg.media_type or "text",
                     media_url=normalized_url,
                     media_mimetype=w_msg.media_mimetype,
+                    media_filename=w_msg.media_filename,
                     is_from_me=(w_msg.direction == "outbound"),
                     external_id=f"wamsg_{w_msg.id}",
                     msg_time=w_msg.created_at,
@@ -946,18 +1007,80 @@ async def sync_instance_data(
     }
 
 
+_WORKSPACE_INSTANCE_CACHE: dict[uuid.UUID, tuple[uuid.UUID, float]] = {}
+
+
+async def fetch_gateway_avatar(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target: str,
+) -> tuple[bytes, str] | None:
+    """Busca o avatar de um contato ou grupo no gateway whatsmeow com cache em disco."""
+    import time
+
+    cleaned_target = (target or "").strip()
+    if not cleaned_target:
+        return None
+
+    now = time.monotonic()
+    cached = _WORKSPACE_INSTANCE_CACHE.get(workspace_id)
+    instance_id: uuid.UUID | None = None
+    if cached and cached[1] > now:
+        instance_id = cached[0]
+    else:
+        inst_stmt = (
+            select(WhatsAppInstance)
+            .where(
+                WhatsAppInstance.workspace_id == workspace_id,
+                WhatsAppInstance.is_active.is_(True),
+            )
+            .order_by(
+                (WhatsAppInstance.status == "connected").desc(),
+                WhatsAppInstance.updated_at.desc(),
+            )
+            .limit(1)
+        )
+        inst_res = await session.execute(inst_stmt)
+        inst = inst_res.scalars().first()
+        if inst:
+            instance_id = inst.id
+            _WORKSPACE_INSTANCE_CACHE[workspace_id] = (instance_id, now + 60.0)
+
+    if not instance_id:
+        return None
+
+    encoded_target = urllib.parse.quote(cleaned_target)
+    url = f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance_id}/avatar?jid={encoded_target}"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200 and len(resp.content) > 100:
+                content_type = resp.headers.get("content-type", "image/jpeg")
+                return resp.content, content_type
+    except Exception:
+        return None
+    return None
+
+
 async def fetch_gateway_media(
     instance_id: uuid.UUID,
     filename: str,
 ) -> tuple[bytes, str]:
     """Busca um arquivo de mídia no container whatsapp-gateway para servir via proxy na API."""
-    safe_name = filename.split("/")[-1].split("\\")[-1]
-    url = f"{settings.WHATSAPP_GATEWAY_URL}/media/{instance_id}/{safe_name}"
+    safe_name = urllib.parse.unquote(filename).split("/")[-1].split("\\")[-1]
+    encoded_name = urllib.parse.quote(safe_name)
+    url = f"{settings.WHATSAPP_GATEWAY_URL}/media/{instance_id}/{encoded_name}"
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(url)
         if resp.status_code != 200:
             raise NotFoundException(message="Arquivo de mídia não encontrado no gateway.")
         content_type = resp.headers.get("content-type", "application/octet-stream")
+        if content_type in ("application/octet-stream", "text/plain", ""):
+            guessed, _ = mimetypes.guess_type(safe_name)
+            if guessed:
+                content_type = guessed
+            elif safe_name.lower().endswith(".kml"):
+                content_type = "application/vnd.google-earth.kml+xml"
         return resp.content, content_type
 
 
@@ -1027,6 +1150,7 @@ async def handle_webhook_event(
         raw_content = str(data.get("content", "")).strip()
         media_type = (data.get("media_type") or "").strip().lower() or "text"
         media_url = _normalize_gateway_media_url(instance.id, data.get("media_url"))
+        media_filename = str(data.get("media_filename") or "").strip() or _extract_filename_from_url(media_url)
         caption = data.get("caption")
         if caption:
             caption = str(caption).strip() or None
@@ -1040,9 +1164,11 @@ async def handle_webhook_event(
             session, instance.workspace_id, instance.id, clean_phone, contact_name
         )
 
-        # Mensagem de texto puro armazena o texto real; mídia armazena legenda se houver
+        # Mensagem de texto puro armazena o texto real; mídia armazena legenda ou nome do documento
         if media_type == "text":
             content = raw_content
+        elif media_type == "document":
+            content = caption or raw_content or media_filename or ""
         else:
             content = caption or raw_content or ""
 
@@ -1057,7 +1183,7 @@ async def handle_webhook_event(
             content=content,
             media_type=media_type,
             media_url=media_url,
-            media_filename=data.get("media_filename"),
+            media_filename=media_filename,
             media_mimetype=data.get("media_mimetype"),
             media_size_bytes=data.get("media_size_bytes"),
             caption=caption,
@@ -1077,6 +1203,7 @@ async def handle_webhook_event(
             media_type=media_type,
             media_url=media_url,
             media_mimetype=data.get("media_mimetype"),
+            media_filename=media_filename,
             is_from_me=is_from_me,
             external_id=ext_msg_id,
             msg_time=_parse_iso_timestamp(data.get("timestamp")),
@@ -1102,6 +1229,7 @@ async def handle_webhook_event(
             "content": data.get("content"),
             "media_type": data.get("media_type") or "text",
             "media_url": media_url,
+            "media_filename": data.get("media_filename"),
             "is_from_me": bool(data.get("is_from_me", False)),
             "sender_jid": data.get("sender_jid"),
             "sender_phone": data.get("sender_phone"),
@@ -1156,6 +1284,8 @@ async def handle_webhook_event(
                     content=str(m_item.get("content") or ""),
                     media_type=str(m_item.get("media_type") or "text"),
                     media_url=_normalize_gateway_media_url(instance.id, m_item.get("media_url")),
+                    media_mimetype=m_item.get("media_mimetype"),
+                    media_filename=m_item.get("media_filename"),
                     is_from_me=bool(m_item.get("is_from_me", False)),
                     external_id=str(m_item.get("message_id") or "") or None,
                     msg_time=_parse_iso_timestamp(m_item.get("timestamp")),

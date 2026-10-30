@@ -684,4 +684,80 @@ async def test_whatsapp_bridge_to_conversa_and_history_sync(client: AsyncClient)
     assert sync_btn_resp.status_code == 200
     assert sync_btn_resp.json()["status"] == "synced"
 
+    # 5. Documento recebido sem legenda preserva nome real do arquivo na Caixa de Entrada e em Grupos
+    doc_1to1_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": instance_id,
+                "message_id": "DOC_MSG_101",
+                "from_phone": "559491736180",
+                "contact_name": "Lucas Contabilidade",
+                "is_from_me": False,
+                "content": "",
+                "media_type": "document",
+                "media_filename": "GUIA INSS MES 10-2026.pdf",
+                "media_mimetype": "application/pdf",
+                "media_url": f"http://localhost:8085/media/{instance_id}/DOC_MSG_101_GUIA%20INSS%20MES%2010-2026.pdf",
+            },
+        },
+    )
+    assert doc_1to1_resp.status_code == 200
+
+    threads_after_doc = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        headers=headers,
+    )
+    doc_thread = next(
+        t for t in threads_after_doc.json() if t["contact_wa_identity"] == "559491736180"
+    )
+    t_msgs_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{doc_thread['id']}/messages",
+        headers=headers,
+    )
+    assert t_msgs_resp.status_code == 200
+    doc_msg = t_msgs_resp.json()[-1]
+    assert doc_msg["message_type"] == "document"
+    assert doc_msg["body"] == "GUIA INSS MES 10-2026.pdf"
+    assert doc_msg["media_url"] == (
+        f"/api/v1/whatsapp/media/{instance_id}/DOC_MSG_101_GUIA%20INSS%20MES%2010-2026.pdf"
+    )
+
+    doc_grp_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": instance_id,
+                "message_id": "GRP_DOC_202",
+                "group_jid": "120363049999@g.us",
+                "group_name": "Equipe Comercial VIP",
+                "participant_count": 18,
+                "sender_jid": "5511988887777@s.whatsapp.net",
+                "sender_phone": "5511988887777",
+                "sender_name": "Engenharia",
+                "is_from_me": False,
+                "content": "",
+                "media_type": "document",
+                "media_filename": "PROJETO-pinheiros-tim.kml",
+                "media_url": f"http://localhost:8085/media/{instance_id}/GRP_DOC_202_PROJETO-pinheiros-tim.kml",
+            },
+        },
+    )
+    assert doc_grp_resp.status_code == 200
+
+    g_msgs_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{groups[0]['id']}/messages",
+        headers=headers,
+    )
+    assert g_msgs_resp.status_code == 200
+    grp_doc_msg = g_msgs_resp.json()[-1]
+    assert grp_doc_msg["message_type"] == "document"
+    assert grp_doc_msg["body"] == "PROJETO-pinheiros-tim.kml"
+    assert grp_doc_msg["media_url"] == (
+        f"/api/v1/whatsapp/media/{instance_id}/GRP_DOC_202_PROJETO-pinheiros-tim.kml"
+    )
+
+
 
