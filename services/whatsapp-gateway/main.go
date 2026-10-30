@@ -1665,6 +1665,19 @@ func expandBrPhoneVariants(digits string) []string {
 	return variants
 }
 
+func safeAvatarSegment(val string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' || r == '@' {
+			return r
+		}
+		return '_'
+	}, strings.TrimSpace(val))
+	if cleaned == "" {
+		return "unknown"
+	}
+	return cleaned
+}
+
 func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.PathValue("id")
 	rawTarget := strings.TrimSpace(r.URL.Query().Get("jid"))
@@ -1680,8 +1693,7 @@ func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) 
 	var candidateJIDs []types.JID
 
 	if strings.HasSuffix(rawTarget, "@g.us") {
-		safeName := sanitizeFilename(rawTarget) + ".jpg"
-		candidateFiles = append(candidateFiles, safeName)
+		candidateFiles = append(candidateFiles, safeAvatarSegment(rawTarget)+".jpg", sanitizeFilename(rawTarget)+".jpg")
 		if parsed, err := types.ParseJID(rawTarget); err == nil {
 			candidateJIDs = append(candidateJIDs, parsed)
 		}
@@ -1699,14 +1711,22 @@ func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) 
 		}
 
 		digits := cleanPhoneNumber(cleaned)
-		if len(digits) >= 10 && len(digits) <= 15 {
+		if len(digits) >= 10 && len(digits) <= 18 {
 			for _, v := range expandBrPhoneVariants(digits) {
 				jidStr := v + "@s.whatsapp.net"
-				candidateFiles = append(candidateFiles, sanitizeFilename(jidStr)+".jpg", sanitizeFilename(v)+".jpg")
-				candidateJIDs = append(candidateJIDs, types.NewJID(v, types.DefaultUserServer))
+				candidateFiles = append(
+					candidateFiles,
+					safeAvatarSegment(jidStr)+".jpg",
+					safeAvatarSegment(v)+".jpg",
+					sanitizeFilename(jidStr)+".jpg",
+					sanitizeFilename(v)+".jpg",
+				)
+				if len(v) <= 15 {
+					candidateJIDs = append(candidateJIDs, types.NewJID(v, types.DefaultUserServer))
+				}
 			}
 		} else if strings.Contains(rawTarget, "@") {
-			candidateFiles = append(candidateFiles, sanitizeFilename(rawTarget)+".jpg")
+			candidateFiles = append(candidateFiles, safeAvatarSegment(rawTarget)+".jpg", sanitizeFilename(rawTarget)+".jpg")
 			if parsed, err := types.ParseJID(rawTarget); err == nil {
 				candidateJIDs = append(candidateJIDs, parsed)
 			}
@@ -1767,7 +1787,7 @@ func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) 
 					imgBytes, readErr := io.ReadAll(respImg.Body)
 					_ = respImg.Body.Close()
 					if readErr == nil && len(imgBytes) > 100 {
-						outName := sanitizeFilename(targetJID.String()) + ".jpg"
+						outName := safeAvatarSegment(targetJID.String()) + ".jpg"
 						outPath := filepath.Join(avatarsDir, outName)
 						_ = os.WriteFile(outPath, imgBytes, 0644)
 						w.Header().Set("Content-Type", "image/jpeg")
