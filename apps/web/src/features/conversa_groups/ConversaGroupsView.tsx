@@ -6,6 +6,7 @@ import {
   IconRefresh,
   IconSearch,
   IconSend,
+  IconSettings,
   IconUsersGroup,
   IconX,
 } from "@tabler/icons-react";
@@ -13,6 +14,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
+import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -79,6 +81,7 @@ export const ConversaGroupsView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [monitoredOnly, setMonitoredOnly] = useState(false);
+  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
 
   // Create group form
   const [showCreateGroup, setShowCreateGroup] = useState(false);
@@ -295,6 +298,19 @@ export const ConversaGroupsView: React.FC = () => {
               >
                 <IconRefresh size={13} />
               </Button>
+              {activeWorkspace.role === "owner" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title="Painel de Operações: Grupos"
+                  aria-label="Painel de Operações de Grupos"
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
+                >
+                  <IconSettings size={13} />
+                </Button>
+              )}
             </div>
           </div>
 
@@ -623,6 +639,16 @@ export const ConversaGroupsView: React.FC = () => {
           </>
         )}
       </section>
+
+      {activeWorkspace.role === "owner" && (
+        <SliceSettingsDrawer
+          open={isSliceDrawerOpen}
+          onClose={() => setIsSliceDrawerOpen(false)}
+          sliceId="conversa_groups"
+          sliceLabel="Grupos de WhatsApp"
+          sliceSlug="app/conversa/grupos"
+        />
+      )}
     </div>
   );
 };
