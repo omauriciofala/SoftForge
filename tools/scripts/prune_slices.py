@@ -62,6 +62,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0016_add_knowledge_slice_and_pgvector": "knowledge",
     "0020_add_ai_chat_slice": "ai_chat",
     "0022_add_conversa_phase2_slices": "whatsapp",
+    "0023_add_conversa_phase3_slices": "whatsapp",
 }
 
 
@@ -229,6 +230,10 @@ def prune_slices(
                 "conversa_social",
                 "conversa_contacts",
                 "conversa_channels",
+                "conversa_pipeline",
+                "conversa_bookings",
+                "conversa_agent",
+                "conversa_results",
             ):
                 conv_web = web_features_dir / conv_feat
                 if conv_web.exists():

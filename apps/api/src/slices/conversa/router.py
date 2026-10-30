@@ -8,6 +8,13 @@ from src.core.database import get_db
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.conversa.schemas import (
+    ConversaAgentConfigResponse,
+    ConversaAgentConfigUpdate,
+    ConversaBookingCreate,
+    ConversaBookingResponse,
+    ConversaBookingUpdate,
+    ConversaCapiEventCreate,
+    ConversaCapiEventResponse,
     ConversaChannelCreate,
     ConversaChannelResponse,
     ConversaChannelUpdate,
@@ -21,6 +28,13 @@ from src.slices.conversa.schemas import (
     ConversaGroupResponse,
     ConversaGroupUpdate,
     ConversaInboundMessageIngest,
+    ConversaLabRunResponse,
+    ConversaLabSimulationRequest,
+    ConversaLeadCreate,
+    ConversaLeadResponse,
+    ConversaLeadStageMoveRequest,
+    ConversaLeadUpdate,
+    ConversaResultsSummaryResponse,
     ConversaSocialInteractionCreate,
     ConversaSocialInteractionResponse,
     ConversaSocialPostCreate,
@@ -37,33 +51,49 @@ from src.slices.conversa.schemas import (
     ConversaThreadUpdate,
 )
 from src.slices.conversa.service import (
+    create_booking,
+    create_capi_event,
     create_channel,
     create_contact,
     create_group,
     create_group_message,
+    create_lead,
     create_or_get_thread,
     create_social_interaction,
     create_social_post,
     create_template,
+    delete_booking,
     delete_channel,
     delete_contact,
+    delete_lead,
     delete_template,
+    get_or_create_agent_config,
+    get_results_summary,
     ingest_inbound_message,
+    list_bookings,
+    list_capi_events,
     list_channels,
     list_contacts,
     list_group_messages,
     list_groups,
+    list_lab_runs,
+    list_leads,
     list_social_interactions,
     list_social_posts,
     list_templates,
     list_thread_messages,
     list_threads,
+    move_lead_stage,
     patch_contact_ficha,
     reply_to_social_interaction,
+    run_lab_simulation,
     send_thread_message,
+    update_agent_config,
+    update_booking,
     update_channel,
     update_contact,
     update_group,
+    update_lead,
     update_social_interaction_status,
     update_template,
     update_thread,
@@ -71,7 +101,7 @@ from src.slices.conversa.service import (
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
-router = APIRouter(tags=["Conversa CRM (Fase 2)"])
+router = APIRouter(tags=["Conversa CRM"])
 
 
 # =========================================================================
@@ -608,3 +638,288 @@ async def update_social_interaction_status_endpoint(
 ) -> ConversaSocialInteractionResponse:
     _ = membership
     return await update_social_interaction_status(session, workspace_id, interaction_id, req)
+
+
+# =========================================================================
+# 7. Pipeline Kanban (`/workspaces/{workspace_id}/conversa/leads`) — Fase 3
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/leads",
+    response_model=list[ConversaLeadResponse],
+    summary="Listar Leads do Pipeline Kanban do App Conversa",
+)
+async def get_leads_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    stage: str | None = Query(default=None),
+    include_tests: bool = Query(default=False),
+) -> list[ConversaLeadResponse]:
+    _ = membership
+    return await list_leads(session, workspace_id, stage, include_tests)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/leads",
+    response_model=ConversaLeadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar card de Lead no Pipeline Kanban",
+)
+async def create_lead_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaLeadCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaLeadResponse:
+    _ = membership
+    return await create_lead(
+        session,
+        workspace_id,
+        req,
+        actor_name=current_user.full_name or current_user.email,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/leads/{lead_id}/move",
+    response_model=ConversaLeadResponse,
+    summary="Mover Lead de estágio no Kanban com registro auditável de transição",
+)
+async def move_lead_stage_endpoint(
+    workspace_id: uuid.UUID,
+    lead_id: uuid.UUID,
+    req: ConversaLeadStageMoveRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaLeadResponse:
+    _ = membership
+    return await move_lead_stage(
+        session,
+        workspace_id,
+        lead_id,
+        req,
+        actor_name=current_user.full_name or current_user.email,
+    )
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/leads/{lead_id}",
+    response_model=ConversaLeadResponse,
+    summary="Atualizar dados de um Lead no Pipeline Kanban",
+)
+async def update_lead_endpoint(
+    workspace_id: uuid.UUID,
+    lead_id: uuid.UUID,
+    req: ConversaLeadUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaLeadResponse:
+    _ = membership
+    return await update_lead(session, workspace_id, lead_id, req)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/leads/{lead_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover Lead do Pipeline Kanban",
+)
+async def delete_lead_endpoint(
+    workspace_id: uuid.UUID,
+    lead_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_lead(session, workspace_id, lead_id)
+
+
+# =========================================================================
+# 8. Agenda & Compromissos (`/workspaces/{workspace_id}/conversa/bookings`) — Fase 3
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/bookings",
+    response_model=list[ConversaBookingResponse],
+    summary="Listar compromissos da Agenda do App Conversa",
+)
+async def get_bookings_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = Query(default=None, alias="status"),
+    specialist_name: str | None = Query(default=None),
+) -> list[ConversaBookingResponse]:
+    _ = membership
+    return await list_bookings(session, workspace_id, status_filter, specialist_name)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/bookings",
+    response_model=ConversaBookingResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Agendar compromisso (com prevenção de double-booking por especialista)",
+)
+async def create_booking_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaBookingCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaBookingResponse:
+    _ = membership
+    return await create_booking(session, workspace_id, req)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/bookings/{booking_id}",
+    response_model=ConversaBookingResponse,
+    summary="Atualizar status ou horário de compromisso na Agenda",
+)
+async def update_booking_endpoint(
+    workspace_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    req: ConversaBookingUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaBookingResponse:
+    _ = membership
+    return await update_booking(session, workspace_id, booking_id, req)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/bookings/{booking_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover compromisso da Agenda",
+)
+async def delete_booking_endpoint(
+    workspace_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_booking(session, workspace_id, booking_id)
+
+
+# =========================================================================
+# 9. Agente IA & Laboratório (`/workspaces/{workspace_id}/conversa/agent`) — Fase 3
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/agent/config",
+    response_model=ConversaAgentConfigResponse,
+    summary="Obter configuração do Agente IA de Atendimento do Workspace",
+)
+async def get_agent_config_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaAgentConfigResponse:
+    _ = membership
+    cfg = await get_or_create_agent_config(session, workspace_id)
+    return ConversaAgentConfigResponse.model_validate(cfg)
+
+
+@router.put(
+    "/workspaces/{workspace_id}/conversa/agent/config",
+    response_model=ConversaAgentConfigResponse,
+    summary="Atualizar prompt, campos de qualificação, coalesce e Bot API do Agente IA",
+)
+async def update_agent_config_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaAgentConfigUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaAgentConfigResponse:
+    _ = membership
+    cfg = await update_agent_config(session, workspace_id, req)
+    return ConversaAgentConfigResponse.model_validate(cfg)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/agent/lab/runs",
+    response_model=list[ConversaLabRunResponse],
+    summary="Listar simulações do Laboratório de Testes do Agente IA (Juiz LLM)",
+)
+async def get_lab_runs_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaLabRunResponse]:
+    _ = membership
+    items = await list_lab_runs(session, workspace_id)
+    return [ConversaLabRunResponse.model_validate(i) for i in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/agent/lab/runs",
+    response_model=ConversaLabRunResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Executar simulação com persona sintética (is_test=True) e avaliação por Juiz LLM",
+)
+async def run_lab_simulation_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaLabSimulationRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaLabRunResponse:
+    _ = membership
+    run = await run_lab_simulation(session, workspace_id, req)
+    return ConversaLabRunResponse.model_validate(run)
+
+
+# =========================================================================
+# 10. Resultados & Meta Ads CAPI (`/workspaces/{workspace_id}/conversa/results`) — Fase 3
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/results/summary",
+    response_model=ConversaResultsSummaryResponse,
+    summary="Obter resumo consolidado de Funil, Performance IA e CAPI (exclui is_test=True)",
+)
+async def get_results_summary_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaResultsSummaryResponse:
+    _ = membership
+    return await get_results_summary(session, workspace_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/results/capi-events",
+    response_model=list[ConversaCapiEventResponse],
+    summary="Listar eventos de conversão enviados para a Meta Conversions API (ctwa_clid)",
+)
+async def get_capi_events_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaCapiEventResponse]:
+    _ = membership
+    items = await list_capi_events(session, workspace_id)
+    return [ConversaCapiEventResponse.model_validate(i) for i in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/results/capi-events",
+    response_model=ConversaCapiEventResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Disparar evento de conversão para a Meta Conversions API (Lead, Schedule, Purchase)",
+)
+async def create_capi_event_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaCapiEventCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCapiEventResponse:
+    _ = membership
+    item = await create_capi_event(session, workspace_id, req)
+    return ConversaCapiEventResponse.model_validate(item)
+

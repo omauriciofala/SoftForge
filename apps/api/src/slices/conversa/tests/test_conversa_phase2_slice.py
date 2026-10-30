@@ -409,3 +409,273 @@ async def test_conversa_groups_and_social_gbp(client: AsyncClient) -> None:
     assert reviews_only.status_code == 200
     assert len(reviews_only.json()) == 1
     assert reviews_only.json()[0]["id"] == review_id
+
+
+@pytest.mark.asyncio
+async def test_conversa_pipeline_kanban_and_audited_stage_events(client: AsyncClient) -> None:
+    """Valida criação de Lead no Kanban e trilha auditada de mudanças de estágio (StageEvent)."""
+    workspace_id, headers = await _setup_workspace(client, "pipeline")
+
+    contact_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "Fernanda Costa",
+            "wa_identity": "5511955554444@s.whatsapp.net",
+            "phone": "5511955554444",
+            "channel": "whatsapp",
+            "ctwa_clid": "CTWA_AD_CLICK_123",
+        },
+        headers=headers,
+    )
+    assert contact_resp.status_code == 201
+    contact_id = contact_resp.json()["id"]
+
+    # 1. Criar Lead no estágio 'novo'
+    lead_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/leads",
+        json={
+            "contact_id": contact_id,
+            "title": "Implante Protocolo Superior",
+            "stage": "novo",
+            "estimated_value_cents": 1250000,
+            "source": "anuncio",
+            "ctwa_clid": "CTWA_AD_CLICK_123",
+        },
+        headers=headers,
+    )
+    assert lead_resp.status_code == 201
+    lead_data = lead_resp.json()
+    lead_id = lead_data["id"]
+    assert lead_data["stage"] == "novo"
+    assert lead_data["contact_name"] == "Fernanda Costa"
+    assert len(lead_data["stage_events"]) == 1
+    assert lead_data["stage_events"][0]["to_stage"] == "novo"
+
+    # 2. Mover para 'qualificado' pela IA
+    move_1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/leads/{lead_id}/move",
+        json={
+            "to_stage": "qualificado",
+            "actor_type": "ai",
+            "reason": "Cliente confirmou disponibilidade financeira e urgência.",
+        },
+        headers=headers,
+    )
+    assert move_1.status_code == 200
+    assert move_1.json()["stage"] == "qualificado"
+    assert move_1.json()["closed_at"] is None
+    assert len(move_1.json()["stage_events"]) == 2
+
+    # 3. Mover para 'ganho' pelo operador humano -> preenche closed_at
+    move_2 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/leads/{lead_id}/move",
+        json={
+            "to_stage": "ganho",
+            "actor_type": "operator",
+            "reason": "Contrato assinado presencialmente.",
+        },
+        headers=headers,
+    )
+    assert move_2.status_code == 200
+    moved_lead = move_2.json()
+    assert moved_lead["stage"] == "ganho"
+    assert moved_lead["closed_at"] is not None
+    assert len(moved_lead["stage_events"]) == 3
+    last_ev = moved_lead["stage_events"][-1]
+    assert last_ev["from_stage"] == "qualificado"
+    assert last_ev["to_stage"] == "ganho"
+    assert last_ev["reason"] == "Contrato assinado presencialmente."
+
+
+@pytest.mark.asyncio
+async def test_conversa_bookings_and_double_booking_conflict(client: AsyncClient) -> None:
+    """Valida criação de compromissos na Agenda e bloqueio 409 contra double-booking do mesmo especialista."""
+    workspace_id, headers = await _setup_workspace(client, "bookings")
+
+    # 1. Criar primeiro agendamento para Dr. Roberto das 14:00 às 15:00
+    b1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/bookings",
+        json={
+            "title": "Avaliação Inicial — Marcos",
+            "specialist_name": "Dr. Roberto",
+            "starts_at": "2026-11-10T14:00:00Z",
+            "ends_at": "2026-11-10T15:00:00Z",
+        },
+        headers=headers,
+    )
+    assert b1.status_code == 201
+    b1_id = b1.json()["id"]
+
+    # 2. Tentar criar agendamento conflitante (14:30 às 15:30) para o mesmo Dr. Roberto -> 409
+    b_conflict = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/bookings",
+        json={
+            "title": "Avaliação Conflitante",
+            "specialist_name": "Dr. Roberto",
+            "starts_at": "2026-11-10T14:30:00Z",
+            "ends_at": "2026-11-10T15:30:00Z",
+        },
+        headers=headers,
+    )
+    assert b_conflict.status_code == 409
+    assert b_conflict.json()["error"] == "BOOKING_SLOT_CONFLICT"
+
+    # 3. Agendar no mesmo horário para outra especialista (Dra. Helena) -> 201 permitido
+    b_other = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/bookings",
+        json={
+            "title": "Retorno — Dra. Helena",
+            "specialist_name": "Dra. Helena",
+            "starts_at": "2026-11-10T14:30:00Z",
+            "ends_at": "2026-11-10T15:30:00Z",
+        },
+        headers=headers,
+    )
+    assert b_other.status_code == 201
+
+    # 4. Cancelar o agendamento original do Dr. Roberto libera o horário
+    cancel_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/bookings/{b1_id}",
+        json={"status": "cancelled"},
+        headers=headers,
+    )
+    assert cancel_resp.status_code == 200
+    assert cancel_resp.json()["status"] == "cancelled"
+
+    b_after_cancel = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/bookings",
+        json={
+            "title": "Novo Encaixe — Dr. Roberto",
+            "specialist_name": "Dr. Roberto",
+            "starts_at": "2026-11-10T14:15:00Z",
+            "ends_at": "2026-11-10T15:00:00Z",
+        },
+        headers=headers,
+    )
+    assert b_after_cancel.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_conversa_agent_lab_and_results_capi_isolation(client: AsyncClient) -> None:
+    """
+    Valida:
+    - Configuração do Agente de IA + simulador de Laboratório com nota do Juiz de IA.
+    - Isolamento estrito de dados de teste (is_test=True) nas métricas reais de Resultados.
+    - Disparo de evento Meta CAPI herdando ctwa_clid do lead.
+    """
+    workspace_id, headers = await _setup_workspace(client, "results")
+
+    # 1. Obter e atualizar configuração do Agente de IA
+    cfg_get = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/agent/config",
+        headers=headers,
+    )
+    assert cfg_get.status_code == 200
+    assert cfg_get.json()["agent_name"] == "Assistente Conversa IA"
+
+    cfg_put = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/conversa/agent/config",
+        json={
+            "agent_name": "Sofia Concierge",
+            "qualification_fields": ["interesse", "orcamento", "prazo"],
+            "handoff_keywords": ["humano", "atendente", "reclamacao"],
+            "external_bot_enabled": True,
+            "external_bot_url": "https://bot.redepronta.com/webhook",
+            "external_bot_token": "SECRET_BOT_TOKEN_4321",
+        },
+        headers=headers,
+    )
+    assert cfg_put.status_code == 200
+    assert cfg_put.json()["agent_name"] == "Sofia Concierge"
+    assert cfg_put.json()["external_bot_token_last4"] == "••••4321"
+    assert len(cfg_put.json()["qualification_fields"]) == 3
+
+    # 2. Executar bateria de simulação no Laboratório (is_test=True)
+    lab_run = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/agent/lab/runs",
+        json={
+            "persona_name": "Lead perguntando preço e agendamento",
+            "scenario_prompt": "Cliente interessado em avaliação rápida",
+            "customer_message": "Olá, qual o valor da consulta? Meu orçamento é R$ 3.500 e tenho urgência.",
+        },
+        headers=headers,
+    )
+    assert lab_run.status_code == 201
+    lab_data = lab_run.json()
+    assert lab_data["is_test"] is True
+    assert lab_data["judge_score"] >= 70
+    assert lab_data["judge_verdict"] in ("approved", "needs_tuning")
+
+    # 3. Criar um contato real com ctwa_clid + Lead real ganho (R$ 3.500,00)
+    real_contact = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "Cliente Real Meta Ads",
+            "wa_identity": "5511933332222@s.whatsapp.net",
+            "phone": "5511933332222",
+            "source": "anuncio",
+            "ctwa_clid": "CTWA_REAL_999",
+        },
+        headers=headers,
+    )
+    real_contact_id = real_contact.json()["id"]
+
+    real_lead = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/leads",
+        json={
+            "contact_id": real_contact_id,
+            "title": "Tratamento Completo",
+            "stage": "ganho",
+            "estimated_value_cents": 350000,
+            "source": "anuncio",
+            "ctwa_clid": "CTWA_REAL_999",
+            "is_test": False,
+        },
+        headers=headers,
+    )
+    assert real_lead.status_code == 201
+    real_lead_id = real_lead.json()["id"]
+
+    # 4. Criar Lead de teste do Lab (is_test=True, R$ 99.999,00) -> NÃO pode contaminar o funil real
+    test_lead = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/leads",
+        json={
+            "contact_id": real_contact_id,
+            "title": "Lead Sintético Lab",
+            "stage": "ganho",
+            "estimated_value_cents": 9999900,
+            "is_test": True,
+        },
+        headers=headers,
+    )
+    assert test_lead.status_code == 201
+
+    # 5. Disparar evento Meta CAPI para o lead real (herda ctwa_clid automaticamente)
+    capi_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/results/capi-events",
+        json={
+            "lead_id": real_lead_id,
+            "event_name": "Purchase",
+            "value_cents": 350000,
+            "currency": "BRL",
+        },
+        headers=headers,
+    )
+    assert capi_resp.status_code == 201
+    assert capi_resp.json()["ctwa_clid"] == "CTWA_REAL_999"
+    assert capi_resp.json()["status"] == "sent"
+
+    # 6. Conferir sumário executivo de Resultados (garantindo isolamento de is_test=True)
+    summary_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/results/summary",
+        headers=headers,
+    )
+    assert summary_resp.status_code == 200
+    summary = summary_resp.json()
+    assert summary["total_leads"] == 1
+    assert summary["stage_counts"].get("ganho") == 1
+    assert summary["won_value_cents"] == 350000
+    assert summary["capi_events_count"] == 1
+    assert summary["ctwa_attributed_leads"] == 1
+    assert summary["avg_lab_judge_score"] >= 70
+

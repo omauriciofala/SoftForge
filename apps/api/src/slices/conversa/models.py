@@ -371,3 +371,251 @@ class ConversaSocialInteraction(Base):
         back_populates="interactions",
         lazy="selectin",
     )
+
+
+# =========================================================================
+# 7. Pipeline Kanban (`conversa_pipeline`) — Fase 3
+# =========================================================================
+
+
+class ConversaLead(Base):
+    """Card de Lead no Pipeline Kanban do App Conversa CRM."""
+
+    __tablename__ = "conversa_leads"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    contact_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_contacts.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    stage: Mapped[str] = mapped_column(
+        String(40),
+        default="novo",
+        index=True,
+        nullable=False,
+    )  # novo | qualificado | agendado | proposta | ganho | perdido
+    estimated_value_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    source: Mapped[str] = mapped_column(
+        String(40),
+        default="organico",
+        index=True,
+        nullable=False,
+    )
+    ctwa_clid: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    campaign_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    assigned_to_name: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    contact: Mapped[ConversaContact] = relationship("ConversaContact", lazy="selectin")
+    stage_events: Mapped[list["ConversaLeadStageEvent"]] = relationship(
+        "ConversaLeadStageEvent",
+        back_populates="lead",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+
+class ConversaLeadStageEvent(Base):
+    """Histórico auditável de transição de estágio de um Lead no Pipeline Kanban."""
+
+    __tablename__ = "conversa_lead_stage_events"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    lead_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_leads.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    from_stage: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    to_stage: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_type: Mapped[str] = mapped_column(
+        String(30),
+        default="operator",
+        nullable=False,
+    )  # operator | ai | system
+    actor_name: Mapped[str] = mapped_column(String(140), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    lead: Mapped[ConversaLead] = relationship("ConversaLead", back_populates="stage_events")
+
+
+# =========================================================================
+# 8. Agenda & Compromissos (`conversa_bookings`) — Fase 3
+# =========================================================================
+
+
+class ConversaBooking(Base):
+    """Compromisso / Reunião agendada no App Conversa (com prevenção de double-booking)."""
+
+    __tablename__ = "conversa_bookings"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    contact_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_contacts.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_leads.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    specialist_name: Mapped[str] = mapped_column(
+        String(140),
+        default="Especialista Principal",
+        index=True,
+        nullable=False,
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(30),
+        default="scheduled",
+        index=True,
+        nullable=False,
+    )  # scheduled | confirmed | completed | cancelled | no_show
+    meeting_provider: Mapped[str] = mapped_column(
+        String(40),
+        default="google_meet",
+        nullable=False,
+    )  # google_meet | zoom | presencial | whatsapp_call
+    meeting_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    contact: Mapped[ConversaContact | None] = relationship("ConversaContact", lazy="selectin")
+
+
+# =========================================================================
+# 9. Agente IA, Cérebros Externos e Laboratório (`conversa_agent`) — Fase 3
+# =========================================================================
+
+
+class ConversaAgentConfig(Base):
+    """Configuração do Agente IA de Atendimento, Coalesce e Bot API externa por Workspace."""
+
+    __tablename__ = "conversa_agent_configs"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+    agent_name: Mapped[str] = mapped_column(
+        String(120),
+        default="Assistente Conversa IA",
+        nullable=False,
+    )
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    model_provider: Mapped[str] = mapped_column(String(40), default="openai", nullable=False)
+    model_name: Mapped[str] = mapped_column(String(80), default="gpt-4o-mini", nullable=False)
+    system_prompt: Mapped[str] = mapped_column(
+        Text,
+        default="Você é um consultor prestativo e objetivo. Qualifique o cliente perguntando interesse, urgência e orçamento.",
+        nullable=False,
+    )
+    qualification_fields: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        nullable=False,
+    )
+    handoff_keywords: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        nullable=False,
+    )
+    coalesce_window_ms: Mapped[int] = mapped_column(Integer, default=2500, nullable=False)
+    external_bot_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    external_bot_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    external_bot_token_last4: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+
+class ConversaLabRun(Base):
+    """Execução de simulação no Laboratório de Testes do Agente IA com avaliação de Juiz LLM (is_test=True)."""
+
+    __tablename__ = "conversa_lab_runs"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    persona_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    scenario_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    customer_message: Mapped[str] = mapped_column(Text, nullable=False)
+    agent_reply: Mapped[str] = mapped_column(Text, nullable=False)
+    extracted_ficha: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    judge_score: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    judge_verdict: Mapped[str] = mapped_column(
+        String(30),
+        default="approved",
+        nullable=False,
+    )  # approved | needs_improvement | failed
+    judge_feedback: Mapped[str] = mapped_column(Text, nullable=False)
+    is_test: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+# =========================================================================
+# 10. Resultados & Atribuição Meta Ads CAPI (`conversa_results`) — Fase 3
+# =========================================================================
+
+
+class ConversaCapiEvent(Base):
+    """Registro de evento de conversão disparado para a Meta Conversions API (CAPI / ctwa_clid)."""
+
+    __tablename__ = "conversa_capi_events"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_leads.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    event_name: Mapped[str] = mapped_column(
+        String(60),
+        index=True,
+        nullable=False,
+    )  # Lead | QualifiedLead | Schedule | Purchase
+    ctwa_clid: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    value_cents: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    currency: Mapped[str] = mapped_column(String(10), default="BRL", nullable=False)
+    pixel_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(30),
+        default="sent",
+        nullable=False,
+    )  # sent | queued | failed
+    payload_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+

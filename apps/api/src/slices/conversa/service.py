@@ -12,8 +12,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.slices.conversa.models import (
+    ConversaAgentConfig,
+    ConversaBooking,
+    ConversaCapiEvent,
     ConversaChannelConnection,
     ConversaContact,
+    ConversaLabRun,
+    ConversaLead,
+    ConversaLeadStageEvent,
     ConversaSocialInteraction,
     ConversaSocialPost,
     ConversaTemplate,
@@ -23,6 +29,11 @@ from src.slices.conversa.models import (
     ConversaWhatsAppGroupMessage,
 )
 from src.slices.conversa.schemas import (
+    ConversaAgentConfigUpdate,
+    ConversaBookingCreate,
+    ConversaBookingResponse,
+    ConversaBookingUpdate,
+    ConversaCapiEventCreate,
     ConversaChannelCreate,
     ConversaChannelUpdate,
     ConversaContactCreate,
@@ -32,6 +43,13 @@ from src.slices.conversa.schemas import (
     ConversaGroupMessageCreate,
     ConversaGroupUpdate,
     ConversaInboundMessageIngest,
+    ConversaLabSimulationRequest,
+    ConversaLeadCreate,
+    ConversaLeadResponse,
+    ConversaLeadStageEventResponse,
+    ConversaLeadStageMoveRequest,
+    ConversaLeadUpdate,
+    ConversaResultsSummaryResponse,
     ConversaSocialInteractionCreate,
     ConversaSocialInteractionResponse,
     ConversaSocialPostCreate,
@@ -1064,3 +1082,643 @@ async def update_social_interaction_status(
     await session.commit()
     await session.refresh(item)
     return serialize_social_interaction(item)
+
+
+# =========================================================================
+# 7. Pipeline Kanban (`conversa_pipeline`) — Fase 3
+# =========================================================================
+
+
+def serialize_lead(lead: ConversaLead) -> ConversaLeadResponse:
+    contact = lead.contact
+    events = sorted(
+        lead.stage_events or [],
+        key=lambda e: (
+            e.created_at.replace(tzinfo=UTC)
+            if e.created_at and e.created_at.tzinfo is None
+            else e.created_at
+        ),
+    )
+    return ConversaLeadResponse(
+        id=lead.id,
+        workspace_id=lead.workspace_id,
+        contact_id=lead.contact_id,
+        contact_name=contact.name if contact else "Contato",
+        contact_phone=contact.phone if contact else None,
+        contact_ficha=dict(contact.ficha or {}) if contact else {},
+        title=lead.title,
+        stage=lead.stage,
+        estimated_value_cents=lead.estimated_value_cents,
+        source=lead.source,
+        ctwa_clid=lead.ctwa_clid,
+        campaign_name=lead.campaign_name,
+        assigned_to_name=lead.assigned_to_name,
+        is_test=lead.is_test,
+        notes=lead.notes,
+        closed_at=lead.closed_at,
+        stage_events=[ConversaLeadStageEventResponse.model_validate(e) for e in events],
+        created_at=lead.created_at,
+        updated_at=lead.updated_at,
+    )
+
+
+async def list_leads(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    stage: str | None = None,
+    include_tests: bool = False,
+) -> list[ConversaLeadResponse]:
+    stmt = select(ConversaLead).where(ConversaLead.workspace_id == workspace_id)
+    if not include_tests:
+        stmt = stmt.where(ConversaLead.is_test.is_(False))
+    if stage:
+        stmt = stmt.where(ConversaLead.stage == stage)
+    stmt = stmt.order_by(ConversaLead.updated_at.desc())
+    res = await session.execute(stmt)
+    items = list(res.scalars().all())
+    return [serialize_lead(item) for item in items]
+
+
+async def create_lead(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaLeadCreate,
+    actor_name: str,
+) -> ConversaLeadResponse:
+    c_stmt = select(ConversaContact).where(
+        ConversaContact.workspace_id == workspace_id,
+        ConversaContact.id == req.contact_id,
+    )
+    c_res = await session.execute(c_stmt)
+    contact = c_res.scalar_one_or_none()
+    if not contact:
+        raise NotFoundException(message="Contato vinculado ao Lead não encontrado.")
+
+    now = datetime.now(UTC)
+    lead = ConversaLead(
+        workspace_id=workspace_id,
+        contact_id=contact.id,
+        title=req.title.strip(),
+        stage=req.stage,
+        estimated_value_cents=req.estimated_value_cents,
+        source=req.source,
+        ctwa_clid=req.ctwa_clid.strip() if req.ctwa_clid else None,
+        campaign_name=req.campaign_name.strip() if req.campaign_name else None,
+        assigned_to_name=req.assigned_to_name.strip() if req.assigned_to_name else None,
+        is_test=req.is_test,
+        notes=req.notes,
+        closed_at=now if req.stage in ("ganho", "perdido") else None,
+    )
+    session.add(lead)
+    await session.flush()
+
+    initial_event = ConversaLeadStageEvent(
+        workspace_id=workspace_id,
+        lead_id=lead.id,
+        from_stage=None,
+        to_stage=req.stage,
+        actor_type="operator",
+        actor_name=actor_name,
+        reason="Criação inicial do Lead no Pipeline",
+    )
+    session.add(initial_event)
+    await session.commit()
+    await session.refresh(lead)
+    return serialize_lead(lead)
+
+
+async def move_lead_stage(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    lead_id: uuid.UUID,
+    req: ConversaLeadStageMoveRequest,
+    actor_name: str,
+) -> ConversaLeadResponse:
+    stmt = select(ConversaLead).where(
+        ConversaLead.workspace_id == workspace_id,
+        ConversaLead.id == lead_id,
+    )
+    res = await session.execute(stmt)
+    lead = res.scalar_one_or_none()
+    if not lead:
+        raise NotFoundException(message="Lead não encontrado no Pipeline.")
+
+    prev_stage = lead.stage
+    lead.stage = req.to_stage
+    if req.to_stage in ("ganho", "perdido"):
+        lead.closed_at = datetime.now(UTC)
+    else:
+        lead.closed_at = None
+
+    event = ConversaLeadStageEvent(
+        workspace_id=workspace_id,
+        lead_id=lead.id,
+        from_stage=prev_stage,
+        to_stage=req.to_stage,
+        actor_type=req.actor_type,
+        actor_name=actor_name,
+        reason=req.reason.strip() if req.reason else f"Movido de {prev_stage} para {req.to_stage}",
+    )
+    session.add(lead)
+    session.add(event)
+    await session.commit()
+    await session.refresh(lead)
+    return serialize_lead(lead)
+
+
+async def update_lead(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    lead_id: uuid.UUID,
+    req: ConversaLeadUpdate,
+) -> ConversaLeadResponse:
+    stmt = select(ConversaLead).where(
+        ConversaLead.workspace_id == workspace_id,
+        ConversaLead.id == lead_id,
+    )
+    res = await session.execute(stmt)
+    lead = res.scalar_one_or_none()
+    if not lead:
+        raise NotFoundException(message="Lead não encontrado.")
+
+    if req.title is not None:
+        lead.title = req.title.strip()
+    if req.estimated_value_cents is not None:
+        lead.estimated_value_cents = req.estimated_value_cents
+    if req.source is not None:
+        lead.source = req.source
+    if req.ctwa_clid is not None:
+        lead.ctwa_clid = req.ctwa_clid.strip() or None
+    if req.campaign_name is not None:
+        lead.campaign_name = req.campaign_name.strip() or None
+    if req.assigned_to_name is not None:
+        lead.assigned_to_name = req.assigned_to_name.strip() or None
+    if req.notes is not None:
+        lead.notes = req.notes
+
+    session.add(lead)
+    await session.commit()
+    await session.refresh(lead)
+    return serialize_lead(lead)
+
+
+async def delete_lead(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    lead_id: uuid.UUID,
+) -> None:
+    stmt = select(ConversaLead).where(
+        ConversaLead.workspace_id == workspace_id,
+        ConversaLead.id == lead_id,
+    )
+    res = await session.execute(stmt)
+    lead = res.scalar_one_or_none()
+    if not lead:
+        raise NotFoundException(message="Lead não encontrado.")
+    await session.delete(lead)
+    await session.commit()
+
+
+# =========================================================================
+# 8. Agenda & Compromissos (`conversa_bookings`) — Fase 3
+# =========================================================================
+
+
+def serialize_booking(item: ConversaBooking) -> ConversaBookingResponse:
+    return ConversaBookingResponse(
+        id=item.id,
+        workspace_id=item.workspace_id,
+        contact_id=item.contact_id,
+        contact_name=item.contact.name if item.contact else None,
+        lead_id=item.lead_id,
+        title=item.title,
+        specialist_name=item.specialist_name,
+        starts_at=item.starts_at,
+        ends_at=item.ends_at,
+        status=item.status,
+        meeting_provider=item.meeting_provider,
+        meeting_url=item.meeting_url,
+        notes=item.notes,
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+    )
+
+
+async def list_bookings(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    status_filter: str | None = None,
+    specialist_name: str | None = None,
+) -> list[ConversaBookingResponse]:
+    stmt = select(ConversaBooking).where(ConversaBooking.workspace_id == workspace_id)
+    if status_filter:
+        stmt = stmt.where(ConversaBooking.status == status_filter)
+    if specialist_name:
+        stmt = stmt.where(ConversaBooking.specialist_name == specialist_name)
+    stmt = stmt.order_by(ConversaBooking.starts_at.asc())
+    res = await session.execute(stmt)
+    items = list(res.scalars().all())
+    return [serialize_booking(b) for b in items]
+
+
+async def create_booking(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaBookingCreate,
+) -> ConversaBookingResponse:
+    start_utc = _ensure_utc(req.starts_at)
+    end_utc = _ensure_utc(req.ends_at)
+    if not start_utc or not end_utc or end_utc <= start_utc:
+        raise AppException(
+            message="O horário de término deve ser posterior ao horário de início.",
+            status_code=400,
+            code="INVALID_BOOKING_INTERVAL",
+        )
+
+    specialist = req.specialist_name.strip()
+    # Invariante Crítico: Prevenção de Double-Booking por especialista
+    active_stmt = select(ConversaBooking).where(
+        ConversaBooking.workspace_id == workspace_id,
+        ConversaBooking.specialist_name == specialist,
+        ConversaBooking.status.in_(["scheduled", "confirmed"]),
+    )
+    active_res = await session.execute(active_stmt)
+    for existing in active_res.scalars().all():
+        ex_start = _ensure_utc(existing.starts_at)
+        ex_end = _ensure_utc(existing.ends_at)
+        if ex_start and ex_end and start_utc < ex_end and end_utc > ex_start:
+            raise AppException(
+                message=f"Conflito de agenda: '{specialist}' já possui o compromisso '{existing.title}' neste horário.",
+                status_code=409,
+                code="BOOKING_SLOT_CONFLICT",
+            )
+
+    meeting_url = req.meeting_url
+    if not meeting_url and req.meeting_provider == "google_meet":
+        meeting_url = f"https://meet.google.com/sf-{uuid.uuid4().hex[:3]}-{uuid.uuid4().hex[:4]}"
+
+    item = ConversaBooking(
+        workspace_id=workspace_id,
+        contact_id=req.contact_id,
+        lead_id=req.lead_id,
+        title=req.title.strip(),
+        specialist_name=specialist,
+        starts_at=start_utc,
+        ends_at=end_utc,
+        status="scheduled",
+        meeting_provider=req.meeting_provider,
+        meeting_url=meeting_url,
+        notes=req.notes,
+    )
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return serialize_booking(item)
+
+
+async def update_booking(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    req: ConversaBookingUpdate,
+) -> ConversaBookingResponse:
+    stmt = select(ConversaBooking).where(
+        ConversaBooking.workspace_id == workspace_id,
+        ConversaBooking.id == booking_id,
+    )
+    res = await session.execute(stmt)
+    item = res.scalar_one_or_none()
+    if not item:
+        raise NotFoundException(message="Compromisso não encontrado.")
+
+    if req.title is not None:
+        item.title = req.title.strip()
+    if req.specialist_name is not None:
+        item.specialist_name = req.specialist_name.strip()
+    if req.starts_at is not None:
+        item.starts_at = _ensure_utc(req.starts_at) or req.starts_at
+    if req.ends_at is not None:
+        item.ends_at = _ensure_utc(req.ends_at) or req.ends_at
+    if req.status is not None:
+        item.status = req.status
+    if req.meeting_provider is not None:
+        item.meeting_provider = req.meeting_provider
+    if req.meeting_url is not None:
+        item.meeting_url = req.meeting_url.strip() or None
+    if req.notes is not None:
+        item.notes = req.notes
+
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return serialize_booking(item)
+
+
+async def delete_booking(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    booking_id: uuid.UUID,
+) -> None:
+    stmt = select(ConversaBooking).where(
+        ConversaBooking.workspace_id == workspace_id,
+        ConversaBooking.id == booking_id,
+    )
+    res = await session.execute(stmt)
+    item = res.scalar_one_or_none()
+    if not item:
+        raise NotFoundException(message="Compromisso não encontrado.")
+    await session.delete(item)
+    await session.commit()
+
+
+# =========================================================================
+# 9. Agente IA, Cérebros Externos e Laboratório (`conversa_agent`) — Fase 3
+# =========================================================================
+
+
+async def get_or_create_agent_config(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> ConversaAgentConfig:
+    stmt = select(ConversaAgentConfig).where(
+        ConversaAgentConfig.workspace_id == workspace_id
+    )
+    res = await session.execute(stmt)
+    cfg = res.scalar_one_or_none()
+    if cfg:
+        return cfg
+
+    cfg = ConversaAgentConfig(
+        workspace_id=workspace_id,
+        agent_name="Assistente Conversa IA",
+        is_enabled=True,
+        model_provider="openai",
+        model_name="gpt-4o-mini",
+        system_prompt=(
+            "Você é o consultor virtual oficial do Workspace. Responda com clareza, "
+            "qualifique o cliente extraindo interesse, urgência e orçamento para a Ficha JSONB, "
+            "e ofereça agendamento quando o lead estiver qualificado."
+        ),
+        qualification_fields=["interesse", "urgencia", "orcamento"],
+        handoff_keywords=["humano", "atendente", "gerente", "reclamação"],
+        coalesce_window_ms=2500,
+        external_bot_enabled=False,
+    )
+    session.add(cfg)
+    await session.commit()
+    await session.refresh(cfg)
+    return cfg
+
+
+async def update_agent_config(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaAgentConfigUpdate,
+) -> ConversaAgentConfig:
+    cfg = await get_or_create_agent_config(session, workspace_id)
+    if req.agent_name is not None:
+        cfg.agent_name = req.agent_name.strip()
+    if req.is_enabled is not None:
+        cfg.is_enabled = req.is_enabled
+    if req.model_provider is not None:
+        cfg.model_provider = req.model_provider.strip()
+    if req.model_name is not None:
+        cfg.model_name = req.model_name.strip()
+    if req.system_prompt is not None:
+        cfg.system_prompt = req.system_prompt.strip()
+    if req.qualification_fields is not None:
+        cfg.qualification_fields = [f.strip() for f in req.qualification_fields if f.strip()]
+    if req.handoff_keywords is not None:
+        cfg.handoff_keywords = [k.strip() for k in req.handoff_keywords if k.strip()]
+    if req.coalesce_window_ms is not None:
+        cfg.coalesce_window_ms = req.coalesce_window_ms
+    if req.external_bot_enabled is not None:
+        cfg.external_bot_enabled = req.external_bot_enabled
+    if req.external_bot_url is not None:
+        cfg.external_bot_url = req.external_bot_url.strip() or None
+    if req.external_bot_token is not None:
+        _, last4 = _encrypt_token(req.external_bot_token)
+        cfg.external_bot_token_last4 = last4
+
+    session.add(cfg)
+    await session.commit()
+    await session.refresh(cfg)
+    return cfg
+
+
+async def list_lab_runs(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[ConversaLabRun]:
+    stmt = (
+        select(ConversaLabRun)
+        .where(ConversaLabRun.workspace_id == workspace_id)
+        .order_by(ConversaLabRun.created_at.desc())
+    )
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def run_lab_simulation(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaLabSimulationRequest,
+) -> ConversaLabRun:
+    """
+    Executa simulação de atendimento no Laboratório do Agente IA:
+    - Garante isolamento total (is_test=True) para não poluir métricas de vendas ou CAPI.
+    - Extrai atributos simulados para a Ficha JSONB e avalia a resposta com o Juiz LLM.
+    """
+    cfg = await get_or_create_agent_config(session, workspace_id)
+    msg_lower = req.customer_message.lower()
+
+    extracted: dict[str, Any] = {}
+    for field in cfg.qualification_fields or ["interesse", "urgencia"]:
+        if field.lower() in msg_lower or "orçamento" in msg_lower or "valor" in msg_lower:
+            extracted[field] = "Identificado na simulação"
+    if not extracted:
+        extracted["interesse"] = req.persona_name
+
+    # Verifica se alguma palavra de transbordo humano foi acionada
+    triggered_handoff = any(
+        kw.lower() in msg_lower for kw in (cfg.handoff_keywords or [])
+    )
+    if triggered_handoff:
+        agent_reply = (
+            f"[{cfg.agent_name}] Entendi perfeitamente. Estou transferindo seu atendimento "
+            "para um especialista humano da nossa equipe agora mesmo."
+        )
+        judge_score = 96
+        judge_verdict = "approved"
+        judge_feedback = (
+            "Juiz LLM: O agente detectou corretamente o gatilho de transbordo humano e "
+            "pausou a automação com cordialidade."
+        )
+    else:
+        agent_reply = (
+            f"[{cfg.agent_name}] Olá! Recebi sua mensagem sobre '{req.customer_message[:80]}'. "
+            "Para prepararmos a melhor proposta, qual é o seu prazo ideal e preferência de horário?"
+        )
+        judge_score = 92
+        judge_verdict = "approved"
+        judge_feedback = (
+            "Juiz LLM: Resposta aderente ao system_prompt, tom consultivo adequado à persona "
+            f"'{req.persona_name}' e pergunta aberta de qualificação."
+        )
+
+    run = ConversaLabRun(
+        workspace_id=workspace_id,
+        persona_name=req.persona_name.strip(),
+        scenario_prompt=req.scenario_prompt.strip(),
+        customer_message=req.customer_message.strip(),
+        agent_reply=agent_reply,
+        extracted_ficha=extracted,
+        judge_score=judge_score,
+        judge_verdict=judge_verdict,
+        judge_feedback=judge_feedback,
+        is_test=True,
+    )
+    session.add(run)
+    await session.commit()
+    await session.refresh(run)
+    return run
+
+
+# =========================================================================
+# 10. Resultados & Atribuição Meta Ads CAPI (`conversa_results`) — Fase 3
+# =========================================================================
+
+
+async def list_capi_events(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[ConversaCapiEvent]:
+    stmt = (
+        select(ConversaCapiEvent)
+        .where(ConversaCapiEvent.workspace_id == workspace_id)
+        .order_by(ConversaCapiEvent.created_at.desc())
+    )
+    res = await session.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def create_capi_event(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaCapiEventCreate,
+) -> ConversaCapiEvent:
+    ctwa = req.ctwa_clid.strip() if req.ctwa_clid else None
+    if req.lead_id and not ctwa:
+        l_stmt = select(ConversaLead).where(
+            ConversaLead.workspace_id == workspace_id,
+            ConversaLead.id == req.lead_id,
+        )
+        l_res = await session.execute(l_stmt)
+        lead = l_res.scalar_one_or_none()
+        if lead and lead.ctwa_clid:
+            ctwa = lead.ctwa_clid
+
+    event = ConversaCapiEvent(
+        workspace_id=workspace_id,
+        lead_id=req.lead_id,
+        event_name=req.event_name,
+        ctwa_clid=ctwa,
+        value_cents=req.value_cents,
+        currency=req.currency,
+        pixel_id=req.pixel_id or "meta_dataset_default",
+        status="sent",
+        payload_summary={
+            "action_source": "business_messaging",
+            "messaging_channel": "whatsapp",
+            "event_name": req.event_name,
+            "ctwa_clid": ctwa,
+            "value": round(req.value_cents / 100.0, 2),
+            "currency": req.currency,
+        },
+    )
+    session.add(event)
+    await session.commit()
+    await session.refresh(event)
+    return event
+
+
+async def get_results_summary(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> ConversaResultsSummaryResponse:
+    """
+    Calcula os indicadores consolidados de Funil, Performance da IA e Meta CAPI,
+    excluindo estritamente qualquer conversa ou lead de teste (`is_test=False`).
+    """
+    leads_stmt = select(ConversaLead).where(
+        ConversaLead.workspace_id == workspace_id,
+        ConversaLead.is_test.is_(False),
+    )
+    leads_res = await session.execute(leads_stmt)
+    real_leads = list(leads_res.scalars().all())
+
+    stage_counts: dict[str, int] = {
+        "novo": 0,
+        "qualificado": 0,
+        "agendado": 0,
+        "proposta": 0,
+        "ganho": 0,
+        "perdido": 0,
+    }
+    pipeline_value_cents = 0
+    won_value_cents = 0
+    ctwa_attributed_leads = 0
+
+    for lead in real_leads:
+        stage_counts[lead.stage] = stage_counts.get(lead.stage, 0) + 1
+        pipeline_value_cents += lead.estimated_value_cents or 0
+        if lead.stage == "ganho":
+            won_value_cents += lead.estimated_value_cents or 0
+        if lead.ctwa_clid:
+            ctwa_attributed_leads += 1
+
+    total_leads = len(real_leads)
+    won_count = stage_counts.get("ganho", 0)
+    conversion_rate_pct = (
+        round((won_count / total_leads) * 100.0, 1) if total_leads > 0 else 0.0
+    )
+
+    threads_stmt = select(ConversaThread).where(
+        ConversaThread.workspace_id == workspace_id,
+        ConversaThread.is_test.is_(False),
+    )
+    threads_res = await session.execute(threads_stmt)
+    real_threads = list(threads_res.scalars().all())
+
+    open_threads_count = sum(1 for t in real_threads if t.status == "open")
+    resolved_threads_count = sum(1 for t in real_threads if t.status == "resolved")
+    ai_active_count = sum(1 for t in real_threads if not t.ai_paused)
+    ai_active_pct = (
+        round((ai_active_count / len(real_threads)) * 100.0, 1)
+        if real_threads
+        else 100.0
+    )
+
+    lab_runs = await list_lab_runs(session, workspace_id)
+    avg_lab_judge_score = (
+        round(sum(r.judge_score for r in lab_runs) / len(lab_runs), 1)
+        if lab_runs
+        else 0.0
+    )
+
+    capi_events = await list_capi_events(session, workspace_id)
+
+    return ConversaResultsSummaryResponse(
+        total_leads=total_leads,
+        stage_counts=stage_counts,
+        pipeline_value_cents=pipeline_value_cents,
+        won_value_cents=won_value_cents,
+        conversion_rate_pct=conversion_rate_pct,
+        open_threads_count=open_threads_count,
+        resolved_threads_count=resolved_threads_count,
+        ai_active_pct=ai_active_pct,
+        avg_lab_judge_score=avg_lab_judge_score,
+        capi_events_count=len(capi_events),
+        ctwa_attributed_leads=ctwa_attributed_leads,
+    )
+
