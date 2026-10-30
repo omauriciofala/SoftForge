@@ -43,6 +43,13 @@ def mock_whatsapp_gateway_calls(monkeypatch: pytest.MonkeyPatch) -> None:
                     "status": "sent",
                     "media_url": "http://localhost:8085/media/mock_id/file.bin",
                 })
+            elif request.method == "POST" and "/sync" in url_str:
+                return httpx.Response(200, json={
+                    "status": "synced",
+                    "instance_id": "mock_id",
+                    "groups_count": 2,
+                    "contacts_count": 5,
+                })
         return httpx.Response(404, json={"error": "not found"})
 
     mock_transport = httpx.MockTransport(handler)
@@ -519,4 +526,162 @@ async def test_whatsapp_conversations_code_and_media(client: AsyncClient) -> Non
     assert images_only_resp.status_code == 200
     assert len(images_only_resp.json()) == 1
     assert images_only_resp.json()[0]["media_type"] == "image"
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_bridge_to_conversa_and_history_sync(client: AsyncClient) -> None:
+    """Valida a unificação automática: mensagens 1:1, grupos (@g.us) e HistorySync alimentam o App Conversa."""
+    email = f"wa_bridge_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Bridge Tester"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Bridge Org", "slug": f"bridge-org-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    workspace_id = ws_resp.json()["id"]
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        json={"name": "Atendimento Principal", "phone_number": "559985383744"},
+        headers=headers,
+    )
+    instance_id = inst_resp.json()["id"]
+
+    # 1. Webhook de mensagem 1:1 recebida com áudio
+    in_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": instance_id,
+                "message_id": "MSG_AUDIO_001",
+                "from_phone": "559991636528",
+                "contact_name": "Cliente Audio",
+                "is_from_me": False,
+                "content": "",
+                "media_type": "audio",
+                "media_url": f"http://localhost:8085/media/{instance_id}/AC001.ogg",
+                "media_mimetype": "audio/ogg",
+            },
+        },
+    )
+    assert in_resp.status_code == 200
+    assert in_resp.json()["status"] == "processed"
+
+    # Verificar se a conversa e o contato apareceram na Caixa de Entrada do Conversa
+    threads_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        headers=headers,
+    )
+    assert threads_resp.status_code == 200
+    threads = threads_resp.json()
+    assert len(threads) == 1
+    assert threads[0]["contact_name"] == "Cliente Audio"
+    assert threads[0]["unread_count"] == 1
+
+    msgs_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{threads[0]['id']}/messages",
+        headers=headers,
+    )
+    assert msgs_resp.status_code == 200
+    t_msgs = msgs_resp.json()
+    assert len(t_msgs) == 1
+    assert t_msgs[0]["message_type"] == "audio"
+    assert t_msgs[0]["media_url"] == f"/api/v1/whatsapp/media/{instance_id}/AC001.ogg"
+
+    # 2. Webhook de mensagem de grupo (@g.us)
+    grp_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": instance_id,
+                "message_id": "GRP_MSG_001",
+                "group_jid": "120363049999@g.us",
+                "group_name": "Equipe Comercial VIP",
+                "participant_count": 18,
+                "sender_jid": "5511988887777@s.whatsapp.net",
+                "sender_phone": "5511988887777",
+                "sender_name": "Carlos Vendas",
+                "is_from_me": False,
+                "content": "Bom dia time, novo lead fechado!",
+            },
+        },
+    )
+    assert grp_resp.status_code == 200
+
+    groups_list = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        headers=headers,
+    )
+    assert groups_list.status_code == 200
+    groups = groups_list.json()
+    assert len(groups) == 1
+    assert groups[0]["subject"] == "Equipe Comercial VIP"
+    assert groups[0]["participant_count"] == 18
+
+    # 3. Webhook de HistorySync (importação inicial ao parear)
+    hist_sync_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": instance_id,
+                "contacts": [
+                    {"phone": "5511944443333", "contact_name": "Maria Histórico"},
+                ],
+                "conversations": [
+                    {
+                        "phone": "5511944443333",
+                        "contact_name": "Maria Histórico",
+                        "messages": [
+                            {
+                                "message_id": "HIST_1",
+                                "content": "Olá, vocês atendem aos sábados?",
+                                "media_type": "text",
+                                "is_from_me": False,
+                                "timestamp": "2026-10-30T12:00:00Z",
+                            },
+                            {
+                                "message_id": "HIST_2",
+                                "content": "Sim, atendemos das 8h às 14h!",
+                                "media_type": "text",
+                                "is_from_me": True,
+                                "timestamp": "2026-10-30T12:02:00Z",
+                            },
+                        ],
+                    }
+                ],
+                "groups": [
+                    {
+                        "group_jid": "120363041111@g.us",
+                        "subject": "Plantão de Vendas",
+                        "participant_count": 9,
+                        "messages": [],
+                    }
+                ],
+            },
+        },
+    )
+    assert hist_sync_resp.status_code == 200
+    assert hist_sync_resp.json()["synced_conversations"] == 1
+    assert hist_sync_resp.json()["synced_groups"] == 1
+
+    # 4. Endpoint de sincronização manual (/sync)
+    sync_btn_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/sync",
+        headers=headers,
+    )
+    assert sync_btn_resp.status_code == 200
+    assert sync_btn_resp.json()["status"] == "synced"
+
 

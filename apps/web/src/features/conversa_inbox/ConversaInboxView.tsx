@@ -75,6 +75,8 @@ interface ConversaThreadMessageItem {
   sender_name?: string | null;
   message_type: string;
   body: string;
+  media_url?: string | null;
+  media_mime_type?: string | null;
   template_name?: string | null;
   status: string;
   created_at: string;
@@ -226,6 +228,16 @@ export const ConversaInboxView: React.FC = () => {
       setMessages([]);
     }
   }, [selectedThreadId, fetchThreadMessages]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      fetchInboxData();
+      if (selectedThreadId) {
+        fetchThreadMessages(selectedThreadId);
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [fetchInboxData, fetchThreadMessages, selectedThreadId]);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -671,6 +683,29 @@ export const ConversaInboxView: React.FC = () => {
                               <IconTemplate className="h-3 w-3" />
                               <span>HSM: {m.template_name || "template"}</span>
                             </div>
+                          )}
+                          {m.media_url && m.message_type === "audio" && (
+                            <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
+                          )}
+                          {m.media_url && m.message_type === "image" && (
+                            <img
+                              src={m.media_url}
+                              alt={m.body}
+                              className="max-h-56 rounded-lg object-cover my-1"
+                            />
+                          )}
+                          {m.media_url && m.message_type === "video" && (
+                            <video controls src={m.media_url} className="max-h-56 rounded-lg my-1" />
+                          )}
+                          {m.media_url && m.message_type === "document" && (
+                            <a
+                              href={m.media_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="underline font-medium block my-1"
+                            >
+                              Baixar anexo ({m.body})
+                            </a>
                           )}
                           <p className="whitespace-pre-wrap leading-relaxed">
                             {m.body}

@@ -56,11 +56,17 @@ type InstanceSession struct {
 
 // GatewayServer é o servidor central do WhatsApp Gateway
 type GatewayServer struct {
-	config    Config
-	container *sqlstore.Container
-	db        *sql.DB
-	sessions  sync.Map // key: instanceID (string), value: *InstanceSession
-	logger    waLog.Logger
+	config     Config
+	container  *sqlstore.Container
+	db         *sql.DB
+	sessions   sync.Map // key: instanceID (string), value: *InstanceSession
+	groupCache sync.Map // key: groupJID (string), value: groupMeta
+	logger     waLog.Logger
+}
+
+type groupMeta struct {
+	Subject          string
+	ParticipantCount int
 }
 
 func main() {
@@ -81,6 +87,13 @@ func main() {
 	var err error
 
 	if strings.Contains(cfg.DBDialect, "sqlite") {
+		if !strings.Contains(cfg.DBURI, "busy_timeout") {
+			sep := "?"
+			if strings.Contains(cfg.DBURI, "?") {
+				sep = "&"
+			}
+			cfg.DBURI += sep + "_pragma=busy_timeout(15000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
+		}
 		// Inicializa SQLite via pure-Go (modernc.org/sqlite)
 		db, openErr := sql.Open("sqlite", cfg.DBURI)
 		if openErr != nil {
@@ -90,7 +103,7 @@ func main() {
 
 		// Configura pragmas essenciais para evitar concorrência e 'database is locked' (SQLITE_BUSY)
 		_, _ = db.Exec("PRAGMA journal_mode=WAL;")
-		_, _ = db.Exec("PRAGMA busy_timeout=10000;")
+		_, _ = db.Exec("PRAGMA busy_timeout=15000;")
 		_, _ = db.Exec("PRAGMA synchronous=NORMAL;")
 		_, _ = db.Exec("PRAGMA foreign_keys=ON;")
 
@@ -135,6 +148,7 @@ func main() {
 	mux.HandleFunc("GET /api/sessions/{id}/qr", server.handleGetQR)
 	mux.HandleFunc("DELETE /api/sessions/{id}", server.handleDisconnect)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", server.handleSendMessage)
+	mux.HandleFunc("POST /api/sessions/{id}/sync", server.handleSyncSession)
 
 	_ = os.MkdirAll("media", 0755)
 	mux.Handle("GET /media/", http.StripPrefix("/media/", http.FileServer(http.Dir("media"))))
@@ -646,6 +660,183 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 	})
 }
 
+func (s *GatewayServer) handleSyncSession(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	if instanceID == "" {
+		respondError(w, http.StatusBadRequest, "ID da instância ausente")
+		return
+	}
+
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.RLock()
+	client := sess.Client
+	sess.mu.RUnlock()
+
+	if client == nil || client.Store == nil || client.Store.ID == nil || !client.IsLoggedIn() {
+		respondError(w, http.StatusServiceUnavailable, "Sessão do WhatsApp não está conectada")
+		return
+	}
+
+	// 1. Busca todos os grupos dos quais o número participa
+	var groupsPayload []map[string]any
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	if !client.IsConnected() {
+		_ = client.Connect()
+	}
+
+	joinedGroups, err := client.GetJoinedGroups(ctx)
+	if err == nil {
+		for _, g := range joinedGroups {
+			subject := strings.TrimSpace(g.GroupName.Name)
+			if subject == "" {
+				subject = g.JID.String()
+			}
+			pCount := len(g.Participants)
+			s.groupCache.Store(g.JID.String(), groupMeta{
+				Subject:          subject,
+				ParticipantCount: pCount,
+			})
+			groupsPayload = append(groupsPayload, map[string]any{
+				"group_jid":         g.JID.String(),
+				"subject":           subject,
+				"description":       g.GroupTopic.Topic,
+				"participant_count": pCount,
+			})
+		}
+	} else {
+		s.logger.Warnf("handleSyncSession: falha ao buscar grupos via GetJoinedGroups para %s: %v", instanceID, err)
+	}
+
+	// 2. Busca os contatos sincronizados em whatsmeow_contacts
+	var contactsPayload []map[string]any
+	if s.db != nil {
+		ourJID := client.Store.ID.String()
+		type rawContact struct {
+			theirJID  string
+			fullName  string
+			firstName string
+			pushName  string
+			bizName   string
+		}
+		var rawList []rawContact
+		rows, qErr := s.db.Query(`
+			SELECT their_jid, COALESCE(full_name, ''), COALESCE(first_name, ''), COALESCE(push_name, ''), COALESCE(business_name, '')
+			FROM whatsmeow_contacts
+			WHERE our_jid = ?
+			  AND (COALESCE(full_name, '') != '' OR COALESCE(first_name, '') != '' OR COALESCE(push_name, '') != '' OR COALESCE(business_name, '') != '')
+			LIMIT 2500
+		`, ourJID)
+		if qErr == nil {
+			for rows.Next() {
+				var rc rawContact
+				if err := rows.Scan(&rc.theirJID, &rc.fullName, &rc.firstName, &rc.pushName, &rc.bizName); err == nil {
+					rawList = append(rawList, rc)
+				}
+			}
+			_ = rows.Close()
+		}
+
+		for _, rc := range rawList {
+			parsedJID, pErr := types.ParseJID(rc.theirJID)
+			if pErr != nil || parsedJID.Server == types.GroupServer || parsedJID.Server == types.BroadcastServer {
+				continue
+			}
+			phone := s.resolvePhoneFromJID(parsedJID)
+			if phone == "" {
+				continue
+			}
+			bestName := strings.TrimSpace(rc.fullName)
+			if bestName == "" {
+				bestName = strings.TrimSpace(rc.firstName)
+			}
+			if bestName == "" {
+				bestName = strings.TrimSpace(rc.bizName)
+			}
+			if bestName == "" {
+				bestName = strings.TrimSpace(rc.pushName)
+			}
+			if bestName == "" {
+				continue
+			}
+			contactsPayload = append(contactsPayload, map[string]any{
+				"phone":        phone,
+				"contact_name": bestName,
+			})
+		}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"status":         "synced",
+		"instance_id":    instanceID,
+		"groups_count":   len(groupsPayload),
+		"contacts_count": len(contactsPayload),
+		"groups":         groupsPayload,
+		"contacts":       contactsPayload,
+	})
+}
+
+func (s *GatewayServer) resolvePhoneFromJID(jid types.JID) string {
+	if jid.User == "" {
+		return ""
+	}
+	if jid.Server == types.HiddenUserServer && s.db != nil {
+		var pn string
+		_ = s.db.QueryRow("SELECT pn FROM whatsmeow_lid_map WHERE lid = ?", jid.User).Scan(&pn)
+		if pn != "" {
+			return pn
+		}
+	}
+	return jid.User
+}
+
+func (s *GatewayServer) resolveContactName(sess *InstanceSession, peerJID types.JID, fallbackPushName string) string {
+	push := strings.TrimSpace(fallbackPushName)
+	if s.db != nil && sess != nil && sess.Client != nil && sess.Client.Store != nil && sess.Client.Store.ID != nil {
+		ourJID := sess.Client.Store.ID.String()
+		var fullName, firstName, pushName, bizName string
+		err := s.db.QueryRow(`
+			SELECT COALESCE(full_name, ''), COALESCE(first_name, ''), COALESCE(push_name, ''), COALESCE(business_name, '')
+			FROM whatsmeow_contacts
+			WHERE our_jid = ? AND (their_jid = ? OR their_jid LIKE ?)
+			LIMIT 1
+		`, ourJID, peerJID.String(), peerJID.User+"@%").Scan(&fullName, &firstName, &pushName, &bizName)
+		if err == nil {
+			for _, candidate := range []string{fullName, firstName, bizName, pushName} {
+				if c := strings.TrimSpace(candidate); c != "" {
+					return c
+				}
+			}
+		}
+	}
+	return push
+}
+
+func (s *GatewayServer) resolveGroupMeta(sess *InstanceSession, groupJID types.JID) groupMeta {
+	key := groupJID.String()
+	if cached, ok := s.groupCache.Load(key); ok {
+		return cached.(groupMeta)
+	}
+	meta := groupMeta{
+		Subject:          key,
+		ParticipantCount: 0,
+	}
+	if sess != nil && sess.Client != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		info, err := sess.Client.GetGroupInfo(ctx, groupJID)
+		if err == nil && info != nil {
+			if name := strings.TrimSpace(info.GroupName.Name); name != "" {
+				meta.Subject = name
+			}
+			meta.ParticipantCount = len(info.Participants)
+			s.groupCache.Store(key, meta)
+		}
+	}
+	return meta
+}
+
 // ---------------------------------
 // Eventos do whatsmeow e Webhooks
 // ---------------------------------
@@ -683,6 +874,53 @@ func unwrapMessage(msg *waE2E.Message) *waE2E.Message {
 		break
 	}
 	return msg
+}
+
+func extractPlainText(msg *waE2E.Message) (string, string) {
+	msg = unwrapMessage(msg)
+	if msg == nil {
+		return "", ""
+	}
+	if msg.GetProtocolMessage() != nil || msg.GetAlbumMessage() != nil || msg.GetReactionMessage() != nil {
+		return "", ""
+	}
+	if img := msg.GetImageMessage(); img != nil {
+		return strings.TrimSpace(img.GetCaption()), "image"
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		return strings.TrimSpace(vid.GetCaption()), "video"
+	}
+	if aud := msg.GetAudioMessage(); aud != nil {
+		_ = aud
+		return "[Áudio]", "audio"
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		capText := strings.TrimSpace(doc.GetCaption())
+		if capText == "" {
+			capText = doc.GetFileName()
+		}
+		return capText, "document"
+	}
+	if sticker := msg.GetStickerMessage(); sticker != nil {
+		_ = sticker
+		return "[Figurinha]", "image"
+	}
+	text := msg.GetConversation()
+	if text == "" && msg.ExtendedTextMessage != nil {
+		text = msg.ExtendedTextMessage.GetText()
+	}
+	if text == "" && msg.GetContactMessage() != nil {
+		text = fmt.Sprintf("👤 Contato: %s", msg.GetContactMessage().GetDisplayName())
+	}
+	if text == "" && msg.GetLocationMessage() != nil {
+		loc := msg.GetLocationMessage()
+		if loc.GetName() != "" {
+			text = fmt.Sprintf("📍 %s", loc.GetName())
+		} else {
+			text = fmt.Sprintf("📍 Localização (https://maps.google.com/?q=%f,%f)", loc.GetDegreesLatitude(), loc.GetDegreesLongitude())
+		}
+	}
+	return strings.TrimSpace(text), "text"
 }
 
 func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
@@ -753,8 +991,130 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			"reason":      "stream_replaced",
 		})
 
+	case *events.HistorySync:
+		if evt.Data == nil {
+			return
+		}
+		pushMap := make(map[string]string)
+		for _, pn := range evt.Data.GetPushnames() {
+			if pn.GetID() != "" && pn.GetPushname() != "" {
+				pushMap[pn.GetID()] = pn.GetPushname()
+			}
+		}
+
+		var convPayloads []map[string]any
+		var groupPayloads []map[string]any
+
+		for _, conv := range evt.Data.GetConversations() {
+			chatID := conv.GetID()
+			if chatID == "" || strings.Contains(chatID, "status@broadcast") || strings.Contains(chatID, "@newsletter") {
+				continue
+			}
+			chatJID, err := types.ParseJID(chatID)
+			if err != nil || chatJID.Server == types.BroadcastServer {
+				continue
+			}
+
+			var msgsOut []map[string]any
+			histMsgs := conv.GetMessages()
+			startIdx := 0
+			if len(histMsgs) > 20 {
+				startIdx = len(histMsgs) - 20
+			}
+			for _, hm := range histMsgs[startIdx:] {
+				webMsg := hm.GetMessage()
+				if webMsg == nil || webMsg.GetMessage() == nil {
+					continue
+				}
+				txt, mType := extractPlainText(webMsg.GetMessage())
+				if txt == "" && mType == "" {
+					continue
+				}
+				ts := time.Now().UTC()
+				if webMsg.GetMessageTimestamp() > 0 {
+					ts = time.Unix(int64(webMsg.GetMessageTimestamp()), 0).UTC()
+				}
+				isFromMe := false
+				msgID := ""
+				if webMsg.GetKey() != nil {
+					isFromMe = webMsg.GetKey().GetFromMe()
+					msgID = webMsg.GetKey().GetID()
+				}
+				senderParticipant := webMsg.GetParticipant()
+				if senderParticipant == "" && webMsg.GetKey() != nil {
+					senderParticipant = webMsg.GetKey().GetParticipant()
+				}
+				msgsOut = append(msgsOut, map[string]any{
+					"message_id":   msgID,
+					"content":      txt,
+					"media_type":   mType,
+					"is_from_me":   isFromMe,
+					"sender_jid":   senderParticipant,
+					"sender_name":  webMsg.GetPushName(),
+					"timestamp":    ts.Format(time.RFC3339),
+				})
+			}
+
+			if chatJID.Server == types.GroupServer {
+				subject := strings.TrimSpace(conv.GetName())
+				if subject == "" {
+					subject = chatJID.String()
+				}
+				groupPayloads = append(groupPayloads, map[string]any{
+					"group_jid":         chatJID.String(),
+					"subject":           subject,
+					"participant_count": len(conv.GetParticipant()),
+					"messages":          msgsOut,
+				})
+			} else {
+				phone := s.resolvePhoneFromJID(chatJID)
+				if phone == "" {
+					continue
+				}
+				cName := strings.TrimSpace(conv.GetName())
+				if cName == "" {
+					cName = strings.TrimSpace(conv.GetDisplayName())
+				}
+				if cName == "" {
+					cName = pushMap[chatJID.String()]
+				}
+				if cName == "" {
+					cName = s.resolveContactName(sess, chatJID, "")
+				}
+				convPayloads = append(convPayloads, map[string]any{
+					"phone":        phone,
+					"contact_name": cName,
+					"messages":     msgsOut,
+				})
+			}
+		}
+
+		// Envia em lotes para não sobrecarregar o payload HTTP
+		const batchSize = 25
+		for i := 0; i < len(convPayloads); i += batchSize {
+			end := i + batchSize
+			if end > len(convPayloads) {
+				end = len(convPayloads)
+			}
+			s.sendWebhook("whatsapp.history.sync", map[string]any{
+				"instance_id":   sess.InstanceID,
+				"conversations": convPayloads[i:end],
+			})
+		}
+		for i := 0; i < len(groupPayloads); i += batchSize {
+			end := i + batchSize
+			if end > len(groupPayloads) {
+				end = len(groupPayloads)
+			}
+			s.sendWebhook("whatsapp.history.sync", map[string]any{
+				"instance_id": sess.InstanceID,
+				"groups":      groupPayloads[i:end],
+			})
+		}
+
 	case *events.Message:
-		if evt.Info.IsFromMe {
+		// Ignora status@broadcast e newsletters
+		if evt.Info.Chat.Server == types.BroadcastServer || evt.Info.Chat.User == "status" || strings.Contains(evt.Info.Chat.String(), "@newsletter") {
 			return
 		}
 
@@ -909,22 +1269,68 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			}
 		}
 
-		from := evt.Info.Sender.User
-		// Se o remetente veio como LID (@lid), busca o número real correspondente em whatsmeow_lid_map
-		if evt.Info.Sender.Server == types.HiddenUserServer && s.db != nil {
-			var pn string
-			_ = s.db.QueryRow("SELECT pn FROM whatsmeow_lid_map WHERE lid = ?", evt.Info.Sender.User).Scan(&pn)
-			if pn != "" {
-				from = pn
+		// Se for mensagem de Grupo (@g.us), encaminha para o evento de grupo do Conversa
+		if evt.Info.IsGroup || evt.Info.Chat.Server == types.GroupServer {
+			gMeta := s.resolveGroupMeta(sess, evt.Info.Chat)
+			senderPhone := s.resolvePhoneFromJID(evt.Info.Sender)
+			senderName := s.resolveContactName(sess, evt.Info.Sender, evt.Info.PushName)
+			if evt.Info.IsFromMe {
+				senderName = "Você"
+			} else if senderName == "" {
+				senderName = senderPhone
 			}
+
+			grpPayload := map[string]any{
+				"instance_id":       sess.InstanceID,
+				"message_id":        evt.Info.ID,
+				"group_jid":         evt.Info.Chat.String(),
+				"group_name":        gMeta.Subject,
+				"participant_count": gMeta.ParticipantCount,
+				"sender_jid":        evt.Info.Sender.String(),
+				"sender_phone":      senderPhone,
+				"sender_name":       senderName,
+				"is_from_me":        evt.Info.IsFromMe,
+				"content":           text,
+				"timestamp":         evt.Info.Timestamp.Format(time.RFC3339),
+			}
+			if mediaType != "" {
+				grpPayload["media_type"] = mediaType
+				grpPayload["media_url"] = mediaURL
+				grpPayload["media_filename"] = filename
+				grpPayload["media_mimetype"] = mimetype
+			}
+			s.logger.Infof("Encaminhando mensagem de GRUPO %s (%s) de %s para webhook", gMeta.Subject, evt.Info.Chat.String(), senderPhone)
+			s.sendWebhook("whatsapp.group_message.received", grpPayload)
+			return
 		}
 
+		// Conversa 1:1 (Direta)
+		peerJID := evt.Info.Sender
+		if evt.Info.IsFromMe {
+			peerJID = evt.Info.Chat
+		} else if peerJID.Server == types.HiddenUserServer && evt.Info.Chat.Server == types.DefaultUserServer {
+			peerJID = evt.Info.Chat
+		}
+
+		from := s.resolvePhoneFromJID(peerJID)
+		if from == "" {
+			from = s.resolvePhoneFromJID(evt.Info.Chat)
+		}
+
+		fallbackPush := ""
+		if !evt.Info.IsFromMe {
+			fallbackPush = evt.Info.PushName
+		}
+		contactName := s.resolveContactName(sess, peerJID, fallbackPush)
+
 		payload := map[string]any{
-			"instance_id": sess.InstanceID,
-			"message_id":  evt.Info.ID,
-			"from_phone":  from,
-			"content":     text,
-			"timestamp":   evt.Info.Timestamp.Format(time.RFC3339),
+			"instance_id":  sess.InstanceID,
+			"message_id":   evt.Info.ID,
+			"from_phone":   from,
+			"contact_name": contactName,
+			"is_from_me":   evt.Info.IsFromMe,
+			"content":      text,
+			"timestamp":    evt.Info.Timestamp.Format(time.RFC3339),
 		}
 		if mediaType != "" {
 			payload["media_type"] = mediaType
@@ -934,7 +1340,7 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			payload["media_size_bytes"] = len(mediaBytes)
 		}
 
-		s.logger.Infof("Encaminhando mensagem de %s (tipo=%s, texto=%q, mídia=%s) para webhook", from, mediaType, text, filename)
+		s.logger.Infof("Encaminhando mensagem 1:1 (%s, is_from_me=%v, tipo=%s, texto=%q) para webhook", from, evt.Info.IsFromMe, mediaType, text)
 		s.sendWebhook("whatsapp.message.received", payload)
 	}
 }

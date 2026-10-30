@@ -536,13 +536,438 @@ async def list_messages(
     return list(result.scalars().all())
 
 
+def _normalize_gateway_media_url(instance_id: uuid.UUID, media_url: str | None) -> str | None:
+    """Converte URLs internas do gateway (http://localhost:8085/media/...) para rota pública da API."""
+    if not media_url:
+        return None
+    marker = f"/media/{instance_id}/"
+    if marker in media_url:
+        filename = media_url.split(marker, 1)[1]
+        return f"/api/v1/whatsapp/media/{instance_id}/{filename}"
+    return media_url
+
+
+def _parse_iso_timestamp(ts_raw: Any) -> datetime:
+    if isinstance(ts_raw, str) and ts_raw.strip():
+        try:
+            parsed = datetime.fromisoformat(ts_raw.strip().replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+        except ValueError:
+            pass
+    return datetime.now(UTC)
+
+
+async def _bridge_contact_to_conversa(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    phone: str,
+    contact_name: str | None = None,
+) -> Any:
+    """Garante a existência do contato no App Conversa preservando name_source='manual'."""
+    try:
+        from src.slices.conversa.models import ConversaContact
+    except ImportError:
+        return None
+
+    clean_phone = "".join(c for c in str(phone) if c.isdigit()) or str(phone).strip()
+    if not clean_phone or (clean_phone.startswith("120363") and len(clean_phone) >= 16):
+        return None
+
+    cand_name = (contact_name or "").strip()
+    c_stmt = select(ConversaContact).where(
+        ConversaContact.workspace_id == workspace_id,
+        ConversaContact.wa_identity == clean_phone,
+    )
+    c_res = await session.execute(c_stmt)
+    contact = c_res.scalars().first()
+
+    if not contact:
+        contact = ConversaContact(
+            workspace_id=workspace_id,
+            channel="whatsapp",
+            wa_identity=clean_phone,
+            phone=clean_phone,
+            name=cand_name or clean_phone,
+            name_source="perfil",
+            source="organico",
+            ficha={},
+        )
+        session.add(contact)
+        await session.flush()
+    else:
+        if contact.name_source == "perfil" and cand_name and cand_name != clean_phone:
+            contact.name = cand_name
+        if not contact.phone:
+            contact.phone = clean_phone
+        session.add(contact)
+
+    return contact
+
+
+async def _bridge_direct_message_to_conversa(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    phone: str,
+    contact_name: str | None,
+    content: str,
+    media_type: str = "text",
+    media_url: str | None = None,
+    media_mimetype: str | None = None,
+    is_from_me: bool = False,
+    external_id: str | None = None,
+    msg_time: datetime | None = None,
+    increment_unread: bool = True,
+) -> bool:
+    """Sincroniza mensagens 1:1 (recebidas ou enviadas pelo aparelho) na Caixa de Entrada e Contatos do Conversa."""
+    try:
+        from src.slices.conversa.models import ConversaThread, ConversaThreadMessage
+    except ImportError:
+        return False
+
+    contact = await _bridge_contact_to_conversa(session, workspace_id, phone, contact_name)
+    if not contact:
+        return False
+
+    ts = msg_time or datetime.now(UTC)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+
+    msg_type = (
+        media_type
+        if media_type in ("text", "image", "audio", "video", "document")
+        else "text"
+    )
+    body_text = (content or "").strip() or f"[{msg_type}]"
+    preview = body_text[:480]
+
+    t_stmt = select(ConversaThread).where(
+        ConversaThread.workspace_id == workspace_id,
+        ConversaThread.contact_id == contact.id,
+        ConversaThread.is_test.is_(False),
+    )
+    t_res = await session.execute(t_stmt)
+    thread = t_res.scalars().first()
+
+    if not thread:
+        thread = ConversaThread(
+            workspace_id=workspace_id,
+            contact_id=contact.id,
+            channel="whatsapp",
+            status="open",
+            ai_paused=False,
+            unread_count=1 if (not is_from_me and increment_unread) else 0,
+            last_message_preview=preview,
+            last_message_at=ts,
+            last_inbound_at=ts if not is_from_me else None,
+            is_test=False,
+        )
+        session.add(thread)
+        await session.flush()
+    else:
+        # Se já existe mensagem com mesmo external_id, evita duplicar e não incrementa unread
+        if external_id:
+            dup_stmt = select(ConversaThreadMessage.id).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.thread_id == thread.id,
+                ConversaThreadMessage.external_id == external_id,
+            )
+            dup_res = await session.execute(dup_stmt)
+            if dup_res.scalars().first():
+                return False
+
+        last_at = thread.last_message_at
+        if last_at and last_at.tzinfo is None:
+            last_at = last_at.replace(tzinfo=UTC)
+        if last_at is None or ts >= last_at:
+            thread.last_message_preview = preview
+            thread.last_message_at = ts
+
+        if not is_from_me:
+            thread.status = "open"
+            if increment_unread:
+                thread.unread_count = (thread.unread_count or 0) + 1
+            last_in = thread.last_inbound_at
+            if last_in and last_in.tzinfo is None:
+                last_in = last_in.replace(tzinfo=UTC)
+            if last_in is None or ts >= last_in:
+                thread.last_inbound_at = ts
+        session.add(thread)
+
+    t_msg = ConversaThreadMessage(
+        workspace_id=workspace_id,
+        thread_id=thread.id,
+        direction="outbound" if is_from_me else "inbound",
+        sender_type="human" if is_from_me else "contact",
+        sender_name="WhatsApp" if is_from_me else contact.name,
+        message_type=msg_type,
+        body=body_text,
+        media_url=media_url,
+        media_mime_type=media_mimetype,
+        external_id=external_id or f"wa_{uuid.uuid4().hex[:12]}",
+        status="delivered",
+    )
+    session.add(t_msg)
+    return True
+
+
+async def _bridge_group_to_conversa(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    instance_name: str,
+    group_jid: str,
+    subject: str | None = None,
+    description: str | None = None,
+    participant_count: int = 0,
+    messages: list[dict[str, Any]] | None = None,
+    increment_unread: bool = True,
+) -> Any:
+    """Sincroniza um grupo (@g.us) e suas mensagens na aba Grupos do App Conversa."""
+    try:
+        from src.slices.conversa.models import (
+            ConversaWhatsAppGroup,
+            ConversaWhatsAppGroupMessage,
+        )
+    except ImportError:
+        return None
+
+    clean_jid = (group_jid or "").strip()
+    if not clean_jid:
+        return None
+
+    g_stmt = select(ConversaWhatsAppGroup).where(
+        ConversaWhatsAppGroup.workspace_id == workspace_id,
+        ConversaWhatsAppGroup.group_jid == clean_jid,
+    )
+    g_res = await session.execute(g_stmt)
+    group = g_res.scalars().first()
+
+    clean_subject = (subject or "").strip()
+    if not group:
+        group = ConversaWhatsAppGroup(
+            workspace_id=workspace_id,
+            group_jid=clean_jid,
+            instance_name=instance_name,
+            subject=clean_subject or clean_jid,
+            description=description,
+            participant_count=max(0, int(participant_count or 0)),
+            is_monitored=True,
+            unread_count=0,
+            last_message_at=datetime.now(UTC),
+        )
+        session.add(group)
+        await session.flush()
+    else:
+        if clean_subject and clean_subject != clean_jid:
+            group.subject = clean_subject
+        if description:
+            group.description = description
+        if participant_count and int(participant_count) > 0:
+            group.participant_count = int(participant_count)
+        group.instance_name = instance_name
+        session.add(group)
+
+    for m in messages or []:
+        ext_id = m.get("message_id")
+        if ext_id:
+            dup_stmt = select(ConversaWhatsAppGroupMessage.id).where(
+                ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                ConversaWhatsAppGroupMessage.group_id == group.id,
+                ConversaWhatsAppGroupMessage.external_id == str(ext_id),
+            )
+            dup_res = await session.execute(dup_stmt)
+            if dup_res.scalars().first():
+                continue
+
+        raw_txt = str(m.get("content") or "").strip()
+        m_type = str(m.get("media_type") or "text").strip().lower() or "text"
+        m_url = m.get("media_url")
+        if not raw_txt and not m_url:
+            continue
+
+        is_from_me = bool(m.get("is_from_me", False))
+        sender_name = str(m.get("sender_name") or ("Você" if is_from_me else "Participante")).strip()
+        sender_phone = str(m.get("sender_phone") or "").strip() or None
+        sender_jid = str(m.get("sender_jid") or sender_phone or "unknown@s.whatsapp.net").strip()
+        ts = _parse_iso_timestamp(m.get("timestamp"))
+        body_val = raw_txt or f"[{m_type}]"
+
+        g_msg = ConversaWhatsAppGroupMessage(
+            workspace_id=workspace_id,
+            group_id=group.id,
+            sender_jid=sender_jid,
+            sender_name=sender_name,
+            sender_phone=sender_phone,
+            direction="outbound" if is_from_me else "inbound",
+            message_type=m_type if m_type in ("text", "image", "audio", "video", "document") else "text",
+            body=body_val,
+            media_url=m_url,
+            external_id=str(ext_id) if ext_id else f"grp_{uuid.uuid4().hex[:12]}",
+        )
+        session.add(g_msg)
+        group.last_message_preview = f"{sender_name}: {body_val}"[:480]
+        group.last_message_at = ts
+        if not is_from_me and increment_unread:
+            group.unread_count = (group.unread_count or 0) + 1
+        session.add(group)
+
+    return group
+
+
+async def sync_instance_data(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Sincroniza conversas, contatos e grupos de uma instância já conectada para o App Conversa."""
+    instance = await get_instance(session, workspace_id, instance_id)
+
+    # 1. Aciona o endpoint /api/sessions/{id}/sync no Gateway Go para puxar grupos e contatos do whatsmeow
+    gateway_groups = 0
+    gateway_contacts = 0
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/sync"
+            )
+            if resp.status_code == 200:
+                gw_data = resp.json()
+                for c_item in gw_data.get("contacts") or []:
+                    c_phone = str(c_item.get("phone") or "").strip()
+                    c_name = str(c_item.get("contact_name") or "").strip()
+                    if c_phone:
+                        await _bridge_contact_to_conversa(
+                            session, workspace_id, c_phone, c_name
+                        )
+                        gateway_contacts += 1
+                for grp_item in gw_data.get("groups") or []:
+                    g_jid = str(grp_item.get("group_jid") or "").strip()
+                    if g_jid:
+                        await _bridge_group_to_conversa(
+                            session=session,
+                            workspace_id=workspace_id,
+                            instance_name=instance.name,
+                            group_jid=g_jid,
+                            subject=str(grp_item.get("subject") or g_jid),
+                            description=grp_item.get("description"),
+                            participant_count=int(grp_item.get("participant_count") or 0),
+                            messages=[],
+                            increment_unread=False,
+                        )
+                        gateway_groups += 1
+                if gateway_groups == 0 and gw_data.get("groups_count"):
+                    gateway_groups = int(gw_data.get("groups_count", 0))
+                if gateway_contacts == 0 and gw_data.get("contacts_count"):
+                    gateway_contacts = int(gw_data.get("contacts_count", 0))
+                await session.flush()
+    except Exception as exc:
+        logger.warning(f"[WhatsApp] Falha ao acionar sync no gateway para {instance.id}: {exc}")
+
+    # 2. Migra todas as conversas e mensagens já gravadas em whatsapp_conversations / whatsapp_messages
+    conv_stmt = (
+        select(WhatsAppConversation)
+        .where(
+            WhatsAppConversation.workspace_id == workspace_id,
+            WhatsAppConversation.instance_id == instance.id,
+        )
+        .order_by(WhatsAppConversation.created_at.asc())
+    )
+    conv_res = await session.execute(conv_stmt)
+    existing_convs = list(conv_res.scalars().all())
+
+    backfilled_messages = 0
+    for conv in existing_convs:
+        clean_num = "".join(c for c in str(conv.contact_phone) if c.isdigit())
+        is_group_id = clean_num.startswith("120363") and len(clean_num) >= 16
+
+        if not is_group_id:
+            await _bridge_contact_to_conversa(
+                session, workspace_id, conv.contact_phone, conv.contact_name
+            )
+
+        m_stmt = (
+            select(WhatsAppMessage)
+            .where(WhatsAppMessage.conversation_id == conv.id)
+            .order_by(WhatsAppMessage.created_at.asc())
+        )
+        m_res = await session.execute(m_stmt)
+        for w_msg in m_res.scalars().all():
+            normalized_url = _normalize_gateway_media_url(instance.id, w_msg.media_url)
+            if normalized_url != w_msg.media_url:
+                w_msg.media_url = normalized_url
+                session.add(w_msg)
+
+            if is_group_id:
+                await _bridge_group_to_conversa(
+                    session=session,
+                    workspace_id=workspace_id,
+                    instance_name=instance.name,
+                    group_jid=f"{clean_num}@g.us",
+                    subject=conv.contact_name or f"{clean_num}@g.us",
+                    messages=[
+                        {
+                            "message_id": f"wamsg_{w_msg.id}",
+                            "content": w_msg.content or w_msg.caption or "",
+                            "media_type": w_msg.media_type or "text",
+                            "media_url": normalized_url,
+                            "is_from_me": (w_msg.direction == "outbound"),
+                            "sender_name": conv.contact_name or "Participante",
+                            "timestamp": w_msg.created_at.isoformat() if w_msg.created_at else None,
+                        }
+                    ],
+                    increment_unread=(w_msg.direction == "inbound"),
+                )
+                backfilled_messages += 1
+            else:
+                added = await _bridge_direct_message_to_conversa(
+                    session=session,
+                    workspace_id=workspace_id,
+                    phone=conv.contact_phone,
+                    contact_name=conv.contact_name,
+                    content=w_msg.content or w_msg.caption or "",
+                    media_type=w_msg.media_type or "text",
+                    media_url=normalized_url,
+                    media_mimetype=w_msg.media_mimetype,
+                    is_from_me=(w_msg.direction == "outbound"),
+                    external_id=f"wamsg_{w_msg.id}",
+                    msg_time=w_msg.created_at,
+                    increment_unread=(w_msg.direction == "inbound"),
+                )
+                if added:
+                    backfilled_messages += 1
+
+    await session.flush()
+
+    return {
+        "status": "synced",
+        "instance_id": str(instance.id),
+        "backfilled_messages": backfilled_messages,
+        "gateway_groups": gateway_groups,
+        "gateway_contacts": gateway_contacts,
+    }
+
+
+async def fetch_gateway_media(
+    instance_id: uuid.UUID,
+    filename: str,
+) -> tuple[bytes, str]:
+    """Busca um arquivo de mídia no container whatsapp-gateway para servir via proxy na API."""
+    safe_name = filename.split("/")[-1].split("\\")[-1]
+    url = f"{settings.WHATSAPP_GATEWAY_URL}/media/{instance_id}/{safe_name}"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(url)
+        if resp.status_code != 200:
+            raise NotFoundException(message="Arquivo de mídia não encontrado no gateway.")
+        content_type = resp.headers.get("content-type", "application/octet-stream")
+        return resp.content, content_type
+
+
 async def handle_webhook_event(
     session: AsyncSession,
     event_payload: WhatsAppWebhookPayload,
     signature: str | None = None,
     raw_body: bytes | None = None,
 ) -> dict[str, Any]:
-    """Processa eventos enviados pelo WhatsApp Gateway (mensagens, conexão, desconexão)."""
+    """Processa eventos enviados pelo WhatsApp Gateway (mensagens 1:1, grupos, history sync, conexão)."""
     # Validação de assinatura criptográfica se configurada
     if signature and raw_body and settings.WHATSAPP_WEBHOOK_SECRET:
         expected = hmac.new(
@@ -596,10 +1021,12 @@ async def handle_webhook_event(
         from_phone_raw = str(data.get("from_phone", ""))
         clean_phone = "".join(c for c in from_phone_raw if c.isdigit()) or from_phone_raw.strip()
         contact_name = data.get("contact_name")
+        is_from_me = bool(data.get("is_from_me", False))
+        ext_msg_id = str(data.get("message_id") or "").strip() or None
 
         raw_content = str(data.get("content", "")).strip()
         media_type = (data.get("media_type") or "").strip().lower() or "text"
-        media_url = data.get("media_url")
+        media_url = _normalize_gateway_media_url(instance.id, data.get("media_url"))
         caption = data.get("caption")
         if caption:
             caption = str(caption).strip() or None
@@ -619,13 +1046,14 @@ async def handle_webhook_event(
         else:
             content = caption or raw_content or ""
 
+        direction = "outbound" if is_from_me else "inbound"
         msg = WhatsAppMessage(
             workspace_id=instance.workspace_id,
             instance_id=instance.id,
             conversation_id=conv.id,
-            direction="inbound",
-            to_phone=instance.phone_number or "system",
-            from_phone=clean_phone,
+            direction=direction,
+            to_phone=clean_phone if is_from_me else (instance.phone_number or "system"),
+            from_phone=(instance.phone_number or "system") if is_from_me else clean_phone,
             content=content,
             media_type=media_type,
             media_url=media_url,
@@ -638,12 +1066,127 @@ async def handle_webhook_event(
         msg.conversation = conv
         session.add(msg)
         conv.updated_at = datetime.now(UTC)
+
+        # Sincroniza automaticamente com Caixa de Entrada e Contatos do App Conversa
+        await _bridge_direct_message_to_conversa(
+            session=session,
+            workspace_id=instance.workspace_id,
+            phone=clean_phone,
+            contact_name=contact_name,
+            content=content,
+            media_type=media_type,
+            media_url=media_url,
+            media_mimetype=data.get("media_mimetype"),
+            is_from_me=is_from_me,
+            external_id=ext_msg_id,
+            msg_time=_parse_iso_timestamp(data.get("timestamp")),
+            increment_unread=not is_from_me,
+        )
+
         await session.flush()
         return {
             "status": "processed",
             "event": event_type,
             "message_id": str(msg.id),
             "conversation_code": conv.code,
+        }
+
+    elif event_type == "whatsapp.group_message.received":
+        group_jid = str(data.get("group_jid") or "").strip()
+        group_name = str(data.get("group_name") or group_jid).strip()
+        participant_count = int(data.get("participant_count") or 0)
+        media_url = _normalize_gateway_media_url(instance.id, data.get("media_url"))
+
+        msg_item = {
+            "message_id": data.get("message_id"),
+            "content": data.get("content"),
+            "media_type": data.get("media_type") or "text",
+            "media_url": media_url,
+            "is_from_me": bool(data.get("is_from_me", False)),
+            "sender_jid": data.get("sender_jid"),
+            "sender_phone": data.get("sender_phone"),
+            "sender_name": data.get("sender_name"),
+            "timestamp": data.get("timestamp"),
+        }
+        await _bridge_group_to_conversa(
+            session=session,
+            workspace_id=instance.workspace_id,
+            instance_name=instance.name,
+            group_jid=group_jid,
+            subject=group_name,
+            participant_count=participant_count,
+            messages=[msg_item],
+            increment_unread=not bool(data.get("is_from_me", False)),
+        )
+        await session.flush()
+        return {"status": "processed", "event": event_type, "group_jid": group_jid}
+
+    elif event_type == "whatsapp.history.sync":
+        contacts_list = data.get("contacts") or []
+        conversations_list = data.get("conversations") or []
+        groups_list = data.get("groups") or []
+
+        synced_contacts = 0
+        synced_convs = 0
+        synced_groups = 0
+
+        for c_item in contacts_list:
+            c_phone = str(c_item.get("phone") or "").strip()
+            c_name = str(c_item.get("contact_name") or "").strip()
+            if c_phone:
+                await _bridge_contact_to_conversa(
+                    session, instance.workspace_id, c_phone, c_name
+                )
+                synced_contacts += 1
+
+        for conv_item in conversations_list:
+            c_phone = str(conv_item.get("phone") or "").strip()
+            c_name = str(conv_item.get("contact_name") or "").strip() or None
+            if not c_phone:
+                continue
+            await _bridge_contact_to_conversa(
+                session, instance.workspace_id, c_phone, c_name
+            )
+            for m_item in conv_item.get("messages") or []:
+                await _bridge_direct_message_to_conversa(
+                    session=session,
+                    workspace_id=instance.workspace_id,
+                    phone=c_phone,
+                    contact_name=c_name,
+                    content=str(m_item.get("content") or ""),
+                    media_type=str(m_item.get("media_type") or "text"),
+                    media_url=_normalize_gateway_media_url(instance.id, m_item.get("media_url")),
+                    is_from_me=bool(m_item.get("is_from_me", False)),
+                    external_id=str(m_item.get("message_id") or "") or None,
+                    msg_time=_parse_iso_timestamp(m_item.get("timestamp")),
+                    increment_unread=False,
+                )
+            synced_convs += 1
+
+        for grp_item in groups_list:
+            g_jid = str(grp_item.get("group_jid") or "").strip()
+            if not g_jid:
+                continue
+            await _bridge_group_to_conversa(
+                session=session,
+                workspace_id=instance.workspace_id,
+                instance_name=instance.name,
+                group_jid=g_jid,
+                subject=str(grp_item.get("subject") or g_jid),
+                description=grp_item.get("description"),
+                participant_count=int(grp_item.get("participant_count") or 0),
+                messages=grp_item.get("messages") or [],
+                increment_unread=False,
+            )
+            synced_groups += 1
+
+        await session.flush()
+        return {
+            "status": "processed",
+            "event": event_type,
+            "synced_contacts": synced_contacts,
+            "synced_conversations": synced_convs,
+            "synced_groups": synced_groups,
         }
 
     return {"status": "unhandled_event", "event": event_type}
