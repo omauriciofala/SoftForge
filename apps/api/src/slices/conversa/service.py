@@ -1,7 +1,9 @@
 import base64
 import hashlib
+import mimetypes
 import re
 import secrets
+import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -608,6 +610,19 @@ async def update_thread(
     return serialize_thread(thread)
 
 
+def _normalize_and_extract_media_filename(media_url: str | None) -> tuple[str | None, str | None]:
+    if not media_url:
+        return None, None
+    normalized = media_url
+    if "/media/" in media_url and not media_url.startswith("/api/v1/whatsapp/media/"):
+        tail = media_url.split("/media/", 1)[1]
+        if "/" in tail:
+            normalized = f"/api/v1/whatsapp/media/{tail}"
+    last_segment = normalized.rstrip("/").split("/")[-1] if normalized else ""
+    decoded_name = urllib.parse.unquote(last_segment).strip() if last_segment else None
+    return normalized, (decoded_name or None)
+
+
 async def list_thread_messages(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -630,7 +645,29 @@ async def list_thread_messages(
         .order_by(ConversaThreadMessage.created_at.asc())
     )
     res = await session.execute(stmt)
-    return list(res.scalars().all())
+    items = list(res.scalars().all())
+
+    repaired = False
+    for m in items:
+        norm_url, extracted_name = _normalize_and_extract_media_filename(m.media_url)
+        if norm_url and norm_url != m.media_url:
+            m.media_url = norm_url
+            session.add(m)
+            repaired = True
+        if m.message_type == "document" and m.body in ("[document]", "") and extracted_name:
+            m.body = extracted_name
+            session.add(m)
+            repaired = True
+        if m.message_type == "document" and not m.media_mime_type and extracted_name:
+            guessed = mimetypes.guess_type(extracted_name)[0]
+            if guessed:
+                m.media_mime_type = guessed
+                session.add(m)
+                repaired = True
+    if repaired:
+        await session.commit()
+
+    return items
 
 
 async def _dispatch_via_whatsapp_gateway(
@@ -639,12 +676,16 @@ async def _dispatch_via_whatsapp_gateway(
     to_target: str,
     text_body: str,
     preferred_instance_name: str | None = None,
-) -> tuple[str | None, str]:
-    """Despacha mensagem de saída pelo WhatsApp Gateway caso exista uma instância conectada no Workspace."""
+    media_type: str = "text",
+    media_data: str | None = None,
+    media_filename: str | None = None,
+    is_voice_note: bool = False,
+) -> tuple[str | None, str, str | None]:
+    """Despacha mensagem de saída (texto ou mídia/documento/áudio PTT) pelo WhatsApp Gateway."""
     try:
         from src.slices.whatsapp.models import WhatsAppInstance
     except ImportError:
-        return None, "sent"
+        return None, "sent", None
 
     inst_stmt = (
         select(WhatsAppInstance)
@@ -658,7 +699,7 @@ async def _dispatch_via_whatsapp_gateway(
     inst_res = await session.execute(inst_stmt)
     instances = list(inst_res.scalars().all())
     if not instances:
-        return None, "sent"
+        return None, "sent", None
 
     chosen = instances[0]
     if preferred_instance_name:
@@ -667,23 +708,37 @@ async def _dispatch_via_whatsapp_gateway(
                 chosen = cand
                 break
 
+    payload: dict[str, Any]
+    if media_data and media_type in ("image", "video", "audio", "document"):
+        payload = {
+            "to": to_target.strip(),
+            "media_type": media_type,
+            "media_data": media_data,
+            "filename": media_filename,
+            "caption": text_body.strip(),
+            "is_voice_note": is_voice_note,
+        }
+    else:
+        payload = {
+            "to": to_target.strip(),
+            "message": text_body.strip(),
+        }
+
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=30.0 if media_data else 10.0) as client:
             resp = await client.post(
                 f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/messages",
-                json={
-                    "to": to_target.strip(),
-                    "message": text_body.strip(),
-                },
+                json=payload,
             )
             if resp.status_code in (200, 201):
                 data = resp.json()
-                return data.get("message_id"), "sent"
+                norm_url, _ = _normalize_and_extract_media_filename(data.get("media_url"))
+                return data.get("message_id"), "sent", norm_url
             logger.warning(f"[Conversa->WhatsApp] Erro HTTP {resp.status_code} ao enviar para {to_target}: {resp.text}")
     except Exception as exc:
         logger.warning(f"[Conversa->WhatsApp] Falha ao despachar mensagem via gateway para {to_target}: {exc}")
 
-    return None, "sent"
+    return None, "sent", None
 
 
 async def send_thread_message(
@@ -700,6 +755,15 @@ async def send_thread_message(
     thread = res.scalar_one_or_none()
     if not thread:
         raise NotFoundException(message="Conversa não encontrada.")
+
+    clean_body = (req.body or "").strip()
+    clean_filename = (req.media_filename or "").strip()
+    if not clean_body and not req.media_data and not req.media_url:
+        raise AppException(
+            message="Informe o texto da mensagem ou anexe um arquivo.",
+            status_code=400,
+            code="EMPTY_MESSAGE",
+        )
 
     # Invariante 1: Guarda da Janela de 24 Horas
     window_open = is_thread_window_open(thread)
@@ -727,6 +791,7 @@ async def send_thread_message(
 
     ext_id = f"out_{uuid.uuid4().hex[:12]}"
     msg_status = "sent"
+    resolved_media_url = req.media_url
 
     if thread.channel == "whatsapp" and not thread.is_test:
         contact = thread.contact
@@ -737,15 +802,26 @@ async def send_thread_message(
             contact = c_res.scalar_one_or_none()
         target_phone = (contact.phone or contact.wa_identity) if contact else None
         if target_phone:
-            gw_msg_id, gw_status = await _dispatch_via_whatsapp_gateway(
+            gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
                 session=session,
                 workspace_id=workspace_id,
                 to_target=target_phone,
-                text_body=req.body.strip(),
+                text_body=clean_body,
+                media_type=req.message_type,
+                media_data=req.media_data,
+                media_filename=clean_filename or None,
+                is_voice_note=req.is_voice_note,
             )
             if gw_msg_id:
                 ext_id = str(gw_msg_id)
+            if gw_media_url:
+                resolved_media_url = gw_media_url
             msg_status = gw_status
+
+    effective_body = clean_body or clean_filename or f"[{req.message_type}]"
+    inferred_mime = req.media_mime_type
+    if not inferred_mime and (clean_filename or resolved_media_url):
+        inferred_mime = mimetypes.guess_type(clean_filename or resolved_media_url or "")[0]
 
     now = datetime.now(UTC)
     msg = ConversaThreadMessage(
@@ -755,14 +831,14 @@ async def send_thread_message(
         sender_type=req.sender_type,
         sender_name=req.sender_name or ("IA" if req.sender_type == "ai" else "Operador"),
         message_type=req.message_type,
-        body=req.body.strip(),
+        body=effective_body,
         template_name=req.template_name,
-        media_url=req.media_url,
-        media_mime_type=req.media_mime_type,
+        media_url=resolved_media_url,
+        media_mime_type=inferred_mime,
         external_id=ext_id,
         status=msg_status,
     )
-    thread.last_message_preview = req.body.strip()[:480]
+    thread.last_message_preview = effective_body[:480]
     thread.last_message_at = now
     thread.unread_count = 0
 
@@ -970,7 +1046,23 @@ async def list_group_messages(
         .order_by(ConversaWhatsAppGroupMessage.created_at.asc())
     )
     res = await session.execute(stmt)
-    return list(res.scalars().all())
+    items = list(res.scalars().all())
+
+    repaired = False
+    for m in items:
+        norm_url, extracted_name = _normalize_and_extract_media_filename(m.media_url)
+        if norm_url and norm_url != m.media_url:
+            m.media_url = norm_url
+            session.add(m)
+            repaired = True
+        if m.message_type == "document" and m.body in ("[document]", "") and extracted_name:
+            m.body = extracted_name
+            session.add(m)
+            repaired = True
+    if repaired:
+        await session.commit()
+
+    return items
 
 
 async def create_group_message(
@@ -988,17 +1080,35 @@ async def create_group_message(
     if not group:
         raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
 
+    clean_body = (req.body or "").strip()
+    clean_filename = (req.media_filename or "").strip()
+    if not clean_body and not req.media_data and not req.media_url:
+        raise AppException(
+            message="Informe o texto da mensagem ou anexe um arquivo.",
+            status_code=400,
+            code="EMPTY_MESSAGE",
+        )
+
     ext_id = f"grp_{uuid.uuid4().hex[:12]}"
+    resolved_media_url = req.media_url
     if req.direction == "outbound":
-        gw_msg_id, _ = await _dispatch_via_whatsapp_gateway(
+        gw_msg_id, _, gw_media_url = await _dispatch_via_whatsapp_gateway(
             session=session,
             workspace_id=workspace_id,
             to_target=group.group_jid,
-            text_body=req.body.strip(),
+            text_body=clean_body,
             preferred_instance_name=group.instance_name,
+            media_type=req.message_type,
+            media_data=req.media_data,
+            media_filename=clean_filename or None,
+            is_voice_note=req.is_voice_note,
         )
         if gw_msg_id:
             ext_id = str(gw_msg_id)
+        if gw_media_url:
+            resolved_media_url = gw_media_url
+
+    effective_body = clean_body or clean_filename or f"[{req.message_type}]"
 
     now = datetime.now(UTC)
     msg = ConversaWhatsAppGroupMessage(
@@ -1009,11 +1119,11 @@ async def create_group_message(
         sender_phone=req.sender_phone,
         direction=req.direction,
         message_type=req.message_type,
-        body=req.body.strip(),
-        media_url=req.media_url,
+        body=effective_body,
+        media_url=resolved_media_url,
         external_id=ext_id,
     )
-    group.last_message_preview = f"{req.sender_name}: {req.body.strip()}"[:480]
+    group.last_message_preview = f"{req.sender_name}: {effective_body}"[:480]
     group.last_message_at = now
     if req.direction == "inbound":
         group.unread_count = (group.unread_count or 0) + 1

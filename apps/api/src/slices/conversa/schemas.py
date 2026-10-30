@@ -197,10 +197,13 @@ class ConversaThreadResponse(BaseModel):
 
 class ConversaThreadMessageCreate(BaseModel):
     message_type: MessageTypeLiteral = "text"
-    body: str = Field(min_length=1, max_length=4000)
+    body: str = Field(default="", max_length=4000)
     template_name: str | None = Field(default=None, max_length=120)
     media_url: str | None = Field(default=None, max_length=500)
     media_mime_type: str | None = Field(default=None, max_length=100)
+    media_data: str | None = None
+    media_filename: str | None = Field(default=None, max_length=255)
+    is_voice_note: bool = False
     sender_type: MessageSenderLiteral = "operator"
     sender_name: str | None = Field(default=None, max_length=140)
 
@@ -283,8 +286,11 @@ class ConversaGroupMessageCreate(BaseModel):
     sender_phone: str | None = Field(default=None, max_length=40)
     direction: MessageDirectionLiteral = "outbound"
     message_type: MessageTypeLiteral = "text"
-    body: str = Field(min_length=1, max_length=4000)
+    body: str = Field(default="", max_length=4000)
     media_url: str | None = Field(default=None, max_length=500)
+    media_data: str | None = None
+    media_filename: str | None = Field(default=None, max_length=255)
+    is_voice_note: bool = False
 
 
 class ConversaGroupMessageResponse(BaseModel):

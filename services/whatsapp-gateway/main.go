@@ -150,8 +150,9 @@ func main() {
 	mux.HandleFunc("POST /api/sessions/{id}/messages", server.handleSendMessage)
 	mux.HandleFunc("POST /api/sessions/{id}/sync", server.handleSyncSession)
 
+	_ = os.MkdirAll(getMediaRootDir(), 0755)
 	_ = os.MkdirAll("media", 0755)
-	mux.Handle("GET /media/", http.StripPrefix("/media/", http.FileServer(http.Dir("media"))))
+	mux.HandleFunc("GET /media/", server.handleServeMedia)
 
 	httpServer := &http.Server{
 		Addr:         ":" + cfg.Port,
@@ -631,11 +632,12 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 		if req.Filename == "" {
 			req.Filename = fmt.Sprintf("out_%d", time.Now().UnixNano())
 		}
-		instDir := filepath.Join("media", instanceID)
+		safeOutName := sanitizeFilename(req.Filename)
+		instDir := filepath.Join(getMediaRootDir(), instanceID)
 		_ = os.MkdirAll(instDir, 0755)
-		localFile := filepath.Join(instDir, req.Filename)
+		localFile := filepath.Join(instDir, safeOutName)
 		if err := os.WriteFile(localFile, mediaBytes, 0644); err == nil {
-			savedMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, instanceID, req.Filename)
+			savedMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, instanceID, safeOutName)
 		}
 	} else {
 		msg = &waE2E.Message{
@@ -841,12 +843,64 @@ func (s *GatewayServer) resolveGroupMeta(sess *InstanceSession, groupJID types.J
 // Eventos do whatsmeow e Webhooks
 // ---------------------------------
 
-// unwrapMessage desembala mensagens aninhadas no WhatsApp (efêmeras, visualização única, editadas, etc.)
+func getMediaRootDir() string {
+	if info, err := os.Stat("/app/data"); err == nil && info.IsDir() {
+		return "/app/data/media"
+	}
+	return "media"
+}
+
+func sanitizeFilename(name string) string {
+	cleaned := strings.TrimSpace(name)
+	if cleaned == "" {
+		return fmt.Sprintf("file_%d.bin", time.Now().UnixNano())
+	}
+	replacer := strings.NewReplacer(
+		"/", "_",
+		"\\", "_",
+		"?", "_",
+		"#", "_",
+		"%", "_",
+		"\"", "",
+		"'", "",
+	)
+	cleaned = replacer.Replace(cleaned)
+	if cleaned == "" || cleaned == "." || cleaned == ".." {
+		return fmt.Sprintf("file_%d.bin", time.Now().UnixNano())
+	}
+	return cleaned
+}
+
+func (s *GatewayServer) handleServeMedia(w http.ResponseWriter, r *http.Request) {
+	relPath := strings.TrimPrefix(r.URL.Path, "/media/")
+	relPath = filepath.Clean(relPath)
+	if strings.Contains(relPath, "..") {
+		http.Error(w, "Invalid path", http.StatusBadRequest)
+		return
+	}
+	primaryPath := filepath.Join(getMediaRootDir(), relPath)
+	if _, err := os.Stat(primaryPath); err == nil {
+		http.ServeFile(w, r, primaryPath)
+		return
+	}
+	fallbackPath := filepath.Join("media", relPath)
+	if _, err := os.Stat(fallbackPath); err == nil {
+		http.ServeFile(w, r, fallbackPath)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+// unwrapMessage desembala mensagens aninhadas no WhatsApp (efêmeras, visualização única, editadas, DeviceSent, etc.)
 func unwrapMessage(msg *waE2E.Message) *waE2E.Message {
 	if msg == nil {
 		return nil
 	}
 	for {
+		if dsm := msg.GetDeviceSentMessage(); dsm != nil && dsm.GetMessage() != nil {
+			msg = dsm.GetMessage()
+			continue
+		}
 		if eph := msg.GetEphemeralMessage(); eph != nil && eph.GetMessage() != nil {
 			msg = eph.GetMessage()
 			continue
@@ -871,6 +925,18 @@ func unwrapMessage(msg *waE2E.Message) *waE2E.Message {
 			msg = edited.GetMessage()
 			continue
 		}
+		if acm := msg.GetAssociatedChildMessage(); acm != nil && acm.GetMessage() != nil {
+			msg = acm.GetMessage()
+			continue
+		}
+		if gmm := msg.GetGroupMentionedMessage(); gmm != nil && gmm.GetMessage() != nil {
+			msg = gmm.GetMessage()
+			continue
+		}
+		if bim := msg.GetBotInvokeMessage(); bim != nil && bim.GetMessage() != nil {
+			msg = bim.GetMessage()
+			continue
+		}
 		break
 	}
 	return msg
@@ -881,7 +947,7 @@ func extractPlainText(msg *waE2E.Message) (string, string) {
 	if msg == nil {
 		return "", ""
 	}
-	if msg.GetProtocolMessage() != nil || msg.GetAlbumMessage() != nil || msg.GetReactionMessage() != nil {
+	if msg.GetProtocolMessage() != nil || msg.GetAlbumMessage() != nil || msg.GetReactionMessage() != nil || msg.GetSenderKeyDistributionMessage() != nil {
 		return "", ""
 	}
 	if img := msg.GetImageMessage(); img != nil {
@@ -896,8 +962,15 @@ func extractPlainText(msg *waE2E.Message) (string, string) {
 	}
 	if doc := msg.GetDocumentMessage(); doc != nil {
 		capText := strings.TrimSpace(doc.GetCaption())
+		fName := strings.TrimSpace(doc.GetFileName())
+		if fName == "" {
+			fName = strings.TrimSpace(doc.GetTitle())
+		}
 		if capText == "" {
-			capText = doc.GetFileName()
+			capText = fName
+		}
+		if capText == "" {
+			capText = "Documento.pdf"
 		}
 		return capText, "document"
 	}
@@ -1026,7 +1099,8 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 				if webMsg == nil || webMsg.GetMessage() == nil {
 					continue
 				}
-				txt, mType := extractPlainText(webMsg.GetMessage())
+				unwrappedHist := unwrapMessage(webMsg.GetMessage())
+				txt, mType := extractPlainText(unwrappedHist)
 				if txt == "" && mType == "" {
 					continue
 				}
@@ -1044,15 +1118,55 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 				if senderParticipant == "" && webMsg.GetKey() != nil {
 					senderParticipant = webMsg.GetKey().GetParticipant()
 				}
-				msgsOut = append(msgsOut, map[string]any{
-					"message_id":   msgID,
-					"content":      txt,
-					"media_type":   mType,
-					"is_from_me":   isFromMe,
-					"sender_jid":   senderParticipant,
-					"sender_name":  webMsg.GetPushName(),
-					"timestamp":    ts.Format(time.RFC3339),
-				})
+
+				var histMediaURL string
+				var histFilename string
+				var histMimetype string
+				if unwrappedHist != nil && sess.Client != nil {
+					dlCtx, dlCancel := context.WithTimeout(context.Background(), 4*time.Second)
+					if doc := unwrappedHist.GetDocumentMessage(); doc != nil {
+						histMimetype = doc.GetMimetype()
+						if histMimetype == "" {
+							histMimetype = "application/octet-stream"
+						}
+						histFilename = strings.TrimSpace(doc.GetFileName())
+						if histFilename == "" {
+							histFilename = strings.TrimSpace(doc.GetTitle())
+						}
+						if histFilename == "" {
+							histFilename = fmt.Sprintf("%s.bin", msgID)
+						}
+						if data, dlErr := sess.Client.Download(dlCtx, doc); dlErr == nil && len(data) > 0 {
+							safeDisk := sanitizeFilename(histFilename)
+							dir := filepath.Join(getMediaRootDir(), sess.InstanceID)
+							_ = os.MkdirAll(dir, 0755)
+							if wErr := os.WriteFile(filepath.Join(dir, safeDisk), data, 0644); wErr == nil {
+								histMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, sess.InstanceID, safeDisk)
+							}
+						}
+					}
+					dlCancel()
+				}
+
+				msgEntry := map[string]any{
+					"message_id":  msgID,
+					"content":     txt,
+					"media_type":  mType,
+					"is_from_me":  isFromMe,
+					"sender_jid":  senderParticipant,
+					"sender_name": webMsg.GetPushName(),
+					"timestamp":   ts.Format(time.RFC3339),
+				}
+				if histMediaURL != "" {
+					msgEntry["media_url"] = histMediaURL
+				}
+				if histFilename != "" {
+					msgEntry["media_filename"] = histFilename
+				}
+				if histMimetype != "" {
+					msgEntry["media_mimetype"] = histMimetype
+				}
+				msgsOut = append(msgsOut, msgEntry)
 			}
 
 			if chatJID.Server == types.GroupServer {
@@ -1124,8 +1238,8 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 		}
 
 		// Ignora mensagens de protocolo interno (sync, chaves, revoke) para não criar mensagens vazias
-		if msg.GetProtocolMessage() != nil {
-			s.logger.Debugf("Mensagem de protocolo interno ignorada (ID: %s)", evt.Info.ID)
+		if msg.GetProtocolMessage() != nil || msg.GetSenderKeyDistributionMessage() != nil {
+			s.logger.Debugf("Mensagem de protocolo interno/sender-key ignorada (ID: %s)", evt.Info.ID)
 			return
 		}
 
@@ -1195,16 +1309,27 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			}
 		} else if doc := msg.GetDocumentMessage(); doc != nil {
 			mediaType = "document"
-			text = doc.GetCaption()
+			text = strings.TrimSpace(doc.GetCaption())
 			mimetype = doc.GetMimetype()
-			filename = doc.GetFileName()
+			if mimetype == "" {
+				mimetype = "application/octet-stream"
+			}
+			filename = strings.TrimSpace(doc.GetFileName())
+			if filename == "" {
+				filename = strings.TrimSpace(doc.GetTitle())
+			}
 			if filename == "" {
 				filename = fmt.Sprintf("%s.bin", evt.Info.ID)
+			}
+			if text == "" {
+				text = filename
 			}
 			if sess.Client != nil {
 				data, err := sess.Client.Download(context.Background(), doc)
 				if err == nil {
 					mediaBytes = data
+				} else {
+					s.logger.Warnf("Falha ao baixar documento %s (ID: %s): %v", filename, evt.Info.ID, err)
 				}
 			}
 		} else if sticker := msg.GetStickerMessage(); sticker != nil {
@@ -1256,16 +1381,17 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 
 		text = strings.TrimSpace(text)
 		if text == "" && mediaType == "" && len(mediaBytes) == 0 {
-			s.logger.Infof("Mensagem recebida sem conteúdo visível ignorada (ID: %s, From: %s)", evt.Info.ID, evt.Info.Sender.User)
+			s.logger.Debugf("Mensagem recebida sem conteúdo visível ignorada (ID: %s, From: %s)", evt.Info.ID, evt.Info.Sender.User)
 			return
 		}
 
 		if len(mediaBytes) > 0 {
-			dir := filepath.Join("media", sess.InstanceID)
+			safeDiskName := sanitizeFilename(filename)
+			dir := filepath.Join(getMediaRootDir(), sess.InstanceID)
 			_ = os.MkdirAll(dir, 0755)
-			filePath := filepath.Join(dir, filename)
+			filePath := filepath.Join(dir, safeDiskName)
 			if err := os.WriteFile(filePath, mediaBytes, 0644); err == nil {
-				mediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, sess.InstanceID, filename)
+				mediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, sess.InstanceID, safeDiskName)
 			}
 		}
 
