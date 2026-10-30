@@ -315,7 +315,20 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
     assert assign_res.status_code == 200
     assert assign_res.json()["custom_role_key"] == "financeiro"
 
-    # 4. Consultar configurações do Slice 'projects' (Drawer Central)
+    # 4. Consultar configurações do Slice 'projects' (Drawer Central) e listagem Multi-App
+    slices_list_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/slices",
+        headers=owner_headers,
+    )
+    assert slices_list_res.status_code == 200
+    slices_list = slices_list_res.json()
+    projects_cfg = next(s for s in slices_list if s["slice_id"] == "projects")
+    whatsapp_cfg = next(s for s in slices_list if s["slice_id"] == "whatsapp")
+    assert projects_cfg["app_id"] == "core"
+    assert projects_cfg["app_label"] == "SoftForge"
+    assert whatsapp_cfg["app_id"] == "conversa"
+    assert whatsapp_cfg["app_label"] == "Conversa"
+
     slice_get_res = await client.get(
         f"/api/v1/workspaces/{workspace_id}/slices/projects/settings",
         headers=owner_headers,
@@ -323,6 +336,7 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
     assert slice_get_res.status_code == 200
     slice_settings = slice_get_res.json()
     assert slice_settings["slice_id"] == "projects"
+    assert slice_settings["app_id"] == "core"
     assert slice_settings["is_enabled"] is True
 
     # 5. Não-Owner não pode alterar configurações do Drawer do Slice (403 Forbidden)

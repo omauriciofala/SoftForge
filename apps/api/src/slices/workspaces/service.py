@@ -54,6 +54,26 @@ KNOWN_SLICES: list[str] = [
     "profile",
 ]
 
+APP_LABELS: dict[str, str] = {
+    "core": "SoftForge",
+    "conversa": "Conversa",
+}
+
+SLICE_APP_MAP: dict[str, str] = {
+    "whatsapp": "conversa",
+}
+
+
+def resolve_slice_app_info(slice_id: str) -> tuple[str, str]:
+    clean = slice_id.strip().lower()
+    if clean in SLICE_APP_MAP:
+        app_id = SLICE_APP_MAP[clean]
+    elif clean.startswith("conversa_"):
+        app_id = "conversa"
+    else:
+        app_id = "core"
+    return app_id, APP_LABELS.get(app_id, app_id.capitalize())
+
 SYSTEM_ROLE_SPECS: list[dict[str, Any]] = [
     {
         "role_key": "owner",
@@ -876,11 +896,14 @@ async def list_workspace_slice_configs(
     all_slice_ids = list(dict.fromkeys([*KNOWN_SLICES, *list(configs.keys())]))
     out: list[WorkspaceSliceConfigResponse] = []
     for s_id in all_slice_ids:
+        app_id, app_label = resolve_slice_app_info(s_id)
         cfg = configs.get(s_id)
         if cfg:
             out.append(
                 WorkspaceSliceConfigResponse(
                     slice_id=cfg.slice_id,
+                    app_id=app_id,
+                    app_label=app_label,
                     is_enabled=cfg.is_enabled,
                     audit_mutations=cfg.audit_mutations,
                     emit_webhooks=cfg.emit_webhooks,
@@ -891,6 +914,8 @@ async def list_workspace_slice_configs(
             out.append(
                 WorkspaceSliceConfigResponse(
                     slice_id=s_id,
+                    app_id=app_id,
+                    app_label=app_label,
                     is_enabled=True,
                     audit_mutations=True,
                     emit_webhooks=True,
@@ -906,6 +931,7 @@ async def get_workspace_slice_settings(
     slice_id: str,
 ) -> WorkspaceSliceSettingsResponse:
     clean_slice = slice_id.strip().lower()
+    app_id, app_label = resolve_slice_app_info(clean_slice)
     roles = await ensure_workspace_system_roles(session, workspace_id)
 
     cfg_stmt = select(WorkspaceSliceConfig).where(
@@ -937,6 +963,8 @@ async def get_workspace_slice_settings(
     return WorkspaceSliceSettingsResponse(
         workspace_id=workspace_id,
         slice_id=clean_slice,
+        app_id=app_id,
+        app_label=app_label,
         is_enabled=cfg.is_enabled if cfg else True,
         audit_mutations=cfg.audit_mutations if cfg else True,
         emit_webhooks=cfg.emit_webhooks if cfg else True,
