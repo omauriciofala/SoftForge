@@ -22,6 +22,7 @@ import {
   IconMessagePlus,
   IconMicrophone,
   IconPaperclip,
+  IconPhoto,
   IconPlayerStopFilled,
   IconPlus,
   IconRefresh,
@@ -36,7 +37,13 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
+import {
+  buildConversationGallery,
+  ChatGalleryModal,
+  ChatMediaLightbox,
+} from "@/components/ui/chat-gallery-modal";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
@@ -153,16 +160,6 @@ function formatChannelLabel(channel: string): string {
     default:
       return channel;
   }
-}
-
-function getContactInitials(name: string): string {
-  const cleaned = (name || "").trim();
-  if (!cleaned) return "?";
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase();
-  }
-  return `${parts[0][0] || ""}${parts[parts.length - 1][0] || ""}`.toUpperCase();
 }
 
 function formatShortTime(iso?: string | null): string {
@@ -294,7 +291,12 @@ export const ConversaInboxView: React.FC = () => {
   const recordedChunksRef = useRef<Blob[]>([]);
   const recordingTimerRef = useRef<number | null>(null);
 
-  // Simulate inbound modal
+  // Simulate inbound modal (apenas em ambiente de desenvolvimento dev-*/localhost)
+  const isDevEnvironment =
+    typeof window !== "undefined" &&
+    (window.location.hostname.startsWith("dev-") ||
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1");
   const [showInboundForm, setShowInboundForm] = useState(false);
   const [inboundChannel, setInboundChannel] = useState("evolution");
   const [inboundPhone, setInboundPhone] = useState("");
@@ -305,6 +307,12 @@ export const ConversaInboxView: React.FC = () => {
   const [newFichaKey, setNewFichaKey] = useState("");
   const [newFichaValue, setNewFichaValue] = useState("");
   const [savingFicha, setSavingFicha] = useState(false);
+
+  // Conversation Gallery Modal + Media Lightbox + Jump-to-Message highlight
+  const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -372,6 +380,9 @@ export const ConversaInboxView: React.FC = () => {
   );
 
   useEffect(() => {
+    setIsGalleryOpen(false);
+    setLightboxIndex(null);
+    setHighlightedMsgId(null);
     if (selectedThreadId) {
       fetchThreadMessages(selectedThreadId);
     } else {
@@ -432,6 +443,40 @@ export const ConversaInboxView: React.FC = () => {
         : null,
     [activeThread, contacts]
   );
+
+  const gallery = useMemo(
+    () =>
+      buildConversationGallery(
+        messages,
+        activeThread?.contact_name || "Contato"
+      ),
+    [messages, activeThread?.contact_name]
+  );
+
+  const mediaIndexByMessageId = useMemo(() => {
+    const map = new Map<string, number>();
+    gallery.mediaItems.forEach((item, idx) => {
+      map.set(item.messageId, idx);
+    });
+    return map;
+  }, [gallery.mediaItems]);
+
+  const handleJumpToMessage = useCallback((messageId: string) => {
+    if (!messageId) return;
+    setHighlightedMsgId(messageId);
+    if (highlightTimeoutRef.current) {
+      window.clearTimeout(highlightTimeoutRef.current);
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(`chat-msg-${messageId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 60);
+    highlightTimeoutRef.current = window.setTimeout(() => {
+      setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
+    }, 3200);
+  }, []);
 
   const templateOptions: SearchableOption[] = useMemo(
     () =>
@@ -773,17 +818,19 @@ export const ConversaInboxView: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              <Button
-                type="button"
-                variant={showInboundForm ? "default" : "outline"}
-                size="sm"
-                onClick={() => setShowInboundForm((prev) => !prev)}
-                title="Simular ou registrar mensagem recebida (Inbound)"
-                className="h-7 px-2 text-[11px] gap-1"
-              >
-                <IconMessagePlus size={13} />
-                <span>Inbound</span>
-              </Button>
+              {isDevEnvironment && (
+                <Button
+                  type="button"
+                  variant={showInboundForm ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setShowInboundForm((prev) => !prev)}
+                  title="Simular ou registrar mensagem recebida (Inbound)"
+                  className="h-7 px-2 text-[11px] gap-1"
+                >
+                  <IconMessagePlus size={13} />
+                  <span>Inbound</span>
+                </Button>
+              )}
               <Button
                 type="button"
                 variant={showAdvancedFilters ? "default" : "outline"}
@@ -877,8 +924,8 @@ export const ConversaInboxView: React.FC = () => {
             </div>
           )}
 
-          {/* Formulário Inline Compacto para Simular/Registrar Inbound */}
-          {showInboundForm && (
+          {/* Formulário Inline Compacto para Simular/Registrar Inbound (somente dev) */}
+          {isDevEnvironment && showInboundForm && (
             <form
               onSubmit={handleSimulateInbound}
               className="pt-2 border-t border-primary/30 space-y-2 bg-primary/5 -mx-2.5 px-2.5 pb-2"
@@ -961,16 +1008,15 @@ export const ConversaInboxView: React.FC = () => {
                 >
                   {/* Avatar + Ícone do Canal */}
                   <div className="relative shrink-0 mt-0.5">
-                    <div
-                      className={cn(
-                        "h-9 w-9 rounded-lg flex items-center justify-center text-xs font-bold border",
-                        isSelected
-                          ? "bg-primary text-primary-foreground border-primary"
-                          : "bg-primary/10 text-primary border-primary/20"
-                      )}
-                    >
-                      {getContactInitials(t.contact_name)}
-                    </div>
+                    <ContactAvatar
+                      workspaceId={activeWorkspace.id}
+                      name={t.contact_name}
+                      seed={t.contact_phone || t.contact_wa_identity || t.contact_id}
+                      avatarTarget={t.contact_phone || t.contact_wa_identity}
+                      size="md"
+                      shape="rounded"
+                      isSelected={isSelected}
+                    />
                     <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
                       {renderChannelIcon(t.channel, "h-3 w-3")}
                     </div>
@@ -1078,9 +1124,20 @@ export const ConversaInboxView: React.FC = () => {
                   <IconChevronLeft size={18} />
                 </button>
 
-                <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center font-bold text-xs shrink-0">
-                  {getContactInitials(activeThread.contact_name)}
-                </div>
+                <ContactAvatar
+                  workspaceId={activeWorkspace.id}
+                  name={activeThread.contact_name}
+                  seed={
+                    activeThread.contact_phone ||
+                    activeThread.contact_wa_identity ||
+                    activeThread.contact_id
+                  }
+                  avatarTarget={
+                    activeThread.contact_phone || activeThread.contact_wa_identity
+                  }
+                  size="md"
+                  shape="rounded"
+                />
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -1120,6 +1177,23 @@ export const ConversaInboxView: React.FC = () => {
                     aria-label="Pausar Agente IA nesta conversa"
                   />
                 </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsGalleryOpen(true)}
+                  title="Galeria de fotos, vídeos, áudios, documentos e links desta conversa"
+                  className="h-8 px-2.5 text-xs gap-1.5"
+                >
+                  <IconPhoto size={15} className="text-primary" />
+                  <span className="hidden md:inline">Galeria</span>
+                  {gallery.totalCount > 0 && (
+                    <span className="font-mono text-[10px] font-bold text-primary">
+                      ({gallery.totalCount})
+                    </span>
+                  )}
+                </Button>
 
                 <Button
                   variant="outline"
@@ -1185,7 +1259,13 @@ export const ConversaInboxView: React.FC = () => {
                   return (
                     <div
                       key={m.id}
-                      className={cn("flex", isOutbound ? "justify-end" : "justify-start")}
+                      id={`chat-msg-${m.id}`}
+                      className={cn(
+                        "flex rounded-2xl transition-all duration-300",
+                        isOutbound ? "justify-end" : "justify-start",
+                        highlightedMsgId === m.id &&
+                          "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                      )}
                     >
                       <div
                         className={cn(
@@ -1205,13 +1285,25 @@ export const ConversaInboxView: React.FC = () => {
                           <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
                         )}
                         {m.media_url && m.message_type === "image" && (
-                          <a href={m.media_url} target="_blank" rel="noreferrer">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const idx = mediaIndexByMessageId.get(m.id);
+                              if (typeof idx === "number") {
+                                setLightboxIndex(idx);
+                              } else {
+                                window.open(m.media_url!, "_blank", "noopener,noreferrer");
+                              }
+                            }}
+                            title="Ampliar imagem na Galeria (Lightbox)"
+                            className="block text-left group cursor-zoom-in"
+                          >
                             <img
                               src={m.media_url}
                               alt={m.body}
-                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30"
+                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
                             />
-                          </a>
+                          </button>
                         )}
                         {m.media_url && m.message_type === "video" && (
                           <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
@@ -1481,6 +1573,35 @@ export const ConversaInboxView: React.FC = () => {
                 </div>
               )}
             </div>
+
+            <ChatGalleryModal
+              open={isGalleryOpen}
+              onClose={() => setIsGalleryOpen(false)}
+              title={activeThread.contact_name}
+              mediaItems={gallery.mediaItems}
+              audioItems={gallery.audioItems}
+              docItems={gallery.docItems}
+              linkItems={gallery.linkItems}
+              onSelectMedia={(index: number) => {
+                setIsGalleryOpen(false);
+                setLightboxIndex(index);
+              }}
+              onJumpToMessage={handleJumpToMessage}
+            />
+
+            {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
+              <ChatMediaLightbox
+                items={gallery.mediaItems}
+                activeIndex={lightboxIndex}
+                onClose={() => setLightboxIndex(null)}
+                onChangeIndex={setLightboxIndex}
+                onJumpToMessage={handleJumpToMessage}
+                onOpenGalleryGrid={() => {
+                  setLightboxIndex(null);
+                  setIsGalleryOpen(true);
+                }}
+              />
+            )}
           </>
         )}
       </section>

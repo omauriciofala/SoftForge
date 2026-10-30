@@ -1007,6 +1007,61 @@ async def sync_instance_data(
     }
 
 
+_WORKSPACE_INSTANCE_CACHE: dict[uuid.UUID, tuple[uuid.UUID, float]] = {}
+
+
+async def fetch_gateway_avatar(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target: str,
+) -> tuple[bytes, str] | None:
+    """Busca o avatar de um contato ou grupo no gateway whatsmeow com cache em disco."""
+    import time
+
+    cleaned_target = (target or "").strip()
+    if not cleaned_target:
+        return None
+
+    now = time.monotonic()
+    cached = _WORKSPACE_INSTANCE_CACHE.get(workspace_id)
+    instance_id: uuid.UUID | None = None
+    if cached and cached[1] > now:
+        instance_id = cached[0]
+    else:
+        inst_stmt = (
+            select(WhatsAppInstance)
+            .where(
+                WhatsAppInstance.workspace_id == workspace_id,
+                WhatsAppInstance.is_active.is_(True),
+            )
+            .order_by(
+                (WhatsAppInstance.status == "connected").desc(),
+                WhatsAppInstance.updated_at.desc(),
+            )
+            .limit(1)
+        )
+        inst_res = await session.execute(inst_stmt)
+        inst = inst_res.scalars().first()
+        if inst:
+            instance_id = inst.id
+            _WORKSPACE_INSTANCE_CACHE[workspace_id] = (instance_id, now + 60.0)
+
+    if not instance_id:
+        return None
+
+    encoded_target = urllib.parse.quote(cleaned_target)
+    url = f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance_id}/avatar?jid={encoded_target}"
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200 and len(resp.content) > 100:
+                content_type = resp.headers.get("content-type", "image/jpeg")
+                return resp.content, content_type
+    except Exception:
+        return None
+    return None
+
+
 async def fetch_gateway_media(
     instance_id: uuid.UUID,
     filename: str,

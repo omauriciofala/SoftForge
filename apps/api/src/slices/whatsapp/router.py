@@ -21,6 +21,7 @@ from src.slices.whatsapp.service import (
     create_instance,
     delete_instance,
     disconnect_session,
+    fetch_gateway_avatar,
     fetch_gateway_media,
     get_instance,
     get_qr_code,
@@ -290,6 +291,27 @@ async def sync_instance_endpoint(
 ) -> dict[str, Any]:
     _ = membership
     return await sync_instance_data(session, workspace_id, instance_id)
+
+
+@router.get(
+    "/whatsapp/avatars/{workspace_id}",
+    summary="Servir avatar de contato ou grupo do WhatsApp com cache em disco",
+    status_code=status.HTTP_200_OK,
+)
+async def get_whatsapp_avatar(
+    workspace_id: uuid.UUID,
+    target: str,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    avatar = await fetch_gateway_avatar(session, workspace_id, target)
+    if not avatar:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    media_bytes, content_type = avatar
+    return Response(
+        content=media_bytes,
+        media_type=content_type,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @router.get(
