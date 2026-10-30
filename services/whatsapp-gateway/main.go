@@ -56,12 +56,13 @@ type InstanceSession struct {
 
 // GatewayServer é o servidor central do WhatsApp Gateway
 type GatewayServer struct {
-	config     Config
-	container  *sqlstore.Container
-	db         *sql.DB
-	sessions   sync.Map // key: instanceID (string), value: *InstanceSession
-	groupCache sync.Map // key: groupJID (string), value: groupMeta
-	logger     waLog.Logger
+	config          Config
+	container       *sqlstore.Container
+	db              *sql.DB
+	sessions        sync.Map // key: instanceID (string), value: *InstanceSession
+	groupCache      sync.Map // key: groupJID (string), value: groupMeta
+	avatarMissCache sync.Map // key: jid (string), value: time.Time (expireAt)
+	logger          waLog.Logger
 }
 
 type groupMeta struct {
@@ -149,8 +150,10 @@ func main() {
 	mux.HandleFunc("DELETE /api/sessions/{id}", server.handleDisconnect)
 	mux.HandleFunc("POST /api/sessions/{id}/messages", server.handleSendMessage)
 	mux.HandleFunc("POST /api/sessions/{id}/sync", server.handleSyncSession)
+	mux.HandleFunc("GET /api/sessions/{id}/avatar", server.handleGetAvatar)
 
 	_ = os.MkdirAll(getMediaRootDir(), 0755)
+	_ = os.MkdirAll(filepath.Join(getMediaRootDir(), "avatars"), 0755)
 	_ = os.MkdirAll("media", 0755)
 	mux.HandleFunc("GET /media/", server.handleServeMedia)
 
@@ -1644,6 +1647,143 @@ func cleanPhoneNumber(phone string) string {
 		return -1
 	}, phone)
 	return cleaned
+}
+
+func expandBrPhoneVariants(digits string) []string {
+	clean := cleanPhoneNumber(digits)
+	if clean == "" {
+		return nil
+	}
+	variants := []string{clean}
+	if strings.HasPrefix(clean, "55") {
+		if len(clean) == 13 && clean[4] == '9' {
+			variants = append(variants, clean[:4]+clean[5:])
+		} else if len(clean) == 12 {
+			variants = append(variants, clean[:4]+"9"+clean[4:])
+		}
+	}
+	return variants
+}
+
+func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	rawTarget := strings.TrimSpace(r.URL.Query().Get("jid"))
+	if instanceID == "" || rawTarget == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	avatarsDir := filepath.Join(getMediaRootDir(), "avatars")
+	_ = os.MkdirAll(avatarsDir, 0755)
+
+	var candidateFiles []string
+	var candidateJIDs []types.JID
+
+	if strings.HasSuffix(rawTarget, "@g.us") {
+		safeName := sanitizeFilename(rawTarget) + ".jpg"
+		candidateFiles = append(candidateFiles, safeName)
+		if parsed, err := types.ParseJID(rawTarget); err == nil {
+			candidateJIDs = append(candidateJIDs, parsed)
+		}
+	} else {
+		cleaned := strings.TrimPrefix(strings.TrimPrefix(rawTarget, "evogo:"), "+")
+		cleaned = strings.TrimSuffix(cleaned, "@s.whatsapp.net")
+		if strings.HasSuffix(cleaned, "@lid") {
+			lidUser := strings.TrimSuffix(cleaned, "@lid")
+			if s.db != nil {
+				var pn string
+				if err := s.db.QueryRow("SELECT pn FROM whatsmeow_lid_map WHERE lid = ?", lidUser).Scan(&pn); err == nil && pn != "" {
+					cleaned = pn
+				}
+			}
+		}
+
+		digits := cleanPhoneNumber(cleaned)
+		if len(digits) >= 10 && len(digits) <= 15 {
+			for _, v := range expandBrPhoneVariants(digits) {
+				jidStr := v + "@s.whatsapp.net"
+				candidateFiles = append(candidateFiles, sanitizeFilename(jidStr)+".jpg", sanitizeFilename(v)+".jpg")
+				candidateJIDs = append(candidateJIDs, types.NewJID(v, types.DefaultUserServer))
+			}
+		} else if strings.Contains(rawTarget, "@") {
+			candidateFiles = append(candidateFiles, sanitizeFilename(rawTarget)+".jpg")
+			if parsed, err := types.ParseJID(rawTarget); err == nil {
+				candidateJIDs = append(candidateJIDs, parsed)
+			}
+		}
+	}
+
+	// 1. Verifica se já existe em disco (/app/data/media/avatars/)
+	for _, fname := range candidateFiles {
+		fullPath := filepath.Join(avatarsDir, fname)
+		if info, err := os.Stat(fullPath); err == nil && !info.IsDir() && info.Size() > 100 {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			http.ServeFile(w, r, fullPath)
+			return
+		}
+	}
+
+	if len(candidateJIDs) == 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	primaryKey := candidateJIDs[0].String()
+	if expVal, ok := s.avatarMissCache.Load(primaryKey); ok {
+		if expTime, okCast := expVal.(time.Time); okCast && time.Now().Before(expTime) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.RLock()
+	client := sess.Client
+	sess.mu.RUnlock()
+
+	if client == nil || client.Store == nil || client.Store.ID == nil || !client.IsLoggedIn() {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+
+	for _, targetJID := range candidateJIDs {
+		picInfo, err := client.GetProfilePictureInfo(ctx, targetJID, &whatsmeow.GetProfilePictureParams{
+			Preview: true,
+		})
+		if (err != nil || picInfo == nil || picInfo.URL == "") && err == nil {
+			picInfo, _ = client.GetProfilePictureInfo(ctx, targetJID, &whatsmeow.GetProfilePictureParams{
+				Preview: false,
+			})
+		}
+		if picInfo != nil && picInfo.URL != "" {
+			reqImg, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, picInfo.URL, nil)
+			if reqErr == nil {
+				respImg, httpErr := http.DefaultClient.Do(reqImg)
+				if httpErr == nil && respImg != nil {
+					imgBytes, readErr := io.ReadAll(respImg.Body)
+					_ = respImg.Body.Close()
+					if readErr == nil && len(imgBytes) > 100 {
+						outName := sanitizeFilename(targetJID.String()) + ".jpg"
+						outPath := filepath.Join(avatarsDir, outName)
+						_ = os.WriteFile(outPath, imgBytes, 0644)
+						w.Header().Set("Content-Type", "image/jpeg")
+						w.Header().Set("Cache-Control", "public, max-age=86400")
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write(imgBytes)
+						return
+					}
+				}
+			}
+		}
+	}
+
+	// Cache negativo por 15 minutos quando o contato não possui foto pública
+	s.avatarMissCache.Store(primaryKey, time.Now().Add(15*time.Minute))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func respondJSON(w http.ResponseWriter, statusCode int, data any) {

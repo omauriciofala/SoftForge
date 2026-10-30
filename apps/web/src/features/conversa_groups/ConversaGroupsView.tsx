@@ -11,6 +11,7 @@ import {
   IconFileTypePdf,
   IconFileZip,
   IconPaperclip,
+  IconPhoto,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -21,7 +22,13 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
+import {
+  buildConversationGallery,
+  ChatGalleryModal,
+  ChatMediaLightbox,
+} from "@/components/ui/chat-gallery-modal";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
@@ -67,16 +74,6 @@ interface ConversaGroupMessageItem {
   body: string;
   media_url?: string | null;
   created_at: string;
-}
-
-function getGroupInitials(subject: string): string {
-  const cleaned = (subject || "").trim();
-  if (!cleaned) return "GR";
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase();
-  }
-  return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase();
 }
 
 interface PendingGroupAttachment {
@@ -174,6 +171,12 @@ export const ConversaGroupsView: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [pendingAttachment, setPendingAttachment] = useState<PendingGroupAttachment | null>(null);
 
+  // Group Gallery Modal + Media Lightbox + Jump-to-Message highlight
+  const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const highlightTimeoutRef = useRef<number | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -220,6 +223,9 @@ export const ConversaGroupsView: React.FC = () => {
   );
 
   useEffect(() => {
+    setIsGalleryOpen(false);
+    setLightboxIndex(null);
+    setHighlightedMsgId(null);
     if (selectedGroupId) {
       fetchGroupMessages(selectedGroupId);
     } else {
@@ -256,6 +262,40 @@ export const ConversaGroupsView: React.FC = () => {
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  const gallery = useMemo(
+    () =>
+      buildConversationGallery(
+        messages,
+        activeGroup?.subject || "Participante"
+      ),
+    [messages, activeGroup?.subject]
+  );
+
+  const mediaIndexByMessageId = useMemo(() => {
+    const map = new Map<string, number>();
+    gallery.mediaItems.forEach((item, idx) => {
+      map.set(item.messageId, idx);
+    });
+    return map;
+  }, [gallery.mediaItems]);
+
+  const handleJumpToMessage = useCallback((messageId: string) => {
+    if (!messageId) return;
+    setHighlightedMsgId(messageId);
+    if (highlightTimeoutRef.current) {
+      window.clearTimeout(highlightTimeoutRef.current);
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(`chat-msg-${messageId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 60);
+    highlightTimeoutRef.current = window.setTimeout(() => {
+      setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
+    }, 3200);
+  }, []);
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -524,16 +564,15 @@ export const ConversaGroupsView: React.FC = () => {
                 >
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
                     <div className="relative shrink-0 mt-0.5">
-                      <div
-                        className={cn(
-                          "h-9 w-9 rounded-lg flex items-center justify-center text-xs font-bold border",
-                          isSelected
-                            ? "bg-primary text-primary-foreground border-primary"
-                            : "bg-primary/10 text-primary border-primary/20"
-                        )}
-                      >
-                        {getGroupInitials(g.subject)}
-                      </div>
+                      <ContactAvatar
+                        workspaceId={activeWorkspace.id}
+                        name={g.subject}
+                        seed={g.group_jid}
+                        avatarTarget={g.group_jid}
+                        size="md"
+                        shape="rounded"
+                        isSelected={isSelected}
+                      />
                       <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
                         <IconBrandWhatsapp className="h-3 w-3 text-emerald-600" />
                       </div>
@@ -610,9 +649,14 @@ export const ConversaGroupsView: React.FC = () => {
                   <IconChevronLeft size={18} />
                 </button>
 
-                <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center font-bold text-xs shrink-0">
-                  {getGroupInitials(activeGroup.subject)}
-                </div>
+                <ContactAvatar
+                  workspaceId={activeWorkspace.id}
+                  name={activeGroup.subject}
+                  seed={activeGroup.group_jid}
+                  avatarTarget={activeGroup.group_jid}
+                  size="md"
+                  shape="rounded"
+                />
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -631,13 +675,32 @@ export const ConversaGroupsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background">
-                <span>Monitorar grupo</span>
-                <Switch
-                  checked={activeGroup.is_monitored}
-                  onCheckedChange={(checked) => handleToggleMonitored(activeGroup, checked)}
-                  aria-label={`Monitorar grupo ${activeGroup.subject}`}
-                />
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsGalleryOpen(true)}
+                  title="Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
+                  className="h-8 px-2.5 text-xs gap-1.5"
+                >
+                  <IconPhoto size={15} className="text-primary" />
+                  <span className="hidden md:inline">Galeria</span>
+                  {gallery.totalCount > 0 && (
+                    <span className="font-mono text-[10px] font-bold text-primary">
+                      ({gallery.totalCount})
+                    </span>
+                  )}
+                </Button>
+
+                <div className="flex items-center gap-2 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background">
+                  <span>Monitorar grupo</span>
+                  <Switch
+                    checked={activeGroup.is_monitored}
+                    onCheckedChange={(checked) => handleToggleMonitored(activeGroup, checked)}
+                    aria-label={`Monitorar grupo ${activeGroup.subject}`}
+                  />
+                </div>
               </div>
             </header>
 
@@ -669,7 +732,13 @@ export const ConversaGroupsView: React.FC = () => {
                   return (
                     <div
                       key={m.id}
-                      className={cn("flex", isOutbound ? "justify-end" : "justify-start")}
+                      id={`chat-msg-${m.id}`}
+                      className={cn(
+                        "flex rounded-2xl transition-all duration-300",
+                        isOutbound ? "justify-end" : "justify-start",
+                        highlightedMsgId === m.id &&
+                          "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                      )}
                     >
                       <div
                         className={cn(
@@ -686,13 +755,25 @@ export const ConversaGroupsView: React.FC = () => {
                           <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
                         )}
                         {m.media_url && m.message_type === "image" && (
-                          <a href={m.media_url} target="_blank" rel="noreferrer">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const idx = mediaIndexByMessageId.get(m.id);
+                              if (typeof idx === "number") {
+                                setLightboxIndex(idx);
+                              } else {
+                                window.open(m.media_url!, "_blank", "noopener,noreferrer");
+                              }
+                            }}
+                            title="Ampliar imagem na Galeria (Lightbox)"
+                            className="block text-left group cursor-zoom-in"
+                          >
                             <img
                               src={m.media_url}
                               alt={m.body}
-                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30"
+                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
                             />
-                          </a>
+                          </button>
                         )}
                         {m.media_url && m.message_type === "video" && (
                           <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
@@ -880,6 +961,35 @@ export const ConversaGroupsView: React.FC = () => {
                 </Button>
               </form>
             </div>
+
+            <ChatGalleryModal
+              open={isGalleryOpen}
+              onClose={() => setIsGalleryOpen(false)}
+              title={activeGroup.subject}
+              mediaItems={gallery.mediaItems}
+              audioItems={gallery.audioItems}
+              docItems={gallery.docItems}
+              linkItems={gallery.linkItems}
+              onSelectMedia={(index: number) => {
+                setIsGalleryOpen(false);
+                setLightboxIndex(index);
+              }}
+              onJumpToMessage={handleJumpToMessage}
+            />
+
+            {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
+              <ChatMediaLightbox
+                items={gallery.mediaItems}
+                activeIndex={lightboxIndex}
+                onClose={() => setLightboxIndex(null)}
+                onChangeIndex={setLightboxIndex}
+                onJumpToMessage={handleJumpToMessage}
+                onOpenGalleryGrid={() => {
+                  setLightboxIndex(null);
+                  setIsGalleryOpen(true);
+                }}
+              />
+            )}
           </>
         )}
       </section>
