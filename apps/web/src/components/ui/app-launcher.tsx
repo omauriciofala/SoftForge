@@ -1,27 +1,46 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { IconBook, IconGridDots, IconSearch } from "@tabler/icons-react";
+import {
+  IconBook,
+  IconExternalLink,
+  IconGridDots,
+  IconSearch,
+} from "@tabler/icons-react";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import type { RegisteredFeature } from "@/features/registry";
+import {
+  getAppMetadata,
+  getFeatureBasePath,
+  getRegisteredApps,
+  type RegisteredApp,
+  type RegisteredFeature,
+} from "@/features/registry";
 import { cn } from "@/lib/utils";
 
 export interface AppLauncherProps {
+  apps?: RegisteredApp[];
   features: RegisteredFeature[];
+  activeAppId?: string;
   activeFeatureId?: string;
   onNavigate: (path: string) => void;
   onOpenDocs?: () => void;
 }
 
-interface LauncherAppItem {
+interface LauncherItem {
   id: string;
-  slug: string;
+  kind: "app" | "slice" | "docs";
+  appId: string;
+  href: string;
   label: string;
+  subtitle: string;
   icon: React.ComponentType<any>;
   keywords: string[];
+  openInNewTab: boolean;
   onClick?: () => void;
 }
 
 export const AppLauncher: React.FC<AppLauncherProps> = ({
+  apps,
   features,
+  activeAppId = "core",
   activeFeatureId,
   onNavigate,
   onOpenDocs,
@@ -31,8 +50,73 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const appItems = useMemo<LauncherAppItem[]>(() => {
-    const list: LauncherAppItem[] = features.map((f) => {
+  const resolvedApps = useMemo(
+    () => apps ?? getRegisteredApps(features),
+    [apps, features]
+  );
+
+  // Nível 1: Aplicativos Macro exibidos na grade padrão do botão de 9 pontos
+  const macroAppItems = useMemo<LauncherItem[]>(() => {
+    const list: LauncherItem[] = resolvedApps.map((app) => {
+      const featureKeywords = app.features.flatMap((f) => [
+        f.label,
+        f.slug,
+        f.id,
+        ...(f.aliases || []),
+      ]);
+      return {
+        id: `app:${app.id}`,
+        kind: "app",
+        appId: app.id,
+        href: app.defaultPath,
+        label: app.label,
+        subtitle: app.subtitle,
+        icon: app.icon,
+        keywords: [
+          app.label,
+          app.subtitle,
+          app.description,
+          app.slug,
+          app.id,
+          ...(app.aliases || []),
+          ...featureKeywords,
+        ]
+          .filter(Boolean)
+          .map((k) => k.toLowerCase()),
+        openInNewTab: true,
+      };
+    });
+
+    if (onOpenDocs) {
+      list.push({
+        id: "docs",
+        kind: "docs",
+        appId: "core",
+        href: "/docs",
+        label: "Documentação",
+        subtitle: "OpenAPI 3.1",
+        icon: IconBook,
+        keywords: [
+          "documentacao",
+          "documentação",
+          "docs",
+          "openapi",
+          "swagger",
+          "manual",
+          "api",
+        ],
+        openInNewTab: false,
+        onClick: onOpenDocs,
+      });
+    }
+
+    return list;
+  }, [resolvedApps, onOpenDocs]);
+
+  // Nível 2: Slices individuais pesquisáveis via Ctrl+K
+  const sliceSearchItems = useMemo<LauncherItem[]>(() => {
+    return features.map((f) => {
+      const appMeta = getAppMetadata(f.appId);
       const subKeywords = f.subNav
         ? f.subNav.flatMap((g) => [
             g.label,
@@ -40,35 +124,43 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
           ])
         : [];
       return {
-        id: f.id,
-        slug: f.slug,
+        id: `slice:${f.id}`,
+        kind: "slice",
+        appId: f.appId,
+        href: getFeatureBasePath(f),
         label: f.label,
+        subtitle: appMeta.label,
         icon: f.icon,
-        keywords: [f.label, f.slug, f.id, ...(f.aliases || []), ...subKeywords]
+        keywords: [
+          f.label,
+          f.slug,
+          f.id,
+          appMeta.label,
+          ...(f.aliases || []),
+          ...subKeywords,
+        ]
           .filter(Boolean)
           .map((k) => k.toLowerCase()),
+        openInNewTab: f.appId !== activeAppId,
       };
     });
+  }, [features, activeAppId]);
 
-    if (onOpenDocs) {
-      list.push({
-        id: "docs",
-        slug: "docs",
-        label: "Documentação",
-        icon: IconBook,
-        keywords: ["documentacao", "documentação", "docs", "openapi", "swagger", "manual", "api"],
-        onClick: onOpenDocs,
-      });
-    }
+  const isSearching = search.trim().length > 0;
 
-    return list;
-  }, [features, onOpenDocs]);
-
-  const filteredApps = useMemo(() => {
+  const displayedItems = useMemo<LauncherItem[]>(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return appItems;
-    return appItems.filter((app) => app.keywords.some((kw) => kw.includes(q)));
-  }, [appItems, search]);
+    if (!q) {
+      return macroAppItems;
+    }
+    const matchedApps = macroAppItems.filter((item) =>
+      item.keywords.some((kw) => kw.includes(q))
+    );
+    const matchedSlices = sliceSearchItems.filter((item) =>
+      item.keywords.some((kw) => kw.includes(q))
+    );
+    return [...matchedApps, ...matchedSlices];
+  }, [macroAppItems, sliceSearchItems, search]);
 
   useEffect(() => {
     if (open) {
@@ -110,13 +202,17 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open]);
 
-  const handleSelectApp = (app: LauncherAppItem) => {
+  const handleSelectItem = (item: LauncherItem) => {
     setOpen(false);
-    if (app.onClick) {
-      app.onClick();
-    } else {
-      onNavigate(`/${app.slug}`);
+    if (item.onClick) {
+      item.onClick();
+      return;
     }
+    if (item.openInNewTab && typeof window !== "undefined") {
+      window.open(item.href, "_blank", "noopener,noreferrer");
+      return;
+    }
+    onNavigate(item.href);
   };
 
   return (
@@ -144,7 +240,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
           aria-label="Aplicativos do Sistema"
           className="absolute right-0 top-[calc(100%+8px)] z-50 w-[330px] sm:w-[372px] rounded-xl border border-border bg-card text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
         >
-          {/* Cabeçalho + Caixa de Pesquisa */}
+          {/* Cabeçalho + Caixa de Pesquisa (Ctrl+K) */}
           <div className="p-3 border-b border-border bg-muted/20 space-y-2">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-xs font-semibold tracking-tight text-foreground">
@@ -160,46 +256,70 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               onChange={(e) => setSearch(e.target.value)}
               onClear={() => setSearch("")}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && filteredApps.length > 0) {
+                if (e.key === "Enter" && displayedItems.length > 0) {
                   e.preventDefault();
-                  handleSelectApp(filteredApps[0]);
+                  handleSelectItem(displayedItems[0]);
                 }
               }}
               leftIcon={<IconSearch size={14} stroke={1.7} />}
-              placeholder="Pesquisar aplicativo..."
+              placeholder="Pesquisar aplicativo ou módulo..."
               aria-label="Pesquisar aplicativo"
             />
           </div>
 
           {/* Grade de 3 Colunas estilo Google Apps */}
-          <div className="p-3">
-            {filteredApps.length > 0 ? (
+          <div className="p-3 max-h-[380px] overflow-y-auto">
+            {displayedItems.length > 0 ? (
               <div className="grid grid-cols-3 gap-1.5">
-                {filteredApps.map((app) => {
-                  const Icon = app.icon;
-                  const isActive = activeFeatureId === app.id;
-                  const href = `/${app.slug}`;
+                {displayedItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive =
+                    item.kind === "app"
+                      ? activeAppId === item.appId
+                      : activeFeatureId === item.id.replace("slice:", "");
 
                   return (
                     <a
-                      key={app.id}
-                      href={href}
+                      key={item.id}
+                      href={item.href}
+                      target={item.openInNewTab ? "_blank" : undefined}
+                      rel={item.openInNewTab ? "noopener noreferrer" : undefined}
                       onClick={(e) => {
+                        if (item.onClick) {
+                          e.preventDefault();
+                          handleSelectItem(item);
+                          return;
+                        }
+                        if (item.openInNewTab) {
+                          setOpen(false);
+                          return;
+                        }
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                           e.preventDefault();
-                          handleSelectApp(app);
+                          handleSelectItem(item);
                         } else {
                           setOpen(false);
                         }
                       }}
-                      title={app.label}
+                      title={
+                        item.openInNewTab
+                          ? `${item.label} (${item.subtitle}) — Abre em nova página`
+                          : `${item.label} (${item.subtitle})`
+                      }
                       className={cn(
-                        "group flex flex-col items-center justify-start gap-1.5 rounded-lg p-2.5 text-center transition-all",
+                        "relative group flex flex-col items-center justify-start gap-1.5 rounded-lg p-2.5 text-center transition-all",
                         isActive
                           ? "bg-primary/10 ring-1 ring-primary/30"
                           : "hover:bg-muted/70"
                       )}
                     >
+                      {item.openInNewTab && (
+                        <IconExternalLink
+                          size={11}
+                          stroke={1.8}
+                          className="absolute right-1.5 top-1.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                        />
+                      )}
                       <div
                         className={cn(
                           "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-all",
@@ -210,16 +330,23 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                       >
                         <Icon size={20} stroke={1.8} />
                       </div>
-                      <span
-                        className={cn(
-                          "text-[11px] leading-tight line-clamp-2 transition-colors",
-                          isActive
-                            ? "font-semibold text-primary"
-                            : "font-medium text-foreground group-hover:text-primary"
-                        )}
-                      >
-                        {app.label}
-                      </span>
+                      <div className="space-y-0.5 min-w-0 w-full">
+                        <span
+                          className={cn(
+                            "block text-[11px] leading-tight line-clamp-1 transition-colors",
+                            isActive
+                              ? "font-semibold text-primary"
+                              : "font-medium text-foreground group-hover:text-primary"
+                          )}
+                        >
+                          {item.label}
+                        </span>
+                        <span className="block text-[9px] text-muted-foreground truncate">
+                          {isSearching && item.kind === "slice"
+                            ? `Módulo · ${item.subtitle}`
+                            : item.subtitle}
+                        </span>
+                      </div>
                     </a>
                   );
                 })}

@@ -6,6 +6,13 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { WorkspaceProvider, useWorkspaces, type Workspace } from "../../workspaces/WorkspaceContext";
 import { AuthProvider, useAuth, type User } from "../AuthContext";
 import { AuthForms } from "../AuthForms";
+import {
+  getFeatureBasePath,
+  getRegisteredApps,
+  getRegisteredFeatures,
+  resolveAppBySlug,
+  resolveFeatureBySlug,
+} from "../../registry";
 
 const mockUser: User = {
   id: "user-1",
@@ -205,5 +212,28 @@ describe("Auth, Route Guard & Workspace Switching", () => {
       expect(screen.getByTestId("active-workspace")).toHaveTextContent("Workspace Gamma");
       expect(screen.getByTestId("workspace-count")).toHaveTextContent("3");
     });
+  });
+
+  it("separa corretamente Apps macro (SoftForge Core vs Conversa) e rotas dedicadas /app/<app>/<slice>", () => {
+    const features = getRegisteredFeatures();
+    const apps = getRegisteredApps(features);
+
+    const coreApp = resolveAppBySlug("core", apps);
+    const conversaApp = resolveAppBySlug("conversa", apps);
+
+    expect(coreApp).toBeDefined();
+    expect(conversaApp).toBeDefined();
+    expect(coreApp?.label).toBe("SoftForge");
+    expect(conversaApp?.label).toBe("Conversa");
+
+    // Nenhum slice do Conversa deve vazar na lista de features do Core
+    expect(coreApp?.features.every((f) => f.appId === "core")).toBe(true);
+    expect(conversaApp?.features.every((f) => f.appId === "conversa")).toBe(true);
+
+    // O slice whatsapp pertence ao App Conversa e gera rota dedicada /app/conversa/canais
+    const waFeature = resolveFeatureBySlug("canais", features, "conversa");
+    expect(waFeature).toBeDefined();
+    expect(waFeature?.appId).toBe("conversa");
+    expect(getFeatureBasePath(waFeature!)).toBe("/app/conversa/canais");
   });
 });

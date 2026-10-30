@@ -7,13 +7,53 @@ import type { WhatsAppInstance } from "./types";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
 import { WhatsAppChatTab } from "./components/WhatsAppChatTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
-import { IconMessageDots, IconServer } from "@tabler/icons-react";
+import {
+  IconBrandWhatsapp,
+  IconMessageDots,
+  IconServer,
+} from "@tabler/icons-react";
+import type { FeatureMetadata } from "@/features/registry";
+
+export const FEATURE_META: Partial<FeatureMetadata> = {
+  id: "whatsapp",
+  appId: "conversa",
+  slug: "canais",
+  aliases: ["whatsapp", "wpp", "conexoes", "channels"],
+  label: "Canais & WhatsApp",
+  icon: IconBrandWhatsapp,
+  category: "addon",
+  order: 90,
+  showInSidebar: true,
+  subNavSearchPlaceholder: "Filtrar seção de canais...",
+  subNav: [
+    {
+      id: "conexoes",
+      label: "Canais & Gateway",
+      items: [
+        {
+          id: "instancias",
+          title: "Instâncias & QR Code",
+          summary: "Sessões de WhatsApp, webhooks e status de conexão",
+          icon: IconServer,
+        },
+        {
+          id: "chat",
+          title: "Console de Mensagens",
+          summary: "Disparo e histórico de mensagens em tempo real",
+          icon: IconMessageDots,
+        },
+      ],
+    },
+  ],
+};
 
 export const WhatsAppView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, navigate } = useRouter();
-  const subRoute = segments[1] === "chat" ? "chat" : "instances";
-  const [activeSubTab, setActiveSubTab] = useState<"instances" | "chat">(subRoute);
+  const rawSub =
+    segments[0]?.toLowerCase() === "app" ? segments[3] : segments[1];
+  const subRoute = rawSub === "chat" ? "chat" : "instancias";
+  const [activeSubTab, setActiveSubTab] = useState<"instancias" | "chat">(subRoute);
   const [instances, setInstances] = useState<WhatsAppInstance[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
@@ -23,9 +63,13 @@ export const WhatsAppView: React.FC = () => {
     setActiveSubTab(subRoute);
   }, [subRoute]);
 
-  const switchSubTab = (tab: "instances" | "chat") => {
+  const switchSubTab = (tab: "instancias" | "chat") => {
     setActiveSubTab(tab);
-    navigate(tab === "chat" ? "/whatsapp/chat" : "/whatsapp/instancias");
+    navigate(
+      tab === "chat"
+        ? "/app/conversa/canais/chat"
+        : "/app/conversa/canais/instancias"
+    );
   };
 
   const fetchInstances = async () => {
@@ -79,9 +123,9 @@ export const WhatsAppView: React.FC = () => {
           <div className="flex items-center space-x-1 bg-muted/40 p-1 rounded-lg border border-border/60">
             <button
               type="button"
-              onClick={() => switchSubTab("instances")}
+              onClick={() => switchSubTab("instancias")}
               className={`flex items-center space-x-2 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                activeSubTab === "instances"
+                activeSubTab === "instancias"
                   ? "bg-card text-foreground shadow-xs border border-border"
                   : "text-muted-foreground hover:text-foreground"
               }`}
@@ -112,7 +156,7 @@ export const WhatsAppView: React.FC = () => {
       />
 
       {/* Tab Content */}
-      {activeSubTab === "instances" ? (
+      {activeSubTab === "instancias" ? (
         <WhatsAppInstancesTab
           instances={instances}
           workspaceId={activeWorkspace.id}

@@ -27,6 +27,8 @@ import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import type { SlicePermissionFlags } from "@/components/ui/slice-settings-drawer";
 import {
+  getAppMetadata,
+  getFeatureBasePath,
   getRegisteredFeatures,
   type FeatureMetadata,
   type SubNavGroup,
@@ -177,13 +179,33 @@ export const MembersView: React.FC = () => {
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
   const allCatalogSlices = useMemo(() => {
-    const map = new Map<string, { id: string; label: string; slug: string }>();
+    const map = new Map<
+      string,
+      { id: string; appId: string; appLabel: string; label: string; slug: string; basePath: string }
+    >();
     for (const f of registeredFeatures) {
-      map.set(f.id, { id: f.id, label: f.label, slug: f.slug });
+      const appMeta = getAppMetadata(f.appId);
+      map.set(f.id, {
+        id: f.id,
+        appId: f.appId,
+        appLabel: appMeta.label,
+        label: f.label,
+        slug: f.slug,
+        basePath: getFeatureBasePath(f),
+      });
     }
     for (const [id, label] of Object.entries(SLICE_LABELS_FALLBACK)) {
       if (!map.has(id)) {
-        map.set(id, { id, label, slug: id });
+        const appId = id === "whatsapp" || id.startsWith("conversa_") ? "conversa" : "core";
+        const appMeta = getAppMetadata(appId);
+        map.set(id, {
+          id,
+          appId,
+          appLabel: appMeta.label,
+          label,
+          slug: id,
+          basePath: getFeatureBasePath({ appId, slug: id }),
+        });
       }
     }
     return Array.from(map.values());
@@ -230,6 +252,7 @@ export const MembersView: React.FC = () => {
 
   // Matriz de Permissões (/equipe/permissoes)
   const [matrixRoleKey, setMatrixRoleKey] = useState<string>("admin");
+  const [matrixAppFilter, setMatrixAppFilter] = useState<string>("all");
   const [matrixSearch, setMatrixSearch] = useState("");
   const [matrixDraft, setMatrixDraft] = useState<Record<string, SlicePermissionFlags>>({});
   const [savingMatrix, setSavingMatrix] = useState(false);
@@ -733,14 +756,17 @@ export const MembersView: React.FC = () => {
 
   const filteredSlicesForMatrix = useMemo(() => {
     const q = matrixSearch.trim().toLowerCase();
-    if (!q) return allCatalogSlices;
-    return allCatalogSlices.filter(
-      (s) =>
+    return allCatalogSlices.filter((s) => {
+      if (matrixAppFilter !== "all" && s.appId !== matrixAppFilter) return false;
+      if (!q) return true;
+      return (
         s.label.toLowerCase().includes(q) ||
+        s.appLabel.toLowerCase().includes(q) ||
         s.id.toLowerCase().includes(q) ||
         s.slug.toLowerCase().includes(q)
-    );
-  }, [allCatalogSlices, matrixSearch]);
+      );
+    });
+  }, [allCatalogSlices, matrixAppFilter, matrixSearch]);
 
   return (
     <div className="space-y-6">
@@ -1550,7 +1576,19 @@ export const MembersView: React.FC = () => {
             onTabChange={(id) => setMatrixRoleKey(id)}
             searchValue={matrixSearch}
             onSearchChange={setMatrixSearch}
-            searchPlaceholder="Filtrar slice / módulo..."
+            searchPlaceholder="Filtrar app ou slice..."
+            rightSlot={
+              <select
+                value={matrixAppFilter}
+                onChange={(e) => setMatrixAppFilter(e.target.value)}
+                aria-label="Filtrar slices por aplicativo"
+                className="h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                <option value="all">Todos os Apps</option>
+                <option value="core">App: SoftForge</option>
+                <option value="conversa">App: Conversa</option>
+              </select>
+            }
             kebabMenu={
               <ActionMenu title="Ações da matriz de permissões">
                 <ActionMenuItem
@@ -1653,9 +1691,14 @@ export const MembersView: React.FC = () => {
                         </ActionMenu>
                       </td>
                       <td className="py-2.5 px-4">
-                        <div className="font-semibold text-foreground">{slice.label}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-foreground">{slice.label}</span>
+                          <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                            [{slice.appLabel}]
+                          </span>
+                        </div>
                         <div className="font-mono text-[10px] text-muted-foreground">
-                          slice: {slice.id} · /{slice.slug}
+                          slice: {slice.id} · {slice.basePath}
                         </div>
                       </td>
                       {(

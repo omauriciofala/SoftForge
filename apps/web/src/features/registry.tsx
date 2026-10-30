@@ -1,20 +1,29 @@
 import React from "react";
 import {
   IconBell,
+  IconBolt,
   IconBrain,
   IconBrandWhatsapp,
+  IconCalendarEvent,
+  IconChartBar,
   IconCreditCard,
   IconDatabase,
   IconFolders,
+  IconInbox,
   IconKey,
   IconLayout,
+  IconLayoutKanban,
+  IconMessageCircle,
+  IconMessages,
   IconPalette,
+  IconPlugConnected,
   IconPuzzle,
   IconRobot,
   IconShieldCheck,
   IconSparkles,
   IconUser,
   IconUsers,
+  IconUsersGroup,
   IconWebhook,
 } from "@tabler/icons-react";
 
@@ -31,8 +40,25 @@ export interface SubNavGroup {
   items: SubNavItem[];
 }
 
+export interface AppMetadata {
+  id: string;
+  slug: string;
+  aliases?: string[];
+  label: string;
+  subtitle: string;
+  description: string;
+  icon: React.ComponentType<any>;
+  order: number;
+}
+
+export interface RegisteredApp extends AppMetadata {
+  defaultPath: string;
+  features: RegisteredFeature[];
+}
+
 export interface FeatureMetadata {
   id: string;
+  appId?: string;
   slug: string;
   aliases?: string[];
   label: string;
@@ -47,18 +73,51 @@ export interface FeatureMetadata {
 }
 
 export interface RegisteredFeature extends FeatureMetadata {
+  appId: string;
   Component: React.ComponentType;
 }
 
 /**
- * Catálogo declarativo de features conhecidas do SoftForge.
+ * Catálogo declarativo de Aplicativos do Sistema (Nível 1 — AppLauncher).
+ * Um App agrupa múltiplos Slices (Nível 2 — Sidebar do App) e abre em rota dedicada
+ * (`/app/<app.slug>/<slice.slug>`, ou `/<slice.slug>` para o App `core`).
+ */
+export const APP_CATALOG: Record<string, AppMetadata> = {
+  core: {
+    id: "core",
+    slug: "",
+    aliases: ["core", "softforge", "plataforma", "hub", "admin"],
+    label: "SoftForge",
+    subtitle: "Plataforma & Governança",
+    description: "Gestão central da plataforma, projetos, equipe, RBAC, temas e infraestrutura.",
+    icon: IconBolt,
+    order: 1,
+  },
+  conversa: {
+    id: "conversa",
+    slug: "conversa",
+    aliases: ["conversas", "conversa-crm", "vocero", "crm", "atendimento"],
+    label: "Conversa",
+    subtitle: "CRM & Atendimento",
+    description: "Caixa de entrada omnichannel, WhatsApp, Social, Pipeline Kanban e Agente IA.",
+    icon: IconMessages,
+    order: 2,
+  },
+};
+
+/**
+ * Catálogo declarativo de features (Slices) conhecidas do SoftForge.
  * O carregamento real do componente ocorre via `import.meta.glob` para passar no Deletion Test:
- * se uma pasta de fatia opcional (ex: `ai_chat`, `billing`, `whatsapp`, `knowledge`, `projects`, `dev_tasks`)
- * for removida pelo `prune_slices.py`, o build do Vite/TypeScript continua 100% íntegro.
+ * se uma pasta de fatia opcional for removida pelo `prune_slices.py`, o build do Vite/TypeScript
+ * continua 100% íntegro.
  */
 const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
+  // =========================================================================
+  // APP: SoftForge Core (`appId: "core"`)
+  // =========================================================================
   ai_chat: {
     id: "ai_chat",
+    appId: "core",
     slug: "inicio",
     aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "home"],
     label: "Início",
@@ -71,6 +130,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   projects: {
     id: "projects",
+    appId: "core",
     slug: "projetos",
     aliases: ["projects"],
     label: "Projetos",
@@ -82,6 +142,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   dev_tasks: {
     id: "dev_tasks",
+    appId: "core",
     slug: "tarefas",
     aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
     label: "Tarefas",
@@ -93,6 +154,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   knowledge: {
     id: "knowledge",
+    appId: "core",
     slug: "conhecimento",
     aliases: ["knowledge", "pgvector"],
     label: "Base & pgvector",
@@ -102,19 +164,9 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 30,
     showInSidebar: true,
   },
-  whatsapp: {
-    id: "whatsapp",
-    slug: "whatsapp",
-    aliases: ["wpp"],
-    label: "WhatsApp",
-    icon: IconBrandWhatsapp,
-    exportName: "WhatsAppView",
-    category: "addon",
-    order: 40,
-    showInSidebar: true,
-  },
   billing: {
     id: "billing",
+    appId: "core",
     slug: "faturamento",
     aliases: ["billing", "pix"],
     label: "Billing & Pix",
@@ -126,6 +178,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   notifications: {
     id: "notifications",
+    appId: "core",
     slug: "notificacoes",
     aliases: ["notifications"],
     label: "Notificações",
@@ -137,6 +190,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   audit: {
     id: "audit",
+    appId: "core",
     slug: "auditoria",
     aliases: ["audit"],
     label: "Auditoria",
@@ -148,6 +202,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   webhooks: {
     id: "webhooks",
+    appId: "core",
     slug: "webhooks",
     aliases: ["webhook"],
     label: "Webhooks",
@@ -159,6 +214,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   apikeys: {
     id: "apikeys",
+    appId: "core",
     slug: "chaves-api",
     aliases: ["apikeys", "api-keys"],
     label: "Chaves de API",
@@ -170,6 +226,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   members: {
     id: "members",
+    appId: "core",
     slug: "equipe",
     aliases: ["members", "rbac"],
     label: "Equipe & RBAC",
@@ -181,6 +238,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   storage: {
     id: "storage",
+    appId: "core",
     slug: "storage",
     aliases: ["arquivos", "anexos", "files"],
     label: "Arquivos & Storage",
@@ -192,6 +250,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   themes: {
     id: "themes",
+    appId: "core",
     slug: "temas",
     aliases: ["themes", "cores"],
     label: "Temas & Cores",
@@ -203,6 +262,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   design_system: {
     id: "design_system",
+    appId: "core",
     slug: "design-system",
     aliases: ["design", "design_system", "design-md", "ui"],
     label: "Design.md & UI",
@@ -214,6 +274,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   profile: {
     id: "profile",
+    appId: "core",
     slug: "perfil",
     aliases: ["profile", "meu-perfil", "minha-conta"],
     label: "Meu Perfil",
@@ -222,6 +283,130 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 120,
     showInSidebar: false,
+  },
+
+  // =========================================================================
+  // APP: Conversa CRM (`appId: "conversa"` — rotas `/app/conversa/<slug>`)
+  // =========================================================================
+  conversa_inbox: {
+    id: "conversa_inbox",
+    appId: "conversa",
+    slug: "caixa-de-entrada",
+    aliases: ["inbox", "atendimento", "mensagens"],
+    label: "Caixa de Entrada",
+    icon: IconInbox,
+    exportName: "ConversaInboxView",
+    category: "addon",
+    order: 10,
+    showInSidebar: true,
+  },
+  conversa_groups: {
+    id: "conversa_groups",
+    appId: "conversa",
+    slug: "grupos",
+    aliases: ["groups", "grupos-whatsapp"],
+    label: "Grupos",
+    icon: IconUsersGroup,
+    exportName: "ConversaGroupsView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+  },
+  conversa_social: {
+    id: "conversa_social",
+    appId: "conversa",
+    slug: "social",
+    aliases: ["comentarios", "avaliacoes", "gbp", "instagram"],
+    label: "Social & GBP",
+    icon: IconMessageCircle,
+    exportName: "ConversaSocialView",
+    category: "addon",
+    order: 30,
+    showInSidebar: true,
+  },
+  conversa_pipeline: {
+    id: "conversa_pipeline",
+    appId: "conversa",
+    slug: "pipeline",
+    aliases: ["kanban", "funil", "leads"],
+    label: "Pipeline Kanban",
+    icon: IconLayoutKanban,
+    exportName: "ConversaPipelineView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+  },
+  conversa_contacts: {
+    id: "conversa_contacts",
+    appId: "conversa",
+    slug: "contatos",
+    aliases: ["contacts", "clientes"],
+    label: "Contatos",
+    icon: IconUsers,
+    exportName: "ConversaContactsView",
+    category: "addon",
+    order: 50,
+    showInSidebar: true,
+  },
+  conversa_bookings: {
+    id: "conversa_bookings",
+    appId: "conversa",
+    slug: "agenda",
+    aliases: ["bookings", "agendamentos", "reunioes"],
+    label: "Agenda",
+    icon: IconCalendarEvent,
+    exportName: "ConversaBookingsView",
+    category: "addon",
+    order: 60,
+    showInSidebar: true,
+  },
+  conversa_agent: {
+    id: "conversa_agent",
+    appId: "conversa",
+    slug: "agente",
+    aliases: ["agent", "bot", "laboratorio", "lab"],
+    label: "Agente IA & Lab",
+    icon: IconRobot,
+    exportName: "ConversaAgentView",
+    category: "addon",
+    order: 70,
+    showInSidebar: true,
+  },
+  conversa_results: {
+    id: "conversa_results",
+    appId: "conversa",
+    slug: "resultados",
+    aliases: ["results", "analytics", "capi", "atribuicao"],
+    label: "Resultados",
+    icon: IconChartBar,
+    exportName: "ConversaResultsView",
+    category: "addon",
+    order: 80,
+    showInSidebar: true,
+  },
+  whatsapp: {
+    id: "whatsapp",
+    appId: "conversa",
+    slug: "canais",
+    aliases: ["whatsapp", "wpp", "conexoes", "channels"],
+    label: "Canais & WhatsApp",
+    icon: IconBrandWhatsapp,
+    exportName: "WhatsAppView",
+    category: "addon",
+    order: 90,
+    showInSidebar: true,
+  },
+  conversa_channels: {
+    id: "conversa_channels",
+    appId: "conversa",
+    slug: "conexoes",
+    aliases: ["channels", "meta-cloud", "evolution-go"],
+    label: "Canais & Conexões",
+    icon: IconPlugConnected,
+    exportName: "ConversaChannelsView",
+    category: "addon",
+    order: 95,
+    showInSidebar: true,
   },
 };
 
@@ -239,6 +424,37 @@ function humanizeSliceName(sliceId: string): string {
 
 function slugifySliceName(sliceId: string): string {
   return sliceId.trim().toLowerCase().replace(/_/g, "-");
+}
+
+export function getAppMetadata(appId: string | undefined): AppMetadata {
+  const key = (appId || "core").trim().toLowerCase();
+  return (
+    APP_CATALOG[key] || {
+      id: key,
+      slug: key,
+      label: humanizeSliceName(key),
+      subtitle: "Aplicativo",
+      description: `Módulo ${humanizeSliceName(key)}`,
+      icon: IconPuzzle,
+      order: 50,
+    }
+  );
+}
+
+/**
+ * Retorna o caminho canônico base de uma Feature levando em conta o seu App.
+ * - App `core`: `/<feature.slug>` (ex.: `/inicio`, `/equipe`)
+ * - Outros Apps (ex.: `conversa`): `/app/<app.slug>/<feature.slug>` (ex.: `/app/conversa/canais`)
+ */
+export function getFeatureBasePath(
+  feature: Pick<FeatureMetadata, "appId" | "slug">,
+  subSlug?: string
+): string {
+  const appMeta = getAppMetadata(feature.appId);
+  const base = appMeta.slug
+    ? `/app/${appMeta.slug}/${feature.slug}`
+    : `/${feature.slug}`;
+  return subSlug ? `${base}/${subSlug}` : base;
 }
 
 export function getRegisteredFeatures(): RegisteredFeature[] {
@@ -277,6 +493,10 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     if (!Component) continue;
 
     const customMeta = (mod.FEATURE_META as Partial<FeatureMetadata> | undefined) || {};
+    const resolvedAppId =
+      customMeta.appId ||
+      catalogEntry?.appId ||
+      (featureId.startsWith("conversa_") ? "conversa" : "core");
     const canonicalSlug =
       customMeta.slug || catalogEntry?.slug || slugifySliceName(featureId);
     const aliasSet = new Set<string>([
@@ -289,6 +509,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
 
     discovered.set(featureId, {
       id: featureId,
+      appId: resolvedAppId,
       slug: canonicalSlug,
       aliases: Array.from(aliasSet),
       label: customMeta.label || catalogEntry?.label || humanizeSliceName(featureId),
@@ -309,17 +530,78 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
   return Array.from(discovered.values()).sort((a, b) => a.order - b.order);
 }
 
+/**
+ * Retorna a lista de Aplicativos que possuem ao menos 1 Slice instalado/habilitado.
+ */
+export function getRegisteredApps(features?: RegisteredFeature[]): RegisteredApp[] {
+  const list = features ?? getRegisteredFeatures();
+  const byApp = new Map<string, RegisteredFeature[]>();
+
+  for (const f of list) {
+    const appId = f.appId || "core";
+    const group = byApp.get(appId) || [];
+    group.push(f);
+    byApp.set(appId, group);
+  }
+
+  const apps: RegisteredApp[] = [];
+  for (const [appId, appFeatures] of byApp.entries()) {
+    const sortedFeatures = [...appFeatures].sort((a, b) => a.order - b.order);
+    const visibleFeatures = sortedFeatures.filter((f) => f.showInSidebar !== false);
+    const firstFeature = visibleFeatures[0] || sortedFeatures[0];
+    if (!firstFeature) continue;
+
+    const meta = getAppMetadata(appId);
+    apps.push({
+      ...meta,
+      defaultPath: getFeatureBasePath(firstFeature),
+      features: sortedFeatures,
+    });
+  }
+
+  return apps.sort((a, b) => a.order - b.order);
+}
+
+export function resolveAppBySlug(
+  slugOrId: string | undefined,
+  apps?: RegisteredApp[]
+): RegisteredApp | undefined {
+  if (!slugOrId) return undefined;
+  const normalized = slugOrId.trim().toLowerCase();
+  const list = apps ?? getRegisteredApps();
+  return list.find(
+    (app) =>
+      app.id.toLowerCase() === normalized ||
+      app.slug.toLowerCase() === normalized ||
+      (app.aliases && app.aliases.some((a) => a.toLowerCase() === normalized))
+  );
+}
+
 export function resolveFeatureBySlug(
   slugOrId: string | undefined,
-  features?: RegisteredFeature[]
+  features?: RegisteredFeature[],
+  appId?: string
 ): RegisteredFeature | undefined {
   if (!slugOrId) return undefined;
   const normalized = slugOrId.trim().toLowerCase();
-  const list = features ?? getRegisteredFeatures();
-  return list.find(
-    (f) =>
-      f.slug.toLowerCase() === normalized ||
-      f.id.toLowerCase() === normalized ||
-      (f.aliases && f.aliases.some((a) => a.toLowerCase() === normalized))
+  const fullList = features ?? getRegisteredFeatures();
+  const scopedList = appId ? fullList.filter((f) => f.appId === appId) : fullList;
+
+  return (
+    scopedList.find(
+      (f) =>
+        f.slug.toLowerCase() === normalized ||
+        f.id.toLowerCase() === normalized ||
+        (f.aliases && f.aliases.some((a) => a.toLowerCase() === normalized))
+    ) ||
+    // Fallback global caso o usuário acesse um alias sem o prefixo /app/<app>
+    (appId
+      ? undefined
+      : fullList.find(
+          (f) =>
+            f.slug.toLowerCase() === normalized ||
+            f.id.toLowerCase() === normalized ||
+            (f.aliases && f.aliases.some((a) => a.toLowerCase() === normalized))
+        ))
   );
 }

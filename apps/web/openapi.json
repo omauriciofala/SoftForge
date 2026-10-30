@@ -10812,6 +10812,725 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspace_id}/roles": {
+      "get": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Listar papéis (nativos e customizados) e matriz de permissões",
+        "description": "Retorna os papéis configurados no workspace e a matriz de permissões por slice. Requer Viewer.",
+        "operationId": "get_roles_api_v1_workspaces__workspace_id__roles_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceRoleDefinitionResponse"
+                  },
+                  "title": "Response Get Roles Api V1 Workspaces  Workspace Id  Roles Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Criar novo papel customizado no workspace",
+        "description": "Permite criar papéis personalizados (ex: Financeiro, Operador IA) com permissões por módulo. Requer Admin.",
+        "operationId": "create_role_api_v1_workspaces__workspace_id__roles_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRoleDefinitionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRoleDefinitionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/roles/{role_key}": {
+      "patch": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Atualizar papel e matriz de permissões",
+        "description": "Atualiza nome, descrição, base_role ou permissões por slice de um papel. Requer Admin.",
+        "operationId": "patch_role_api_v1_workspaces__workspace_id__roles__role_key__patch",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "role_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRoleDefinitionUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceRoleDefinitionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Excluir papel customizado do workspace",
+        "description": "Remove um papel customizado e reverte os membros vinculados para o papel base equivalente. Requer Admin.",
+        "operationId": "remove_role_api_v1_workspaces__workspace_id__roles__role_key__delete",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "role_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/slices": {
+      "get": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Listar configurações de todos os slices do workspace",
+        "description": "Retorna visibilidade e flags de governança de cada slice do workspace. Requer Viewer.",
+        "operationId": "get_slice_configs_api_v1_workspaces__workspace_id__slices_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceSliceConfigResponse"
+                  },
+                  "title": "Response Get Slice Configs Api V1 Workspaces  Workspace Id  Slices Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/slices/{slice_id}/settings": {
+      "get": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Obter configurações e permissões de um slice específico",
+        "description": "Retorna os parâmetros do slice e a matriz de permissões de todos os papéis para este módulo. Requer Viewer.",
+        "operationId": "get_slice_settings_api_v1_workspaces__workspace_id__slices__slice_id__settings_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "slice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slice Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSliceSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Workspaces, Equipes & RBAC"
+        ],
+        "summary": "Atualizar configurações e permissões do slice (Exclusivo Owner)",
+        "description": "Salva visibilidade, auditoria, webhooks, parâmetros do módulo e permissões por papel no Drawer Central do Slice. Requer Owner.",
+        "operationId": "put_slice_settings_api_v1_workspaces__workspace_id__slices__slice_id__settings_put",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "ID do Workspace",
+              "title": "Workspace Id"
+            },
+            "description": "ID do Workspace"
+          },
+          {
+            "name": "slice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slice Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-API-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          },
+          {
+            "name": "access_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Access Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceSliceSettingsUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSliceSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -10897,8 +11616,21 @@
           },
           "role": {
             "$ref": "#/components/schemas/WorkspaceRole",
-            "description": "Nível de permissão (RBAC)",
+            "description": "Nível de permissão base (RBAC)",
             "default": "member"
+          },
+          "custom_role_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Role Key",
+            "description": "Chave opcional de papel customizado do workspace"
           }
         },
         "type": "object",
@@ -13917,6 +14649,70 @@
         "title": "SemanticSearchResultItem",
         "description": "Item de resultado de busca semântica com score de relevância."
       },
+      "SlicePermissionFlags": {
+        "properties": {
+          "view": {
+            "type": "boolean",
+            "title": "View",
+            "default": true
+          },
+          "create": {
+            "type": "boolean",
+            "title": "Create",
+            "default": false
+          },
+          "edit": {
+            "type": "boolean",
+            "title": "Edit",
+            "default": false
+          },
+          "delete": {
+            "type": "boolean",
+            "title": "Delete",
+            "default": false
+          },
+          "manage": {
+            "type": "boolean",
+            "title": "Manage",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SlicePermissionFlags",
+        "description": "Conjunto de permissões granulares para uma fatia vertical (slice)."
+      },
+      "SliceRolePermissionEntry": {
+        "properties": {
+          "role_key": {
+            "type": "string",
+            "title": "Role Key"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "base_role": {
+            "$ref": "#/components/schemas/WorkspaceRole"
+          },
+          "is_system": {
+            "type": "boolean",
+            "title": "Is System"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/SlicePermissionFlags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role_key",
+          "role_name",
+          "base_role",
+          "is_system",
+          "permissions"
+        ],
+        "title": "SliceRolePermissionEntry",
+        "description": "Entrada de permissão de um papel específico para um determinado slice."
+      },
       "StoredFileListResponse": {
         "properties": {
           "items": {
@@ -14884,7 +15680,20 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/WorkspaceRole",
-            "description": "Novo nível de permissão"
+            "description": "Novo nível de permissão base"
+          },
+          "custom_role_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Role Key",
+            "description": "Chave opcional de papel customizado do workspace"
           }
         },
         "type": "object",
@@ -16091,8 +16900,21 @@
           },
           "role": {
             "$ref": "#/components/schemas/WorkspaceRole",
-            "description": "Cargo RBAC atribuído ao membro quando o convite for aceito",
+            "description": "Cargo RBAC base atribuído ao membro quando o convite for aceito",
             "default": "member"
+          },
+          "custom_role_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Role Key",
+            "description": "Chave opcional de papel customizado atribuído ao convidado"
           }
         },
         "type": "object",
@@ -16147,6 +16969,17 @@
           },
           "role": {
             "$ref": "#/components/schemas/WorkspaceRole"
+          },
+          "custom_role_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Role Key"
           },
           "status": {
             "type": "string",
@@ -16229,6 +17062,28 @@
           "role": {
             "$ref": "#/components/schemas/WorkspaceRole"
           },
+          "custom_role_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Role Key"
+          },
+          "role_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Label"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -16277,6 +17132,17 @@
               }
             ]
           },
+          "custom_role_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Role Key"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -16303,6 +17169,364 @@
           "viewer"
         ],
         "title": "WorkspaceRole"
+      },
+      "WorkspaceRoleDefinitionCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 2,
+            "title": "Name",
+            "description": "Nome de exibição do papel"
+          },
+          "role_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 2,
+                "pattern": "^[a-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Key",
+            "description": "Identificador único do papel no workspace (gerado do nome se omitido)"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Descrição das responsabilidades e escopo do papel"
+          },
+          "base_role": {
+            "$ref": "#/components/schemas/WorkspaceRole",
+            "description": "Nível hierárquico base equivalente (admin, member ou viewer)",
+            "default": "member"
+          },
+          "permissions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SlicePermissionFlags"
+            },
+            "type": "object",
+            "title": "Permissions",
+            "description": "Mapa de permissões por slice_id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "WorkspaceRoleDefinitionCreate",
+        "description": "Schema para criar um novo papel customizado no workspace."
+      },
+      "WorkspaceRoleDefinitionResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          },
+          "role_key": {
+            "type": "string",
+            "title": "Role Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "base_role": {
+            "$ref": "#/components/schemas/WorkspaceRole"
+          },
+          "is_system": {
+            "type": "boolean",
+            "title": "Is System"
+          },
+          "permissions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SlicePermissionFlags"
+            },
+            "type": "object",
+            "title": "Permissions"
+          },
+          "members_count": {
+            "type": "integer",
+            "title": "Members Count",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_id",
+          "role_key",
+          "name",
+          "base_role",
+          "is_system",
+          "permissions",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WorkspaceRoleDefinitionResponse",
+        "description": "Schema de resposta de um papel do workspace (nativo ou customizado)."
+      },
+      "WorkspaceRoleDefinitionUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "base_role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permissions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/SlicePermissionFlags"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permissions"
+          }
+        },
+        "type": "object",
+        "title": "WorkspaceRoleDefinitionUpdate",
+        "description": "Schema para atualizar um papel e/ou sua matriz de permissões por slice."
+      },
+      "WorkspaceSliceConfigResponse": {
+        "properties": {
+          "slice_id": {
+            "type": "string",
+            "title": "Slice Id"
+          },
+          "app_id": {
+            "type": "string",
+            "title": "App Id",
+            "default": "core"
+          },
+          "app_label": {
+            "type": "string",
+            "title": "App Label",
+            "default": "SoftForge"
+          },
+          "is_enabled": {
+            "type": "boolean",
+            "title": "Is Enabled",
+            "default": true
+          },
+          "audit_mutations": {
+            "type": "boolean",
+            "title": "Audit Mutations",
+            "default": true
+          },
+          "emit_webhooks": {
+            "type": "boolean",
+            "title": "Emit Webhooks",
+            "default": true
+          },
+          "custom_params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Custom Params"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slice_id"
+        ],
+        "title": "WorkspaceSliceConfigResponse",
+        "description": "Configuração de governança, visibilidade e vínculo de App de um slice no workspace."
+      },
+      "WorkspaceSliceSettingsResponse": {
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Workspace Id"
+          },
+          "slice_id": {
+            "type": "string",
+            "title": "Slice Id"
+          },
+          "app_id": {
+            "type": "string",
+            "title": "App Id",
+            "default": "core"
+          },
+          "app_label": {
+            "type": "string",
+            "title": "App Label",
+            "default": "SoftForge"
+          },
+          "is_enabled": {
+            "type": "boolean",
+            "title": "Is Enabled",
+            "default": true
+          },
+          "audit_mutations": {
+            "type": "boolean",
+            "title": "Audit Mutations",
+            "default": true
+          },
+          "emit_webhooks": {
+            "type": "boolean",
+            "title": "Emit Webhooks",
+            "default": true
+          },
+          "custom_params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Custom Params"
+          },
+          "role_permissions": {
+            "items": {
+              "$ref": "#/components/schemas/SliceRolePermissionEntry"
+            },
+            "type": "array",
+            "title": "Role Permissions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "slice_id",
+          "role_permissions"
+        ],
+        "title": "WorkspaceSliceSettingsResponse",
+        "description": "Payload consolidado para o Drawer Central de Configurações do Slice (Owner)."
+      },
+      "WorkspaceSliceSettingsUpdate": {
+        "properties": {
+          "is_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Enabled"
+          },
+          "audit_mutations": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audit Mutations"
+          },
+          "emit_webhooks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emit Webhooks"
+          },
+          "custom_params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Params"
+          },
+          "role_permissions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/SlicePermissionFlags"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Permissions"
+          }
+        },
+        "type": "object",
+        "title": "WorkspaceSliceSettingsUpdate",
+        "description": "Payload para salvar configurações do Slice e permissões por papel a partir do Drawer (Owner)."
       },
       "WorkspaceThemeRead": {
         "properties": {

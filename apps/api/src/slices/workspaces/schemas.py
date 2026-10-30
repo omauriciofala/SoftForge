@@ -201,9 +201,11 @@ class WorkspaceRoleDefinitionResponse(BaseModel):
 
 
 class WorkspaceSliceConfigResponse(BaseModel):
-    """Configuração de governança e visibilidade de um slice no workspace."""
+    """Configuração de governança, visibilidade e vínculo de App de um slice no workspace."""
 
     slice_id: str
+    app_id: str = "core"
+    app_label: str = "SoftForge"
     is_enabled: bool = True
     audit_mutations: bool = True
     emit_webhooks: bool = True
@@ -225,6 +227,8 @@ class WorkspaceSliceSettingsResponse(BaseModel):
 
     workspace_id: uuid.UUID
     slice_id: str
+    app_id: str = "core"
+    app_label: str = "SoftForge"
     is_enabled: bool = True
     audit_mutations: bool = True
     emit_webhooks: bool = True
