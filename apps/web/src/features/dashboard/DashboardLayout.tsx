@@ -12,7 +12,14 @@ import { updateDocumentTitle, useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
-import { getRegisteredFeatures, resolveFeatureBySlug } from "@/features/registry";
+import {
+  getAppMetadata,
+  getFeatureBasePath,
+  getRegisteredApps,
+  getRegisteredFeatures,
+  resolveAppBySlug,
+  resolveFeatureBySlug,
+} from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 // Icones oficiais do Tabler (layout shell)
@@ -77,10 +84,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     return () => window.removeEventListener("softforge:slice-settings-updated", handler);
   }, [fetchSliceConfigs]);
 
-  const navItems = useMemo(
+  const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
-        if (f.showInSidebar === false) return false;
         if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
           return false;
         }
@@ -89,13 +95,79 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     [registeredFeatures, activeWorkspace?.role, disabledSlices]
   );
 
-  const defaultFeature = navItems[0] || registeredFeatures[0];
-  const matchedFromUrl = useMemo(
-    () => resolveFeatureBySlug(segments[0], registeredFeatures),
-    [segments, registeredFeatures]
+  const registeredApps = useMemo(
+    () => getRegisteredApps(accessibleFeatures),
+    [accessibleFeatures]
   );
 
-  const activeFeature = matchedFromUrl || defaultFeature;
+  // Resolução Multi-App a partir dos segmentos da URL:
+  // - `/app/<app_slug>/<slice_slug>[/<sub_slug>]` -> App dedicado (ex.: `/app/conversa/canais`)
+  // - `/<slice_slug>[/<sub_slug>]` -> App Core (ou redirecionamento canônico caso o slice pertença a outro App)
+  const routeResolution = useMemo(() => {
+    const first = segments[0]?.toLowerCase();
+    const isAppPrefix = first === "app" || first === "apps";
+
+    if (isAppPrefix) {
+      const matchedApp =
+        resolveAppBySlug(segments[1], registeredApps) || registeredApps[0];
+      const targetAppId = matchedApp?.id || "core";
+      const sliceSeg = segments[2];
+      const subSeg = segments[3];
+      const restSegments = segments.slice(3);
+      const matchedFeature = resolveFeatureBySlug(
+        sliceSeg,
+        accessibleFeatures,
+        targetAppId
+      );
+      return {
+        appId: targetAppId,
+        matchedFeature,
+        subSegment: subSeg,
+        restSegments,
+        isExplicitAppRoute: true,
+      };
+    }
+
+    // Caso o usuário acesse `/conversa` diretamente na raiz, resolve como App `conversa`
+    const directApp = resolveAppBySlug(first, registeredApps);
+    if (directApp && directApp.id !== "core" && segments.length === 1) {
+      return {
+        appId: directApp.id,
+        matchedFeature: undefined,
+        subSegment: undefined,
+        restSegments: [] as string[],
+        isExplicitAppRoute: false,
+      };
+    }
+
+    const matchedFeature = resolveFeatureBySlug(first, accessibleFeatures);
+    const resolvedAppId = matchedFeature?.appId || "core";
+    return {
+      appId: resolvedAppId,
+      matchedFeature,
+      subSegment: segments[1],
+      restSegments: segments.slice(1),
+      isExplicitAppRoute: false,
+    };
+  }, [segments, registeredApps, accessibleFeatures]);
+
+  const activeAppId = routeResolution.appId;
+  const activeAppMeta = useMemo(() => getAppMetadata(activeAppId), [activeAppId]);
+
+  // Sidebar exibe EXCLUSIVAMENTE os Slices pertencentes ao App ativo (`activeAppId`)
+  const navItems = useMemo(
+    () =>
+      accessibleFeatures.filter(
+        (f) => f.appId === activeAppId && f.showInSidebar !== false
+      ),
+    [accessibleFeatures, activeAppId]
+  );
+
+  const defaultFeature =
+    navItems[0] ||
+    accessibleFeatures.find((f) => f.appId === activeAppId) ||
+    accessibleFeatures[0];
+  const activeFeature = routeResolution.matchedFeature || defaultFeature;
   const activeTab: DashboardTab = activeFeature?.id || "audit";
 
   const activeSubNavItems = useMemo(
@@ -105,39 +177,57 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
   const activeSubItem = useMemo(() => {
     if (!activeSubNavItems.length) return undefined;
-    const requested = segments[1]?.toLowerCase();
+    const requested = routeResolution.subSegment?.toLowerCase();
     return (
       activeSubNavItems.find((i) => i.id.toLowerCase() === requested) ||
       activeSubNavItems[0]
     );
-  }, [activeSubNavItems, segments]);
+  }, [activeSubNavItems, routeResolution.subSegment]);
 
-  // Sincroniza URL canônica caso esteja em "/" ou em um alias técnico (ex: /projects -> /projetos)
+  // Sincroniza URL canônica (`/inicio`, `/equipe/membros` ou `/app/conversa/canais`)
   useEffect(() => {
     if (!activeFeature) return;
+    const featureBasePath = getFeatureBasePath(activeFeature);
     const defaultSubSuffix =
-      activeSubNavItems.length > 0 && !segments[1] ? `/${activeSubNavItems[0].id}` : "";
+      activeSubNavItems.length > 0 && !routeResolution.subSegment
+        ? `/${activeSubNavItems[0].id}`
+        : "";
     const subPath =
-      segments.length > 1 ? `/${segments.slice(1).join("/")}` : defaultSubSuffix;
-    const canonicalPath = `/${activeFeature.slug}${subPath}`;
-    if (
-      pathname === "/" ||
-      !matchedFromUrl ||
-      segments[0] !== activeFeature.slug ||
-      (activeSubNavItems.length > 0 && !segments[1])
-    ) {
+      routeResolution.restSegments.length > 0
+        ? `/${routeResolution.restSegments.join("/")}`
+        : defaultSubSuffix;
+    const canonicalPath = `${featureBasePath}${subPath}`;
+
+    if (pathname !== canonicalPath) {
       navigate(canonicalPath, { replace: true });
     }
-  }, [activeFeature, activeSubNavItems, matchedFromUrl, pathname, segments, navigate]);
+  }, [
+    activeFeature,
+    activeSubNavItems,
+    routeResolution.subSegment,
+    routeResolution.restSegments,
+    pathname,
+    navigate,
+  ]);
 
-  // Atualiza título da aba do navegador dinamicamente
+  // Atualiza título da aba do navegador dinamicamente com o nome do App + Slice
   useEffect(() => {
-    const baseTitle = activeFeature?.label || "Dashboard";
-    const fullSectionTitle = activeSubItem
-      ? `${activeSubItem.title} · ${baseTitle}`
-      : baseTitle;
-    updateDocumentTitle(fullSectionTitle, activeWorkspace?.name);
-  }, [activeFeature?.label, activeSubItem, activeWorkspace?.name]);
+    const sliceTitle = activeFeature?.label || "Dashboard";
+    const sectionWithSub = activeSubItem
+      ? `${activeSubItem.title} · ${sliceTitle}`
+      : sliceTitle;
+    const fullTitle =
+      activeAppId !== "core"
+        ? `${sectionWithSub} — ${activeAppMeta.label}`
+        : sectionWithSub;
+    updateDocumentTitle(fullTitle, activeWorkspace?.name);
+  }, [
+    activeFeature?.label,
+    activeSubItem,
+    activeAppId,
+    activeAppMeta.label,
+    activeWorkspace?.name,
+  ]);
 
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
@@ -193,6 +283,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   };
 
   const currentNav = activeFeature;
+  const ActiveAppIcon = activeAppMeta.icon;
+  const brandTitle =
+    activeAppId === "core"
+      ? activeTheme?.theme_name
+        ? activeTheme.theme_name.split(" ")[0]
+        : activeAppMeta.label
+      : activeAppMeta.label;
+  const brandSubtitle =
+    activeAppId === "core" ? "Dashboard" : activeAppMeta.subtitle;
+
   const userInitials = user?.full_name
     ? user.full_name
         .split(" ")
@@ -204,7 +304,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
   return (
     <div className="flex min-h-screen bg-background text-foreground font-sans">
-      {/* Sidebar Navigation - Compactada responsivamente (~510px) para caber em 100% da altura da tela sem scroll */}
+      {/* Sidebar Navigation - Exibe exclusivamente os Slices do App ativo */}
       <aside
         aria-label="Navegação principal"
         className={`${
@@ -212,50 +312,54 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-20`}
       >
         <div className="flex flex-col min-h-0">
-          {/* Brand Header (h-14 / 56px alinhado com Sub-Sidebar e Topbar — dedicado exclusivamente à marca/logo) */}
+          {/* Brand Header Contextual do App Ativo (h-14 / 56px alinhado com Sub-Sidebar e Topbar) */}
           <div
             className={`h-14 border-b border-border flex items-center shrink-0 ${
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
             }`}
           >
             <a
-              href={defaultFeature ? `/${defaultFeature.slug}` : "/"}
+              href={defaultFeature ? getFeatureBasePath(defaultFeature) : "/"}
               onClick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                   e.preventDefault();
-                  if (defaultFeature) navigate(`/${defaultFeature.slug}`);
+                  if (defaultFeature) navigate(getFeatureBasePath(defaultFeature));
                 }
               }}
-              title={activeTheme?.theme_name || "SoftForge"}
+              title={`${brandTitle} — ${brandSubtitle}`}
               className={`flex items-center truncate min-w-0 ${
                 sidebarCollapsed ? "justify-center" : "gap-2 pr-2"
               }`}
             >
-              {activeTheme?.custom_logo_url ? (
+              {activeAppId === "core" && activeTheme?.custom_logo_url ? (
                 <img
                   src={activeTheme.custom_logo_url}
                   alt="Logo Tenant"
                   className="h-7 w-7 object-contain rounded-md shrink-0"
                 />
-              ) : (
+              ) : activeAppId === "core" ? (
                 <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-black text-xs shrink-0 shadow-sm">
                   ⚡
+                </div>
+              ) : (
+                <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center shrink-0 shadow-sm">
+                  <ActiveAppIcon size={16} stroke={2} />
                 </div>
               )}
               {!sidebarCollapsed && (
                 <div className="flex flex-col leading-tight truncate">
                   <span className="font-bold text-sm tracking-tight truncate">
-                    {activeTheme?.theme_name ? activeTheme.theme_name.split(" ")[0] : "SoftForge"}
+                    {brandTitle}
                   </span>
-                  <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
-                    Dashboard
+                  <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold truncate">
+                    {brandSubtitle}
                   </span>
                 </div>
               )}
             </a>
           </div>
 
-          {/* Workspace Switcher - Linha única compacta (oculto quando colapsado; visível no Breadcrumb) */}
+          {/* Workspace Switcher - Linha única compacta */}
           {!sidebarCollapsed && (
             <div className="px-2.5 py-2 border-b border-border bg-muted/30 shrink-0">
               {isCreatingWs ? (
@@ -318,12 +422,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </div>
           )}
 
-          {/* Navigation Items - Densidade responsiva para caber em 100% da tela */}
+          {/* Navigation Items - Slices exclusivos do App ativo */}
           <nav className="px-2 py-1.5 space-y-0.5">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
-              const href = `/${item.slug}`;
+              const href = getFeatureBasePath(item);
 
               if (sidebarCollapsed) {
                 return (
@@ -515,7 +619,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header) */}
         <header className="h-14 sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
-          {/* Botão Colapsar/Expandir Sidebar Principal + Breadcrumb */}
+          {/* Botão Colapsar/Expandir Sidebar Principal + Breadcrumb Contextual (App > Slice > Sub-página) */}
           <div className="flex items-center gap-2.5 text-xs min-w-0">
             <button
               type="button"
@@ -550,14 +654,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
                 </>
               )}
+              {activeAppId !== "core" && (
+                <>
+                  <span className="text-muted-foreground font-medium truncate">
+                    {activeAppMeta.label}
+                  </span>
+                  <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+                </>
+              )}
               <span className="font-semibold text-foreground truncate">
                 {currentNav?.label || "Geral"}
               </span>
-              {(activeSubItem || segments[1]) && (
+              {(activeSubItem || routeResolution.subSegment) && (
                 <>
                   <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
                   <span className="font-medium text-primary truncate">
-                    {activeSubItem?.title || segments[1]}
+                    {activeSubItem?.title || routeResolution.subSegment}
                   </span>
                 </>
               )}
@@ -567,7 +679,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
           <div className="flex items-center gap-2">
             <AppLauncher
-              features={registeredFeatures}
+              apps={registeredApps}
+              features={accessibleFeatures}
+              activeAppId={activeAppId}
               activeFeatureId={activeTab}
               onNavigate={(to) => navigate(to)}
               onOpenDocs={onOpenDocs}
@@ -600,10 +714,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               {activeFeature?.subNav && activeFeature.subNav.length > 0 && activeWorkspace && (
                 <SecondarySidebar
                   title={activeFeature.label}
-                  featureSlug={activeFeature.slug}
+                  featureSlug={getFeatureBasePath(activeFeature).replace(/^\//, "")}
                   icon={activeFeature.icon}
                   groups={activeFeature.subNav}
-                  activeSubId={activeSubItem?.id || segments[1] || ""}
+                  activeSubId={activeSubItem?.id || routeResolution.subSegment || ""}
                   onNavigate={(to) => navigate(to)}
                   searchPlaceholder={
                     activeFeature.subNavSearchPlaceholder || "Filtrar seção..."

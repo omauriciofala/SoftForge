@@ -77,7 +77,10 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
 
             {group.items.map((item) => {
               const isActive = item.id === activeSubId;
-              const href = `/${featureSlug}/${item.id}`;
+              const base = featureSlug.startsWith("/")
+                ? featureSlug.replace(/\/+$/, "")
+                : `/${featureSlug.replace(/^\/+|\/+$/g, "")}`;
+              const href = `${base}/${item.id}`;
               const ItemIcon = item.icon;
 
               return (

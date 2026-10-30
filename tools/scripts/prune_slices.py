@@ -40,6 +40,19 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "billing",
 )
 
+APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
+    "core": (
+        "ai_chat",
+        "projects",
+        "dev_tasks",
+        "knowledge",
+        "billing",
+    ),
+    "conversa": (
+        "whatsapp",
+    ),
+}
+
 # Mapeamento das migrações originais do SoftForge por fatia opcional
 MIGRATION_SLICE_MAP: dict[str, str] = {
     "0002_add_billing_subscriptions": "billing",
@@ -235,6 +248,12 @@ def main() -> None:
         help="Lista separada por vírgula de fatias opcionais a manter (ex: whatsapp,knowledge,billing)",
     )
     parser.add_argument(
+        "--keep-apps",
+        type=str,
+        default=None,
+        help="Lista separada por vírgula de Apps opcionais a manter (ex: core,conversa)",
+    )
+    parser.add_argument(
         "--minimal",
         action="store_true",
         help="Remove todas as 5 fatias opcionais, mantendo apenas as 9 fatias Core",
@@ -259,6 +278,15 @@ def main() -> None:
 
     if args.minimal:
         keep_set: set[str] = set()
+    elif args.keep_apps is not None:
+        raw_apps = [item.strip().lower() for item in args.keep_apps.split(",") if item.strip()]
+        invalid_apps = [a for a in raw_apps if a not in APP_OPTIONAL_SLICES]
+        if invalid_apps:
+            print(
+                f"[ERRO] Apps desconhecidos: {invalid_apps}. Opções válidas: {tuple(APP_OPTIONAL_SLICES.keys())}"
+            )
+            sys.exit(1)
+        keep_set = {s for a in raw_apps for s in APP_OPTIONAL_SLICES[a]}
     elif args.keep is not None:
         raw_items = [item.strip().lower() for item in args.keep.split(",") if item.strip()]
         invalid = [item for item in raw_items if item not in OPTIONAL_SLICES]

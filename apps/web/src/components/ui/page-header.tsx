@@ -1,7 +1,7 @@
 import * as React from "react";
 import { IconPlus, IconSearch, IconSettings } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
-import { resolveFeatureBySlug } from "@/features/registry";
+import { getFeatureBasePath, resolveFeatureBySlug } from "@/features/registry";
 import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
@@ -50,14 +50,25 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const { segments } = useRouter();
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
 
+  const isAppPrefixed =
+    (segments[0]?.toLowerCase() === "app" || segments[0]?.toLowerCase() === "apps") &&
+    segments.length >= 2;
+  const routeAppSlug = isAppPrefixed ? segments[1] : undefined;
+  const routeSliceSegment = isAppPrefixed ? segments[2] : segments[0];
+
   const resolvedFeature = React.useMemo(
-    () => resolveFeatureBySlug(sliceId || segments[0]),
-    [sliceId, segments]
+    () => resolveFeatureBySlug(sliceId || routeSliceSegment, undefined, routeAppSlug),
+    [sliceId, routeSliceSegment, routeAppSlug]
   );
 
-  const effectiveSliceId = sliceId || resolvedFeature?.id || segments[0] || "core";
+  const effectiveSliceId =
+    sliceId || resolvedFeature?.id || routeSliceSegment || "core";
   const effectiveSliceLabel = sliceLabel || resolvedFeature?.label || title;
-  const effectiveSliceSlug = sliceSlug || resolvedFeature?.slug || segments[0] || "";
+  const effectiveSliceSlug =
+    sliceSlug ||
+    (resolvedFeature
+      ? getFeatureBasePath(resolvedFeature).replace(/^\//, "")
+      : routeSliceSegment || "");
   const isOwner = activeWorkspace?.role === "owner";
   const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
 
