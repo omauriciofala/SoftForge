@@ -51,6 +51,7 @@ interface ConversaGroupMessageItem {
   direction: "inbound" | "outbound";
   message_type: string;
   body: string;
+  media_url?: string | null;
   created_at: string;
 }
 
@@ -128,6 +129,16 @@ export const ConversaGroupsView: React.FC = () => {
       setMessages([]);
     }
   }, [selectedGroupId, fetchGroupMessages]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      fetchGroups();
+      if (selectedGroupId) {
+        fetchGroupMessages(selectedGroupId);
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [fetchGroups, fetchGroupMessages, selectedGroupId]);
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -421,6 +432,19 @@ export const ConversaGroupsView: React.FC = () => {
                           <div className="font-semibold text-[11px] opacity-85">
                             {m.sender_name}
                           </div>
+                          {m.media_url && m.message_type === "audio" && (
+                            <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
+                          )}
+                          {m.media_url && m.message_type === "image" && (
+                            <img
+                              src={m.media_url}
+                              alt={m.body}
+                              className="max-h-56 rounded-lg object-cover my-1"
+                            />
+                          )}
+                          {m.media_url && m.message_type === "video" && (
+                            <video controls src={m.media_url} className="max-h-56 rounded-lg my-1" />
+                          )}
                           <p className="whitespace-pre-wrap leading-relaxed">
                             {m.body}
                           </p>

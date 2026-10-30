@@ -686,13 +686,13 @@ async def test_conversa_etl_uuidv5_determinism(client: AsyncClient) -> None:
     import importlib.util
     from pathlib import Path
 
-    etl_path = (
-        Path(__file__).resolve().parents[6]
-        / "staging"
-        / "conversa"
-        / "etl_migrate.py"
-    )
-    assert etl_path.exists()
+    etl_path = None
+    for parent in Path(__file__).resolve().parents:
+        cand = parent / "staging" / "conversa" / "etl_migrate.py"
+        if cand.exists():
+            etl_path = cand
+            break
+    assert etl_path is not None and etl_path.exists()
     spec = importlib.util.spec_from_file_location("conversa_etl", etl_path)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)

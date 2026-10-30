@@ -6,11 +6,13 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
+from src.core.logging import logger
 from src.slices.conversa.models import (
     ConversaAgentConfig,
     ConversaBooking,
@@ -631,6 +633,59 @@ async def list_thread_messages(
     return list(res.scalars().all())
 
 
+async def _dispatch_via_whatsapp_gateway(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    to_target: str,
+    text_body: str,
+    preferred_instance_name: str | None = None,
+) -> tuple[str | None, str]:
+    """Despacha mensagem de saída pelo WhatsApp Gateway caso exista uma instância conectada no Workspace."""
+    try:
+        from src.slices.whatsapp.models import WhatsAppInstance
+    except ImportError:
+        return None, "sent"
+
+    inst_stmt = (
+        select(WhatsAppInstance)
+        .where(
+            WhatsAppInstance.workspace_id == workspace_id,
+            WhatsAppInstance.is_active.is_(True),
+            WhatsAppInstance.status == "connected",
+        )
+        .order_by(WhatsAppInstance.updated_at.desc())
+    )
+    inst_res = await session.execute(inst_stmt)
+    instances = list(inst_res.scalars().all())
+    if not instances:
+        return None, "sent"
+
+    chosen = instances[0]
+    if preferred_instance_name:
+        for cand in instances:
+            if cand.name.strip().lower() == preferred_instance_name.strip().lower():
+                chosen = cand
+                break
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/messages",
+                json={
+                    "to": to_target.strip(),
+                    "message": text_body.strip(),
+                },
+            )
+            if resp.status_code in (200, 201):
+                data = resp.json()
+                return data.get("message_id"), "sent"
+            logger.warning(f"[Conversa->WhatsApp] Erro HTTP {resp.status_code} ao enviar para {to_target}: {resp.text}")
+    except Exception as exc:
+        logger.warning(f"[Conversa->WhatsApp] Falha ao despachar mensagem via gateway para {to_target}: {exc}")
+
+    return None, "sent"
+
+
 async def send_thread_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -670,6 +725,28 @@ async def send_thread_message(
                 code="TEMPLATE_NOT_APPROVED",
             )
 
+    ext_id = f"out_{uuid.uuid4().hex[:12]}"
+    msg_status = "sent"
+
+    if thread.channel == "whatsapp" and not thread.is_test:
+        contact = thread.contact
+        if not contact:
+            c_res = await session.execute(
+                select(ConversaContact).where(ConversaContact.id == thread.contact_id)
+            )
+            contact = c_res.scalar_one_or_none()
+        target_phone = (contact.phone or contact.wa_identity) if contact else None
+        if target_phone:
+            gw_msg_id, gw_status = await _dispatch_via_whatsapp_gateway(
+                session=session,
+                workspace_id=workspace_id,
+                to_target=target_phone,
+                text_body=req.body.strip(),
+            )
+            if gw_msg_id:
+                ext_id = str(gw_msg_id)
+            msg_status = gw_status
+
     now = datetime.now(UTC)
     msg = ConversaThreadMessage(
         workspace_id=workspace_id,
@@ -682,8 +759,8 @@ async def send_thread_message(
         template_name=req.template_name,
         media_url=req.media_url,
         media_mime_type=req.media_mime_type,
-        external_id=f"out_{uuid.uuid4().hex[:12]}",
-        status="sent",
+        external_id=ext_id,
+        status=msg_status,
     )
     thread.last_message_preview = req.body.strip()[:480]
     thread.last_message_at = now
@@ -911,6 +988,18 @@ async def create_group_message(
     if not group:
         raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
 
+    ext_id = f"grp_{uuid.uuid4().hex[:12]}"
+    if req.direction == "outbound":
+        gw_msg_id, _ = await _dispatch_via_whatsapp_gateway(
+            session=session,
+            workspace_id=workspace_id,
+            to_target=group.group_jid,
+            text_body=req.body.strip(),
+            preferred_instance_name=group.instance_name,
+        )
+        if gw_msg_id:
+            ext_id = str(gw_msg_id)
+
     now = datetime.now(UTC)
     msg = ConversaWhatsAppGroupMessage(
         workspace_id=workspace_id,
@@ -922,7 +1011,7 @@ async def create_group_message(
         message_type=req.message_type,
         body=req.body.strip(),
         media_url=req.media_url,
-        external_id=f"grp_{uuid.uuid4().hex[:12]}",
+        external_id=ext_id,
     )
     group.last_message_preview = f"{req.sender_name}: {req.body.strip()}"[:480]
     group.last_message_at = now

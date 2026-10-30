@@ -79,6 +79,9 @@ export const WhatsAppQRModal: React.FC<WhatsAppQRModalProps> = ({
         if (res.data.status === "connected") {
           setStatus("connected");
           onStatusUpdated();
+          void AXIOS_INSTANCE.post(
+            `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instance.id}/sync`
+          ).catch(() => {});
           try {
             const statusRes = await AXIOS_INSTANCE.get<WhatsAppStatusResponse>(
               `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instance.id}/status`
@@ -156,7 +159,7 @@ export const WhatsAppQRModal: React.FC<WhatsAppQRModalProps> = ({
                   }}
                 >
                   <IconMessageDots className="h-4 w-4" />
-                  <span>Abrir Chat</span>
+                  <span>Caixa de Entrada</span>
                 </Button>
               </div>
             </div>

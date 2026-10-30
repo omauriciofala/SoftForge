@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -21,6 +21,7 @@ from src.slices.whatsapp.service import (
     create_instance,
     delete_instance,
     disconnect_session,
+    fetch_gateway_media,
     get_instance,
     get_qr_code,
     get_status,
@@ -32,6 +33,7 @@ from src.slices.whatsapp.service import (
     send_media_message,
     send_message,
     start_session,
+    sync_instance_data,
     update_instance,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -273,6 +275,34 @@ async def list_instance_messages(
         session, workspace_id, instance_id, conversation_id=conversation_id, phone=phone, limit=limit
     )
     return [WhatsAppMessageResponse.model_validate(m) for m in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/sync",
+    summary="Sincronizar conversas, contatos e grupos da instância conectada para o App Conversa",
+    status_code=status.HTTP_200_OK,
+)
+async def sync_instance_endpoint(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    _ = membership
+    return await sync_instance_data(session, workspace_id, instance_id)
+
+
+@router.get(
+    "/whatsapp/media/{instance_id}/{filename}",
+    summary="Servir arquivo de mídia baixado pelo gateway do WhatsApp",
+    status_code=status.HTTP_200_OK,
+)
+async def get_whatsapp_media_file(
+    instance_id: uuid.UUID,
+    filename: str,
+) -> Response:
+    media_bytes, content_type = await fetch_gateway_media(instance_id, filename)
+    return Response(content=media_bytes, media_type=content_type)
 
 
 @router.post(
