@@ -35,7 +35,32 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
   const [newInstanceName, setNewInstanceName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSyncInstance = async (instanceId: string) => {
+    setSyncingId(instanceId);
+    setSyncFeedback(null);
+    setErrorMessage(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<{
+        backfilled_messages: number;
+        gateway_groups: number;
+        gateway_contacts: number;
+      }>(`/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}/sync`);
+      const { backfilled_messages, gateway_groups, gateway_contacts } = res.data;
+      setSyncFeedback(
+        `Sincronização concluída: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s) e ${backfilled_messages} mensagem(ns) sincronizados com a Caixa de Entrada e Grupos.`
+      );
+      onRefresh();
+    } catch (err) {
+      console.error("Erro ao sincronizar instância:", err);
+      setErrorMessage("Falha ao sincronizar conversas e grupos da instância.");
+    } finally {
+      setSyncingId(null);
+    }
+  };
 
   const handleCreateInstance = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -153,6 +178,12 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
           </Button>
         </div>
       </div>
+
+      {syncFeedback && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          {syncFeedback}
+        </div>
+      )}
 
       {/* Formulário de Criação Rápida */}
       {isCreating && (
@@ -284,7 +315,20 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
                         onClick={() => onOpenChat(inst.id)}
                       >
                         <IconMessageDots className="h-3.5 w-3.5" />
-                        <span>Abrir Chat</span>
+                        <span>Caixa de Entrada</span>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={syncingId === inst.id}
+                        onClick={() => handleSyncInstance(inst.id)}
+                        className="text-xs space-x-1"
+                        title="Sincronizar contatos, conversas e grupos para o Conversa"
+                      >
+                        <IconRefresh
+                          className={`h-3.5 w-3.5 ${syncingId === inst.id ? "animate-spin" : ""}`}
+                        />
+                        <span>{syncingId === inst.id ? "Sincronizando..." : "Sincronizar"}</span>
                       </Button>
                       <Button
                         variant="outline"

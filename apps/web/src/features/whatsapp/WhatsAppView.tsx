@@ -3,7 +3,6 @@ import {
   IconBrandMeta,
   IconBrandWhatsapp,
   IconKey,
-  IconMessageDots,
   IconPlus,
   IconRefresh,
   IconServer,
@@ -21,7 +20,6 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { useRouter } from "@/core/router";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { WhatsAppChatTab } from "./components/WhatsAppChatTab";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
 import type { WhatsAppInstance } from "./types";
@@ -60,18 +58,12 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
           summary: "Templates aprovados para envio fora da janela de 24h",
           icon: IconTemplate,
         },
-        {
-          id: "chat",
-          title: "Console de Mensagens",
-          summary: "Disparo direto e histórico em tempo real",
-          icon: IconMessageDots,
-        },
       ],
     },
   ],
 };
 
-type CanaisSubTab = "instancias" | "cloud-meta" | "templates" | "chat";
+type CanaisSubTab = "instancias" | "cloud-meta" | "templates";
 
 interface ConversaChannelItem {
   id: string;
@@ -119,7 +111,7 @@ export const WhatsAppView: React.FC = () => {
   const rawSub =
     segments[0]?.toLowerCase() === "app" ? segments[3] : segments[1];
   const resolvedSub: CanaisSubTab =
-    rawSub === "cloud-meta" || rawSub === "templates" || rawSub === "chat"
+    rawSub === "cloud-meta" || rawSub === "templates"
       ? rawSub
       : "instancias";
 
@@ -148,11 +140,6 @@ export const WhatsAppView: React.FC = () => {
   useEffect(() => {
     setActiveSubTab(resolvedSub);
   }, [resolvedSub]);
-
-  const switchSubTab = (tab: CanaisSubTab) => {
-    setActiveSubTab(tab);
-    navigate(`/app/conversa/canais/${tab}`);
-  };
 
   const fetchInstances = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -197,9 +184,8 @@ export const WhatsAppView: React.FC = () => {
     fetchCloudChannelsAndTemplates();
   }, [fetchInstances, fetchCloudChannelsAndTemplates, activeSubTab]);
 
-  const handleOpenChat = (instanceId: string) => {
-    setSelectedInstanceId(instanceId);
-    switchSubTab("chat");
+  const handleOpenChat = (_instanceId: string) => {
+    navigate("/app/conversa/caixa-de-entrada");
   };
 
   const handleOpenConnect = (instance: WhatsAppInstance) => {
@@ -535,17 +521,6 @@ export const WhatsAppView: React.FC = () => {
             )}
           </DataTableCard>
         </div>
-      )}
-
-      {activeSubTab === "chat" && (
-        <WhatsAppChatTab
-          instances={instances}
-          workspaceId={activeWorkspace.id}
-          selectedInstanceId={selectedInstanceId}
-          onSelectInstance={setSelectedInstanceId}
-          onGoToConnect={handleOpenConnect}
-          onRefreshInstances={fetchInstances}
-        />
       )}
 
       {connectingInstance && (
