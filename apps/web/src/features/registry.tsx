@@ -299,6 +299,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 10,
     showInSidebar: true,
+    customShellLayout: true,
   },
   conversa_groups: {
     id: "conversa_groups",
@@ -311,6 +312,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 20,
     showInSidebar: true,
+    customShellLayout: true,
   },
   conversa_social: {
     id: "conversa_social",

@@ -1,31 +1,36 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
   IconCheck,
+  IconChevronLeft,
   IconClock,
+  IconFilter,
   IconInbox,
+  IconLayoutSidebarRightCollapse,
+  IconLayoutSidebarRightExpand,
   IconMessagePlus,
   IconPlus,
   IconRefresh,
   IconRobot,
+  IconSearch,
   IconSend,
   IconTemplate,
   IconTrash,
   IconUser,
+  IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
-import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "conversa_inbox",
@@ -37,7 +42,10 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "addon",
   order: 10,
   showInSidebar: true,
+  customShellLayout: true,
 };
+
+const STORAGE_FICHA_PANEL_KEY = "softforge_conversa_ficha_open";
 
 interface ConversaContactItem {
   id: string;
@@ -91,29 +99,31 @@ interface ConversaTemplateItem {
   status: string;
 }
 
+type StatusTabFilter = "open" | "unread" | "resolved" | "all";
+
 const CHANNEL_FILTER_OPTIONS: SearchableOption[] = [
   { value: "all", label: "Todos os canais" },
-  { value: "evolution", label: "WhatsApp (Evolution GO)" },
-  { value: "whatsapp", label: "WhatsApp Cloud API (Meta)" },
+  { value: "evolution", label: "WhatsApp (Gateway)" },
+  { value: "whatsapp", label: "WhatsApp Cloud API" },
   { value: "instagram", label: "Instagram Direct" },
   { value: "messenger", label: "Facebook Messenger" },
 ];
 
 const CHANNEL_CREATE_OPTIONS: SearchableOption[] = [
-  { value: "evolution", label: "WhatsApp (Evolution GO)" },
-  { value: "whatsapp", label: "WhatsApp Cloud API (Meta)" },
+  { value: "evolution", label: "WhatsApp (Gateway)" },
+  { value: "whatsapp", label: "WhatsApp Cloud API" },
   { value: "instagram", label: "Instagram Direct" },
   { value: "messenger", label: "Facebook Messenger" },
 ];
 
-function renderChannelIcon(channel: string) {
+function renderChannelIcon(channel: string, className = "h-3.5 w-3.5") {
   if (channel === "instagram") {
-    return <IconBrandInstagram className="h-4 w-4 text-pink-600 shrink-0" />;
+    return <IconBrandInstagram className={cn(className, "text-pink-600 shrink-0")} />;
   }
   if (channel === "messenger") {
-    return <IconBrandFacebook className="h-4 w-4 text-blue-600 shrink-0" />;
+    return <IconBrandFacebook className={cn(className, "text-blue-600 shrink-0")} />;
   }
-  return <IconBrandWhatsapp className="h-4 w-4 text-emerald-600 shrink-0" />;
+  return <IconBrandWhatsapp className={cn(className, "text-emerald-600 shrink-0")} />;
 }
 
 function formatChannelLabel(channel: string): string {
@@ -122,13 +132,41 @@ function formatChannelLabel(channel: string): string {
     case "whatsapp_cloud":
       return "WhatsApp Cloud";
     case "evolution":
-      return "WhatsApp Evolution";
+      return "WhatsApp";
     case "instagram":
-      return "Instagram Direct";
+      return "Instagram";
     case "messenger":
       return "Messenger";
     default:
       return channel;
+  }
+}
+
+function getContactInitials(name: string): string {
+  const cleaned = (name || "").trim();
+  if (!cleaned) return "?";
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return `${parts[0][0] || ""}${parts[parts.length - 1][0] || ""}`.toUpperCase();
+}
+
+function formatShortTime(iso?: string | null): string {
+  if (!iso) return "";
+  try {
+    const dt = new Date(iso);
+    const now = new Date();
+    const sameDay =
+      dt.getDate() === now.getDate() &&
+      dt.getMonth() === now.getMonth() &&
+      dt.getFullYear() === now.getFullYear();
+    if (sameDay) {
+      return dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    }
+    return dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  } catch {
+    return "";
   }
 }
 
@@ -143,10 +181,21 @@ export const ConversaInboxView: React.FC = () => {
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
-  // Filters
+  // Sub-Sidebar Filters
   const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusTabFilter>("open");
   const [channelFilter, setChannelFilter] = useState("all");
   const [includeTests, setIncludeTests] = useState(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+
+  // Right Ficha Panel (Retrátil)
+  const [isFichaOpen, setIsFichaOpen] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem(STORAGE_FICHA_PANEL_KEY);
+      return saved === null ? true : saved === "1";
+    }
+    return true;
+  });
 
   // Message composer
   const [draftText, setDraftText] = useState("");
@@ -154,7 +203,7 @@ export const ConversaInboxView: React.FC = () => {
   const [sendingMsg, setSendingMsg] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
-  // Simulate inbound modal / drawer inline
+  // Simulate inbound modal
   const [showInboundForm, setShowInboundForm] = useState(false);
   const [inboundChannel, setInboundChannel] = useState("evolution");
   const [inboundPhone, setInboundPhone] = useState("");
@@ -165,6 +214,16 @@ export const ConversaInboxView: React.FC = () => {
   const [newFichaKey, setNewFichaKey] = useState("");
   const [newFichaValue, setNewFichaValue] = useState("");
   const [savingFicha, setSavingFicha] = useState(false);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const toggleFichaPanel = () => {
+    const next = !isFichaOpen;
+    setIsFichaOpen(next);
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_FICHA_PANEL_KEY, next ? "1" : "0");
+    }
+  };
 
   const fetchInboxData = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -230,6 +289,10 @@ export const ConversaInboxView: React.FC = () => {
   }, [selectedThreadId, fetchThreadMessages]);
 
   useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, selectedThreadId]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => {
       fetchInboxData();
       if (selectedThreadId) {
@@ -241,14 +304,30 @@ export const ConversaInboxView: React.FC = () => {
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
+    return threads.filter((t) => {
+      if (statusFilter === "open" && t.status === "resolved") return false;
+      if (statusFilter === "resolved" && t.status !== "resolved") return false;
+      if (statusFilter === "unread" && t.unread_count <= 0) return false;
+      if (!q) return true;
+      return (
         t.contact_name.toLowerCase().includes(q) ||
         (t.contact_phone && t.contact_phone.toLowerCase().includes(q)) ||
         (t.last_message_preview && t.last_message_preview.toLowerCase().includes(q))
-    );
-  }, [threads, searchQuery]);
+      );
+    });
+  }, [threads, searchQuery, statusFilter]);
+
+  const counts = useMemo(() => {
+    let open = 0;
+    let unread = 0;
+    let resolved = 0;
+    for (const t of threads) {
+      if (t.status === "resolved") resolved += 1;
+      else open += 1;
+      if (t.unread_count > 0) unread += 1;
+    }
+    return { open, unread, resolved, all: threads.length };
+  }, [threads]);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === selectedThreadId) || null,
@@ -434,96 +513,112 @@ export const ConversaInboxView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Caixa de Entrada"
-        subtitle="Atendimento omnichannel 1:1 com janela de 24h e ficha."
-        actions={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowInboundForm((prev) => !prev)}
-            >
-              <IconMessagePlus className="mr-1.5 h-4 w-4" />
-              Receber / Simular Inbound
-            </Button>
-            <Button variant="outline" size="sm" onClick={fetchInboxData}>
-              <IconRefresh className="mr-1.5 h-4 w-4" />
-              Atualizar
-            </Button>
+    <div className="flex-1 flex h-[calc(100vh-3.5rem)] w-full min-w-0 overflow-hidden bg-background">
+      {/* =====================================================================
+          COLUNA 1 (SUB-SIDEBAR ESQUERDA): LISTA DE CONVERSAS COM CONTATOS
+         ===================================================================== */}
+      <aside
+        aria-label="Sub-sidebar de conversas com contatos"
+        className={cn(
+          "w-full md:w-80 lg:w-[340px] h-full border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
+          activeThread && "max-md:hidden"
+        )}
+      >
+        {/* Topo da Sub-Sidebar: Busca, Abas de Status e Ações Rápidas */}
+        <div className="p-2.5 border-b border-border bg-card/50 space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-bold tracking-tight text-foreground truncate">
+                Conversas
+              </span>
+              <span className="text-[11px] font-mono text-muted-foreground">
+                ({filteredThreads.length})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <Button
+                type="button"
+                variant={showInboundForm ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowInboundForm((prev) => !prev)}
+                title="Simular ou registrar mensagem recebida (Inbound)"
+                className="h-7 px-2 text-[11px] gap-1"
+              >
+                <IconMessagePlus size={13} />
+                <span>Inbound</span>
+              </Button>
+              <Button
+                type="button"
+                variant={showAdvancedFilters ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                title="Filtrar por canal ou conversas de teste"
+                aria-label="Filtros avançados"
+                className="h-7 w-7 p-0"
+              >
+                <IconFilter size={13} />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={fetchInboxData}
+                title="Atualizar conversas"
+                aria-label="Atualizar conversas"
+                className="h-7 w-7 p-0"
+              >
+                <IconRefresh size={13} />
+              </Button>
+            </div>
           </div>
-        }
-      />
 
-      {showInboundForm && (
-        <Card className="border-primary/30 bg-primary/5">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm">
-              Ingerir Mensagem Inbound (Abre Janela de 24h)
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Simule ou registre uma mensagem recebida de um cliente para testar a janela de 24h e a proteção de nome do contato.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              onSubmit={handleSimulateInbound}
-              className="grid grid-cols-1 gap-3 md:grid-cols-5"
-            >
-              <div>
-                <SearchableSelect
-                  options={CHANNEL_CREATE_OPTIONS}
-                  value={inboundChannel}
-                  onChange={setInboundChannel}
-                  placeholder="Canal"
-                />
-              </div>
-              <div>
-                <ClearableInput
-                  placeholder="Telefone / WA Identity (ex: 5511999998888)"
-                  value={inboundPhone}
-                  onChange={(e) => setInboundPhone(e.target.value)}
-                  onClear={() => setInboundPhone("")}
-                />
-              </div>
-              <div>
-                <ClearableInput
-                  placeholder="Push Name (opcional)"
-                  value={inboundPushName}
-                  onChange={(e) => setInboundPushName(e.target.value)}
-                  onClear={() => setInboundPushName("")}
-                />
-              </div>
-              <div>
-                <ClearableInput
-                  placeholder="Mensagem do cliente..."
-                  value={inboundContent}
-                  onChange={(e) => setInboundContent(e.target.value)}
-                  onClear={() => setInboundContent("")}
-                />
-              </div>
-              <div className="flex items-center gap-2">
-                <Button type="submit" size="sm" disabled={sendingMsg}>
-                  <IconSend className="mr-1.5 h-4 w-4" />
-                  Registrar Inbound
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      )}
+          <ClearableInput
+            placeholder="Buscar contato, telefone ou trecho..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onClear={() => setSearchQuery("")}
+            leftIcon={<IconSearch size={13} />}
+            className="h-8 text-xs"
+          />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Coluna 1: Lista de Conversas */}
-        <Card className="lg:col-span-4 flex flex-col">
-          <CardHeader className="space-y-3 pb-3 border-b border-border/60">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-semibold">
-                Conversas ({filteredThreads.length})
-              </CardTitle>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>Incluir testes</span>
+          {/* Abas Rápidas de Status */}
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
+            {(
+              [
+                { id: "open", label: `Abertas (${counts.open})` },
+                { id: "unread", label: `Não lidas (${counts.unread})` },
+                { id: "resolved", label: `Resolv. (${counts.resolved})` },
+                { id: "all", label: `Todas (${counts.all})` },
+              ] as Array<{ id: StatusTabFilter; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={cn(
+                  "rounded-md py-1 font-medium transition-colors truncate px-1",
+                  statusFilter === tab.id
+                    ? "bg-background text-foreground shadow-2xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Filtros Avançados Retráteis (Canal + Testes) */}
+          {showAdvancedFilters && (
+            <div className="pt-1.5 border-t border-border/60 space-y-2">
+              <SearchableSelect
+                options={CHANNEL_FILTER_OPTIONS}
+                value={channelFilter}
+                onChange={setChannelFilter}
+                placeholder="Filtrar canal"
+              />
+              <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5">
+                <span>Incluir conversas de teste</span>
                 <Switch
                   checked={includeTests}
                   onCheckedChange={setIncludeTests}
@@ -531,331 +626,524 @@ export const ConversaInboxView: React.FC = () => {
                 />
               </div>
             </div>
+          )}
 
-            <ClearableInput
-              placeholder="Buscar por nome, telefone ou trecho..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onClear={() => setSearchQuery("")}
-            />
-
-            <SearchableSelect
-              options={CHANNEL_FILTER_OPTIONS}
-              value={channelFilter}
-              onChange={setChannelFilter}
-              placeholder="Filtrar canal"
-            />
-          </CardHeader>
-
-          <CardContent className="p-0 flex-1 overflow-y-auto max-h-[560px] divide-y divide-border/60">
-            {loadingThreads && filteredThreads.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                Carregando conversas...
+          {/* Formulário Inline Compacto para Simular/Registrar Inbound */}
+          {showInboundForm && (
+            <form
+              onSubmit={handleSimulateInbound}
+              className="pt-2 border-t border-primary/30 space-y-2 bg-primary/5 -mx-2.5 px-2.5 pb-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-foreground">
+                  Registrar Mensagem Inbound (24h)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowInboundForm(false)}
+                  className="text-muted-foreground hover:text-foreground p-0.5"
+                >
+                  <IconX size={13} />
+                </button>
               </div>
-            ) : filteredThreads.length === 0 ? (
+              <SearchableSelect
+                options={CHANNEL_CREATE_OPTIONS}
+                value={inboundChannel}
+                onChange={setInboundChannel}
+                placeholder="Canal"
+              />
+              <ClearableInput
+                placeholder="Telefone / WA Identity (ex: 5511999998888)"
+                value={inboundPhone}
+                onChange={(e) => setInboundPhone(e.target.value)}
+                onClear={() => setInboundPhone("")}
+                className="h-7 text-xs"
+              />
+              <ClearableInput
+                placeholder="Nome do contato (opcional)"
+                value={inboundPushName}
+                onChange={(e) => setInboundPushName(e.target.value)}
+                onClear={() => setInboundPushName("")}
+                className="h-7 text-xs"
+              />
+              <ClearableInput
+                placeholder="Mensagem recebida..."
+                value={inboundContent}
+                onChange={(e) => setInboundContent(e.target.value)}
+                onClear={() => setInboundContent("")}
+                className="h-7 text-xs"
+              />
+              <Button type="submit" size="sm" className="w-full h-7 text-xs" disabled={sendingMsg}>
+                <IconSend className="mr-1.5 h-3.5 w-3.5" />
+                Registrar Inbound
+              </Button>
+            </form>
+          )}
+        </div>
+
+        {/* Lista Rolável 100% Altura de Conversas */}
+        <div className="flex-1 overflow-y-auto divide-y divide-border/50 min-h-0">
+          {loadingThreads && filteredThreads.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">
+              Carregando conversas...
+            </div>
+          ) : filteredThreads.length === 0 ? (
+            <div className="p-6">
               <EmptyState
                 icon={<IconInbox className="h-5 w-5" />}
                 title="Nenhuma conversa encontrada"
-                description="Use o botão 'Receber / Simular Inbound' acima para iniciar um atendimento."
+                description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
               />
-            ) : (
-              filteredThreads.map((t) => {
-                const isSelected = t.id === selectedThreadId;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setSelectedThreadId(t.id)}
-                    className={`w-full text-left p-3.5 transition-colors flex items-start gap-3 ${
-                      isSelected
-                        ? "bg-primary/8 border-l-2 border-l-primary"
-                        : "hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="mt-0.5">{renderChannelIcon(t.channel)}</div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-sm text-foreground truncate">
-                          {t.contact_name}
-                        </span>
+            </div>
+          ) : (
+            filteredThreads.map((t) => {
+              const isSelected = t.id === selectedThreadId;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSelectedThreadId(t.id)}
+                  className={cn(
+                    "w-full text-left px-3 py-2.5 transition-colors flex items-start gap-2.5",
+                    isSelected
+                      ? "bg-primary/10 border-l-2 border-l-primary"
+                      : "hover:bg-muted/50"
+                  )}
+                >
+                  {/* Avatar + Ícone do Canal */}
+                  <div className="relative shrink-0 mt-0.5">
+                    <div
+                      className={cn(
+                        "h-9 w-9 rounded-lg flex items-center justify-center text-xs font-bold border",
+                        isSelected
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-primary/10 text-primary border-primary/20"
+                      )}
+                    >
+                      {getContactInitials(t.contact_name)}
+                    </div>
+                    <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
+                      {renderChannelIcon(t.channel, "h-3 w-3")}
+                    </div>
+                  </div>
+
+                  {/* Corpo do Item na Sub-Sidebar */}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className={cn(
+                          "text-[13px] truncate",
+                          isSelected || t.unread_count > 0
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-foreground/90"
+                        )}
+                      >
+                        {t.contact_name}
+                      </span>
+                      <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                        {formatShortTime(t.last_message_at)}
+                      </span>
+                    </div>
+
+                    <p
+                      className={cn(
+                        "text-xs truncate mt-0.5",
+                        t.unread_count > 0
+                          ? "text-foreground font-medium"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {t.last_message_preview || "Sem mensagens ainda"}
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
+                      <div className="flex items-center gap-1.5 text-muted-foreground truncate">
+                        <span>{formatChannelLabel(t.channel)}</span>
+                        <span>·</span>
                         <span
-                          className={`text-[11px] font-medium ${
+                          className={cn(
+                            "font-medium",
                             t.window_open
                               ? "text-emerald-600 dark:text-emerald-400"
                               : "text-amber-600 dark:text-amber-400"
-                          }`}
+                          )}
                         >
                           {t.window_open ? "24h aberta" : "24h fechada"}
                         </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground truncate mt-0.5">
-                        {t.last_message_preview || "Sem mensagens ainda"}
-                      </p>
-                      <div className="flex items-center justify-between mt-1.5 text-[11px] text-muted-foreground">
-                        <span>{formatChannelLabel(t.channel)}</span>
-                        {t.unread_count > 0 && (
-                          <span className="font-semibold text-primary">
-                            {t.unread_count} não lida(s)
-                          </span>
+                        {t.ai_paused && (
+                          <>
+                            <span>·</span>
+                            <span className="text-amber-600 dark:text-amber-400">
+                              IA pausada
+                            </span>
+                          </>
                         )}
                       </div>
+
+                      {t.unread_count > 0 && (
+                        <span className="font-mono font-bold text-primary shrink-0">
+                          {t.unread_count} nova(s)
+                        </span>
+                      )}
                     </div>
-                  </button>
-                );
-              })
-            )}
-          </CardContent>
-        </Card>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
 
-        {/* Coluna 2: Timeline de Mensagens & Composer */}
-        <Card className="lg:col-span-5 flex flex-col">
-          {!activeThread ? (
-            <CardContent className="p-12 text-center text-sm text-muted-foreground">
-              Selecione uma conversa à esquerda para visualizar o histórico e responder.
-            </CardContent>
-          ) : (
-            <>
-              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-3">
+      {/* =====================================================================
+          COLUNA 2 (CANVAS CENTRAL 100% ALTURA): CHAT ATIVO + COMPOSER
+         ===================================================================== */}
+      <section
+        className={cn(
+          "flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
+          !activeThread && "max-md:hidden"
+        )}
+      >
+        {!activeThread ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
+              <IconInbox className="h-6 w-6" />
+            </div>
+            <h2 className="text-base font-semibold text-foreground">
+              Selecione uma conversa na sub-sidebar
+            </h2>
+            <p className="text-xs text-muted-foreground max-w-sm mt-1">
+              Escolha um contato à esquerda para visualizar o histórico completo de mensagens, responder em tempo real e qualificar a ficha.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Header da Conversa Ativa (h-14) */}
+            <header className="h-14 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedThreadId(null)}
+                  className="md:hidden p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label="Voltar para a lista de conversas"
+                >
+                  <IconChevronLeft size={18} />
+                </button>
+
+                <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center font-bold text-xs shrink-0">
+                  {getContactInitials(activeThread.contact_name)}
+                </div>
+
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    {renderChannelIcon(activeThread.channel)}
-                    <CardTitle className="text-sm font-semibold truncate">
+                  <div className="flex items-center gap-1.5">
+                    {renderChannelIcon(activeThread.channel, "h-4 w-4")}
+                    <h2 className="text-sm font-semibold text-foreground truncate">
                       {activeThread.contact_name}
-                    </CardTitle>
+                    </h2>
                   </div>
-                  <CardDescription className="text-xs mt-0.5">
-                    {activeThread.contact_phone || activeThread.contact_wa_identity} ·{" "}
-                    {activeThread.window_open
-                      ? "Janela 24h ativa"
-                      : "Fora da janela de 24h (exige HSM)"}
-                  </CardDescription>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    <span className="font-mono">
+                      {activeThread.contact_phone || activeThread.contact_wa_identity}
+                    </span>{" "}
+                    ·{" "}
+                    <span
+                      className={cn(
+                        "font-medium",
+                        activeThread.window_open
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      )}
+                    >
+                      {activeThread.window_open
+                        ? "Janela 24h ativa"
+                        : "Fora da janela de 24h (exige HSM)"}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background">
+                  <IconRobot className="h-3.5 w-3.5 text-primary" />
+                  <span>Pausar IA</span>
+                  <Switch
+                    checked={activeThread.ai_paused}
+                    onCheckedChange={handleToggleAiPaused}
+                    aria-label="Pausar Agente IA nesta conversa"
+                  />
                 </div>
 
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <IconRobot className="h-3.5 w-3.5" />
-                    <span>Pausar IA</span>
-                    <Switch
-                      checked={activeThread.ai_paused}
-                      onCheckedChange={handleToggleAiPaused}
-                      aria-label="Pausar Agente IA nesta conversa"
-                    />
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleMarkResolved}
-                  >
-                    <IconCheck className="mr-1 h-3.5 w-3.5" />
-                    {activeThread.status === "resolved" ? "Reabrir" : "Resolver"}
-                  </Button>
-                </div>
-              </CardHeader>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleMarkResolved}
+                  className="h-8 text-xs"
+                >
+                  <IconCheck className="mr-1 h-3.5 w-3.5" />
+                  {activeThread.status === "resolved" ? "Reabrir" : "Resolver"}
+                </Button>
 
-              <CardContent className="flex-1 overflow-y-auto max-h-[420px] p-4 space-y-3 bg-muted/15">
-                {loadingMessages ? (
-                  <div className="text-center text-xs text-muted-foreground py-8">
-                    Carregando mensagens...
-                  </div>
-                ) : messages.length === 0 ? (
-                  <div className="text-center text-xs text-muted-foreground py-8">
-                    Nenhuma mensagem registrada nesta conversa.
-                  </div>
-                ) : (
-                  messages.map((m) => {
-                    const isOutbound = m.direction === "outbound";
-                    return (
+                <Button
+                  type="button"
+                  variant={isFichaOpen ? "default" : "outline"}
+                  size="sm"
+                  onClick={toggleFichaPanel}
+                  title={
+                    isFichaOpen
+                      ? "Ocultar Ficha de Qualificação do Contato"
+                      : "Mostrar Ficha de Qualificação do Contato"
+                  }
+                  aria-label="Alternar painel da Ficha do Contato"
+                  className="h-8 px-2.5 text-xs gap-1.5"
+                >
+                  {isFichaOpen ? (
+                    <IconLayoutSidebarRightCollapse size={15} />
+                  ) : (
+                    <IconLayoutSidebarRightExpand size={15} />
+                  )}
+                  <span className="hidden lg:inline">Ficha</span>
+                </Button>
+              </div>
+            </header>
+
+            {/* Timeline de Mensagens (100% da área vertical disponível) */}
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0">
+              {loadingMessages && messages.length === 0 ? (
+                <div className="text-center text-xs text-muted-foreground py-12">
+                  Carregando histórico de mensagens...
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="text-center text-xs text-muted-foreground py-12">
+                  Nenhuma mensagem registrada nesta conversa.
+                </div>
+              ) : (
+                messages.map((m) => {
+                  const isOutbound = m.direction === "outbound";
+                  return (
+                    <div
+                      key={m.id}
+                      className={cn("flex", isOutbound ? "justify-end" : "justify-start")}
+                    >
                       <div
-                        key={m.id}
-                        className={`flex ${
-                          isOutbound ? "justify-end" : "justify-start"
-                        }`}
+                        className={cn(
+                          "max-w-[80%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                          isOutbound
+                            ? "bg-primary text-primary-foreground rounded-tr-xs"
+                            : "bg-card border border-border text-foreground rounded-tl-xs"
+                        )}
                       >
-                        <div
-                          className={`max-w-[82%] rounded-xl px-3.5 py-2.5 text-xs space-y-1 ${
-                            isOutbound
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-card border border-border text-foreground"
-                          }`}
-                        >
-                          {m.message_type === "template" && (
-                            <div className="flex items-center gap-1 text-[10px] opacity-85 font-semibold">
-                              <IconTemplate className="h-3 w-3" />
-                              <span>HSM: {m.template_name || "template"}</span>
-                            </div>
-                          )}
-                          {m.media_url && m.message_type === "audio" && (
-                            <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
-                          )}
-                          {m.media_url && m.message_type === "image" && (
+                        {m.message_type === "template" && (
+                          <div className="flex items-center gap-1 text-[10px] opacity-85 font-semibold">
+                            <IconTemplate className="h-3 w-3" />
+                            <span>HSM: {m.template_name || "template"}</span>
+                          </div>
+                        )}
+                        {m.media_url && m.message_type === "audio" && (
+                          <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
+                        )}
+                        {m.media_url && m.message_type === "image" && (
+                          <a href={m.media_url} target="_blank" rel="noreferrer">
                             <img
                               src={m.media_url}
                               alt={m.body}
-                              className="max-h-56 rounded-lg object-cover my-1"
+                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30"
                             />
-                          )}
-                          {m.media_url && m.message_type === "video" && (
-                            <video controls src={m.media_url} className="max-h-56 rounded-lg my-1" />
-                          )}
-                          {m.media_url && m.message_type === "document" && (
-                            <a
-                              href={m.media_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="underline font-medium block my-1"
-                            >
-                              Baixar anexo ({m.body})
-                            </a>
-                          )}
-                          <p className="whitespace-pre-wrap leading-relaxed">
-                            {m.body}
-                          </p>
-                          <div className="text-[10px] opacity-70 text-right">
-                            {new Date(m.created_at).toLocaleTimeString("pt-BR", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </div>
+                          </a>
+                        )}
+                        {m.media_url && m.message_type === "video" && (
+                          <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
+                        )}
+                        {m.media_url && m.message_type === "document" && (
+                          <a
+                            href={m.media_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline font-medium block my-1"
+                          >
+                            Baixar anexo ({m.body})
+                          </a>
+                        )}
+                        <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                          {m.body}
+                        </p>
+                        <div className="text-[10px] opacity-75 text-right font-mono">
+                          {new Date(m.created_at).toLocaleTimeString("pt-BR", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                         </div>
                       </div>
-                    );
-                  })
-                )}
-              </CardContent>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={messagesEndRef} />
+            </div>
 
-              <div className="p-3.5 border-t border-border/60 space-y-3">
-                {composerError && (
-                  <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {/* Composer Fixo no Rodapé do Chat */}
+            <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
+              {composerError && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <div className="flex items-center gap-2">
                     <IconAlertTriangle className="h-4 w-4 shrink-0" />
                     <span>{composerError}</span>
                   </div>
-                )}
-
-                {!activeThread.window_open ? (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
-                      <IconClock className="h-4 w-4 shrink-0" />
-                      <span>
-                        Janela de 24h fechada. Envie um Modelo HSM aprovado para retomar o contato.
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex-1">
-                        <SearchableSelect
-                          options={templateOptions}
-                          value={selectedTemplateId}
-                          onChange={setSelectedTemplateId}
-                          placeholder="Selecionar modelo HSM aprovado..."
-                        />
-                      </div>
-                      <Button
-                        size="sm"
-                        disabled={!selectedTemplateId || sendingMsg}
-                        onClick={handleSendTemplateMessage}
-                      >
-                        <IconTemplate className="mr-1.5 h-4 w-4" />
-                        Disparar HSM
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <form
-                    onSubmit={handleSendTextMessage}
-                    className="flex items-center gap-2"
+                  <button
+                    type="button"
+                    onClick={() => setComposerError(null)}
+                    className="text-destructive hover:opacity-80"
                   >
+                    <IconX size={14} />
+                  </button>
+                </div>
+              )}
+
+              {!activeThread.window_open ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                    <IconClock className="h-4 w-4 shrink-0" />
+                    <span>
+                      Janela de 24h fechada. Envie um Modelo HSM aprovado para retomar o contato.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <div className="flex-1">
-                      <ClearableInput
-                        placeholder="Digite sua mensagem (Janela de 24h ativa)..."
-                        value={draftText}
-                        onChange={(e) => setDraftText(e.target.value)}
-                        onClear={() => setDraftText("")}
+                      <SearchableSelect
+                        options={templateOptions}
+                        value={selectedTemplateId}
+                        onChange={setSelectedTemplateId}
+                        placeholder="Selecionar modelo HSM aprovado..."
                       />
                     </div>
                     <Button
-                      type="submit"
                       size="sm"
-                      disabled={!draftText.trim() || sendingMsg}
+                      disabled={!selectedTemplateId || sendingMsg}
+                      onClick={handleSendTemplateMessage}
                     >
-                      <IconSend className="mr-1.5 h-4 w-4" />
-                      Enviar
+                      <IconTemplate className="mr-1.5 h-4 w-4" />
+                      Disparar HSM
                     </Button>
-                  </form>
-                )}
-              </div>
-            </>
-          )}
-        </Card>
-
-        {/* Coluna 3: Ficha de Qualificação & Identidade do Contato */}
-        <Card className="lg:col-span-3">
-          <CardHeader className="pb-3 border-b border-border/60">
-            <div className="flex items-center gap-2">
-              <IconUser className="h-4 w-4 text-primary" />
-              <CardTitle className="text-sm font-semibold">
-                Ficha de Qualificação
-              </CardTitle>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSendTextMessage} className="flex items-center gap-2">
+                  <div className="flex-1">
+                    <ClearableInput
+                      placeholder="Digite sua mensagem e pressione Enter para enviar..."
+                      value={draftText}
+                      onChange={(e) => setDraftText(e.target.value)}
+                      onClear={() => setDraftText("")}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={!draftText.trim() || sendingMsg}
+                    className="h-9 px-4"
+                  >
+                    <IconSend className="mr-1.5 h-4 w-4" />
+                    Enviar
+                  </Button>
+                </form>
+              )}
             </div>
-            <CardDescription className="text-xs">
-              Dados estruturados extraídos pelo operador ou Agente IA (merge JSONB).
-            </CardDescription>
-          </CardHeader>
+          </>
+        )}
+      </section>
 
-          <CardContent className="p-4 space-y-4">
+      {/* =====================================================================
+          COLUNA 3 (PAINEL DIREITO RETRÁTIL): FICHA DE QUALIFICAÇÃO DO CONTATO
+         ===================================================================== */}
+      {isFichaOpen && activeThread && (
+        <aside
+          aria-label="Ficha de Qualificação do Contato"
+          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-14 max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
+        >
+          <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
+            <div className="flex items-center gap-2 min-w-0">
+              <IconUser className="h-4 w-4 text-primary shrink-0" />
+              <span className="text-xs font-bold tracking-tight text-foreground truncate">
+                Ficha de Qualificação
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={toggleFichaPanel}
+              title="Fechar painel da Ficha"
+              className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <IconX size={15} />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
             {!activeContact ? (
               <div className="text-xs text-muted-foreground text-center py-6">
-                Selecione uma conversa para inspecionar a ficha do contato.
+                Carregando dados do contato...
               </div>
             ) : (
               <>
-                <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
+                {/* Identidade do Contato */}
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-muted-foreground">Nome:</span>
-                    <span className="font-medium text-foreground">
+                    <span className="font-semibold text-foreground truncate">
                       {activeContact.name}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between">
+                  {activeContact.phone && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Telefone:</span>
+                      <span className="font-mono text-[11px] text-foreground">
+                        {activeContact.phone}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-muted-foreground">Origem do nome:</span>
                     <span className="font-mono text-[11px] text-foreground">
                       {activeContact.name_source}
                     </span>
                   </div>
                   {activeContact.wa_identity && (
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-muted-foreground">WA Identity:</span>
-                      <span className="font-mono text-[11px] text-foreground truncate max-w-[140px]">
+                      <span className="font-mono text-[11px] text-foreground truncate max-w-[150px]">
                         {activeContact.wa_identity}
                       </span>
                     </div>
                   )}
                 </div>
 
+                {/* Lista de Atributos JSONB Qualificados */}
                 <div className="space-y-2">
-                  <div className="text-xs font-semibold text-foreground">
-                    Campos Qualificados ({Object.keys(activeContact.ficha || {}).length})
+                  <div className="text-xs font-semibold text-foreground flex items-center justify-between">
+                    <span>Campos Qualificados</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      ({Object.keys(activeContact.ficha || {}).length})
+                    </span>
                   </div>
                   {Object.keys(activeContact.ficha || {}).length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="text-xs text-muted-foreground rounded-lg border border-dashed border-border p-3 text-center">
                       Nenhum atributo registrado na ficha ainda.
                     </p>
                   ) : (
-                    <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                    <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card">
                       {Object.entries(activeContact.ficha).map(([k, v]) => (
                         <div
                           key={k}
                           className="flex items-center justify-between px-3 py-2 text-xs gap-2"
                         >
                           <div className="min-w-0">
-                            <span className="font-semibold text-foreground">
-                              {k}:
-                            </span>{" "}
-                            <span className="text-muted-foreground">{String(v)}</span>
+                            <span className="font-semibold text-foreground">{k}:</span>{" "}
+                            <span className="text-muted-foreground break-words">
+                              {String(v)}
+                            </span>
                           </div>
                           <button
                             type="button"
                             onClick={() => handleRemoveFichaField(k)}
                             disabled={savingFicha}
-                            className="text-muted-foreground hover:text-destructive transition-colors p-1"
+                            className="text-muted-foreground hover:text-destructive transition-colors p-1 shrink-0"
                             title="Remover atributo"
                           >
                             <IconTrash className="h-3.5 w-3.5" />
@@ -866,7 +1154,11 @@ export const ConversaInboxView: React.FC = () => {
                   )}
                 </div>
 
-                <form onSubmit={handleAddFichaField} className="space-y-2 pt-2 border-t border-border/60">
+                {/* Adicionar / Atualizar Atributo */}
+                <form
+                  onSubmit={handleAddFichaField}
+                  className="space-y-2 pt-3 border-t border-border/60"
+                >
                   <div className="text-xs font-semibold text-foreground">
                     Adicionar / Atualizar Atributo
                   </div>
@@ -875,17 +1167,19 @@ export const ConversaInboxView: React.FC = () => {
                     value={newFichaKey}
                     onChange={(e) => setNewFichaKey(e.target.value)}
                     onClear={() => setNewFichaKey("")}
+                    className="h-8 text-xs"
                   />
                   <ClearableInput
                     placeholder="Valor (ex: Implante)"
                     value={newFichaValue}
                     onChange={(e) => setNewFichaValue(e.target.value)}
                     onClear={() => setNewFichaValue("")}
+                    className="h-8 text-xs"
                   />
                   <Button
                     type="submit"
                     size="sm"
-                    className="w-full"
+                    className="w-full h-8 text-xs"
                     disabled={!newFichaKey.trim() || savingFicha}
                   >
                     <IconPlus className="mr-1.5 h-3.5 w-3.5" />
@@ -894,9 +1188,9 @@ export const ConversaInboxView: React.FC = () => {
                 </form>
               </>
             )}
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </aside>
+      )}
     </div>
   );
 };

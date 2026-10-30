@@ -1,20 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconBrandWhatsapp,
+  IconChevronLeft,
   IconPlus,
   IconRefresh,
+  IconSearch,
   IconSend,
   IconUsersGroup,
+  IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
-import { PageHeader } from "@/components/ui/page-header";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "conversa_groups",
@@ -26,6 +28,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "addon",
   order: 20,
   showInSidebar: true,
+  customShellLayout: true,
 };
 
 interface ConversaGroupItem {
@@ -55,6 +58,16 @@ interface ConversaGroupMessageItem {
   created_at: string;
 }
 
+function getGroupInitials(subject: string): string {
+  const cleaned = (subject || "").trim();
+  if (!cleaned) return "GR";
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase();
+}
+
 export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
 
@@ -79,6 +92,8 @@ export const ConversaGroupsView: React.FC = () => {
   const [draftContent, setDraftContent] = useState("");
   const [isFromMe, setIsFromMe] = useState(true);
   const [sending, setSending] = useState(false);
+
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const fetchGroups = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -129,6 +144,10 @@ export const ConversaGroupsView: React.FC = () => {
       setMessages([]);
     }
   }, [selectedGroupId, fetchGroupMessages]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, selectedGroupId]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -231,282 +250,379 @@ export const ConversaGroupsView: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Grupos de WhatsApp"
-        subtitle="Monitoramento e histórico de grupos (@g.us) por instância."
-        actions={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowCreateGroup((prev) => !prev)}
-            >
-              <IconPlus className="mr-1.5 h-4 w-4" />
-              Cadastrar Grupo
-            </Button>
-            <Button variant="outline" size="sm" onClick={fetchGroups}>
-              <IconRefresh className="mr-1.5 h-4 w-4" />
-              Atualizar
-            </Button>
-          </div>
-        }
-      />
+    <div className="flex-1 flex h-[calc(100vh-3.5rem)] w-full min-w-0 overflow-hidden bg-background">
+      {/* =====================================================================
+          COLUNA 1 (SUB-SIDEBAR ESQUERDA): LISTA DE GRUPOS DE WHATSAPP
+         ===================================================================== */}
+      <aside
+        aria-label="Sub-sidebar de grupos de WhatsApp"
+        className={cn(
+          "w-full md:w-80 lg:w-[340px] h-full border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
+          activeGroup && "max-md:hidden"
+        )}
+      >
+        <div className="p-2.5 border-b border-border bg-card/50 space-y-2 shrink-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-bold tracking-tight text-foreground truncate">
+                Grupos de WhatsApp
+              </span>
+              <span className="text-[11px] font-mono text-muted-foreground">
+                ({filteredGroups.length})
+              </span>
+            </div>
 
-      {showCreateGroup && (
-        <Card className="border-primary/30 bg-primary/5">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm">Vincular Grupo de WhatsApp (@g.us)</CardTitle>
-            <CardDescription className="text-xs">
-              Adicione um grupo da instância Evolution GO para acompanhar mensagens separadamente da Caixa de Entrada 1:1.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+            <div className="flex items-center gap-1 shrink-0">
+              <Button
+                type="button"
+                variant={showCreateGroup ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowCreateGroup((prev) => !prev)}
+                title="Vincular novo grupo (@g.us)"
+                className="h-7 px-2 text-[11px] gap-1"
+              >
+                <IconPlus size={13} />
+                <span>Novo</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={fetchGroups}
+                title="Atualizar grupos"
+                aria-label="Atualizar grupos"
+                className="h-7 w-7 p-0"
+              >
+                <IconRefresh size={13} />
+              </Button>
+            </div>
+          </div>
+
+          <ClearableInput
+            placeholder="Buscar assunto, JID ou instância..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onClear={() => setSearchQuery("")}
+            leftIcon={<IconSearch size={13} />}
+            className="h-8 text-xs"
+          />
+
+          <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5 pt-0.5">
+            <span>Apenas grupos monitorados</span>
+            <Switch
+              checked={monitoredOnly}
+              onCheckedChange={setMonitoredOnly}
+              aria-label="Filtrar apenas grupos monitorados"
+            />
+          </div>
+
+          {showCreateGroup && (
             <form
               onSubmit={handleCreateGroup}
-              className="grid grid-cols-1 gap-3 md:grid-cols-5"
+              className="pt-2 border-t border-primary/30 space-y-2 bg-primary/5 -mx-2.5 px-2.5 pb-2"
             >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-foreground">
+                  Vincular Grupo (@g.us)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateGroup(false)}
+                  className="text-muted-foreground hover:text-foreground p-0.5"
+                >
+                  <IconX size={13} />
+                </button>
+              </div>
               <ClearableInput
                 placeholder="Assunto do grupo (ex: VIP Clientes)"
                 value={newSubject}
                 onChange={(e) => setNewSubject(e.target.value)}
                 onClear={() => setNewSubject("")}
+                className="h-7 text-xs"
               />
               <ClearableInput
                 placeholder="JID (ex: 12036304958@g.us)"
                 value={newGroupJid}
                 onChange={(e) => setNewGroupJid(e.target.value)}
                 onClear={() => setNewGroupJid("")}
+                className="h-7 text-xs"
               />
-              <ClearableInput
-                placeholder="Instância (ex: comercial)"
-                value={newInstanceName}
-                onChange={(e) => setNewInstanceName(e.target.value)}
-                onClear={() => setNewInstanceName("")}
-              />
-              <ClearableInput
-                placeholder="Participantes"
-                value={newParticipantsCount}
-                onChange={(e) => setNewParticipantsCount(e.target.value)}
-                onClear={() => setNewParticipantsCount("")}
-              />
-              <Button type="submit" size="sm" disabled={sending}>
-                <IconPlus className="mr-1.5 h-4 w-4" />
+              <div className="grid grid-cols-2 gap-1.5">
+                <ClearableInput
+                  placeholder="Instância"
+                  value={newInstanceName}
+                  onChange={(e) => setNewInstanceName(e.target.value)}
+                  onClear={() => setNewInstanceName("")}
+                  className="h-7 text-xs"
+                />
+                <ClearableInput
+                  placeholder="Membros"
+                  value={newParticipantsCount}
+                  onChange={(e) => setNewParticipantsCount(e.target.value)}
+                  onClear={() => setNewParticipantsCount("")}
+                  className="h-7 text-xs"
+                />
+              </div>
+              <Button type="submit" size="sm" className="w-full h-7 text-xs" disabled={sending}>
+                <IconPlus className="mr-1.5 h-3.5 w-3.5" />
                 Salvar Grupo
               </Button>
             </form>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Lista de Grupos */}
-        <Card className="lg:col-span-5 flex flex-col">
-          <CardHeader className="space-y-3 pb-3 border-b border-border/60">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-sm font-semibold">
-                Grupos ({filteredGroups.length})
-              </CardTitle>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>Apenas monitorados</span>
-                <Switch
-                  checked={monitoredOnly}
-                  onCheckedChange={setMonitoredOnly}
-                  aria-label="Filtrar apenas grupos monitorados"
-                />
-              </div>
+        {/* Lista Rolável 100% Altura de Grupos */}
+        <div className="flex-1 overflow-y-auto divide-y divide-border/50 min-h-0">
+          {loadingGroups && filteredGroups.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground">
+              Carregando grupos...
             </div>
-
-            <ClearableInput
-              placeholder="Buscar por assunto, JID ou instância..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onClear={() => setSearchQuery("")}
-            />
-          </CardHeader>
-
-          <CardContent className="p-0 flex-1 overflow-y-auto max-h-[540px] divide-y divide-border/60">
-            {loadingGroups && filteredGroups.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted-foreground">
-                Carregando grupos...
-              </div>
-            ) : filteredGroups.length === 0 ? (
+          ) : filteredGroups.length === 0 ? (
+            <div className="p-6">
               <EmptyState
                 icon={<IconUsersGroup className="h-5 w-5" />}
                 title="Nenhum grupo registrado"
-                description="Clique em 'Cadastrar Grupo' para vincular um grupo de WhatsApp."
+                description="Sincronize sua instância de WhatsApp ou cadastre um grupo manualmente."
               />
-            ) : (
-              filteredGroups.map((g) => {
-                const isSelected = g.id === selectedGroupId;
-                return (
-                  <div
-                    key={g.id}
-                    onClick={() => setSelectedGroupId(g.id)}
-                    className={`p-3.5 transition-colors cursor-pointer flex items-start justify-between gap-3 ${
-                      isSelected
-                        ? "bg-primary/8 border-l-2 border-l-primary"
-                        : "hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <IconBrandWhatsapp className="h-4 w-4 text-emerald-600 shrink-0" />
-                        <span className="font-medium text-sm text-foreground truncate">
-                          {g.subject}
-                        </span>
+            </div>
+          ) : (
+            filteredGroups.map((g) => {
+              const isSelected = g.id === selectedGroupId;
+              return (
+                <div
+                  key={g.id}
+                  onClick={() => setSelectedGroupId(g.id)}
+                  className={cn(
+                    "px-3 py-2.5 transition-colors cursor-pointer flex items-start justify-between gap-2.5",
+                    isSelected
+                      ? "bg-primary/10 border-l-2 border-l-primary"
+                      : "hover:bg-muted/50"
+                  )}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <div className="relative shrink-0 mt-0.5">
+                      <div
+                        className={cn(
+                          "h-9 w-9 rounded-lg flex items-center justify-center text-xs font-bold border",
+                          isSelected
+                            ? "bg-primary text-primary-foreground border-primary"
+                            : "bg-primary/10 text-primary border-primary/20"
+                        )}
+                      >
+                        {getGroupInitials(g.subject)}
                       </div>
+                      <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
+                        <IconBrandWhatsapp className="h-3 w-3 text-emerald-600" />
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={cn(
+                          "text-[13px] block truncate",
+                          isSelected ? "font-semibold text-foreground" : "font-medium text-foreground/90"
+                        )}
+                      >
+                        {g.subject}
+                      </span>
                       <p className="text-xs text-muted-foreground truncate mt-0.5">
                         {g.last_message_preview || g.group_jid}
                       </p>
-                      <div className="flex items-center gap-3 mt-1.5 text-[11px] text-muted-foreground">
-                        <span>Instância: {g.instance_name}</span>
+                      <div className="flex items-center gap-2 mt-1 text-[10px] text-muted-foreground">
                         <span>{g.participant_count} membros</span>
+                        <span>·</span>
+                        <span className="truncate">{g.instance_name}</span>
                       </div>
                     </div>
+                  </div>
 
+                  <div
+                    className="flex items-center gap-1 text-xs text-muted-foreground shrink-0 pt-0.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Switch
+                      checked={g.is_monitored}
+                      onCheckedChange={(checked) => handleToggleMonitored(g, checked)}
+                      aria-label={`Monitorar grupo ${g.subject}`}
+                    />
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      {/* =====================================================================
+          COLUNA 2 (CANVAS CENTRAL 100% ALTURA): TIMELINE DO GRUPO + COMPOSER
+         ===================================================================== */}
+      <section
+        className={cn(
+          "flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
+          !activeGroup && "max-md:hidden"
+        )}
+      >
+        {!activeGroup ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+            <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
+              <IconUsersGroup className="h-6 w-6" />
+            </div>
+            <h2 className="text-base font-semibold text-foreground">
+              Selecione um grupo na sub-sidebar
+            </h2>
+            <p className="text-xs text-muted-foreground max-w-sm mt-1">
+              Escolha um grupo de WhatsApp à esquerda para acompanhar os participantes e o histórico de mensagens em tempo real.
+            </p>
+          </div>
+        ) : (
+          <>
+            <header className="h-14 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroupId(null)}
+                  className="md:hidden p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label="Voltar para a lista de grupos"
+                >
+                  <IconChevronLeft size={18} />
+                </button>
+
+                <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary border border-primary/20 flex items-center justify-center font-bold text-xs shrink-0">
+                  {getGroupInitials(activeGroup.subject)}
+                </div>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <IconBrandWhatsapp className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <h2 className="text-sm font-semibold text-foreground truncate">
+                      {activeGroup.subject}
+                    </h2>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    <span className="font-mono">{activeGroup.group_jid}</span> · Instância:{" "}
+                    <span className="font-medium text-foreground">
+                      {activeGroup.instance_name}
+                    </span>{" "}
+                    · {activeGroup.participant_count} participantes
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background">
+                <span>Monitorar grupo</span>
+                <Switch
+                  checked={activeGroup.is_monitored}
+                  onCheckedChange={(checked) => handleToggleMonitored(activeGroup, checked)}
+                  aria-label={`Monitorar grupo ${activeGroup.subject}`}
+                />
+              </div>
+            </header>
+
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0">
+              {loadingMessages && messages.length === 0 ? (
+                <div className="text-center text-xs text-muted-foreground py-12">
+                  Carregando mensagens do grupo...
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="text-center text-xs text-muted-foreground py-12">
+                  Nenhuma mensagem registrada neste grupo ainda.
+                </div>
+              ) : (
+                messages.map((m) => {
+                  const isOutbound = m.direction === "outbound";
+                  return (
                     <div
-                      className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
-                      onClick={(e) => e.stopPropagation()}
+                      key={m.id}
+                      className={cn("flex", isOutbound ? "justify-end" : "justify-start")}
                     >
-                      <span className="text-[11px]">Ativo</span>
-                      <Switch
-                        checked={g.is_monitored}
-                        onCheckedChange={(checked) =>
-                          handleToggleMonitored(g, checked)
-                        }
-                        aria-label={`Monitorar grupo ${g.subject}`}
-                      />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Mensagens do Grupo */}
-        <Card className="lg:col-span-7 flex flex-col">
-          {!activeGroup ? (
-            <CardContent className="p-12 text-center text-sm text-muted-foreground">
-              Selecione um grupo à esquerda para acompanhar os participantes e mensagens.
-            </CardContent>
-          ) : (
-            <>
-              <CardHeader className="pb-3 border-b border-border/60">
-                <CardTitle className="text-sm font-semibold">
-                  {activeGroup.subject}
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  JID: {activeGroup.group_jid} · Instância: {activeGroup.instance_name} ·{" "}
-                  {activeGroup.participant_count} participantes
-                </CardDescription>
-              </CardHeader>
-
-              <CardContent className="flex-1 overflow-y-auto max-h-[420px] p-4 space-y-3 bg-muted/15">
-                {loadingMessages ? (
-                  <div className="text-center text-xs text-muted-foreground py-8">
-                    Carregando mensagens do grupo...
-                  </div>
-                ) : messages.length === 0 ? (
-                  <div className="text-center text-xs text-muted-foreground py-8">
-                    Nenhuma mensagem neste grupo ainda.
-                  </div>
-                ) : (
-                  messages.map((m) => {
-                    const isOutbound = m.direction === "outbound";
-                    return (
                       <div
-                        key={m.id}
-                        className={`flex ${
-                          isOutbound ? "justify-end" : "justify-start"
-                        }`}
+                        className={cn(
+                          "max-w-[80%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                          isOutbound
+                            ? "bg-primary text-primary-foreground rounded-tr-xs"
+                            : "bg-card border border-border text-foreground rounded-tl-xs"
+                        )}
                       >
-                        <div
-                          className={`max-w-[82%] rounded-xl px-3.5 py-2.5 text-xs space-y-1 ${
-                            isOutbound
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-card border border-border text-foreground"
-                          }`}
-                        >
-                          <div className="font-semibold text-[11px] opacity-85">
-                            {m.sender_name}
-                          </div>
-                          {m.media_url && m.message_type === "audio" && (
-                            <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
-                          )}
-                          {m.media_url && m.message_type === "image" && (
+                        <div className="font-semibold text-[11px] opacity-85">
+                          {m.sender_name}
+                        </div>
+                        {m.media_url && m.message_type === "audio" && (
+                          <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
+                        )}
+                        {m.media_url && m.message_type === "image" && (
+                          <a href={m.media_url} target="_blank" rel="noreferrer">
                             <img
                               src={m.media_url}
                               alt={m.body}
-                              className="max-h-56 rounded-lg object-cover my-1"
+                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30"
                             />
-                          )}
-                          {m.media_url && m.message_type === "video" && (
-                            <video controls src={m.media_url} className="max-h-56 rounded-lg my-1" />
-                          )}
-                          <p className="whitespace-pre-wrap leading-relaxed">
-                            {m.body}
-                          </p>
-                          <div className="text-[10px] opacity-70 text-right">
-                            {new Date(m.created_at).toLocaleTimeString("pt-BR", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </div>
+                          </a>
+                        )}
+                        {m.media_url && m.message_type === "video" && (
+                          <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
+                        )}
+                        <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                          {m.body}
+                        </p>
+                        <div className="text-[10px] opacity-75 text-right font-mono">
+                          {new Date(m.created_at).toLocaleTimeString("pt-BR", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                         </div>
                       </div>
-                    );
-                  })
-                )}
-              </CardContent>
+                    </div>
+                  );
+                })
+              )}
+              <div ref={messagesEndRef} />
+            </div>
 
-              <div className="p-3.5 border-t border-border/60">
-                <form
-                  onSubmit={handleSendGroupMessage}
-                  className="grid grid-cols-1 gap-2 md:grid-cols-12 items-center"
-                >
-                  <div className="md:col-span-3">
-                    <ClearableInput
-                      placeholder="Autor"
-                      value={senderName}
-                      onChange={(e) => setSenderName(e.target.value)}
-                      onClear={() => setSenderName("")}
-                    />
-                  </div>
-                  <div className="md:col-span-5">
-                    <ClearableInput
-                      placeholder="Mensagem no grupo..."
-                      value={draftContent}
-                      onChange={(e) => setDraftContent(e.target.value)}
-                      onClear={() => setDraftContent("")}
-                    />
-                  </div>
-                  <div className="md:col-span-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Switch
-                      checked={isFromMe}
-                      onCheckedChange={setIsFromMe}
-                      aria-label="Enviado pela equipe"
-                    />
-                    <span>Equipe</span>
-                  </div>
-                  <div className="md:col-span-2">
-                    <Button
-                      type="submit"
-                      size="sm"
-                      className="w-full"
-                      disabled={!draftContent.trim() || sending}
-                    >
-                      <IconSend className="mr-1.5 h-4 w-4" />
-                      Enviar
-                    </Button>
-                  </div>
-                </form>
-              </div>
-            </>
-          )}
-        </Card>
-      </div>
+            <div className="p-3 border-t border-border bg-card/60 shrink-0">
+              <form
+                onSubmit={handleSendGroupMessage}
+                className="grid grid-cols-1 gap-2 md:grid-cols-12 items-center"
+              >
+                <div className="md:col-span-3">
+                  <ClearableInput
+                    placeholder="Autor"
+                    value={senderName}
+                    onChange={(e) => setSenderName(e.target.value)}
+                    onClear={() => setSenderName("")}
+                  />
+                </div>
+                <div className="md:col-span-5">
+                  <ClearableInput
+                    placeholder="Digite uma mensagem no grupo..."
+                    value={draftContent}
+                    onChange={(e) => setDraftContent(e.target.value)}
+                    onClear={() => setDraftContent("")}
+                  />
+                </div>
+                <div className="md:col-span-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Switch
+                    checked={isFromMe}
+                    onCheckedChange={setIsFromMe}
+                    aria-label="Enviado pela equipe"
+                  />
+                  <span>Equipe</span>
+                </div>
+                <div className="md:col-span-2">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="w-full h-9"
+                    disabled={!draftContent.trim() || sending}
+                  >
+                    <IconSend className="mr-1.5 h-4 w-4" />
+                    Enviar
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </>
+        )}
+      </section>
     </div>
   );
 };
