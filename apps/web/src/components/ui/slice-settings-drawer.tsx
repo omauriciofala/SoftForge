@@ -5,6 +5,7 @@ import {
   IconArrowRight,
   IconArrowUp,
   IconCheck,
+  IconChevronRight,
   IconExternalLink,
   IconLayoutKanban,
   IconListDetails,
@@ -101,6 +102,7 @@ interface AuxiliaryStringListDefinition {
   title: string;
   description: string;
   placeholder: string;
+  unitLabel: string;
   defaultItems: string[];
 }
 
@@ -108,18 +110,34 @@ const SLICE_AUXILIARY_LISTS: Record<string, AuxiliaryStringListDefinition[]> = {
   conversa_pipeline: [
     {
       paramKey: "loss_reasons",
-      title: "Motivos de Perda Padronizados",
-      description: "Opções sugeridas ao mover uma oportunidade para a etapa Perdido.",
+      title: "Motivos de Perda",
+      description: "Justificativas padronizadas ao marcar um lead como Perdido.",
       placeholder: "Novo motivo de perda (ex: Sem orçamento)...",
+      unitLabel: "motivos",
       defaultItems: DEFAULT_LOSS_REASONS,
+    },
+  ],
+  conversa_inbox: [
+    {
+      paramKey: "quick_replies",
+      title: "Respostas Rápidas (Atalhos)",
+      description: "Mensagens prontas de saudação e atendimento para a Caixa de Entrada.",
+      placeholder: "Nova resposta rápida...",
+      unitLabel: "atalhos",
+      defaultItems: [
+        "Olá! Como posso ajudar você hoje?",
+        "Vou verificar essa informação e já retorno.",
+        "Perfeito! Seu atendimento foi registrado.",
+      ],
     },
   ],
   conversa_bookings: [
     {
       paramKey: "specialists",
-      title: "Especialistas / Profissionais da Agenda",
-      description: "Profissionais disponíveis para alocação de compromissos e validação anti-conflito.",
+      title: "Especialistas & Profissionais",
+      description: "Profissionais disponíveis para alocação de agenda e validação anti-conflito.",
       placeholder: "Nome do especialista (ex: Dra. Ana Ribeiro)...",
+      unitLabel: "especialistas",
       defaultItems: ["Especialista Principal", "Consultor Comercial"],
     },
     {
@@ -127,24 +145,27 @@ const SLICE_AUXILIARY_LISTS: Record<string, AuxiliaryStringListDefinition[]> = {
       title: "Tipos de Serviço / Atendimento",
       description: "Modelos rápidos de títulos de compromissos para agendamento.",
       placeholder: "Novo tipo de serviço (ex: Avaliação Inicial)...",
+      unitLabel: "serviços",
       defaultItems: ["Avaliação Inicial", "Reunião de Diagnóstico", "Retorno / Follow-up"],
     },
   ],
   conversa_contacts: [
     {
       paramKey: "ficha_fields",
-      title: "Campos Sugeridos da Ficha de Qualificação",
-      description: "Atributos padrão para preenchimento pelo operador ou Agente de IA na Ficha JSONB.",
+      title: "Campos Padrão da Ficha",
+      description: "Atributos sugeridos para qualificação do contato na Ficha JSONB.",
       placeholder: "Nova chave da ficha (ex: interesse, cidade)...",
+      unitLabel: "campos",
       defaultItems: ["interesse", "orcamento", "prazo", "cidade"],
     },
   ],
   projects: [
     {
       paramKey: "task_categories",
-      title: "Categorias & Etiquetas de Projetos",
-      description: "Classificações auxiliares para organização de tarefas no Workspace.",
+      title: "Categorias & Etiquetas",
+      description: "Classificações auxiliares para organização de projetos e tarefas.",
       placeholder: "Nova categoria (ex: Infraestrutura, Comercial)...",
+      unitLabel: "categorias",
       defaultItems: ["Produto", "Operações", "Comercial", "Infraestrutura"],
     },
   ],
@@ -157,10 +178,39 @@ interface RelatedModuleCardLink {
 }
 
 const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
+  conversa_inbox: [
+    {
+      title: "Canais & Modelos HSM (24h)",
+      description: "Gerenciar conexão WhatsApp e templates aprovados.",
+      href: "/app/conversa/canais",
+    },
+    {
+      title: "Contatos Omnichannel",
+      description: "Base unificada de contatos e Fichas de Qualificação.",
+      href: "/app/conversa/contatos",
+    },
+    {
+      title: "Pipeline de Vendas (Kanban)",
+      description: "Acompanhar oportunidades vinculadas aos atendimentos.",
+      href: "/app/conversa/pipeline",
+    },
+  ],
+  conversa_groups: [
+    {
+      title: "Instâncias de WhatsApp",
+      description: "Sincronizar grupos (@g.us) e verificar QR Code.",
+      href: "/app/conversa/canais/instancias",
+    },
+    {
+      title: "Caixa de Entrada 1:1",
+      description: "Ir para o atendimento individual omnichannel.",
+      href: "/app/conversa/caixa-de-entrada",
+    },
+  ],
   conversa_pipeline: [
     {
       title: "Contatos Omnichannel",
-      description: "Gerenciar base de contatos e Fichas de Qualificação vinculadas aos Leads.",
+      description: "Gerenciar base de clientes e Fichas vinculadas aos Leads.",
       href: "/app/conversa/contatos",
     },
     {
@@ -170,7 +220,7 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
     },
     {
       title: "Resultados & Funil Meta CAPI",
-      description: "Inspecionar taxa de conversão por etapa e eventos ctwa_clid.",
+      description: "Inspecionar conversão por etapa e eventos ctwa_clid.",
       href: "/app/conversa/resultados",
     },
   ],
@@ -182,20 +232,20 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
     },
     {
       title: "Agente de IA & Qualificação",
-      description: "Configurar instruções de agendamento automático do assistente.",
+      description: "Configurar instruções de agendamento automático.",
       href: "/app/conversa/agente",
     },
   ],
   conversa_contacts: [
     {
       title: "Pipeline de Vendas (Kanban)",
-      description: "Visualizar oportunidades abertas para os contatos cadastrados.",
+      description: "Visualizar oportunidades abertas para os contatos.",
       href: "/app/conversa/pipeline",
     },
     {
-      title: "Canais & Modelos HSM",
-      description: "Gerenciar instâncias de WhatsApp e templates de retomada 24h.",
-      href: "/app/conversa/canais",
+      title: "Caixa de Entrada",
+      description: "Iniciar ou retomar conversas com contatos.",
+      href: "/app/conversa/caixa-de-entrada",
     },
   ],
 };
@@ -340,6 +390,15 @@ function slugifyIdentifier(raw: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+type ActiveModalType =
+  | null
+  | { kind: "pipeline_stages" }
+  | { kind: "lead_sources" }
+  | { kind: "aux_list"; def: AuxiliaryStringListDefinition }
+  | { kind: "custom_slot" }
+  | { kind: "parameters" }
+  | { kind: "permissions" };
+
 export interface SliceSettingsDrawerProps {
   open: boolean;
   onClose: () => void;
@@ -366,8 +425,8 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     null
   );
 
-  // Modal Central de Permissões RBAC (separado do Drawer lateral)
-  const [isPermissionsModalOpen, setIsPermissionsModalOpen] = useState(false);
+  // Qual Modal Central está aberto a partir do clique em um card do Drawer de Operações
+  const [activeModal, setActiveModal] = useState<ActiveModalType>(null);
 
   const [isEnabled, setIsEnabled] = useState(true);
   const [auditMutations, setAuditMutations] = useState(true);
@@ -375,7 +434,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const [customParams, setCustomParams] = useState<Record<string, any>>({});
   const [rolePermissions, setRolePermissions] = useState<SliceRolePermissionEntry[]>([]);
 
-  // Estados locais para criação rápida nos Cadastros Auxiliares
+  // Estados temporários dos Modais Centrais de Cadastro Auxiliar
   const [newStageLabel, setNewStageLabel] = useState("");
   const [newStageColor, setNewStageColor] = useState("bg-sky-500");
   const [newStageKind, setNewStageKind] = useState<"open" | "won" | "lost">("open");
@@ -423,7 +482,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
       console.error("Erro ao carregar configurações do slice:", err);
       setFeedback({
         type: "error",
-        text: "Não foi possível carregar as configurações deste módulo.",
+        text: "Não foi possível carregar as informações deste módulo.",
       });
     } finally {
       setLoading(false);
@@ -434,7 +493,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     if (open) {
       loadSettings();
     } else {
-      setIsPermissionsModalOpen(false);
+      setActiveModal(null);
     }
   }, [open, loadSettings]);
 
@@ -442,8 +501,8 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (isPermissionsModalOpen) {
-          setIsPermissionsModalOpen(false);
+        if (activeModal) {
+          setActiveModal(null);
         } else {
           onClose();
         }
@@ -451,7 +510,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, isPermissionsModalOpen, onClose]);
+  }, [open, activeModal, onClose]);
 
   if (!open || !activeWorkspace) return null;
 
@@ -482,7 +541,6 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     );
   };
 
-  // Manipuladores das Etapas do Pipeline (conversa_pipeline)
   const pipelineStages: PipelineStageConfigItem[] = Array.isArray(customParams.pipeline_stages)
     ? customParams.pipeline_stages
     : DEFAULT_PIPELINE_STAGES;
@@ -567,7 +625,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     }));
   };
 
-  const handleSave = async () => {
+  const persistSettingsAndCloseModal = async (successMsg: string) => {
     if (!activeWorkspace) return;
     setSaving(true);
     setFeedback(null);
@@ -591,9 +649,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
       );
 
       setRolePermissions(res.data.role_permissions || []);
+      setActiveModal(null);
       setFeedback({
         type: "success",
-        text: "Cadastros auxiliares e configurações do módulo salvos com sucesso!",
+        text: successMsg,
       });
 
       if (typeof window !== "undefined") {
@@ -614,7 +673,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
         text:
           axiosErr?.response?.data?.message ||
           axiosErr?.response?.data?.detail ||
-          "Erro ao salvar configurações do módulo.",
+          "Erro ao salvar alterações do módulo.",
       });
     } finally {
       setSaving(false);
@@ -626,41 +685,48 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const relatedLinks: RelatedModuleCardLink[] = [
     ...(SLICE_RELATED_LINKS[sliceId] || []),
     {
-      title: "Trilha de Auditoria do Workspace",
-      description: `Inspecionar eventos registrados por ações no módulo ${sliceLabel}.`,
+      title: "Trilha de Auditoria",
+      description: `Eventos registrados no módulo ${sliceLabel}.`,
       href: "/auditoria",
+    },
+    {
+      title: "Matriz Global de Permissões",
+      description: "Visão consolidada de cargos e acessos em /equipe/permissoes.",
+      href: "/equipe/permissoes",
     },
   ];
   const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
+  const hasAuxSection =
+    sliceId === "conversa_pipeline" || auxDefinitions.length > 0 || Boolean(customSlot);
 
   return (
     <>
+      {/* =====================================================================
+          DRAWER LATERAL DIREITO: MENU DE CONTEXTO / PAINEL DE OPERAÇÕES
+          (Sem inputs ou formulários embutidos; apenas Cards, Botões e Links)
+         ===================================================================== */}
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={`Cadastros Auxiliares e Configurações de ${sliceLabel}`}
+        aria-label={`Painel de Operações de ${sliceLabel}`}
         className="fixed inset-0 z-50 flex justify-end"
       >
-        {/* Backdrop suave — fecha ao clicar fora */}
         <div
           className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
           onClick={onClose}
         />
 
-        {/* Painel do Drawer Lateral Direito (Focado em Cadastros Auxiliares, Links e Parâmetros) */}
-        <aside className="relative z-10 w-full max-w-xl h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
-          {/* Cabeçalho Fixo do Drawer */}
-          <div className="p-4 border-b border-border bg-muted/20 shrink-0 space-y-1.5">
+        <aside className="relative z-10 w-full max-w-sm h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+          {/* Cabeçalho Enxuto do Painel de Operações */}
+          <div className="p-4 border-b border-border bg-muted/20 shrink-0 space-y-1">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs">
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-primary/10 text-primary border border-primary/20">
                   <IconSettings size={14} stroke={2} />
                 </span>
-                <span className="font-mono font-bold uppercase tracking-wider text-primary">
-                  Cadastros Auxiliares & Configurações
+                <span className="font-mono font-bold uppercase tracking-wider text-primary text-[11px]">
+                  Painel de Operações
                 </span>
-                <span className="text-muted-foreground">•</span>
-                <span className="font-mono text-muted-foreground">/{sliceSlug}</span>
               </div>
 
               <div className="flex items-center gap-1">
@@ -671,7 +737,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                   onClick={loadSettings}
                   disabled={loading}
                   className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                  title="Recarregar configurações"
+                  title="Atualizar dados do módulo"
                 >
                   <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
                 </Button>
@@ -681,32 +747,30 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                   variant="ghost"
                   onClick={onClose}
                   className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                  title="Fechar Drawer (ESC)"
-                  aria-label="Fechar Drawer"
+                  title="Fechar Painel (ESC)"
+                  aria-label="Fechar Painel"
                 >
                   <IconX size={15} />
                 </Button>
               </div>
             </div>
 
-            <h2 className="text-base font-bold text-foreground leading-snug">
-              {sliceLabel}{" "}
-              <span className="font-mono text-xs font-normal text-muted-foreground">
-                ({sliceId})
+            <div className="flex items-baseline justify-between gap-2 pt-0.5">
+              <h2 className="text-sm font-bold text-foreground truncate">{sliceLabel}</h2>
+              <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                /{sliceSlug}
               </span>
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              Gerencie os cadastros auxiliares (etapas, categorias, opções), links rápidos e
-              parâmetros operacionais deste módulo em{" "}
-              <strong className="text-foreground">{activeWorkspace.name}</strong>.
+            </div>
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              Acesse os cadastros auxiliares, permissões e atalhos operacionais deste módulo.
             </p>
           </div>
 
-          {/* Corpo Rolável do Drawer */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-6 text-xs">
+          {/* Lista de Operações, Cadastros Auxiliares e Links */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
             {feedback && (
               <div
-                className={`rounded-md border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 ${
+                className={`rounded-md border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
                   feedback.type === "success"
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
                     : "border-destructive/40 bg-destructive/10 text-destructive"
@@ -723,251 +787,593 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
             )}
 
-            {/* ===============================================================
-                SEÇÃO 1: CADASTROS AUXILIARES DO MÓDULO (Ex.: Etapas do Pipeline)
-               =============================================================== */}
-            {(sliceId === "conversa_pipeline" ||
-              auxDefinitions.length > 0 ||
-              Boolean(customSlot)) && (
-              <div className="space-y-4">
-                <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground flex items-center gap-1.5">
-                  <IconListDetails size={14} className="text-primary" />
-                  <span>1. Cadastros Auxiliares do Módulo ({sliceLabel})</span>
+            {/* BLOCO 1: CADASTROS AUXILIARES DO MÓDULO */}
+            {hasAuxSection && (
+              <div className="space-y-2">
+                <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                  <IconListDetails size={13} className="text-primary" />
+                  <span>Cadastros Auxiliares</span>
                 </div>
 
-                {customSlot && (
-                  <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
-                    {customSlot}
-                  </div>
-                )}
-
-                {/* Especial Pipeline: Gerenciador de Etapas do Funil (Colunas do Kanban) + Origens */}
-                {sliceId === "conversa_pipeline" && (
-                  <>
-                    <div className="rounded-lg border border-border bg-card p-3.5 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold text-foreground flex items-center gap-1.5">
-                            <IconLayoutKanban size={14} className="text-primary" />
-                            <span>Etapas do Funil (Colunas do Kanban)</span>
+                <div className="space-y-2">
+                  {sliceId === "conversa_pipeline" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal({ kind: "pipeline_stages" })}
+                        className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                            <IconLayoutKanban size={16} />
                           </div>
-                          <p className="text-[11px] text-muted-foreground mt-0.5">
-                            Adicione, renomeie ou reordene as etapas exibidas nas colunas do Pipeline.
-                          </p>
-                        </div>
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {pipelineStages.length} etapas
-                        </span>
-                      </div>
-
-                      <div className="space-y-2">
-                        {pipelineStages.map((stg, idx) => (
-                          <div
-                            key={stg.id}
-                            className="flex items-center gap-2 rounded-md border border-border/80 bg-muted/20 px-2.5 py-1.5"
-                          >
-                            <span
-                              className={`h-2.5 w-2.5 rounded-full shrink-0 ${stg.dotClass || "bg-sky-500"}`}
-                            />
-                            <input
-                              type="text"
-                              value={stg.label}
-                              onChange={(e) => handleRenamePipelineStage(stg.id, e.target.value)}
-                              className="flex-1 min-w-0 bg-transparent text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary rounded px-1.5 py-0.5"
-                              aria-label={`Nome da etapa ${stg.label}`}
-                            />
-                            <span className="font-mono text-[10px] text-muted-foreground shrink-0">
-                              {stg.kind === "won"
-                                ? "ganho"
-                                : stg.kind === "lost"
-                                  ? "perdido"
-                                  : "aberto"}
-                            </span>
-                            <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleMovePipelineStage(idx, -1)}
-                                disabled={idx === 0}
-                                title="Mover etapa para cima"
-                                className="p-1 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                              >
-                                <IconArrowUp size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleMovePipelineStage(idx, 1)}
-                                disabled={idx === pipelineStages.length - 1}
-                                title="Mover etapa para baixo"
-                                className="p-1 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                              >
-                                <IconArrowDown size={13} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePipelineStage(stg.id)}
-                                disabled={pipelineStages.length <= 1}
-                                title="Remover etapa"
-                                className="p-1 rounded text-muted-foreground hover:text-destructive disabled:opacity-30"
-                              >
-                                <IconTrash size={13} />
-                              </button>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                              Etapas do Funil (Kanban)
                             </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Adicionar Nova Etapa */}
-                      <div className="pt-2 border-t border-border/60 space-y-2">
-                        <div className="text-[11px] font-semibold text-foreground">
-                          Adicionar Nova Etapa ao Kanban
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                          <div className="sm:col-span-6">
-                            <ClearableInput
-                              placeholder="Nome da etapa (ex: Negociação)..."
-                              value={newStageLabel}
-                              onChange={(e) => setNewStageLabel(e.target.value)}
-                              onClear={() => setNewStageLabel("")}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                          <div className="sm:col-span-3">
-                            <select
-                              value={newStageColor}
-                              onChange={(e) => setNewStageColor(e.target.value)}
-                              className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs"
-                              aria-label="Cor da etapa"
-                            >
-                              {STAGE_DOT_PALETTE.map((c) => (
-                                <option key={c.dotClass} value={c.dotClass}>
-                                  Cor: {c.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div className="sm:col-span-3">
-                            <select
-                              value={newStageKind}
-                              onChange={(e) =>
-                                setNewStageKind(e.target.value as "open" | "won" | "lost")
-                              }
-                              className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs"
-                              aria-label="Tipo da etapa"
-                            >
-                              <option value="open">Em aberto</option>
-                              <option value="won">Ganho</option>
-                              <option value="lost">Perdido</option>
-                            </select>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {pipelineStages.length} etapas configuradas no quadro
+                            </p>
                           </div>
                         </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleAddPipelineStage}
-                          disabled={!newStageLabel.trim()}
-                          className="w-full h-8 text-xs gap-1.5"
-                        >
-                          <IconPlus size={14} />
-                          <span>Adicionar Etapa na Lista</span>
-                        </Button>
-                      </div>
-                    </div>
+                        <IconChevronRight
+                          size={15}
+                          className="text-muted-foreground group-hover:text-primary shrink-0"
+                        />
+                      </button>
 
-                    {/* Cadastro Auxiliar: Origens de Lead */}
-                    <div className="rounded-lg border border-border bg-card p-3.5 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold text-foreground">
-                            Origens de Captação de Lead
+                      <button
+                        type="button"
+                        onClick={() => setActiveModal({ kind: "lead_sources" })}
+                        className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                            <IconListDetails size={16} />
                           </div>
-                          <p className="text-[11px] text-muted-foreground">
-                            Canais de aquisição listados no cadastro de novas oportunidades.
-                          </p>
-                        </div>
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {leadSources.length} origens
-                        </span>
-                      </div>
-
-                      <div className="divide-y divide-border/60 rounded-md border border-border/70 bg-muted/15">
-                        {leadSources.map((src) => (
-                          <div
-                            key={src.value}
-                            className="flex items-center justify-between px-3 py-1.5 text-xs"
-                          >
-                            <div>
-                              <span className="font-medium text-foreground">{src.label}</span>{" "}
-                              <span className="font-mono text-[10px] text-muted-foreground">
-                                ({src.value})
-                              </span>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                              Origens de Captação
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteLeadSource(src.value)}
-                              disabled={leadSources.length <= 1}
-                              className="text-muted-foreground hover:text-destructive p-1 disabled:opacity-30"
-                              title="Remover origem"
-                            >
-                              <IconTrash size={13} />
-                            </button>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {leadSources.length} canais de aquisição de leads
+                            </p>
                           </div>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1">
-                          <ClearableInput
-                            placeholder="Nova origem (ex: Google Meu Negócio)..."
-                            value={newSourceLabel}
-                            onChange={(e) => setNewSourceLabel(e.target.value)}
-                            onClear={() => setNewSourceLabel("")}
-                            className="h-8 text-xs"
-                          />
                         </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={handleAddLeadSource}
-                          disabled={!newSourceLabel.trim()}
-                          className="h-8 text-xs gap-1"
-                        >
-                          <IconPlus size={14} />
-                          <span>Adicionar</span>
-                        </Button>
-                      </div>
-                    </div>
-                  </>
-                )}
+                        <IconChevronRight
+                          size={15}
+                          className="text-muted-foreground group-hover:text-primary shrink-0"
+                        />
+                      </button>
+                    </>
+                  )}
 
-                {/* Listas Auxiliares Genéricas do Módulo (Motivos de Perda, Especialistas, Serviços, Campos da Ficha, etc.) */}
-                {auxDefinitions.map((def) => {
-                  const list: string[] = Array.isArray(customParams[def.paramKey])
-                    ? customParams[def.paramKey]
-                    : def.defaultItems;
-                  const inputVal = auxInputs[def.paramKey] || "";
+                  {auxDefinitions.map((def) => {
+                    const count = Array.isArray(customParams[def.paramKey])
+                      ? customParams[def.paramKey].length
+                      : def.defaultItems.length;
+                    return (
+                      <button
+                        key={def.paramKey}
+                        type="button"
+                        onClick={() => setActiveModal({ kind: "aux_list", def })}
+                        className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                            <IconListDetails size={16} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                              {def.title}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {count} {def.unitLabel} cadastrados
+                            </p>
+                          </div>
+                        </div>
+                        <IconChevronRight
+                          size={15}
+                          className="text-muted-foreground group-hover:text-primary shrink-0"
+                        />
+                      </button>
+                    );
+                  })}
 
-                  return (
-                    <div
-                      key={def.paramKey}
-                      className="rounded-lg border border-border bg-card p-3.5 space-y-3"
+                  {customSlot && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal({ kind: "custom_slot" })}
+                      className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
                     >
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-semibold text-foreground">{def.title}</div>
-                          <p className="text-[11px] text-muted-foreground">{def.description}</p>
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                          <IconAdjustmentsHorizontal size={16} />
                         </div>
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          {list.length} itens
-                        </span>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                            Opções Específicas de {sliceLabel}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            Abrir configurações dedicadas do módulo
+                          </p>
+                        </div>
                       </div>
+                      <IconChevronRight
+                        size={15}
+                        className="text-muted-foreground group-hover:text-primary shrink-0"
+                      />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
-                      <div className="divide-y divide-border/60 rounded-md border border-border/70 bg-muted/15">
-                        {list.map((item) => (
+            {/* BLOCO 2: CONFIGURAÇÕES & PERMISSÕES (ABREM MODAIS CENTRAIS) */}
+            <div className="space-y-2 pt-2 border-t border-border/70">
+              <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                <IconShieldCheck size={13} className="text-primary" />
+                <span>Governança & Permissões</span>
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal({ kind: "permissions" })}
+                  className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                      <IconUsers size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                        Permissões de Acesso (RBAC)
+                      </div>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {activeRolesCount} de {rolePermissions.length} papéis com acesso ativo
+                      </p>
+                    </div>
+                  </div>
+                  <IconChevronRight
+                    size={15}
+                    className="text-muted-foreground group-hover:text-primary shrink-0"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveModal({ kind: "parameters" })}
+                  className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                      <IconAdjustmentsHorizontal size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                        Parâmetros & Visibilidade
+                      </div>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {isEnabled ? "Visível na Sidebar" : "Oculto na Sidebar"} ·{" "}
+                        {auditMutations ? "Auditoria ativa" : "Sem auditoria"}
+                      </p>
+                    </div>
+                  </div>
+                  <IconChevronRight
+                    size={15}
+                    className="text-muted-foreground group-hover:text-primary shrink-0"
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* BLOCO 3: LINKS RÁPIDOS & MÓDULOS RELACIONADOS */}
+            <div className="space-y-2 pt-2 border-t border-border/70">
+              <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                <IconExternalLink size={13} className="text-primary" />
+                <span>Links & Módulos Relacionados</span>
+              </div>
+
+              <div className="space-y-1.5">
+                {relatedLinks.map((lnk) => (
+                  <button
+                    key={lnk.href + lnk.title}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      navigate(lnk.href);
+                    }}
+                    className="w-full text-left rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/50 hover:border-primary/40 px-3 py-2.5 transition-all flex items-center justify-between gap-2.5 group"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                        {lnk.title}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        {lnk.description}
+                      </div>
+                    </div>
+                    <IconArrowRight
+                      size={14}
+                      className="text-muted-foreground group-hover:text-primary shrink-0"
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Rodapé Discreto do Menu de Contexto (Sem Botão Salvar) */}
+          <div className="px-4 py-2.5 border-t border-border bg-muted/20 flex items-center justify-between text-[11px] text-muted-foreground shrink-0">
+            <span className="font-mono">ESC para fechar</span>
+            <button
+              type="button"
+              onClick={onClose}
+              className="font-semibold text-foreground hover:text-primary transition-colors"
+            >
+              Fechar
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      {/* =====================================================================
+          MODAL CENTRAL 1: ETAPAS DO FUNIL (KANBAN) — PIPELINE
+         ===================================================================== */}
+      {activeModal?.kind === "pipeline_stages" && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gerenciar Etapas do Funil"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setActiveModal(null)}
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-primary font-bold">
+                  <IconLayoutKanban size={14} />
+                  <span>Cadastro Auxiliar · Pipeline</span>
+                </div>
+                <h3 className="text-base font-bold text-foreground mt-0.5">
+                  Etapas do Funil (Colunas do Kanban)
+                </h3>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-7 w-7 p-0"
+              >
+                <IconX size={15} />
+              </Button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
+              <p className="text-muted-foreground">
+                Adicione, renomeie ou reordene as etapas comerciais exibidas nas colunas do Kanban.
+              </p>
+
+              <div className="space-y-2">
+                {pipelineStages.map((stg, idx) => (
+                  <div
+                    key={stg.id}
+                    className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2.5 py-1.5"
+                  >
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full shrink-0 ${stg.dotClass || "bg-sky-500"}`}
+                    />
+                    <input
+                      type="text"
+                      value={stg.label}
+                      onChange={(e) => handleRenamePipelineStage(stg.id, e.target.value)}
+                      className="flex-1 min-w-0 bg-transparent text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary rounded px-1.5 py-0.5"
+                      aria-label={`Nome da etapa ${stg.label}`}
+                    />
+                    <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                      {stg.kind === "won"
+                        ? "ganho"
+                        : stg.kind === "lost"
+                          ? "perdido"
+                          : "aberto"}
+                    </span>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleMovePipelineStage(idx, -1)}
+                        disabled={idx === 0}
+                        title="Subir etapa"
+                        className="p-1 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                      >
+                        <IconArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMovePipelineStage(idx, 1)}
+                        disabled={idx === pipelineStages.length - 1}
+                        title="Descer etapa"
+                        className="p-1 rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                      >
+                        <IconArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePipelineStage(stg.id)}
+                        disabled={pipelineStages.length <= 1}
+                        title="Remover etapa"
+                        className="p-1 rounded text-muted-foreground hover:text-destructive disabled:opacity-30"
+                      >
+                        <IconTrash size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-border space-y-2">
+                <div className="text-[11px] font-semibold text-foreground">
+                  Nova Etapa do Funil
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-6">
+                    <ClearableInput
+                      placeholder="Nome (ex: Negociação)..."
+                      value={newStageLabel}
+                      onChange={(e) => setNewStageLabel(e.target.value)}
+                      onClear={() => setNewStageLabel("")}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <select
+                      value={newStageColor}
+                      onChange={(e) => setNewStageColor(e.target.value)}
+                      className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs"
+                      aria-label="Cor da etapa"
+                    >
+                      {STAGE_DOT_PALETTE.map((c) => (
+                        <option key={c.dotClass} value={c.dotClass}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <select
+                      value={newStageKind}
+                      onChange={(e) =>
+                        setNewStageKind(e.target.value as "open" | "won" | "lost")
+                      }
+                      className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs"
+                      aria-label="Tipo da etapa"
+                    >
+                      <option value="open">Em aberto</option>
+                      <option value="won">Ganho</option>
+                      <option value="lost">Perdido</option>
+                    </select>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddPipelineStage}
+                  disabled={!newStageLabel.trim()}
+                  className="w-full h-8 text-xs gap-1.5"
+                >
+                  <IconPlus size={14} />
+                  <span>Adicionar Etapa</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-8 text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving}
+                onClick={() =>
+                  persistSettingsAndCloseModal("Etapas do funil atualizadas com sucesso!")
+                }
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconCheck size={14} />
+                <span>{saving ? "Salvando..." : "Salvar Etapas"}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL CENTRAL 2: ORIGENS DE CAPTAÇÃO DE LEAD — PIPELINE
+         ===================================================================== */}
+      {activeModal?.kind === "lead_sources" && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gerenciar Origens de Captação"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setActiveModal(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-primary font-bold">
+                  <IconListDetails size={14} />
+                  <span>Cadastro Auxiliar · Pipeline</span>
+                </div>
+                <h3 className="text-base font-bold text-foreground mt-0.5">
+                  Origens de Captação de Lead
+                </h3>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-7 w-7 p-0"
+              >
+                <IconX size={15} />
+              </Button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
+              <p className="text-muted-foreground">
+                Gerencie os canais de aquisição disponíveis ao cadastrar oportunidades no Pipeline.
+              </p>
+
+              <div className="divide-y divide-border/60 rounded-md border border-border bg-muted/15">
+                {leadSources.map((src) => (
+                  <div
+                    key={src.value}
+                    className="flex items-center justify-between px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <span className="font-medium text-foreground">{src.label}</span>{" "}
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        ({src.value})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteLeadSource(src.value)}
+                      disabled={leadSources.length <= 1}
+                      className="text-muted-foreground hover:text-destructive p-1 disabled:opacity-30"
+                      title="Remover origem"
+                    >
+                      <IconTrash size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 pt-2 border-t border-border">
+                <div className="flex-1">
+                  <ClearableInput
+                    placeholder="Nova origem (ex: Google Meu Negócio)..."
+                    value={newSourceLabel}
+                    onChange={(e) => setNewSourceLabel(e.target.value)}
+                    onClear={() => setNewSourceLabel("")}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleAddLeadSource}
+                  disabled={!newSourceLabel.trim()}
+                  className="h-8 text-xs gap-1"
+                >
+                  <IconPlus size={14} />
+                  <span>Adicionar</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-8 text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving}
+                onClick={() =>
+                  persistSettingsAndCloseModal("Origens de captação atualizadas com sucesso!")
+                }
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconCheck size={14} />
+                <span>{saving ? "Salvando..." : "Salvar Origens"}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL CENTRAL 3: LISTA AUXILIAR GENÉRICA DO MÓDULO
+         ===================================================================== */}
+      {activeModal?.kind === "aux_list" && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={activeModal.def.title}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setActiveModal(null)}
+          />
+          <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-primary font-bold">
+                  <IconListDetails size={14} />
+                  <span>Cadastro Auxiliar · {sliceLabel}</span>
+                </div>
+                <h3 className="text-base font-bold text-foreground mt-0.5">
+                  {activeModal.def.title}
+                </h3>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-7 w-7 p-0"
+              >
+                <IconX size={15} />
+              </Button>
+            </div>
+
+            {(() => {
+              const def = activeModal.def;
+              const list: string[] = Array.isArray(customParams[def.paramKey])
+                ? customParams[def.paramKey]
+                : def.defaultItems;
+              const inputVal = auxInputs[def.paramKey] || "";
+
+              return (
+                <>
+                  <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
+                    <p className="text-muted-foreground">{def.description}</p>
+
+                    <div className="divide-y divide-border/60 rounded-md border border-border bg-muted/15">
+                      {list.length === 0 ? (
+                        <div className="p-4 text-center text-muted-foreground">
+                          Nenhum item cadastrado.
+                        </div>
+                      ) : (
+                        list.map((item) => (
                           <div
                             key={item}
-                            className="flex items-center justify-between px-3 py-1.5 text-xs"
+                            className="flex items-center justify-between px-3 py-2 text-xs"
                           >
                             <span className="font-medium text-foreground">{item}</span>
                             <button
@@ -979,92 +1385,110 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                               <IconTrash size={13} />
                             </button>
                           </div>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1">
-                          <ClearableInput
-                            placeholder={def.placeholder}
-                            value={inputVal}
-                            onChange={(e) =>
-                              setAuxInputs((prev) => ({
-                                ...prev,
-                                [def.paramKey]: e.target.value,
-                              }))
-                            }
-                            onClear={() =>
-                              setAuxInputs((prev) => ({ ...prev, [def.paramKey]: "" }))
-                            }
-                            className="h-8 text-xs"
-                          />
-                        </div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleAddAuxItem(def.paramKey, list)}
-                          disabled={!inputVal.trim()}
-                          className="h-8 text-xs gap-1"
-                        >
-                          <IconPlus size={14} />
-                          <span>Adicionar</span>
-                        </Button>
-                      </div>
+                        ))
+                      )}
                     </div>
-                  );
-                })}
-              </div>
-            )}
 
-            {/* ===============================================================
-                SEÇÃO 2: ATALHOS & CARDS RELACIONADOS DO MÓDULO
-               =============================================================== */}
-            <div className="space-y-2.5 pt-2 border-t border-border">
-              <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground flex items-center gap-1.5">
-                <IconExternalLink size={14} className="text-primary" />
-                <span>Atalhos & Módulos Relacionados</span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2">
-                {relatedLinks.map((lnk) => (
-                  <button
-                    key={lnk.href + lnk.title}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      navigate(lnk.href);
-                    }}
-                    className="w-full text-left rounded-lg border border-border bg-card hover:bg-muted/40 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
-                        {lnk.title}
+                    <div className="flex items-center gap-2 pt-2 border-t border-border">
+                      <div className="flex-1">
+                        <ClearableInput
+                          placeholder={def.placeholder}
+                          value={inputVal}
+                          onChange={(e) =>
+                            setAuxInputs((prev) => ({
+                              ...prev,
+                              [def.paramKey]: e.target.value,
+                            }))
+                          }
+                          onClear={() =>
+                            setAuxInputs((prev) => ({ ...prev, [def.paramKey]: "" }))
+                          }
+                          className="h-8 text-xs"
+                        />
                       </div>
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        {lnk.description}
-                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => handleAddAuxItem(def.paramKey, list)}
+                        disabled={!inputVal.trim()}
+                        className="h-8 text-xs gap-1"
+                      >
+                        <IconPlus size={14} />
+                        <span>Adicionar</span>
+                      </Button>
                     </div>
-                    <IconArrowRight
-                      size={15}
-                      className="text-muted-foreground group-hover:text-primary shrink-0"
-                    />
-                  </button>
-                ))}
+                  </div>
+
+                  <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setActiveModal(null)}
+                      className="h-8 text-xs"
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() =>
+                        persistSettingsAndCloseModal(`${def.title} atualizados com sucesso!`)
+                      }
+                      className="h-8 text-xs gap-1.5"
+                    >
+                      <IconCheck size={14} />
+                      <span>{saving ? "Salvando..." : "Salvar"}</span>
+                    </Button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL CENTRAL 4: PARÂMETROS OPERACIONAIS & VISIBILIDADE DO MÓDULO
+         ===================================================================== */}
+      {activeModal?.kind === "parameters" && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Parâmetros e Governança de ${sliceLabel}`}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setActiveModal(null)}
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-primary font-bold">
+                  <IconAdjustmentsHorizontal size={14} />
+                  <span>Governança Operacional</span>
+                </div>
+                <h3 className="text-base font-bold text-foreground mt-0.5">
+                  Parâmetros & Visibilidade — {sliceLabel}
+                </h3>
               </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-7 w-7 p-0"
+              >
+                <IconX size={15} />
+              </Button>
             </div>
 
-            {/* ===============================================================
-                SEÇÃO 3: PARÂMETROS OPERACIONAIS & GOVERNANÇA DO MÓDULO
-               =============================================================== */}
-            <div className="space-y-3 pt-2 border-t border-border">
-              <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground flex items-center gap-1.5">
-                <IconAdjustmentsHorizontal size={14} className="text-primary" />
-                <span>Parâmetros Operacionais & Governança</span>
-              </div>
-
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs">
               {presetFields.length > 0 && (
-                <div className="rounded-lg border border-border bg-card p-3.5 space-y-3.5">
+                <div className="rounded-lg border border-border bg-muted/15 p-3.5 space-y-3.5">
                   {presetFields.map((field) => {
                     const val =
                       customParams[field.key] !== undefined
@@ -1126,14 +1550,14 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 </div>
               )}
 
-              <div className="rounded-lg border border-border bg-card p-3.5 space-y-3">
+              <div className="rounded-lg border border-border bg-muted/15 p-3.5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="space-y-0.5">
                     <div className="font-semibold text-foreground">
                       Módulo Visível na Sidebar para a Equipe
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      Quando desativado, o módulo fica oculto na navegação para membros não-Owners.
+                      Quando desativado, o módulo fica oculto na navegação para não-Owners.
                     </div>
                   </div>
                   <Switch checked={isEnabled} onCheckedChange={setIsEnabled} />
@@ -1165,52 +1589,12 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
             </div>
 
-            {/* ===============================================================
-                SEÇÃO 4: ATALHO PARA O MODAL CENTRAL DE PERMISSÕES (RBAC)
-               =============================================================== */}
-            <div className="space-y-2.5 pt-2 border-t border-border">
-              <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground flex items-center gap-1.5">
-                <IconShieldCheck size={14} className="text-primary" />
-                <span>Controle de Acesso & Permissões (RBAC)</span>
-              </div>
-
-              <div className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="font-semibold text-foreground flex items-center gap-1.5">
-                    <IconUsers size={14} className="text-primary shrink-0" />
-                    <span>Permissões por Papel neste Módulo</span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {activeRolesCount} de {rolePermissions.length} papéis possuem acesso de
-                    visualização ou escrita em <strong>{sliceLabel}</strong>.
-                  </p>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsPermissionsModalOpen(true)}
-                  className="h-8 text-xs gap-1.5 shrink-0 border-primary/40 hover:border-primary"
-                >
-                  <IconShieldCheck size={14} className="text-primary" />
-                  <span>Gerenciar Permissões</span>
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* Rodapé Fixo do Drawer */}
-          <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-between gap-2 shrink-0">
-            <span className="text-[11px] text-muted-foreground font-mono">
-              ESC para fechar
-            </span>
-            <div className="flex items-center gap-2">
+            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={onClose}
+                onClick={() => setActiveModal(null)}
                 className="h-8 text-xs"
               >
                 Cancelar
@@ -1218,22 +1602,58 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               <Button
                 type="button"
                 size="sm"
-                onClick={handleSave}
-                disabled={saving || loading}
+                disabled={saving}
+                onClick={() =>
+                  persistSettingsAndCloseModal("Parâmetros do módulo atualizados com sucesso!")
+                }
                 className="h-8 text-xs gap-1.5"
               >
-                <IconCheck size={15} stroke={2} />
-                <span>{saving ? "Salvando..." : "Salvar Alterações"}</span>
+                <IconCheck size={14} />
+                <span>{saving ? "Salvando..." : "Salvar Parâmetros"}</span>
               </Button>
             </div>
           </div>
-        </aside>
-      </div>
+        </div>
+      )}
 
       {/* =====================================================================
-          MODAL CENTRAL DE PERMISSÕES DO MÓDULO (ABERTO PELO ATALHO DO DRAWER)
+          MODAL CENTRAL 5: SLOT CUSTOMIZADO DO MÓDULO
          ===================================================================== */}
-      {isPermissionsModalOpen && (
+      {activeModal?.kind === "custom_slot" && customSlot && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Opções de ${sliceLabel}`}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setActiveModal(null)}
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-foreground">
+                Opções de {sliceLabel}
+              </h3>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-7 w-7 p-0"
+              >
+                <IconX size={15} />
+              </Button>
+            </div>
+            <div className="p-5 max-h-[70vh] overflow-y-auto text-xs">{customSlot}</div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL CENTRAL 6: MATRIZ DE PERMISSÕES DO MÓDULO (RBAC)
+         ===================================================================== */}
+      {activeModal?.kind === "permissions" && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1242,7 +1662,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
         >
           <div
             className="fixed inset-0 bg-black/60 backdrop-blur-xs"
-            onClick={() => setIsPermissionsModalOpen(false)}
+            onClick={() => setActiveModal(null)}
           />
 
           <div className="relative z-10 w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1264,7 +1684,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setIsPermissionsModalOpen(false);
+                    setActiveModal(null);
                     onClose();
                     navigate("/equipe/permissoes");
                   }}
@@ -1277,7 +1697,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => setIsPermissionsModalOpen(false)}
+                  onClick={() => setActiveModal(null)}
                   className="h-7 w-7 p-0"
                 >
                   <IconX size={15} />
@@ -1358,34 +1778,28 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
             </div>
 
-            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">
-                As alterações serão gravadas ao confirmar abaixo.
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsPermissionsModalOpen(false)}
-                  className="h-8 text-xs"
-                >
-                  Fechar
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={saving}
-                  onClick={async () => {
-                    await handleSave();
-                    setIsPermissionsModalOpen(false);
-                  }}
-                  className="h-8 text-xs gap-1.5"
-                >
-                  <IconCheck size={14} />
-                  <span>{saving ? "Salvando..." : "Salvar Permissões"}</span>
-                </Button>
-              </div>
+            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveModal(null)}
+                className="h-8 text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving}
+                onClick={() =>
+                  persistSettingsAndCloseModal("Permissões do módulo atualizadas com sucesso!")
+                }
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconCheck size={14} />
+                <span>{saving ? "Salvando..." : "Salvar Permissões"}</span>
+              </Button>
             </div>
           </div>
         </div>

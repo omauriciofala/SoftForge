@@ -17,6 +17,7 @@ import {
   IconRobot,
   IconSearch,
   IconSend,
+  IconSettings,
   IconTemplate,
   IconTrash,
   IconUser,
@@ -27,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -187,6 +189,7 @@ export const ConversaInboxView: React.FC = () => {
   const [channelFilter, setChannelFilter] = useState("all");
   const [includeTests, setIncludeTests] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
 
   // Right Ficha Panel (Retrátil)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(() => {
@@ -570,6 +573,19 @@ export const ConversaInboxView: React.FC = () => {
               >
                 <IconRefresh size={13} />
               </Button>
+              {activeWorkspace.role === "owner" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title="Painel de Operações: Caixa de Entrada"
+                  aria-label="Painel de Operações da Caixa de Entrada"
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
+                >
+                  <IconSettings size={13} />
+                </Button>
+              )}
             </div>
           </div>
 
@@ -1190,6 +1206,16 @@ export const ConversaInboxView: React.FC = () => {
             )}
           </div>
         </aside>
+      )}
+
+      {activeWorkspace.role === "owner" && (
+        <SliceSettingsDrawer
+          open={isSliceDrawerOpen}
+          onClose={() => setIsSliceDrawerOpen(false)}
+          sliceId="conversa_inbox"
+          sliceLabel="Caixa de Entrada"
+          sliceSlug="app/conversa/caixa-de-entrada"
+        />
       )}
     </div>
   );
