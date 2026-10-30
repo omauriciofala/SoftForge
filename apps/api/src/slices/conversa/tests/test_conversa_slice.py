@@ -679,3 +679,29 @@ async def test_conversa_agent_lab_and_results_capi_isolation(client: AsyncClient
     assert summary["ctwa_attributed_leads"] == 1
     assert summary["avg_lab_judge_score"] >= 70
 
+
+@pytest.mark.asyncio
+async def test_conversa_etl_uuidv5_determinism(client: AsyncClient) -> None:
+    """Valida determinismo UUIDv5 de legacy_to_uuid no script staging/conversa/etl_migrate.py."""
+    import importlib.util
+    from pathlib import Path
+
+    etl_path = (
+        Path(__file__).resolve().parents[6]
+        / "staging"
+        / "conversa"
+        / "etl_migrate.py"
+    )
+    assert etl_path.exists()
+    spec = importlib.util.spec_from_file_location("conversa_etl", etl_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    u1 = mod.legacy_to_uuid("contact", "cuid_legacy_001")
+    u2 = mod.legacy_to_uuid("contact", "cuid_legacy_001")
+    u3 = mod.legacy_to_uuid("lead", "cuid_legacy_001")
+    assert u1 == u2
+    assert u1 != u3
+
+
