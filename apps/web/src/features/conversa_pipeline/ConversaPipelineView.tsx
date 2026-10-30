@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconArrowRight,
   IconHistory,
@@ -15,6 +15,14 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import {
+  DEFAULT_LOSS_REASONS,
+  DEFAULT_PIPELINE_SOURCES,
+  DEFAULT_PIPELINE_STAGES,
+  type PipelineStageConfigItem,
+  type SimpleCatalogOption,
+  type WorkspaceSliceSettingsData,
+} from "@/components/ui/slice-settings-drawer";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
@@ -67,28 +75,6 @@ interface SimpleContactOption {
   phone?: string | null;
 }
 
-const KANBAN_STAGES: { id: string; label: string; dotClass: string }[] = [
-  { id: "novo", label: "Novo Lead", dotClass: "bg-sky-500" },
-  { id: "qualificado", label: "Qualificado", dotClass: "bg-indigo-500" },
-  { id: "agendado", label: "Agendado", dotClass: "bg-violet-500" },
-  { id: "proposta", label: "Proposta", dotClass: "bg-amber-500" },
-  { id: "ganho", label: "Ganho", dotClass: "bg-emerald-500" },
-  { id: "perdido", label: "Perdido", dotClass: "bg-rose-500" },
-];
-
-const STAGE_OPTIONS: SearchableOption[] = KANBAN_STAGES.map((s) => ({
-  value: s.id,
-  label: s.label,
-}));
-
-const SOURCE_OPTIONS: SearchableOption[] = [
-  { value: "anuncio", label: "Anúncio (Meta CTWA)" },
-  { value: "organico", label: "Orgânico" },
-  { value: "referido", label: "Indicação / Referido" },
-  { value: "conocido", label: "Relacionamento" },
-  { value: "otro", label: "Outro" },
-];
-
 function formatCurrencyBRL(cents: number): string {
   return (cents / 100).toLocaleString("pt-BR", {
     style: "currency",
@@ -104,6 +90,13 @@ export const ConversaPipelineView: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Cadastros Auxiliares dinâmicos gerenciados pelo Drawer da Engrenagem
+  const [kanbanStages, setKanbanStages] =
+    useState<PipelineStageConfigItem[]>(DEFAULT_PIPELINE_STAGES);
+  const [leadSources, setLeadSources] =
+    useState<SimpleCatalogOption[]>(DEFAULT_PIPELINE_SOURCES);
+  const [lossReasons, setLossReasons] = useState<string[]>(DEFAULT_LOSS_REASONS);
+
   // Create lead form
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newTitle, setNewTitle] = useState("");
@@ -117,6 +110,33 @@ export const ConversaPipelineView: React.FC = () => {
   const [selectedLead, setSelectedLead] = useState<ConversaLeadItem | null>(null);
   const [targetStage, setTargetStage] = useState("qualificado");
   const [moveReason, setMoveReason] = useState("");
+
+  const fetchAuxiliaryCatalogs = useCallback(async () => {
+    if (!activeWorkspace) return;
+    try {
+      const res = await AXIOS_INSTANCE.get<WorkspaceSliceSettingsData>(
+        `/api/v1/workspaces/${activeWorkspace.id}/slices/conversa_pipeline/settings`
+      );
+      const cp = res.data?.custom_params || {};
+      if (Array.isArray(cp.pipeline_stages) && cp.pipeline_stages.length > 0) {
+        setKanbanStages(cp.pipeline_stages);
+      } else {
+        setKanbanStages(DEFAULT_PIPELINE_STAGES);
+      }
+      if (Array.isArray(cp.lead_sources) && cp.lead_sources.length > 0) {
+        setLeadSources(cp.lead_sources);
+      } else {
+        setLeadSources(DEFAULT_PIPELINE_SOURCES);
+      }
+      if (Array.isArray(cp.loss_reasons) && cp.loss_reasons.length > 0) {
+        setLossReasons(cp.loss_reasons);
+      } else {
+        setLossReasons(DEFAULT_LOSS_REASONS);
+      }
+    } catch {
+      // Fallback aos cadastros auxiliares padrão
+    }
+  }, [activeWorkspace]);
 
   const fetchPipeline = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -143,8 +163,38 @@ export const ConversaPipelineView: React.FC = () => {
   }, [activeWorkspace, newContactId]);
 
   useEffect(() => {
+    fetchAuxiliaryCatalogs();
     fetchPipeline();
-  }, [fetchPipeline]);
+  }, [fetchAuxiliaryCatalogs, fetchPipeline]);
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ sliceId?: string }>;
+      if (!customEv.detail?.sliceId || customEv.detail.sliceId === "conversa_pipeline") {
+        fetchAuxiliaryCatalogs();
+      }
+    };
+    window.addEventListener("softforge:slice-settings-updated", handler);
+    return () => window.removeEventListener("softforge:slice-settings-updated", handler);
+  }, [fetchAuxiliaryCatalogs]);
+
+  const stageOptions: SearchableOption[] = useMemo(
+    () =>
+      kanbanStages.map((s) => ({
+        value: s.id,
+        label: s.label,
+      })),
+    [kanbanStages]
+  );
+
+  const sourceOptions: SearchableOption[] = useMemo(
+    () =>
+      leadSources.map((s) => ({
+        value: s.value,
+        label: s.label,
+      })),
+    [leadSources]
+  );
 
   const handleCreateLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,11 +284,15 @@ export const ConversaPipelineView: React.FC = () => {
     0
   );
 
+  const selectedTargetStageConfig = kanbanStages.find((s) => s.id === targetStage);
+  const isTargetStageLost =
+    selectedTargetStageConfig?.kind === "lost" || targetStage === "perdido";
+
   return (
     <div className="space-y-6">
       <ListingHeader
         title="Pipeline de Vendas (Kanban)"
-        subtitle="Funil de oportunidades com trilha auditada de mudanças."
+        subtitle="Funil de oportunidades com etapas configuráveis e auditoria."
         primaryActionLabel="Novo Lead"
         primaryActionIcon={<IconPlus className="h-4 w-4" />}
         onPrimaryAction={() => setShowCreateForm((v) => !v)}
@@ -265,7 +319,7 @@ export const ConversaPipelineView: React.FC = () => {
             <span className="font-semibold text-foreground">
               {formatCurrencyBRL(totalPipelineCents)}
             </span>{" "}
-            ({filteredLeads.length} leads)
+            ({filteredLeads.length} leads · {kanbanStages.length} etapas)
           </div>
         }
       />
@@ -310,7 +364,7 @@ export const ConversaPipelineView: React.FC = () => {
                 <SearchableSelect
                   value={newStage}
                   onChange={setNewStage}
-                  options={STAGE_OPTIONS}
+                  options={stageOptions}
                   placeholder="Estágio"
                 />
               </div>
@@ -332,7 +386,7 @@ export const ConversaPipelineView: React.FC = () => {
                 <SearchableSelect
                   value={newSource}
                   onChange={setNewSource}
-                  options={SOURCE_OPTIONS}
+                  options={sourceOptions}
                   placeholder="Origem"
                 />
               </div>
@@ -388,7 +442,7 @@ export const ConversaPipelineView: React.FC = () => {
                 <SearchableSelect
                   value={targetStage}
                   onChange={setTargetStage}
-                  options={STAGE_OPTIONS}
+                  options={stageOptions}
                   placeholder="Novo estágio"
                 />
                 <ClearableInput
@@ -398,6 +452,27 @@ export const ConversaPipelineView: React.FC = () => {
                   placeholder="Motivo ou observação da transição..."
                 />
               </div>
+
+              {isTargetStageLost && lossReasons.length > 0 && (
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-muted-foreground">
+                    Motivos de perda cadastrados (clique para preencher):
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {lossReasons.map((reason) => (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() => setMoveReason(reason)}
+                        className="rounded-md border border-border bg-muted/40 hover:bg-muted px-2 py-1 text-[11px] text-foreground transition-colors"
+                      >
+                        {reason}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <Button
                 size="sm"
                 onClick={() =>
@@ -445,13 +520,13 @@ export const ConversaPipelineView: React.FC = () => {
             <EmptyState
               icon={<IconLayoutKanban className="h-6 w-6 text-muted-foreground" />}
               title="Nenhuma oportunidade no Pipeline"
-              description="Cadastre o primeiro Lead para acompanhar a evolução comercial nas colunas do Kanban."
+              description="Cadastre o primeiro Lead ou clique na engrenagem acima para personalizar as etapas do Kanban."
             />
           </CardContent>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
-          {KANBAN_STAGES.map((stageCol) => {
+          {kanbanStages.map((stageCol) => {
             const stageLeads = filteredLeads.filter(
               (l) => l.stage === stageCol.id
             );
@@ -465,13 +540,13 @@ export const ConversaPipelineView: React.FC = () => {
                 className="flex flex-col rounded-lg border border-border bg-card/50 p-3 min-h-[420px]"
               >
                 <div className="flex items-center justify-between border-b border-border pb-2.5 mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className={`h-2 w-2 rounded-full ${stageCol.dotClass}`} />
-                    <span className="text-xs font-semibold text-foreground">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`h-2 w-2 rounded-full shrink-0 ${stageCol.dotClass}`} />
+                    <span className="text-xs font-semibold text-foreground truncate">
                       {stageCol.label}
                     </span>
                   </div>
-                  <span className="text-xs font-medium text-muted-foreground">
+                  <span className="text-xs font-medium text-muted-foreground shrink-0">
                     {stageLeads.length}
                   </span>
                 </div>
@@ -508,16 +583,16 @@ export const ConversaPipelineView: React.FC = () => {
                               setTargetStage(lead.stage);
                             }}
                           />
-                          {KANBAN_STAGES.filter((s) => s.id !== lead.stage).map(
-                            (s) => (
+                          {kanbanStages
+                            .filter((s) => s.id !== lead.stage)
+                            .map((s) => (
                               <ActionMenuItem
                                 key={s.id}
                                 icon={<IconArrowRight className="h-4 w-4" />}
                                 label={`Mover para ${s.label}`}
                                 onClick={() => handleMoveStage(lead.id, s.id)}
                               />
-                            )
-                          )}
+                            ))}
                           <ActionMenuSeparator />
                           <ActionMenuItem
                             icon={<IconTrash className="h-4 w-4" />}
@@ -537,7 +612,8 @@ export const ConversaPipelineView: React.FC = () => {
                           {formatCurrencyBRL(lead.estimated_value_cents)}
                         </span>
                         <span className="text-muted-foreground capitalize">
-                          {lead.source}
+                          {leadSources.find((src) => src.value === lead.source)?.label ||
+                            lead.source}
                         </span>
                       </div>
                     </div>
