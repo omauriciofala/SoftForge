@@ -61,6 +61,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0014_add_whatsapp_media_and_conversations": "whatsapp",
     "0016_add_knowledge_slice_and_pgvector": "knowledge",
     "0020_add_ai_chat_slice": "ai_chat",
+    "0022_add_conversa_phase2_slices": "whatsapp",
 }
 
 
@@ -217,6 +218,23 @@ def prune_slices(
                 print(f"[-] Removendo microsserviço : {wa_service.relative_to(root_dir)}")
                 if not dry_run:
                     shutil.rmtree(wa_service)
+            conversa_api = slices_dir / "conversa"
+            if conversa_api.exists():
+                print(f"[-] Removendo fatia backend : {conversa_api.relative_to(root_dir)}")
+                if not dry_run:
+                    shutil.rmtree(conversa_api)
+            for conv_feat in (
+                "conversa_inbox",
+                "conversa_groups",
+                "conversa_social",
+                "conversa_contacts",
+                "conversa_channels",
+            ):
+                conv_web = web_features_dir / conv_feat
+                if conv_web.exists():
+                    print(f"[-] Removendo feature web   : {conv_web.relative_to(root_dir)}")
+                    if not dry_run:
+                        shutil.rmtree(conv_web)
 
         if slice_name == "dev_tasks":
             dev_tasks_script = root_dir / "tools" / "scripts" / "dev_tasks.py"

@@ -1,0 +1,610 @@
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.database import get_db
+from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.models import User
+from src.slices.conversa.schemas import (
+    ConversaChannelCreate,
+    ConversaChannelResponse,
+    ConversaChannelUpdate,
+    ConversaContactCreate,
+    ConversaContactFichaPatch,
+    ConversaContactResponse,
+    ConversaContactUpdate,
+    ConversaGroupCreate,
+    ConversaGroupMessageCreate,
+    ConversaGroupMessageResponse,
+    ConversaGroupResponse,
+    ConversaGroupUpdate,
+    ConversaInboundMessageIngest,
+    ConversaSocialInteractionCreate,
+    ConversaSocialInteractionResponse,
+    ConversaSocialPostCreate,
+    ConversaSocialPostResponse,
+    ConversaSocialReplyRequest,
+    ConversaSocialStatusUpdate,
+    ConversaTemplateCreate,
+    ConversaTemplateResponse,
+    ConversaTemplateUpdate,
+    ConversaThreadCreate,
+    ConversaThreadMessageCreate,
+    ConversaThreadMessageResponse,
+    ConversaThreadResponse,
+    ConversaThreadUpdate,
+)
+from src.slices.conversa.service import (
+    create_channel,
+    create_contact,
+    create_group,
+    create_group_message,
+    create_or_get_thread,
+    create_social_interaction,
+    create_social_post,
+    create_template,
+    delete_channel,
+    delete_contact,
+    delete_template,
+    ingest_inbound_message,
+    list_channels,
+    list_contacts,
+    list_group_messages,
+    list_groups,
+    list_social_interactions,
+    list_social_posts,
+    list_templates,
+    list_thread_messages,
+    list_threads,
+    patch_contact_ficha,
+    reply_to_social_interaction,
+    send_thread_message,
+    update_channel,
+    update_contact,
+    update_group,
+    update_social_interaction_status,
+    update_template,
+    update_thread,
+)
+from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+router = APIRouter(tags=["Conversa CRM (Fase 2)"])
+
+
+# =========================================================================
+# 1. Canais & Conexões (`/workspaces/{workspace_id}/conversa/channels`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/channels",
+    response_model=list[ConversaChannelResponse],
+    summary="Listar conexões multicanal do App Conversa",
+)
+async def get_channels_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    channel_type: str | None = Query(default=None),
+) -> list[ConversaChannelResponse]:
+    _ = membership
+    items = await list_channels(session, workspace_id, channel_type)
+    return [ConversaChannelResponse.model_validate(i) for i in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/channels",
+    response_model=ConversaChannelResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastrar conexão de canal (WhatsApp Cloud, Evolution GO, IG, Messenger, GBP)",
+)
+async def create_channel_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaChannelCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaChannelResponse:
+    _ = membership
+    item = await create_channel(session, workspace_id, req)
+    return ConversaChannelResponse.model_validate(item)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/channels/{channel_id}",
+    response_model=ConversaChannelResponse,
+    summary="Atualizar conexão de canal do App Conversa",
+)
+async def update_channel_endpoint(
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    req: ConversaChannelUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaChannelResponse:
+    _ = membership
+    item = await update_channel(session, workspace_id, channel_id, req)
+    return ConversaChannelResponse.model_validate(item)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/channels/{channel_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover conexão de canal do App Conversa",
+)
+async def delete_channel_endpoint(
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_channel(session, workspace_id, channel_id)
+
+
+# =========================================================================
+# 2. Modelos HSM (`/workspaces/{workspace_id}/conversa/templates`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/templates",
+    response_model=list[ConversaTemplateResponse],
+    summary="Listar modelos HSM do App Conversa",
+)
+async def get_templates_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = Query(default=None, alias="status"),
+) -> list[ConversaTemplateResponse]:
+    _ = membership
+    items = await list_templates(session, workspace_id, status_filter)
+    return [ConversaTemplateResponse.model_validate(i) for i in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/templates",
+    response_model=ConversaTemplateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar modelo HSM para envio fora da janela de 24h",
+)
+async def create_template_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaTemplateCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaTemplateResponse:
+    _ = membership
+    item = await create_template(session, workspace_id, req)
+    return ConversaTemplateResponse.model_validate(item)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/templates/{template_id}",
+    response_model=ConversaTemplateResponse,
+    summary="Atualizar modelo HSM do App Conversa",
+)
+async def update_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    req: ConversaTemplateUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaTemplateResponse:
+    _ = membership
+    item = await update_template(session, workspace_id, template_id, req)
+    return ConversaTemplateResponse.model_validate(item)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir modelo HSM do App Conversa",
+)
+async def delete_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_template(session, workspace_id, template_id)
+
+
+# =========================================================================
+# 3. Contatos (`/workspaces/{workspace_id}/conversa/contacts`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/contacts",
+    response_model=list[ConversaContactResponse],
+    summary="Listar contatos omnichannel do App Conversa",
+)
+async def get_contacts_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    channel: str | None = Query(default=None),
+    source: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+) -> list[ConversaContactResponse]:
+    _ = membership
+    items = await list_contacts(session, workspace_id, channel, source, q)
+    return [ConversaContactResponse.model_validate(i) for i in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/contacts",
+    response_model=ConversaContactResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar contato omnichannel no App Conversa",
+)
+async def create_contact_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaContactCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaContactResponse:
+    _ = membership
+    item = await create_contact(session, workspace_id, req)
+    return ConversaContactResponse.model_validate(item)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+    response_model=ConversaContactResponse,
+    summary="Atualizar contato (congela name_source='manual' ao editar nome)",
+)
+async def update_contact_endpoint(
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    req: ConversaContactUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaContactResponse:
+    _ = membership
+    item = await update_contact(session, workspace_id, contact_id, req)
+    return ConversaContactResponse.model_validate(item)
+
+
+@router.put(
+    "/workspaces/{workspace_id}/conversa/contacts/{contact_id}/ficha",
+    response_model=ConversaContactResponse,
+    summary="Merge campo a campo na ficha de qualificação do contato (null remove chave)",
+)
+async def patch_contact_ficha_endpoint(
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    req: ConversaContactFichaPatch,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaContactResponse:
+    _ = membership
+    item = await patch_contact_ficha(session, workspace_id, contact_id, req)
+    return ConversaContactResponse.model_validate(item)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover contato do App Conversa",
+)
+async def delete_contact_endpoint(
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_contact(session, workspace_id, contact_id)
+
+
+# =========================================================================
+# 4. Caixa de Entrada 1:1 (`/workspaces/{workspace_id}/conversa/threads`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/threads",
+    response_model=list[ConversaThreadResponse],
+    summary="Listar conversas da Caixa de Entrada 1:1 do App Conversa",
+)
+async def get_threads_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    channel: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    include_tests: bool = Query(default=False),
+) -> list[ConversaThreadResponse]:
+    _ = membership
+    return await list_threads(session, workspace_id, channel, status_filter, include_tests)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/threads",
+    response_model=ConversaThreadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Abrir ou obter conversa 1:1 para um contato",
+)
+async def create_thread_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaThreadCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadResponse:
+    _ = membership
+    return await create_or_get_thread(session, workspace_id, req)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/threads/{thread_id}",
+    response_model=ConversaThreadResponse,
+    summary="Atualizar status, pausa de IA ou leitura de uma conversa",
+)
+async def update_thread_endpoint(
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    req: ConversaThreadUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadResponse:
+    _ = membership
+    return await update_thread(session, workspace_id, thread_id, req)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+    response_model=list[ConversaThreadMessageResponse],
+    summary="Listar histórico de mensagens de uma conversa 1:1",
+)
+async def get_thread_messages_endpoint(
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaThreadMessageResponse]:
+    _ = membership
+    items = await list_thread_messages(session, workspace_id, thread_id)
+    return [ConversaThreadMessageResponse.model_validate(m) for m in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+    response_model=ConversaThreadMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Enviar mensagem na conversa (com guarda de Janela de 24h)",
+)
+async def send_thread_message_endpoint(
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    req: ConversaThreadMessageCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadMessageResponse:
+    _ = membership
+    msg = await send_thread_message(session, workspace_id, thread_id, req)
+    return ConversaThreadMessageResponse.model_validate(msg)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/inbound",
+    response_model=ConversaThreadMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Ingerir mensagem inbound de cliente (abre/renova janela de 24h)",
+)
+async def ingest_inbound_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaInboundMessageIngest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadMessageResponse:
+    _ = membership
+    msg = await ingest_inbound_message(session, workspace_id, req)
+    return ConversaThreadMessageResponse.model_validate(msg)
+
+
+# =========================================================================
+# 5. Grupos de WhatsApp (`/workspaces/{workspace_id}/conversa/groups`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/groups",
+    response_model=list[ConversaGroupResponse],
+    summary="Listar grupos de WhatsApp do App Conversa",
+)
+async def get_groups_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    instance_name: str | None = Query(default=None),
+    monitored_only: bool = Query(default=False),
+) -> list[ConversaGroupResponse]:
+    _ = membership
+    items = await list_groups(session, workspace_id, instance_name, monitored_only)
+    return [ConversaGroupResponse.model_validate(g) for g in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups",
+    response_model=ConversaGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastrar grupo de WhatsApp para monitoramento",
+)
+async def create_group_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaGroupCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaGroupResponse:
+    _ = membership
+    item = await create_group(session, workspace_id, req)
+    return ConversaGroupResponse.model_validate(item)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}",
+    response_model=ConversaGroupResponse,
+    summary="Atualizar grupo de WhatsApp (monitoramento, assunto, leitura)",
+)
+async def update_group_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: ConversaGroupUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaGroupResponse:
+    _ = membership
+    item = await update_group(session, workspace_id, group_id, req)
+    return ConversaGroupResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+    response_model=list[ConversaGroupMessageResponse],
+    summary="Listar mensagens de um grupo de WhatsApp",
+)
+async def get_group_messages_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaGroupMessageResponse]:
+    _ = membership
+    items = await list_group_messages(session, workspace_id, group_id)
+    return [ConversaGroupMessageResponse.model_validate(m) for m in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+    response_model=ConversaGroupMessageResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Registrar ou enviar mensagem em um grupo de WhatsApp",
+)
+async def create_group_message_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: ConversaGroupMessageCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaGroupMessageResponse:
+    _ = membership
+    msg = await create_group_message(session, workspace_id, group_id, req)
+    return ConversaGroupMessageResponse.model_validate(msg)
+
+
+# =========================================================================
+# 6. Social & Google Meu Negócio (`/workspaces/{workspace_id}/conversa/social`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/social/posts",
+    response_model=list[ConversaSocialPostResponse],
+    summary="Listar publicações monitoradas (Instagram / Facebook)",
+)
+async def get_social_posts_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    platform: str | None = Query(default=None),
+) -> list[ConversaSocialPostResponse]:
+    _ = membership
+    items = await list_social_posts(session, workspace_id, platform)
+    return [ConversaSocialPostResponse.model_validate(p) for p in items]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/social/posts",
+    response_model=ConversaSocialPostResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Registrar publicação social (Instagram / Facebook)",
+)
+async def create_social_post_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaSocialPostCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaSocialPostResponse:
+    _ = membership
+    item = await create_social_post(session, workspace_id, req)
+    return ConversaSocialPostResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/social/interactions",
+    response_model=list[ConversaSocialInteractionResponse],
+    summary="Listar comentários sociais (IG/FB) e avaliações (Google Meu Negócio)",
+)
+async def get_social_interactions_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    interaction_type: str | None = Query(default=None),
+    platform: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+) -> list[ConversaSocialInteractionResponse]:
+    _ = membership
+    return await list_social_interactions(
+        session, workspace_id, interaction_type, platform, status_filter
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/social/interactions",
+    response_model=ConversaSocialInteractionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Registrar comentário (IG/FB) ou avaliação 1-5 estrelas (GBP)",
+)
+async def create_social_interaction_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaSocialInteractionCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaSocialInteractionResponse:
+    _ = membership
+    return await create_social_interaction(session, workspace_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/social/interactions/{interaction_id}/reply",
+    response_model=ConversaSocialInteractionResponse,
+    summary="Responder comentário social ou avaliação do Google Meu Negócio",
+)
+async def reply_social_interaction_endpoint(
+    workspace_id: uuid.UUID,
+    interaction_id: uuid.UUID,
+    req: ConversaSocialReplyRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaSocialInteractionResponse:
+    _ = membership
+    return await reply_to_social_interaction(
+        session,
+        workspace_id,
+        interaction_id,
+        req,
+        replied_by=current_user.full_name or current_user.email,
+    )
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/social/interactions/{interaction_id}",
+    response_model=ConversaSocialInteractionResponse,
+    summary="Alterar status de comentário ou avaliação (pending, replied, archived)",
+)
+async def update_social_interaction_status_endpoint(
+    workspace_id: uuid.UUID,
+    interaction_id: uuid.UUID,
+    req: ConversaSocialStatusUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaSocialInteractionResponse:
+    _ = membership
+    return await update_social_interaction_status(session, workspace_id, interaction_id, req)
