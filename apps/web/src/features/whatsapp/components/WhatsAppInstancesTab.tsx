@@ -271,95 +271,119 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
           </Button>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {instances.map((inst) => (
             <Card
               key={inst.id}
               className="border-border bg-card shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
             >
               <CardHeader className="pb-3">
-                <div className="flex items-start justify-between">
-                  <div className="space-y-1">
-                    <CardTitle className="text-base font-semibold text-foreground">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <CardTitle className="text-base font-semibold text-foreground truncate">
                       {inst.name}
                     </CardTitle>
-                    <p className="text-xs text-muted-foreground font-mono">
-                      ID: {inst.id.slice(0, 8)}...
+                    <p className="text-xs text-muted-foreground font-mono truncate">
+                      ID: {inst.id}
                     </p>
                   </div>
-                  {getStatusBadge(inst.status, inst.phone_number)}
+                  <div className="shrink-0">
+                    {getStatusBadge(inst.status, inst.phone_number)}
+                  </div>
                 </div>
               </CardHeader>
 
               <CardContent className="space-y-4 pt-0">
-                <div className="bg-muted/40 p-2.5 rounded-lg text-xs space-y-1 border border-border/50">
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Telefone Conectado:</span>
-                    <span className="font-semibold text-foreground">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-muted/40 p-3 rounded-lg text-xs border border-border/50">
+                  <div className="space-y-0.5">
+                    <span className="text-[11px] text-muted-foreground block">
+                      Telefone Conectado
+                    </span>
+                    <span className="font-semibold text-foreground font-mono">
                       {inst.phone_number ? `+${inst.phone_number}` : "Aguardando pareamento"}
                     </span>
                   </div>
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Criado em:</span>
-                    <span>{new Date(inst.created_at).toLocaleDateString()}</span>
+                  <div className="space-y-0.5 sm:text-right">
+                    <span className="text-[11px] text-muted-foreground block">
+                      Criado em
+                    </span>
+                    <span className="font-medium text-foreground">
+                      {new Date(inst.created_at).toLocaleDateString("pt-BR")}
+                    </span>
                   </div>
                 </div>
 
                 {/* Ações da Instância */}
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60">
+                <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60">
                   {inst.status === "connected" ? (
+                    <>
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <Button
+                          size="sm"
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 px-3.5"
+                          onClick={() => onOpenChat(inst.id)}
+                        >
+                          <IconMessageDots className="h-3.5 w-3.5 shrink-0" />
+                          <span>Caixa de Entrada</span>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={syncingId === inst.id}
+                          onClick={() => handleSyncInstance(inst.id)}
+                          className="text-xs gap-1.5 px-3"
+                          title="Sincronizar contatos, conversas e grupos para o Conversa"
+                        >
+                          <IconRefresh
+                            className={`h-3.5 w-3.5 shrink-0 ${syncingId === inst.id ? "animate-spin" : ""}`}
+                          />
+                          <span>{syncingId === inst.id ? "Sincronizando..." : "Sincronizar"}</span>
+                        </Button>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleDisconnect(inst.id)}
+                          className="text-xs gap-1.5 text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/20"
+                          title="Desconectar sessão"
+                        >
+                          <IconUnlink className="h-3.5 w-3.5 shrink-0" />
+                          <span className="hidden sm:inline">Desconectar</span>
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDelete(inst.id)}
+                          className="text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 px-2.5"
+                          title="Excluir instância"
+                        >
+                          <IconTrash className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
                     <>
                       <Button
                         size="sm"
-                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs space-x-1.5"
-                        onClick={() => onOpenChat(inst.id)}
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs gap-1.5 shadow-sm"
+                        onClick={() => onConnect(inst)}
                       >
-                        <IconMessageDots className="h-3.5 w-3.5" />
-                        <span>Caixa de Entrada</span>
+                        <IconQrcode className="h-3.5 w-3.5 shrink-0" />
+                        <span>Conectar QR Code</span>
                       </Button>
+
                       <Button
-                        variant="outline"
+                        variant="ghost"
                         size="sm"
-                        disabled={syncingId === inst.id}
-                        onClick={() => handleSyncInstance(inst.id)}
-                        className="text-xs space-x-1"
-                        title="Sincronizar contatos, conversas e grupos para o Conversa"
+                        onClick={() => handleDelete(inst.id)}
+                        className="text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 px-2.5 shrink-0"
+                        title="Excluir instância"
                       >
-                        <IconRefresh
-                          className={`h-3.5 w-3.5 ${syncingId === inst.id ? "animate-spin" : ""}`}
-                        />
-                        <span>{syncingId === inst.id ? "Sincronizando..." : "Sincronizar"}</span>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleDisconnect(inst.id)}
-                        className="text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-50 dark:hover:bg-amber-950/20"
-                        title="Desconectar sessão"
-                      >
-                        <IconUnlink className="h-3.5 w-3.5" />
+                        <IconTrash className="h-3.5 w-3.5" />
                       </Button>
                     </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs space-x-1.5 shadow-sm"
-                      onClick={() => onConnect(inst)}
-                    >
-                      <IconQrcode className="h-3.5 w-3.5" />
-                      <span>Conectar QR Code</span>
-                    </Button>
                   )}
-
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleDelete(inst.id)}
-                    className="text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    title="Excluir instância"
-                  >
-                    <IconTrash className="h-3.5 w-3.5" />
-                  </Button>
                 </div>
               </CardContent>
             </Card>
