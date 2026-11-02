@@ -18,6 +18,7 @@ from src.slices.conversa.schemas import (
     ConversaChannelCreate,
     ConversaChannelResponse,
     ConversaChannelUpdate,
+    ConversaMetaDiscoverRequest,
     ConversaContactCreate,
     ConversaContactFichaPatch,
     ConversaContactResponse,
@@ -67,6 +68,7 @@ from src.slices.conversa.service import (
     delete_contact,
     delete_lead,
     delete_template,
+    discover_meta_channels,
     get_or_create_agent_config,
     get_results_summary,
     ingest_inbound_message,
@@ -88,6 +90,7 @@ from src.slices.conversa.service import (
     reply_to_social_interaction,
     run_lab_simulation,
     send_thread_message,
+    sync_channel_connection,
     update_agent_config,
     update_booking,
     update_channel,
@@ -172,6 +175,41 @@ async def delete_channel_endpoint(
 ) -> None:
     _ = membership
     await delete_channel(session, workspace_id, channel_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/channels/meta-discover",
+    summary="Descobrir automaticamente Páginas do Facebook e Contas Instagram Business via Meta Graph API",
+    status_code=status.HTTP_200_OK,
+)
+async def discover_meta_channels_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaMetaDiscoverRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, object]:
+    _ = membership
+    return await discover_meta_channels(
+        session,
+        workspace_id,
+        req.user_access_token,
+        req.channel_types,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/channels/{channel_id}/sync",
+    summary="Sincronizar conversas e interações de uma conexão de canal",
+    status_code=status.HTTP_200_OK,
+)
+async def sync_channel_endpoint(
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, object]:
+    _ = membership
+    return await sync_channel_connection(session, workspace_id, channel_id)
 
 
 # =========================================================================

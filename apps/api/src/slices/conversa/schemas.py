@@ -59,6 +59,11 @@ class ConversaChannelResponse(BaseModel):
     updated_at: datetime
 
 
+class ConversaMetaDiscoverRequest(BaseModel):
+    user_access_token: str = Field(min_length=10, max_length=2000)
+    channel_types: list[Literal["instagram", "messenger"]] | None = None
+
+
 # =========================================================================
 # 2. Modelos HSM (`conversa_templates`)
 # =========================================================================
