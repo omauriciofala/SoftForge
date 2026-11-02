@@ -866,6 +866,7 @@ async def _bridge_group_to_conversa(
         group.last_message_preview = f"{sender_name}: {body_val}"[:480]
         group.last_message_at = ts
         if not is_from_me and increment_unread:
+            group.is_monitored = True
             group.unread_count = (group.unread_count or 0) + 1
         session.add(group)
 

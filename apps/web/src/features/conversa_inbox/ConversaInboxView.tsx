@@ -888,7 +888,7 @@ export const ConversaInboxView: React.FC = () => {
               [
                 { id: "open", label: `Abertas (${counts.open})` },
                 { id: "unread", label: `Não lidas (${counts.unread})` },
-                { id: "resolved", label: `Resolv. (${counts.resolved})` },
+                { id: "resolved", label: `Arquiv. (${counts.resolved})` },
                 { id: "all", label: `Todas (${counts.all})` },
               ] as Array<{ id: StatusTabFilter; label: string }>
             ).map((tab) => (
@@ -1215,7 +1215,7 @@ export const ConversaInboxView: React.FC = () => {
                   className="h-8 text-xs"
                 >
                   <IconCheck className="mr-1 h-3.5 w-3.5" />
-                  {activeThread.status === "resolved" ? "Reabrir" : "Resolver"}
+                  {activeThread.status === "resolved" ? "Reabrir" : "Arquivar"}
                 </Button>
 
                 <Button

@@ -1303,6 +1303,7 @@ async def create_group_message(
     group.last_message_preview = f"{req.sender_name}: {effective_body}"[:480]
     group.last_message_at = now
     if req.direction == "inbound":
+        group.is_monitored = True
         group.unread_count = (group.unread_count or 0) + 1
 
     session.add(msg)
