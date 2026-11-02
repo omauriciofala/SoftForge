@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconBrandWhatsapp,
+  IconCheck,
   IconChevronLeft,
   IconDownload,
   IconExternalLink,
@@ -144,6 +145,26 @@ function renderDocumentIcon(ext: string, isOutbound: boolean) {
   return <IconFileDescription className={iconClass} />;
 }
 
+type GroupStatusTabFilter = "open" | "unread" | "archived" | "all";
+
+function formatShortTime(iso?: string | null): string {
+  if (!iso) return "";
+  try {
+    const dt = new Date(iso);
+    const now = new Date();
+    const sameDay =
+      dt.getFullYear() === now.getFullYear() &&
+      dt.getMonth() === now.getMonth() &&
+      dt.getDate() === now.getDate();
+    if (sameDay) {
+      return dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    }
+    return dt.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
 
@@ -154,7 +175,7 @@ export const ConversaGroupsView: React.FC = () => {
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [monitoredOnly, setMonitoredOnly] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<GroupStatusTabFilter>("open");
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
 
   // Create group form
@@ -184,21 +205,20 @@ export const ConversaGroupsView: React.FC = () => {
     if (!activeWorkspace) return;
     setLoadingGroups(true);
     try {
-      const params = new URLSearchParams();
-      if (monitoredOnly) params.set("monitored_only", "true");
       const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?${params.toString()}`
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`
       );
       setGroups(res.data);
       if (!selectedGroupId && res.data.length > 0) {
-        setSelectedGroupId(res.data[0].id);
+        const firstOpen = res.data.find((g) => g.is_monitored);
+        setSelectedGroupId(firstOpen ? firstOpen.id : res.data[0].id);
       }
     } catch (err) {
       console.error("Erro ao carregar grupos de WhatsApp:", err);
     } finally {
       setLoadingGroups(false);
     }
-  }, [activeWorkspace, monitoredOnly, selectedGroupId]);
+  }, [activeWorkspace, selectedGroupId]);
 
   useEffect(() => {
     fetchGroups();
@@ -228,10 +248,21 @@ export const ConversaGroupsView: React.FC = () => {
     setHighlightedMsgId(null);
     if (selectedGroupId) {
       fetchGroupMessages(selectedGroupId);
+      if (activeWorkspace) {
+        const current = groups.find((g) => g.id === selectedGroupId);
+        if (current && current.unread_count > 0) {
+          AXIOS_INSTANCE.patch(
+            `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${selectedGroupId}`,
+            { mark_as_read: true }
+          )
+            .then(() => fetchGroups())
+            .catch(() => undefined);
+        }
+      }
     } else {
       setMessages([]);
     }
-  }, [selectedGroupId, fetchGroupMessages]);
+  }, [selectedGroupId, fetchGroupMessages, activeWorkspace, groups, fetchGroups]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -247,16 +278,33 @@ export const ConversaGroupsView: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [fetchGroups, fetchGroupMessages, selectedGroupId]);
 
+  const counts = useMemo(() => {
+    const open = groups.filter((g) => g.is_monitored).length;
+    const unread = groups.filter((g) => g.is_monitored && g.unread_count > 0).length;
+    const archived = groups.filter((g) => !g.is_monitored).length;
+    return {
+      open,
+      unread,
+      archived,
+      all: groups.length,
+    };
+  }, [groups]);
+
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return groups;
-    return groups.filter(
-      (g) =>
+    return groups.filter((g) => {
+      if (statusFilter === "open" && !g.is_monitored) return false;
+      if (statusFilter === "unread" && (!g.is_monitored || g.unread_count <= 0)) return false;
+      if (statusFilter === "archived" && g.is_monitored) return false;
+      if (!q) return true;
+      return (
         g.subject.toLowerCase().includes(q) ||
         g.group_jid.toLowerCase().includes(q) ||
-        g.instance_name.toLowerCase().includes(q)
-    );
-  }, [groups, searchQuery]);
+        g.instance_name.toLowerCase().includes(q) ||
+        (g.last_message_preview || "").toLowerCase().includes(q)
+      );
+    });
+  }, [groups, searchQuery, statusFilter]);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || null,
@@ -327,16 +375,16 @@ export const ConversaGroupsView: React.FC = () => {
     }
   };
 
-  const handleToggleMonitored = async (group: ConversaGroupItem, checked: boolean) => {
+  const handleToggleArchived = async (group: ConversaGroupItem) => {
     if (!activeWorkspace) return;
     try {
       await AXIOS_INSTANCE.patch(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${group.id}`,
-        { is_monitored: checked }
+        { is_monitored: !group.is_monitored, mark_as_read: true }
       );
       await fetchGroups();
     } catch (err) {
-      console.error("Erro ao atualizar monitoramento do grupo:", err);
+      console.error("Erro ao arquivar/reabrir grupo:", err);
     }
   };
 
@@ -470,13 +518,30 @@ export const ConversaGroupsView: React.FC = () => {
             className="h-8 text-xs"
           />
 
-          <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5 pt-0.5">
-            <span>Apenas grupos monitorados</span>
-            <Switch
-              checked={monitoredOnly}
-              onCheckedChange={setMonitoredOnly}
-              aria-label="Filtrar apenas grupos monitorados"
-            />
+          {/* Abas Rápidas de Status (padrão Caixa de Entrada) */}
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
+            {(
+              [
+                { id: "open", label: `Abertos (${counts.open})` },
+                { id: "unread", label: `Não lidos (${counts.unread})` },
+                { id: "archived", label: `Arquiv. (${counts.archived})` },
+                { id: "all", label: `Todos (${counts.all})` },
+              ] as Array<{ id: GroupStatusTabFilter; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={cn(
+                  "rounded-md py-1 font-medium transition-colors truncate px-1",
+                  statusFilter === tab.id
+                    ? "bg-background text-foreground shadow-2xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
           {showCreateGroup && (
@@ -544,71 +609,91 @@ export const ConversaGroupsView: React.FC = () => {
             <div className="p-6">
               <EmptyState
                 icon={<IconUsersGroup className="h-5 w-5" />}
-                title="Nenhum grupo registrado"
-                description="Sincronize sua instância de WhatsApp ou cadastre um grupo manualmente."
+                title="Nenhum grupo encontrado"
+                description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
               />
             </div>
           ) : (
             filteredGroups.map((g) => {
               const isSelected = g.id === selectedGroupId;
               return (
-                <div
+                <button
                   key={g.id}
+                  type="button"
                   onClick={() => setSelectedGroupId(g.id)}
                   className={cn(
-                    "px-3 py-2.5 transition-colors cursor-pointer flex items-start justify-between gap-2.5",
+                    "w-full text-left px-3 py-2.5 transition-colors flex items-start gap-2.5",
                     isSelected
                       ? "bg-primary/10 border-l-2 border-l-primary"
                       : "hover:bg-muted/50"
                   )}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <div className="relative shrink-0 mt-0.5">
-                      <ContactAvatar
-                        workspaceId={activeWorkspace.id}
-                        name={g.subject}
-                        seed={g.group_jid}
-                        avatarTarget={g.group_jid}
-                        size="md"
-                        shape="rounded"
-                        isSelected={isSelected}
-                      />
-                      <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
-                        <IconBrandWhatsapp className="h-3 w-3 text-emerald-600" />
-                      </div>
+                  <div className="relative shrink-0 mt-0.5">
+                    <ContactAvatar
+                      workspaceId={activeWorkspace.id}
+                      name={g.subject}
+                      seed={g.group_jid}
+                      avatarTarget={g.group_jid}
+                      size="md"
+                      shape="rounded"
+                      isSelected={isSelected}
+                    />
+                    <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
+                      <IconBrandWhatsapp className="h-3 w-3 text-emerald-600" />
                     </div>
+                  </div>
 
-                    <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
                       <span
                         className={cn(
-                          "text-[13px] block truncate",
-                          isSelected ? "font-semibold text-foreground" : "font-medium text-foreground/90"
+                          "text-[13px] truncate",
+                          isSelected || g.unread_count > 0
+                            ? "font-semibold text-foreground"
+                            : "font-medium text-foreground/90"
                         )}
                       >
                         {g.subject}
                       </span>
-                      <p className="text-xs text-muted-foreground truncate mt-0.5">
-                        {g.last_message_preview || g.group_jid}
-                      </p>
-                      <div className="flex items-center gap-2 mt-1 text-[10px] text-muted-foreground">
+                      <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                        {formatShortTime(g.last_message_at)}
+                      </span>
+                    </div>
+
+                    <p
+                      className={cn(
+                        "text-xs truncate mt-0.5",
+                        g.unread_count > 0
+                          ? "text-foreground font-medium"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {g.last_message_preview || g.group_jid}
+                    </p>
+
+                    <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
+                      <div className="flex items-center gap-1.5 text-muted-foreground truncate">
                         <span>{g.participant_count} membros</span>
                         <span>·</span>
                         <span className="truncate">{g.instance_name}</span>
+                        {!g.is_monitored && (
+                          <>
+                            <span>·</span>
+                            <span className="text-amber-600 dark:text-amber-400 font-medium">
+                              Arquivado
+                            </span>
+                          </>
+                        )}
                       </div>
+
+                      {g.unread_count > 0 && (
+                        <span className="font-mono font-bold text-primary shrink-0">
+                          {g.unread_count} nova(s)
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  <div
-                    className="flex items-center gap-1 text-xs text-muted-foreground shrink-0 pt-0.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Switch
-                      checked={g.is_monitored}
-                      onCheckedChange={(checked) => handleToggleMonitored(g, checked)}
-                      aria-label={`Monitorar grupo ${g.subject}`}
-                    />
-                  </div>
-                </div>
+                </button>
               );
             })
           )}
@@ -693,14 +778,15 @@ export const ConversaGroupsView: React.FC = () => {
                   )}
                 </Button>
 
-                <div className="flex items-center gap-2 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background">
-                  <span>Monitorar grupo</span>
-                  <Switch
-                    checked={activeGroup.is_monitored}
-                    onCheckedChange={(checked) => handleToggleMonitored(activeGroup, checked)}
-                    aria-label={`Monitorar grupo ${activeGroup.subject}`}
-                  />
-                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleToggleArchived(activeGroup)}
+                  className="h-8 text-xs"
+                >
+                  <IconCheck className="mr-1 h-3.5 w-3.5" />
+                  {!activeGroup.is_monitored ? "Reabrir" : "Arquivar"}
+                </Button>
               </div>
             </header>
 
