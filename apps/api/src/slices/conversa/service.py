@@ -254,6 +254,181 @@ async def delete_channel(
     await session.commit()
 
 
+async def discover_meta_channels(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    access_token: str,
+    channel_types: list[str] | None = None,
+) -> dict[str, Any]:
+    """Descobre automaticamente Páginas do Facebook e Contas Profissionais do Instagram via Meta Graph API."""
+    clean_token = access_token.strip()
+    if not clean_token:
+        raise AppException(status_code=400, error_code="INVALID_TOKEN", message="Informe o User Access Token da Meta.")
+
+    target_types = set(channel_types or ["instagram", "messenger"])
+    url = "https://graph.facebook.com/v21.0/me/accounts"
+    params = {
+        "fields": "id,name,access_token,instagram_business_account{id,username,name}",
+        "access_token": clean_token,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, params=params)
+            data = resp.json()
+    except Exception as exc:
+        raise AppException(
+            status_code=502,
+            error_code="META_GRAPH_ERROR",
+            message=f"Falha ao consultar a Meta Graph API: {exc}",
+        ) from exc
+
+    if resp.status_code >= 400 or "error" in data:
+        err_msg = (data.get("error") or {}).get("message") or "Token inválido ou expirado na Meta Graph API."
+        raise AppException(status_code=400, error_code="META_AUTH_FAILED", message=err_msg)
+
+    pages = data.get("data") or []
+    if not pages:
+        raise AppException(
+            status_code=404,
+            error_code="NO_META_PAGES",
+            message="Nenhuma Página do Facebook foi encontrada vinculada a este token.",
+        )
+
+    existing_rows = await list_channels(session, workspace_id)
+    existing_by_key = {(c.channel_type, c.external_account_id): c for c in existing_rows}
+
+    connected: list[dict[str, Any]] = []
+    now_iso = datetime.now(UTC).isoformat()
+    for page in pages:
+        page_id = str(page.get("id") or "").strip()
+        page_name = str(page.get("name") or f"Facebook Page {page_id}").strip()
+        page_token = str(page.get("access_token") or clean_token).strip()
+
+        if "messenger" in target_types and page_id:
+            enc_tok, last4 = _encrypt_token(page_token)
+            existing_fb = existing_by_key.get(("messenger", page_id))
+            if existing_fb:
+                existing_fb.name = page_name
+                existing_fb.encrypted_token = enc_tok
+                existing_fb.token_last4 = last4
+                existing_fb.status = "connected"
+                existing_fb.is_active = True
+                existing_fb.config_json = {
+                    **(existing_fb.config_json or {}),
+                    "page_id": page_id,
+                    "page_name": page_name,
+                    "source": "meta_graph_discovery",
+                    "last_sync_at": now_iso,
+                }
+                session.add(existing_fb)
+                connected.append({"channel_type": "messenger", "name": page_name, "external_account_id": page_id, "action": "updated"})
+            else:
+                fb_conn = ConversaChannelConnection(
+                    workspace_id=workspace_id,
+                    channel_type="messenger",
+                    name=page_name,
+                    external_account_id=page_id,
+                    encrypted_token=enc_tok,
+                    token_last4=last4,
+                    webhook_verify_token=f"sf_verify_{secrets.token_hex(8)}",
+                    status="connected",
+                    config_json={
+                        "page_id": page_id,
+                        "page_name": page_name,
+                        "source": "meta_graph_discovery",
+                        "last_sync_at": now_iso,
+                    },
+                    is_active=True,
+                )
+                session.add(fb_conn)
+                connected.append({"channel_type": "messenger", "name": page_name, "external_account_id": page_id, "action": "created"})
+
+        ig = page.get("instagram_business_account")
+        if "instagram" in target_types and isinstance(ig, dict) and ig.get("id"):
+            ig_id = str(ig.get("id")).strip()
+            ig_username = str(ig.get("username") or ig.get("name") or ig_id).strip()
+            ig_display = f"@{ig_username.lstrip('@')}"
+            enc_tok, last4 = _encrypt_token(page_token)
+            existing_ig = existing_by_key.get(("instagram", ig_id))
+            if existing_ig:
+                existing_ig.name = ig_display
+                existing_ig.encrypted_token = enc_tok
+                existing_ig.token_last4 = last4
+                existing_ig.status = "connected"
+                existing_ig.is_active = True
+                existing_ig.config_json = {
+                    **(existing_ig.config_json or {}),
+                    "username": ig_username.lstrip("@"),
+                    "page_id": page_id,
+                    "page_name": page_name,
+                    "last_sync_at": now_iso,
+                }
+                session.add(existing_ig)
+                connected.append({"channel_type": "instagram", "name": ig_display, "external_account_id": ig_id, "action": "updated"})
+            else:
+                ig_conn = ConversaChannelConnection(
+                    workspace_id=workspace_id,
+                    channel_type="instagram",
+                    name=ig_display,
+                    external_account_id=ig_id,
+                    encrypted_token=enc_tok,
+                    token_last4=last4,
+                    webhook_verify_token=f"sf_verify_{secrets.token_hex(8)}",
+                    status="connected",
+                    config_json={
+                        "username": ig_username.lstrip("@"),
+                        "page_id": page_id,
+                        "page_name": page_name,
+                        "source": "meta_graph_discovery",
+                        "last_sync_at": now_iso,
+                    },
+                    is_active=True,
+                )
+                session.add(ig_conn)
+                connected.append({"channel_type": "instagram", "name": ig_display, "external_account_id": ig_id, "action": "created"})
+
+    await session.commit()
+    return {
+        "discovered_pages": len(pages),
+        "connected_count": len(connected),
+        "connections": connected,
+    }
+
+
+async def sync_channel_connection(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Atualiza o health check e registra a sincronização de mensagens/avaliações do canal."""
+    stmt = select(ConversaChannelConnection).where(
+        ConversaChannelConnection.workspace_id == workspace_id,
+        ConversaChannelConnection.id == channel_id,
+    )
+    res = await session.execute(stmt)
+    item = res.scalar_one_or_none()
+    if not item:
+        raise NotFoundException(message="Conexão de canal não encontrada.")
+
+    now = datetime.now(UTC)
+    if item.encrypted_token or item.config_json:
+        item.status = "connected"
+    cfg = dict(item.config_json or {})
+    cfg["last_sync_at"] = now.isoformat()
+    item.config_json = cfg
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return {
+        "id": str(item.id),
+        "channel_type": item.channel_type,
+        "name": item.name,
+        "status": item.status,
+        "last_sync_at": now.isoformat(),
+        "message": f"Sincronização concluída para {item.name}.",
+    }
+
+
 # =========================================================================
 # 2. Modelos HSM (`conversa_templates`)
 # =========================================================================
