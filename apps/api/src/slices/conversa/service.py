@@ -67,7 +67,9 @@ from src.slices.conversa.schemas import (
     ConversaThreadUpdate,
 )
 
-META_24H_WINDOW_CHANNELS = {"whatsapp", "whatsapp_cloud", "instagram", "messenger"}
+# Apenas conexões da API Oficial da Meta (WhatsApp Cloud API) exigem Janela de 24h e Modelo HSM.
+# Sessões via QR Code (whatsmeow / evolution) têm envio livre a qualquer momento.
+META_24H_WINDOW_CHANNELS = {"whatsapp_cloud"}
 
 
 def _encrypt_token(raw_token: str | None) -> tuple[str | None, str | None]:
