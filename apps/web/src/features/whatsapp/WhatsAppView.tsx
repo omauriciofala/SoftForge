@@ -53,7 +53,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
       items: [
         {
           id: "instancias",
-          title: "Visão Geral & Instâncias",
+          title: "Visão Geral",
           summary: "Todas as conexões ativas de WhatsApp, Instagram, Facebook e Google",
           icon: IconServer,
         },
@@ -945,7 +945,7 @@ export const WhatsAppView: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div>
               <h2 className="text-lg font-bold tracking-tight text-foreground">
-                Instâncias e Canais Conectados ({totalConnectedCount} ativo
+                Canais Conectados ({totalConnectedCount} ativo
                 {totalConnectedCount === 1 ? "" : "s"})
               </h2>
               <p className="text-xs text-muted-foreground">
