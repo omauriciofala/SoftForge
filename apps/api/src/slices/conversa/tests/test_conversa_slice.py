@@ -206,21 +206,22 @@ async def test_conversa_contacts_manual_name_protection_and_ficha_merge(client: 
 async def test_conversa_inbox_24h_window_guard_and_hsm(client: AsyncClient) -> None:
     """
     Valida a regra da Janela de 24h na Caixa de Entrada 1:1:
-    - Conversa WhatsApp Cloud sem interação inbound nas últimas 24h tem window_open=False.
-    - Tentativa de enviar texto livre com janela fechada retorna 400 WINDOW_24H_CLOSED.
+    - Conversa WhatsApp Gateway (QR Code / "whatsapp") tem window_open=True sempre (sem trava de 24h).
+    - Conversa WhatsApp Cloud API Oficial ("whatsapp_cloud") sem interação inbound nas últimas 24h tem window_open=False.
+    - Tentativa de enviar texto livre com janela fechada em whatsapp_cloud retorna 400 WINDOW_24H_CLOSED.
     - Envio de template HSM com janela fechada é permitido (201).
     - Após mensagem inbound do cliente, window_open passa para True e texto livre é permitido.
     """
     workspace_id, headers = await _setup_workspace(client, "inbox")
 
-    # 1. Criar contato e abrir thread outbound (sem inbound prévio)
+    # 1. Criar contato e abrir thread na API Oficial (whatsapp_cloud) sem inbound prévio
     contact_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
         json={
             "name": "Maria Lead",
             "wa_identity": "5511977776666@s.whatsapp.net",
             "phone": "5511977776666",
-            "channel": "whatsapp",
+            "channel": "whatsapp_cloud",
         },
         headers=headers,
     )
@@ -229,7 +230,7 @@ async def test_conversa_inbox_24h_window_guard_and_hsm(client: AsyncClient) -> N
 
     thread_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/conversa/threads",
-        json={"contact_id": contact_id, "channel": "whatsapp"},
+        json={"contact_id": contact_id, "channel": "whatsapp_cloud"},
         headers=headers,
     )
     assert thread_resp.status_code == 201
@@ -266,7 +267,7 @@ async def test_conversa_inbox_24h_window_guard_and_hsm(client: AsyncClient) -> N
     inbound_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
         json={
-            "channel": "whatsapp",
+            "channel": "whatsapp_cloud",
             "wa_identity": "5511977776666@s.whatsapp.net",
             "phone": "5511977776666",
             "body": "Oi! Pode falar sim.",

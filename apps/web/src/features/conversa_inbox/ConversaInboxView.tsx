@@ -123,18 +123,22 @@ type StatusTabFilter = "open" | "unread" | "resolved" | "all";
 
 const CHANNEL_FILTER_OPTIONS: SearchableOption[] = [
   { value: "all", label: "Todos os canais" },
-  { value: "evolution", label: "WhatsApp (Gateway)" },
-  { value: "whatsapp", label: "WhatsApp Cloud API" },
+  { value: "whatsapp", label: "WhatsApp (QR Code)" },
+  { value: "whatsapp_cloud", label: "WhatsApp Cloud API (Oficial)" },
   { value: "instagram", label: "Instagram Direct" },
   { value: "messenger", label: "Facebook Messenger" },
 ];
 
 const CHANNEL_CREATE_OPTIONS: SearchableOption[] = [
-  { value: "evolution", label: "WhatsApp (Gateway)" },
-  { value: "whatsapp", label: "WhatsApp Cloud API" },
+  { value: "whatsapp", label: "WhatsApp (QR Code)" },
+  { value: "whatsapp_cloud", label: "WhatsApp Cloud API (Oficial)" },
   { value: "instagram", label: "Instagram Direct" },
   { value: "messenger", label: "Facebook Messenger" },
 ];
+
+function hasOfficial24hWindow(channel: string): boolean {
+  return channel === "whatsapp_cloud";
+}
 
 function renderChannelIcon(channel: string, className = "h-3.5 w-3.5") {
   if (channel === "instagram") {
@@ -149,10 +153,10 @@ function renderChannelIcon(channel: string, className = "h-3.5 w-3.5") {
 function formatChannelLabel(channel: string): string {
   switch (channel) {
     case "whatsapp":
-    case "whatsapp_cloud":
-      return "WhatsApp Cloud";
     case "evolution":
       return "WhatsApp";
+    case "whatsapp_cloud":
+      return "WhatsApp Cloud";
     case "instagram":
       return "Instagram";
     case "messenger":
@@ -1054,17 +1058,21 @@ export const ConversaInboxView: React.FC = () => {
                     <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
                       <div className="flex items-center gap-1.5 text-muted-foreground truncate">
                         <span>{formatChannelLabel(t.channel)}</span>
-                        <span>·</span>
-                        <span
-                          className={cn(
-                            "font-medium",
-                            t.window_open
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-amber-600 dark:text-amber-400"
-                          )}
-                        >
-                          {t.window_open ? "24h aberta" : "24h fechada"}
-                        </span>
+                        {hasOfficial24hWindow(t.channel) && (
+                          <>
+                            <span>·</span>
+                            <span
+                              className={cn(
+                                "font-medium",
+                                t.window_open
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-amber-600 dark:text-amber-400"
+                              )}
+                            >
+                              {t.window_open ? "24h aberta" : "24h fechada"}
+                            </span>
+                          </>
+                        )}
                         {t.ai_paused && (
                           <>
                             <span>·</span>
@@ -1149,20 +1157,25 @@ export const ConversaInboxView: React.FC = () => {
                   <p className="text-[11px] text-muted-foreground truncate">
                     <span className="font-mono">
                       {activeThread.contact_phone || activeThread.contact_wa_identity}
-                    </span>{" "}
-                    ·{" "}
-                    <span
-                      className={cn(
-                        "font-medium",
-                        activeThread.window_open
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-amber-600 dark:text-amber-400"
-                      )}
-                    >
-                      {activeThread.window_open
-                        ? "Janela 24h ativa"
-                        : "Fora da janela de 24h (exige HSM)"}
                     </span>
+                    {hasOfficial24hWindow(activeThread.channel) && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <span
+                          className={cn(
+                            "font-medium",
+                            activeThread.window_open
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-amber-600 dark:text-amber-400"
+                          )}
+                        >
+                          {activeThread.window_open
+                            ? "Janela 24h ativa"
+                            : "Fora da janela de 24h (exige HSM)"}
+                        </span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -1417,7 +1430,7 @@ export const ConversaInboxView: React.FC = () => {
                 </div>
               )}
 
-              {!activeThread.window_open ? (
+              {hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open ? (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
                   <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
                     <IconClock className="h-4 w-4 shrink-0" />
