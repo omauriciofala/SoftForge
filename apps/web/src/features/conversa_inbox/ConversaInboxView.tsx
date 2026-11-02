@@ -746,6 +746,39 @@ export const ConversaInboxView: React.FC = () => {
     }
   };
 
+  const [enrichQuery, setEnrichQuery] = useState("");
+  const [enrichingBrasilApi, setEnrichingBrasilApi] = useState(false);
+  const [enrichMessage, setEnrichMessage] = useState<string | null>(null);
+
+  const handleEnrichViaBrasilApi = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!activeWorkspace || !activeContact) return;
+    setEnrichingBrasilApi(true);
+    setEnrichMessage(null);
+    const digits = enrichQuery.replace(/\D/g, "");
+    const payload: { cnpj?: string; cep?: string; auto_ddd: boolean } = { auto_ddd: true };
+    if (digits.length === 14) {
+      payload.cnpj = digits;
+    } else if (digits.length === 8) {
+      payload.cep = digits;
+    }
+    try {
+      await AXIOS_INSTANCE.post(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${activeContact.id}/enrich-brasilapi`,
+        payload
+      );
+      setEnrichQuery("");
+      setEnrichMessage("Ficha enriquecida via BrasilAPI.");
+      await fetchInboxData();
+    } catch (err: any) {
+      setEnrichMessage(
+        err?.response?.data?.message || "Não foi possível consultar na BrasilAPI."
+      );
+    } finally {
+      setEnrichingBrasilApi(false);
+    }
+  };
+
   const handleAddFichaField = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspace || !activeContact || !newFichaKey.trim()) return;
@@ -1753,6 +1786,45 @@ export const ConversaInboxView: React.FC = () => {
                   >
                     <IconPlus className="mr-1.5 h-3.5 w-3.5" />
                     Salvar na Ficha
+                  </Button>
+                </form>
+
+                {/* Enriquecimento Rápido via BrasilAPI (CNPJ / CEP / DDD) */}
+                <form
+                  onSubmit={handleEnrichViaBrasilApi}
+                  className="space-y-2 pt-3 border-t border-border/60"
+                >
+                  <div className="text-xs font-semibold text-foreground">
+                    Enriquecer via BrasilAPI (CNPJ / CEP / DDD)
+                  </div>
+                  <ClearableInput
+                    placeholder="CNPJ (14 díg.) ou CEP (8 díg.)..."
+                    value={enrichQuery}
+                    onChange={(e) => setEnrichQuery(e.target.value)}
+                    onClear={() => setEnrichQuery("")}
+                    className="h-8 text-xs"
+                  />
+                  {enrichMessage && (
+                    <p className="text-[11px] text-muted-foreground">{enrichMessage}</p>
+                  )}
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    className="w-full h-8 text-xs"
+                    disabled={enrichingBrasilApi}
+                  >
+                    <IconRefresh
+                      className={cn(
+                        "mr-1.5 h-3.5 w-3.5",
+                        enrichingBrasilApi && "animate-spin"
+                      )}
+                    />
+                    {enrichingBrasilApi
+                      ? "Consultando BrasilAPI..."
+                      : enrichQuery.trim()
+                        ? "Consultar e Preencher Ficha"
+                        : "Detectar UF/DDD do Telefone"}
                   </Button>
                 </form>
               </>

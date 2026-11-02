@@ -586,6 +586,18 @@ async def create_contact(
             code="CONTACT_IDENTITY_EXISTS",
         )
 
+    initial_ficha = dict(req.ficha or {})
+    try:
+        from src.slices.brasilapi.service import resolve_brazil_ddd_from_phone
+
+        ddd_info = resolve_brazil_ddd_from_phone(req.phone or clean_identity)
+        if ddd_info:
+            initial_ficha.setdefault("ddd", ddd_info[0])
+            initial_ficha.setdefault("uf", ddd_info[1])
+            initial_ficha.setdefault("estado", ddd_info[2])
+    except ImportError:
+        pass
+
     item = ConversaContact(
         workspace_id=workspace_id,
         channel=req.channel,
@@ -596,7 +608,7 @@ async def create_contact(
         name_source=req.name_source,
         source=req.source,
         notes=req.notes,
-        ficha=dict(req.ficha or {}),
+        ficha=initial_ficha,
         avatar_url=req.avatar_url,
     )
     session.add(item)

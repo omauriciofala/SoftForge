@@ -206,6 +206,19 @@ export const ConversaContactsView: React.FC = () => {
     }
   };
 
+  const handleEnrichContactBrasilApi = async (contactId: string) => {
+    if (!activeWorkspace) return;
+    try {
+      await AXIOS_INSTANCE.post(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${contactId}/enrich-brasilapi`,
+        { enrich_ddd: true }
+      );
+      await fetchContacts();
+    } catch (err) {
+      console.error("Erro ao enriquecer contato via BrasilAPI:", err);
+    }
+  };
+
   if (!activeWorkspace) {
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
@@ -413,7 +426,16 @@ export const ConversaContactsView: React.FC = () => {
                         {c.channel}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        {fichaCount > 0 ? `${fichaCount} atributo(s)` : "Vazia"}
+                        <div>
+                          {fichaCount > 0 ? `${fichaCount} atributo(s)` : "Vazia"}
+                        </div>
+                        {(c.ficha?.uf || c.ficha?.razao_social) && (
+                          <div className="text-[10px] font-mono text-primary truncate max-w-[180px]">
+                            {[c.ficha?.uf ? `${c.ficha.uf} (DDD ${c.ficha.ddd || ""})` : null, c.ficha?.razao_social]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <ActionMenu align="right" title={`Ações de ${c.name}`}>
@@ -428,6 +450,12 @@ export const ConversaContactsView: React.FC = () => {
                             onClick={() => handleStartEdit(c)}
                           >
                             Editar Nome (Manual)
+                          </ActionMenuItem>
+                          <ActionMenuItem
+                            icon={<IconRefresh className="h-4 w-4" />}
+                            onClick={() => handleEnrichContactBrasilApi(c.id)}
+                          >
+                            Detectar UF/DDD (BrasilAPI)
                           </ActionMenuItem>
                           <ActionMenuSeparator />
                           <ActionMenuItem

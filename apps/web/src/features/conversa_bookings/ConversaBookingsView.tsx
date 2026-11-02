@@ -110,6 +110,7 @@ export const ConversaBookingsView: React.FC = () => {
         : "compromissos";
 
   const [bookings, setBookings] = useState<ConversaBookingItem[]>([]);
+  const [holidays, setHolidays] = useState<Array<{ date: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -150,6 +151,19 @@ export const ConversaBookingsView: React.FC = () => {
   useEffect(() => {
     fetchBookings();
   }, [fetchBookings]);
+
+  useEffect(() => {
+    const yearMatch = newStartsAt.slice(0, 4);
+    const year = /^\d{4}$/.test(yearMatch) ? yearMatch : String(new Date().getFullYear());
+    AXIOS_INSTANCE.get<Array<{ date: string; name: string }>>(
+      `/api/v1/brasilapi/feriados/${year}`
+    )
+      .then((res) => setHolidays(res.data || []))
+      .catch(() => setHolidays([]));
+  }, [newStartsAt]);
+
+  const selectedDatePrefix = newStartsAt.slice(0, 10);
+  const matchingHoliday = holidays.find((h) => h.date === selectedDatePrefix);
 
   const handleCreateBooking = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -370,6 +384,11 @@ export const ConversaBookingsView: React.FC = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {matchingHoliday && (
+              <div className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-600 dark:text-amber-400">
+                <strong>Atenção (Feriado Nacional — BrasilAPI):</strong> A data selecionada ({matchingHoliday.date}) coincide com o feriado nacional <strong>{matchingHoliday.name}</strong>.
+              </div>
+            )}
             <form onSubmit={handleCreateBooking} className="grid gap-4 md:grid-cols-5">
               <div className="space-y-1.5 md:col-span-2">
                 <label className="text-xs font-medium text-muted-foreground">

@@ -599,7 +599,20 @@ async def _bridge_contact_to_conversa(
     c_res = await session.execute(c_stmt)
     contact = c_res.scalars().first()
 
+    ddd_meta: tuple[str, str, str] | None = None
+    try:
+        from src.slices.brasilapi.service import resolve_brazil_ddd_from_phone
+
+        ddd_meta = resolve_brazil_ddd_from_phone(clean_phone)
+    except ImportError:
+        ddd_meta = None
+
     if not contact:
+        initial_ficha: dict[str, Any] = {}
+        if ddd_meta:
+            initial_ficha["ddd"] = ddd_meta[0]
+            initial_ficha["uf"] = ddd_meta[1]
+            initial_ficha["estado"] = ddd_meta[2]
         contact = ConversaContact(
             workspace_id=workspace_id,
             channel="whatsapp",
@@ -608,7 +621,7 @@ async def _bridge_contact_to_conversa(
             name=cand_name or clean_phone,
             name_source="perfil",
             source="organico",
-            ficha={},
+            ficha=initial_ficha,
         )
         session.add(contact)
         await session.flush()
@@ -617,6 +630,13 @@ async def _bridge_contact_to_conversa(
             contact.name = cand_name
         if not contact.phone:
             contact.phone = clean_phone
+        if ddd_meta:
+            ficha_copy = dict(contact.ficha or {})
+            if "uf" not in ficha_copy:
+                ficha_copy["ddd"] = ddd_meta[0]
+                ficha_copy["uf"] = ddd_meta[1]
+                ficha_copy["estado"] = ddd_meta[2]
+                contact.ficha = ficha_copy
         session.add(contact)
 
     return contact

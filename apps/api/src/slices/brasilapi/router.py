@@ -1,0 +1,152 @@
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.database import get_db
+from src.slices.brasilapi.schemas import (
+    BrasilApiBankItem,
+    BrasilApiCepResponse,
+    BrasilApiCnpjResponse,
+    BrasilApiContactEnrichRequest,
+    BrasilApiDddResponse,
+    BrasilApiFeriadoItem,
+    BrasilApiIbgeMunicipioItem,
+    BrasilApiIbgeUfItem,
+    BrasilApiStatusResponse,
+)
+from src.slices.brasilapi.service import (
+    enrich_conversa_contact_via_brasilapi,
+    get_brasilapi_status,
+    lookup_banks,
+    lookup_cep,
+    lookup_cnpj,
+    lookup_ddd,
+    lookup_feriados,
+    lookup_ibge_municipios,
+    lookup_ibge_ufs,
+)
+from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.models import User
+from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+router = APIRouter(prefix="/api/v1", tags=["BrasilAPI (Dados Públicos & Enriquecimento)"])
+
+
+@router.get(
+    "/brasilapi/status",
+    response_model=BrasilApiStatusResponse,
+    summary="Status e catálogo de serviços da fatia BrasilAPI",
+)
+async def brasilapi_status_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> BrasilApiStatusResponse:
+    _ = current_user
+    return get_brasilapi_status()
+
+
+@router.get(
+    "/brasilapi/cnpj/{cnpj}",
+    response_model=BrasilApiCnpjResponse,
+    summary="Consultar dados cadastrais e societários de um CNPJ na Receita Federal",
+)
+async def brasilapi_cnpj_endpoint(
+    cnpj: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> BrasilApiCnpjResponse:
+    _ = current_user
+    return await lookup_cnpj(cnpj)
+
+
+@router.get(
+    "/brasilapi/cep/{cep}",
+    response_model=BrasilApiCepResponse,
+    summary="Consultar endereço e coordenadas geográficas de um CEP (v2 Multi-Provider)",
+)
+async def brasilapi_cep_endpoint(
+    cep: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> BrasilApiCepResponse:
+    _ = current_user
+    return await lookup_cep(cep)
+
+
+@router.get(
+    "/brasilapi/ddd/{ddd}",
+    response_model=BrasilApiDddResponse,
+    summary="Consultar Estado (UF) e municípios de um DDD brasileiro",
+)
+async def brasilapi_ddd_endpoint(
+    ddd: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> BrasilApiDddResponse:
+    _ = current_user
+    return await lookup_ddd(ddd)
+
+
+@router.get(
+    "/brasilapi/feriados/{ano}",
+    response_model=list[BrasilApiFeriadoItem],
+    summary="Listar feriados nacionais brasileiros de um ano",
+)
+async def brasilapi_feriados_endpoint(
+    ano: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[BrasilApiFeriadoItem]:
+    _ = current_user
+    return await lookup_feriados(ano)
+
+
+@router.get(
+    "/brasilapi/banks",
+    response_model=list[BrasilApiBankItem],
+    summary="Listar bancos brasileiros compensados (COMPE e ISPB)",
+)
+async def brasilapi_banks_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+    q: str | None = Query(default=None),
+) -> list[BrasilApiBankItem]:
+    _ = current_user
+    return await lookup_banks(q)
+
+
+@router.get(
+    "/brasilapi/ibge/uf",
+    response_model=list[BrasilApiIbgeUfItem],
+    summary="Listar as 27 Unidades Federativas do Brasil (IBGE)",
+)
+async def brasilapi_ibge_uf_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[BrasilApiIbgeUfItem]:
+    _ = current_user
+    return await lookup_ibge_ufs()
+
+
+@router.get(
+    "/brasilapi/ibge/municipios/{uf}",
+    response_model=list[BrasilApiIbgeMunicipioItem],
+    summary="Listar municípios do IBGE de uma Unidade Federativa",
+)
+async def brasilapi_ibge_municipios_endpoint(
+    uf: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[BrasilApiIbgeMunicipioItem]:
+    _ = current_user
+    return await lookup_ibge_municipios(uf)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/contacts/{contact_id}/enrich-brasilapi",
+    summary="Enriquecer a Ficha de Qualificação de um contato do Conversa com CNPJ, CEP e DDD",
+)
+async def brasilapi_enrich_contact_endpoint(
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    req: BrasilApiContactEnrichRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    _ = membership
+    return await enrich_conversa_contact_via_brasilapi(session, workspace_id, contact_id, req)
