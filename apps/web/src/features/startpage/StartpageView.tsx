@@ -71,7 +71,15 @@ export const StartpageView: React.FC = () => {
   const [search, setSearch] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
+  const [now, setNow] = useState<Date>(() => new Date());
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
 
@@ -315,16 +323,45 @@ export const StartpageView: React.FC = () => {
     return user.full_name.trim().split(/\s+/)[0];
   }, [user?.full_name]);
 
+  const formattedTime = useMemo(
+    () =>
+      now.toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    [now]
+  );
+
+  const formattedDate = useMemo(() => {
+    const raw = now.toLocaleDateString("pt-BR", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }, [now]);
+
+  const periodGreeting = useMemo(() => {
+    const h = now.getHours();
+    if (h >= 5 && h < 12) return "Bom dia";
+    if (h >= 12 && h < 18) return "Boa tarde";
+    return "Boa noite";
+  }, [now]);
+
   return (
     <div className="flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] px-6 py-12 bg-background overflow-y-auto">
       <div className="w-full max-w-4xl mx-auto flex flex-col items-center space-y-10">
-        {/* Saudação e Contexto do Workspace */}
-        <div className="text-center space-y-2">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {activeWorkspace?.name || "Workspace Principal"} · Startpage do Sistema
+        {/* Relógio, Data por Extenso e Saudação Curta */}
+        <div className="text-center space-y-1.5">
+          <div className="text-5xl sm:text-6xl font-bold tracking-tight tabular-nums text-foreground leading-none">
+            {formattedTime}
+          </div>
+          <p className="text-sm font-medium text-muted-foreground">
+            {formattedDate}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
-            Olá, {firstName}. O que vamos acessar agora?
+          <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-foreground pt-1">
+            {periodGreeting}, {firstName}
           </h1>
         </div>
 
@@ -485,21 +522,7 @@ export const StartpageView: React.FC = () => {
         </div>
 
         {/* Grade de Ícones dos Aplicativos do Sistema */}
-        <div className="w-full space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Aplicativos do Sistema ({filteredApps.length})
-            </h2>
-            <button
-              type="button"
-              onClick={() => navigate("/assistente")}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-            >
-              <IconSparkles size={14} stroke={1.8} />
-              Ir para o Assistente IA
-            </button>
-          </div>
-
+        <div className="w-full">
           {filteredApps.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
               {filteredApps.map((tile) => {
