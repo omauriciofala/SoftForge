@@ -146,7 +146,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     }
 
     const matchedFeature = resolveFeatureBySlug(first, accessibleFeatures);
-    const resolvedAppId = matchedFeature?.appId || "core";
+    const defaultRootAppId = registeredApps.some((a) => a.id === "home")
+      ? "home"
+      : "core";
+    const resolvedAppId =
+      matchedFeature?.appId || (first ? "core" : defaultRootAppId);
     return {
       appId: resolvedAppId,
       matchedFeature,
