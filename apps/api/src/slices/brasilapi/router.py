@@ -32,7 +32,7 @@ from src.slices.auth.models import User
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
-router = APIRouter(prefix="/api/v1", tags=["BrasilAPI (Dados Públicos & Enriquecimento)"])
+router = APIRouter(tags=["BrasilAPI (Dados Públicos & Enriquecimento)"])
 
 
 @router.get(

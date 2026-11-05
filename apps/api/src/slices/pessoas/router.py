@@ -28,7 +28,7 @@ from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(
-    prefix="/api/v1/workspaces/{workspace_id}/pessoas",
+    prefix="/workspaces/{workspace_id}/pessoas",
     tags=["Pessoas (Cadastro Único PF/PJ, Clientes, Fornecedores, Colaboradores, Grupos)"],
 )
 
