@@ -489,7 +489,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "FinancasAccountsView",
     category: "addon",
     order: 50,
-    showInSidebar: true,
+    showInSidebar: false,
   },
   financas_cost_centers: {
     id: "financas_cost_centers",
@@ -501,7 +501,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "FinancasCostCentersView",
     category: "addon",
     order: 60,
-    showInSidebar: true,
+    showInSidebar: false,
   },
   financas_categories: {
     id: "financas_categories",
@@ -513,7 +513,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "FinancasCategoriesView",
     category: "addon",
     order: 70,
-    showInSidebar: true,
+    showInSidebar: false,
   },
 };
 

@@ -29,7 +29,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   icon: IconBuildingBank,
   category: "addon",
   order: 50,
-  showInSidebar: true,
+  showInSidebar: false,
 };
 
 const ACCOUNT_TYPE_FILTER_OPTIONS: SearchableOption[] = [
