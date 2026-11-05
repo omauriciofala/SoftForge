@@ -4,7 +4,10 @@ import {
   IconArrowDown,
   IconArrowRight,
   IconArrowUp,
+  IconArrowsLeftRight,
+  IconBoxMultiple,
   IconBuildingBank,
+  IconBuildingWarehouse,
   IconChartPie,
   IconCheck,
   IconChevronRight,
@@ -15,6 +18,7 @@ import {
   IconLock,
   IconPlus,
   IconRefresh,
+  IconScale,
   IconSettings,
   IconShieldCheck,
   IconTrash,
@@ -454,6 +458,44 @@ const PESSOAS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
   },
 ];
 
+const SUPRIMENTOS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "suprimentos_depositos",
+    title: "Depósitos Físicos",
+    description: "Árvore P1 Central -> P2 Regional -> P3 Depósito Físico / Técnico",
+    href: "/app/suprimentos/depositos",
+    icon: IconBuildingWarehouse,
+  },
+  {
+    id: "suprimentos_departamentos",
+    title: "Departamentos / Setores",
+    description: "Setores operacionais de almoxarifado, rede externa, POP e frota",
+    href: "/app/suprimentos/departamentos",
+    icon: IconFolders,
+  },
+  {
+    id: "suprimentos_tipos_movimentacao",
+    title: "Tipos de Movimentação",
+    description: "Naturezas de Entrada, Saída, Transferência e Ajuste de Inventário",
+    href: "/app/suprimentos/tipos-movimentacao",
+    icon: IconArrowsLeftRight,
+  },
+  {
+    id: "suprimentos_unidades",
+    title: "Unidades de Medida",
+    description: "Unidades de controle de materiais e serviços (UN, M, CX, RL, KG, SV)",
+    href: "/app/suprimentos/unidades",
+    icon: IconScale,
+  },
+  {
+    id: "suprimentos_aplicacoes",
+    title: "Aplicações no App",
+    description: "Conferência e conciliação de materiais aplicados por técnicos no App",
+    href: "/app/suprimentos/aplicacoes",
+    icon: IconBoxMultiple,
+  },
+];
+
 interface SliceParamPresetField {
   key: string;
   label: string;
@@ -604,7 +646,8 @@ type ActiveModalType =
   | { kind: "permissions" };
 
 export interface SliceSettingsDrawerProps {
-  open: boolean;
+  open?: boolean;
+  isOpen?: boolean;
   onClose: () => void;
   sliceId: string;
   sliceLabel: string;
@@ -613,13 +656,15 @@ export interface SliceSettingsDrawerProps {
 }
 
 export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
-  open,
+  open: openProp,
+  isOpen,
   onClose,
   sliceId,
   sliceLabel,
   sliceSlug,
   customSlot,
 }) => {
+  const open = openProp ?? isOpen ?? false;
   const { activeWorkspace } = useWorkspaces();
   const { navigate } = useRouter();
 
@@ -902,9 +947,11 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
   const isFinancasSlice = sliceId.startsWith("financas_");
   const isPessoasSlice = sliceId.startsWith("pessoas_");
+  const isSuprimentosSlice = sliceId.startsWith("suprimentos_");
   const hasAuxSection =
     isFinancasSlice ||
     isPessoasSlice ||
+    isSuprimentosSlice ||
     sliceId === "conversa_pipeline" ||
     auxDefinitions.length > 0 ||
     Boolean(customSlot);
@@ -1047,6 +1094,45 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
 
                   {isPessoasSlice &&
                     PESSOAS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
+                  {isSuprimentosSlice &&
+                    SUPRIMENTOS_AUXILIARY_ROUTES.map((item) => {
                       const ItemIcon = item.icon;
                       const isCurrentAux = sliceId === item.id;
                       return (

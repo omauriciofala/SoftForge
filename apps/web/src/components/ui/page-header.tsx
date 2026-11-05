@@ -132,6 +132,8 @@ export interface ListingHeaderProps extends PageHeaderProps {
   primaryActionLabel?: string;
   onPrimaryAction?: () => void;
   primaryActionIcon?: React.ReactNode;
+  count?: number;
+  countLabel?: string;
 }
 
 export const ListingHeader: React.FC<ListingHeaderProps> = ({
@@ -172,9 +174,12 @@ export interface ListingFiltersProps {
   onTabChange?: (tabId: string) => void;
   leftSlot?: React.ReactNode;
   searchValue?: string;
+  search?: string;
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
   rightSlot?: React.ReactNode;
+  children?: React.ReactNode;
+  onReset?: () => void;
   kebabMenu?: React.ReactNode;
   className?: string;
 }
@@ -184,13 +189,17 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   activeTab,
   onTabChange,
   leftSlot,
-  searchValue = "",
+  searchValue,
+  search,
   onSearchChange,
   searchPlaceholder = "Buscar registros...",
   rightSlot,
+  children,
   kebabMenu,
   className,
 }) => {
+  const effectiveSearch = search !== undefined ? search : searchValue ?? "";
+  const effectiveRightSlot = rightSlot ?? children;
   return (
     <div
       className={cn(
@@ -234,7 +243,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
         {onSearchChange && (
           <ClearableInput
-            value={searchValue}
+            value={effectiveSearch}
             onChange={(e) => onSearchChange(e.target.value)}
             onClear={() => onSearchChange("")}
             placeholder={searchPlaceholder}
@@ -243,7 +252,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
             className="h-8 text-xs"
           />
         )}
-        {rightSlot}
+        {effectiveRightSlot}
         {kebabMenu}
       </div>
     </div>
