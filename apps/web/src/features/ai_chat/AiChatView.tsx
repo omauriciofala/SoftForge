@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "ai_chat",
+  appId: "home",
   slug: "assistente",
   aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
   label: "Assistente IA",

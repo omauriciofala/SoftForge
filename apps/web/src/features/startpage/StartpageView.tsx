@@ -28,9 +28,9 @@ import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "startpage",
-  appId: "core",
+  appId: "home",
   slug: "inicio",
-  aliases: ["startpage", "home", "launchpad"],
+  aliases: ["startpage", "launchpad"],
   label: "Início",
   icon: IconHome,
   category: "core",
@@ -125,44 +125,42 @@ export const StartpageView: React.FC = () => {
   );
 
   const appTiles = useMemo<StartpageAppTile[]>(() => {
-    const tiles: StartpageAppTile[] = registeredApps.map((app) => {
-      const featureKeywords = app.features.flatMap((f) => [
-        f.label,
-        f.slug,
-        f.id,
-        ...(f.aliases || []),
-      ]);
-      const defaultPath =
-        app.id === "core"
-          ? "/assistente"
-          : app.defaultPath;
+    const tiles: StartpageAppTile[] = registeredApps
+      .filter((app) => app.id !== "home")
+      .map((app) => {
+        const featureKeywords = app.features.flatMap((f) => [
+          f.label,
+          f.slug,
+          f.id,
+          ...(f.aliases || []),
+        ]);
 
-      return {
-        id: `app:${app.id}`,
-        appId: app.id,
-        href: defaultPath,
-        label: app.label,
-        subtitle: app.subtitle,
-        description: app.description,
-        icon: app.icon,
-        keywords: [
-          app.label,
-          app.subtitle,
-          app.description,
-          app.slug,
-          app.id,
-          ...(app.aliases || []),
-          ...featureKeywords,
-        ]
-          .filter(Boolean)
-          .map((k) => k.toLowerCase()),
-        openInNewTab: app.id !== "core",
-      };
-    });
+        return {
+          id: `app:${app.id}`,
+          appId: app.id,
+          href: app.defaultPath,
+          label: app.label,
+          subtitle: app.subtitle,
+          description: app.description,
+          icon: app.icon,
+          keywords: [
+            app.label,
+            app.subtitle,
+            app.description,
+            app.slug,
+            app.id,
+            ...(app.aliases || []),
+            ...featureKeywords,
+          ]
+            .filter(Boolean)
+            .map((k) => k.toLowerCase()),
+          openInNewTab: app.id !== "home",
+        };
+      });
 
     tiles.push({
       id: "docs",
-      appId: "core",
+      appId: "home",
       href: "/docs",
       label: "Documentação",
       subtitle: "OpenAPI 3.1",
@@ -292,8 +290,8 @@ export const StartpageView: React.FC = () => {
     const defaultAppHref = parentApp?.defaultPath || tile.href;
 
     openOrFocusAppTab(tile.appId, defaultAppHref, {
-      currentAppId: "core",
-      navigateToSliceHref: tile.appId === "core" ? tile.href : undefined,
+      currentAppId: "home",
+      navigateToSliceHref: tile.appId === "home" ? tile.href : undefined,
       onSameTabNavigate: navigate,
     });
   };
@@ -303,7 +301,7 @@ export const StartpageView: React.FC = () => {
     const defaultAppHref = parentApp?.defaultPath || screen.href;
 
     openOrFocusAppTab(screen.appId, defaultAppHref, {
-      currentAppId: "core",
+      currentAppId: "home",
       navigateToSliceHref: screen.href,
       onSameTabNavigate: navigate,
     });
@@ -312,10 +310,10 @@ export const StartpageView: React.FC = () => {
   const handleAskAssistant = () => {
     const q = search.trim();
     if (!q) {
-      navigate("/assistente");
+      navigate("/app/home/assistente");
       return;
     }
-    navigate(`/assistente?q=${encodeURIComponent(q)}`);
+    navigate(`/app/home/assistente?q=${encodeURIComponent(q)}`);
   };
 
   const firstName = useMemo(() => {
@@ -441,7 +439,7 @@ export const StartpageView: React.FC = () => {
                     const ScreenIcon = screen.icon;
                     const isSelected = idx === selectedIndex;
                     const isOpenInOtherTab =
-                      screen.appId !== "core" && openAppTabs.has(screen.appId);
+                      screen.appId !== "home" && openAppTabs.has(screen.appId);
 
                     return (
                       <button
@@ -528,7 +526,7 @@ export const StartpageView: React.FC = () => {
               {filteredApps.map((tile) => {
                 const AppIcon = tile.icon;
                 const isOpenInOtherTab =
-                  tile.appId !== "core" && openAppTabs.has(tile.appId);
+                  tile.appId !== "home" && openAppTabs.has(tile.appId);
 
                 return (
                   <a

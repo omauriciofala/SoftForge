@@ -106,6 +106,16 @@ export interface RegisteredFeature extends FeatureMetadata {
  * (`/app/<app.slug>/<slice.slug>`, ou `/<slice.slug>` para o App `core`).
  */
 export const APP_CATALOG: Record<string, AppMetadata> = {
+  home: {
+    id: "home",
+    slug: "home",
+    aliases: ["startpage", "launchpad"],
+    label: "Home",
+    subtitle: "Início & Assistente IA",
+    description: "Startpage do sistema, busca rápida de aplicativos e Assistente de Inteligência Artificial.",
+    icon: IconHome,
+    order: 0,
+  },
   core: {
     id: "core",
     slug: "",
@@ -176,13 +186,13 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
  */
 const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
-  // APP: SoftForge Core (`appId: "core"`)
+  // APP: Home (`appId: "home"`)
   // =========================================================================
   startpage: {
     id: "startpage",
-    appId: "core",
+    appId: "home",
     slug: "inicio",
-    aliases: ["startpage", "home", "launchpad"],
+    aliases: ["startpage", "launchpad"],
     label: "Início",
     icon: IconHome,
     exportName: "StartpageView",
@@ -193,7 +203,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   ai_chat: {
     id: "ai_chat",
-    appId: "core",
+    appId: "home",
     slug: "assistente",
     aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
     label: "Assistente IA",
@@ -204,6 +214,10 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     customShellLayout: true,
   },
+
+  // =========================================================================
+  // APP: SoftForge Core (`appId: "core"`)
+  // =========================================================================
   projects: {
     id: "projects",
     appId: "core",
