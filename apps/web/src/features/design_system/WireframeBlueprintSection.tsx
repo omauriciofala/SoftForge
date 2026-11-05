@@ -289,6 +289,9 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 text-[10px] text-muted-foreground">
                     <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
+                      [🏠 Home 32×32]
+                    </span>
+                    <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
                       [⠿ Apps Ctrl+K]
                     </span>
                     <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
