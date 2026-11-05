@@ -1,13 +1,20 @@
 import React from "react";
 import {
+  IconArrowsLeftRight,
+  IconArrowDownLeft,
+  IconArrowUpRight,
   IconBell,
   IconBolt,
   IconBrain,
   IconBrandWhatsapp,
+  IconBuildingBank,
   IconCalendarEvent,
   IconChartBar,
+  IconChartPie,
+  IconCoins,
   IconCreditCard,
   IconDatabase,
+  IconFileSpreadsheet,
   IconFolders,
   IconInbox,
   IconKey,
@@ -102,6 +109,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Caixa de entrada omnichannel, WhatsApp, Social, Pipeline Kanban e Agente IA.",
     icon: IconMessages,
     order: 2,
+  },
+  financas: {
+    id: "financas",
+    slug: "financas",
+    aliases: ["fi", "financeiro", "gestao-financeira", "caixa"],
+    label: "Finanças",
+    subtitle: "Gestão Financeira & Caixa",
+    description: "Fluxo de Caixa, Extrato de Movimentações, Contas a Pagar/Receber, Carteiras, Centros de Custo e Categorias.",
+    icon: IconCoins,
+    order: 3,
   },
 };
 
@@ -410,6 +427,94 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 95,
     showInSidebar: true,
   },
+
+  // =========================================================================
+  // APP: Finanças (`appId: "financas"` — rotas `/app/financas/<slug>`)
+  // =========================================================================
+  financas_cash_flow: {
+    id: "financas_cash_flow",
+    appId: "financas",
+    slug: "fluxo-de-caixa",
+    aliases: ["cash_flow", "cash-flow", "fluxo"],
+    label: "Fluxo de Caixa",
+    icon: IconArrowsLeftRight,
+    exportName: "FinancasCashFlowView",
+    category: "addon",
+    order: 10,
+    showInSidebar: true,
+  },
+  financas_statement: {
+    id: "financas_statement",
+    appId: "financas",
+    slug: "extrato",
+    aliases: ["statement", "extrato-movimentacoes", "movimentacoes"],
+    label: "Extrato de Movimentações",
+    icon: IconFileSpreadsheet,
+    exportName: "FinancasStatementView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+  },
+  financas_payables: {
+    id: "financas_payables",
+    appId: "financas",
+    slug: "contas-a-pagar",
+    aliases: ["payables", "despesas", "pagar"],
+    label: "Contas a Pagar",
+    icon: IconArrowUpRight,
+    exportName: "FinancasPayablesView",
+    category: "addon",
+    order: 30,
+    showInSidebar: true,
+  },
+  financas_receivables: {
+    id: "financas_receivables",
+    appId: "financas",
+    slug: "contas-a-receber",
+    aliases: ["receivables", "receitas", "receber"],
+    label: "Contas a Receber",
+    icon: IconArrowDownLeft,
+    exportName: "FinancasReceivablesView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+  },
+  financas_accounts: {
+    id: "financas_accounts",
+    appId: "financas",
+    slug: "contas",
+    aliases: ["accounts", "carteiras", "bancos", "cadastros-de-contas"],
+    label: "Cadastros de Contas",
+    icon: IconBuildingBank,
+    exportName: "FinancasAccountsView",
+    category: "addon",
+    order: 50,
+    showInSidebar: true,
+  },
+  financas_cost_centers: {
+    id: "financas_cost_centers",
+    appId: "financas",
+    slug: "centros-de-custo",
+    aliases: ["costcenters", "cost_centers", "centro-de-custos"],
+    label: "Centro de Custos",
+    icon: IconChartPie,
+    exportName: "FinancasCostCentersView",
+    category: "addon",
+    order: 60,
+    showInSidebar: true,
+  },
+  financas_categories: {
+    id: "financas_categories",
+    appId: "financas",
+    slug: "categorias",
+    aliases: ["categories", "financial_categories", "categorias-financeiras", "naturezas"],
+    label: "Categorias Financeiras",
+    icon: IconFolders,
+    exportName: "FinancasCategoriesView",
+    category: "addon",
+    order: 70,
+    showInSidebar: true,
+  },
 };
 
 // Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx
@@ -498,7 +603,11 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     const resolvedAppId =
       customMeta.appId ||
       catalogEntry?.appId ||
-      (featureId.startsWith("conversa_") ? "conversa" : "core");
+      (featureId.startsWith("conversa_")
+        ? "conversa"
+        : featureId.startsWith("financas_")
+          ? "financas"
+          : "core");
     const canonicalSlug =
       customMeta.slug || catalogEntry?.slug || slugifySliceName(featureId);
     const aliasSet = new Set<string>([
