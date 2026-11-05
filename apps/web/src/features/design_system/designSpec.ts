@@ -26,6 +26,13 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
       "Regras visuais e padrões de UI/UX para humanos e agentes.",
   },
   {
+    id: "wireframe",
+    title: "Wireframe & Esqueleto",
+    groupId: "fundamentos",
+    summary:
+      "Planta baixa de margens, áreas, zonas e cotas do esqueleto.",
+  },
+  {
     id: "cores-tokens",
     title: "Cores, Tokens & Status",
     groupId: "fundamentos",
@@ -179,6 +186,26 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
   2. Zebra Striping suave e destaque em **amarelo suave** (\`.row-active\`) quando o menu Kebab da linha está aberto.
   3. Rodapé de paginação posicionado **do lado de fora** da moldura da tabela.
+
+---
+
+## 6. Wireframe Estrutural, Zonas e Cotas de Layout (Blueprint — \`/design-system/wireframe\`)
+
+| Zona | Componente / Área do Esqueleto | Altura (\`H\`) | Largura (\`W\`) | Margens, Paddings e Gaps | Classes Tailwind Oficiais |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **\`ZONA 1\`** | **Sidebar Principal (\`<aside>\`)** | \`100vh\` (\`h-screen\`) | \`240px\` (\`w-60\` exp.) / \`56px\` (\`w-14\` rec.) | Fixa no topo (\`top-0\`), borda direita \`1px\` | \`sticky top-0 h-screen w-60 / w-14 border-r bg-card z-20\` |
+| **\`ZONA 1.1\`** | **Brand Header do App Ativo** | \`56px\` (\`h-14\`) | \`100%\` da Sidebar | Padding H: \`14px\` (\`px-3.5\`) / \`4px\` (\`px-1\`) | \`h-14 border-b border-border px-3.5 flex items-center\` |
+| **\`ZONA 1.2\`** | **Seletor de Workspace** | \`~44px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Select: \`28px\` (\`h-7\`) | \`px-2.5 py-2 border-b border-border bg-muted/30\` |
+| **\`ZONA 1.3\`** | **Navegação de Slices (\`<nav>\`)** | \`flex-1\` | \`100%\` da Sidebar | Container: \`px-2 py-1.5 space-y-0.5\` • Item: \`px-2.5 py-1.5\` (\`14px\`) | \`px-2 py-1.5 space-y-0.5 text-sm\` |
+| **\`ZONA 1.4\`** | **Rodapé de Perfil & Sessão** | \`~45px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Avatar: \`28x28px\` | \`border-t border-border bg-muted/20 px-2.5 py-2\` |
+| **\`ZONA 2\`** | **Topbar Global (\`<header>\`)** | \`56px\` (\`h-14\`) | \`calc(100vw - ZONA 1)\` | Padding H: \`24px\` (\`px-6\`) • Botões: \`32x32px\` (\`h-8 w-8\`) | \`h-14 sticky top-0 z-20 border-b bg-card/95 px-6\` |
+| **\`ZONA 3\`** | **Sub-Sidebar Contextual (\`<SecondarySidebar />\` )** | \`calc(100vh - 56px)\` | \`224px\` (\`w-56\`) ou \`0px\` | Topo busca: \`p-2.5\` (\`10px\`) • Nav: \`px-2 py-2 space-y-2\` | \`w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r\` |
+| **\`ZONA 4\`** | **Área Útil Principal (\`<main>\`)** | \`flex-1\` (fluida) | \`calc(100vw - ZONA 1 - ZONA 3)\` | Padding externo: \`24px\` (\`p-6\`) • Container: \`max-w-6xl mx-auto space-y-6\` (\`24px\`) | \`flex-1 p-6 bg-background min-w-0\` |
+| **\`ZONA 4.1\`** | **Topo de Página (\`<PageHeader />\` / \`<ListingHeader />\` )** | \`~56px\` (fluida) | \`100%\` do container | Padding inferior: \`16px\` (\`pb-4\`) • Gap: \`16px\` (\`gap-4\`) • Sem Card | \`flex items-center justify-between gap-4 border-b pb-4\` |
+| **\`ZONA 4.2\`** | **Barra de Indicadores (\`<KpiGrid />\` / \`<KpiCard />\` )** | \`~68px\` | \`100%\` (\`2\` a \`5\` colunas) | Gap entre cards: \`12px\` (\`gap-3\`) • Card: \`px-4 py-3\` (\`16px × 12px\`) | \`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3\` |
+| **\`ZONA 4.3\`** | **Barra de Filtros (\`<ListingFilters />\` )** | \`~48px\` | \`100%\` do container | Padding: \`14px × 8px\` (\`px-3.5 py-2\`) • Busca: \`h-8 w-64\` (\`32px × 256px\`) | \`rounded-lg border border-border bg-card px-3.5 py-2\` |
+| **\`ZONA 4.4\`** | **Tabela Canônica (\`<DataTableCard />\` ) + Paginação** | Fluida | \`100%\` do container | 1ª Coluna Ações: \`48px\` (\`w-12\`) • Células: \`py-2 px-3\` • Paginação externa: \`space-y-2.5\` | \`overflow-x-auto rounded-lg border border-border bg-card\` |
+| **\`ZONA 5\`** | **Menu Drawer Auxiliar (\`<SliceSettingsDrawer />\` )** | \`100vh\` (\`inset-y-0\`) | \`512px\` (\`max-w-lg\`) | Header: \`px-5 py-4\` • Body: \`p-5 space-y-6\` • Footer: \`p-4\` | \`fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l bg-card\` |
 `;
 
 export const CODE_SNIPPETS = {

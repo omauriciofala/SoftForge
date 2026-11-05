@@ -23,6 +23,7 @@ import {
   DESIGN_SUB_NAV,
   type DesignSectionMeta,
 } from "./designSpec";
+import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import {
   IconAlertTriangle,
   IconBell,
@@ -538,12 +539,20 @@ export const DesignSystemView: React.FC = () => {
                 ]}
               />
 
+              <WireframeBlueprintSection
+                showOpenDedicatedButton={true}
+                onOpenDedicated={() => navigate("/design-system/wireframe")}
+              />
+
               <DesignMdDocumentBox
                 title="DESIGN.md (Especificação Oficial na Raiz do Repositório)"
                 markdown={DESIGN_MD_RAW}
               />
             </div>
           )}
+
+          {/* 1.5. SEÇÃO: WIREFRAME & ESQUELETO DE LAYOUT */}
+          {activeSection.id === "wireframe" && <WireframeBlueprintSection />}
 
           {/* 2. SEÇÃO: CORES, TOKENS & STATUS */}
           {activeSection.id === "cores-tokens" && (

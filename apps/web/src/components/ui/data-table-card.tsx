@@ -9,6 +9,7 @@ export interface EmptyStateProps {
   icon?: React.ReactNode;
   actionLabel?: string;
   onAction?: () => void;
+  action?: React.ReactNode;
   className?: string;
 }
 
@@ -18,6 +19,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   icon,
   actionLabel,
   onAction,
+  action,
   className,
 }) => {
   return (
@@ -34,10 +36,15 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       {description && (
         <p className="mt-1 max-w-md text-xs text-muted-foreground">{description}</p>
       )}
-      {actionLabel && onAction && (
-        <Button size="sm" variant="outline" onClick={onAction} className="mt-4 h-8 text-xs">
-          {actionLabel}
-        </Button>
+      {action ? (
+        <div className="mt-4">{action}</div>
+      ) : (
+        actionLabel &&
+        onAction && (
+          <Button size="sm" variant="outline" onClick={onAction} className="mt-4 h-8 text-xs">
+            {actionLabel}
+          </Button>
+        )
       )}
     </div>
   );
