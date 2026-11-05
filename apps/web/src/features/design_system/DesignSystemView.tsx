@@ -1617,7 +1617,7 @@ export const DesignSystemView: React.FC = () => {
               </Card>
 
               {demoModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
+                <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
                   <Card className="w-full max-w-md border-border shadow-xl">
                     <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
                       <div className="flex items-center gap-2">

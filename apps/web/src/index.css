@@ -72,3 +72,11 @@
 .text-\[13px\] {
   font-size: calc(13px * var(--sf-font-scale, 1)) !important;
 }
+
+/* Protege overlays, modais e drawers de tela cheia (fixed inset-0 / inset-y-0) contra margin-top/bottom injetado por .space-y-* */
+.fixed.inset-0,
+.fixed.inset-y-0,
+[class*="space-y-"] > .fixed {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}

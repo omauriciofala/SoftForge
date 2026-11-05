@@ -421,7 +421,7 @@ export const KnowledgeView: React.FC = () => {
 
       {/* MODAL DE INGESTÃO */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 m-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-card text-card-foreground border border-border rounded-xl shadow-2xl max-w-xl w-full p-6 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-bold text-base flex items-center gap-2">

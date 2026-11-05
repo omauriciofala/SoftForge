@@ -8,7 +8,12 @@ import { Input } from "@/components/ui/input";
 import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
-import { updateDocumentTitle, useRouter } from "@/core/router";
+import {
+  updateDocumentFavicon,
+  updateDocumentTitle,
+  useRegisterActiveAppTab,
+  useRouter,
+} from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -210,7 +215,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     navigate,
   ]);
 
-  // Atualiza título da aba do navegador dinamicamente com o nome do App + Slice
+  // Registra a aba ativa (window.name = "softforge-app-<appId>" + BroadcastChannel/localStorage)
+  // para evitar abertura duplicada pelo AppLauncher
+  useRegisterActiveAppTab(activeAppId, pathname, navigate);
+
+  // Atualiza título e favicon da aba do navegador dinamicamente com o módulo (App/Slice) ativo
   useEffect(() => {
     const sliceTitle = activeFeature?.label || "Dashboard";
     const sectionWithSub = activeSubItem
@@ -221,12 +230,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         ? `${sectionWithSub} — ${activeAppMeta.label}`
         : sectionWithSub;
     updateDocumentTitle(fullTitle, activeWorkspace?.name);
+
+    const moduleIcon =
+      activeAppId !== "core"
+        ? activeAppMeta.icon
+        : activeFeature?.icon || activeAppMeta.icon;
+    updateDocumentFavicon(moduleIcon);
   }, [
     activeFeature?.label,
+    activeFeature?.icon,
     activeSubItem,
     activeAppId,
     activeAppMeta.label,
+    activeAppMeta.icon,
     activeWorkspace?.name,
+    activeTheme,
   ]);
 
   const [isCreatingWs, setIsCreatingWs] = useState(false);
@@ -290,8 +308,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         ? activeTheme.theme_name.split(" ")[0]
         : activeAppMeta.label
       : activeAppMeta.label;
-  const brandSubtitle =
-    activeAppId === "core" ? "Dashboard" : activeAppMeta.subtitle;
 
   const userInitials = user?.full_name
     ? user.full_name
@@ -312,7 +328,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-20`}
       >
         <div className="flex flex-col min-h-0">
-          {/* Brand Header Contextual do App Ativo (h-14 / 56px alinhado com Sub-Sidebar e Topbar) */}
+          {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
           <div
             className={`h-14 border-b border-border flex items-center shrink-0 ${
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
@@ -326,9 +342,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   if (defaultFeature) navigate(getFeatureBasePath(defaultFeature));
                 }
               }}
-              title={`${brandTitle} — ${brandSubtitle}`}
+              title={brandTitle}
               className={`flex items-center truncate min-w-0 ${
-                sidebarCollapsed ? "justify-center" : "gap-2 pr-2"
+                sidebarCollapsed ? "justify-center" : "gap-2.5 pr-2"
               }`}
             >
               {activeAppId === "core" && activeTheme?.custom_logo_url ? (
@@ -347,14 +363,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                 </div>
               )}
               {!sidebarCollapsed && (
-                <div className="flex flex-col leading-tight truncate">
-                  <span className="font-bold text-sm tracking-tight truncate">
-                    {brandTitle}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold truncate">
-                    {brandSubtitle}
-                  </span>
-                </div>
+                <span className="font-bold text-sm tracking-tight text-foreground truncate">
+                  {brandTitle}
+                </span>
               )}
             </a>
           </div>

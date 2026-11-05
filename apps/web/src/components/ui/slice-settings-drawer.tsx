@@ -8,14 +8,17 @@ import {
   IconBoxMultiple,
   IconBuildingBank,
   IconBuildingWarehouse,
+  IconCategory,
   IconChartPie,
   IconCheck,
   IconChevronRight,
+  IconClipboardList,
   IconExternalLink,
   IconFolders,
   IconLayoutKanban,
   IconListDetails,
   IconLock,
+  IconPlugConnected,
   IconPlus,
   IconRefresh,
   IconScale,
@@ -496,6 +499,37 @@ const SUPRIMENTOS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
   },
 ];
 
+const TICKETS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "tickets_segmentos",
+    title: "Segmentos & Categorias",
+    description: "Segmentos B2B, B2C, Backbone, FTTH, POP e metas de SLA",
+    href: "/app/tickets/segmentos",
+    icon: IconCategory,
+  },
+  {
+    id: "tickets_status",
+    title: "Status de Chamados & Campo (FSM)",
+    description: "Etapas de chamados, tarefas e acionamentos de campo (Mobilizado -> Encerrado)",
+    href: "/app/tickets/status",
+    icon: IconShieldCheck,
+  },
+  {
+    id: "tickets_templates",
+    title: "Templates de Tarefas & Prompts",
+    description: "Modelos operacionais de BackOffice, prompts e checklists técnicos",
+    href: "/app/tickets/templates-tarefas",
+    icon: IconClipboardList,
+  },
+  {
+    id: "tickets_canais_sla",
+    title: "Canais, SLA & Importação OFS",
+    description: "Canais de entrada (WhatsApp, NOC, Portal) e importação em lote OFS",
+    href: "/app/tickets/canais-sla",
+    icon: IconPlugConnected,
+  },
+];
+
 interface SliceParamPresetField {
   key: string;
   label: string;
@@ -948,10 +982,12 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const isFinancasSlice = sliceId.startsWith("financas_");
   const isPessoasSlice = sliceId.startsWith("pessoas_");
   const isSuprimentosSlice = sliceId.startsWith("suprimentos_");
+  const isTicketsSlice = sliceId.startsWith("tickets_");
   const hasAuxSection =
     isFinancasSlice ||
     isPessoasSlice ||
     isSuprimentosSlice ||
+    isTicketsSlice ||
     sliceId === "conversa_pipeline" ||
     auxDefinitions.length > 0 ||
     Boolean(customSlot);
@@ -966,10 +1002,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={`Painel de Operações de ${sliceLabel}`}
-        className="fixed inset-0 z-50 flex justify-end"
+        className="fixed inset-0 m-0 z-50 flex justify-end"
       >
         <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
+          className="fixed inset-0 m-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
           onClick={onClose}
         />
 
@@ -1133,6 +1169,45 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
 
                   {isSuprimentosSlice &&
                     SUPRIMENTOS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
+                  {isTicketsSlice &&
+                    TICKETS_AUXILIARY_ROUTES.map((item) => {
                       const ItemIcon = item.icon;
                       const isCurrentAux = sliceId === item.id;
                       return (
@@ -1400,10 +1475,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Gerenciar Etapas do Funil"
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1581,10 +1656,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Gerenciar Origens de Captação"
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1698,10 +1773,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={activeModal.def.title}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1832,10 +1907,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Parâmetros e Governança de ${sliceLabel}`}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1998,10 +2073,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Opções de ${sliceLabel}`}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -2032,10 +2107,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Permissões RBAC do módulo ${sliceLabel}`}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
 

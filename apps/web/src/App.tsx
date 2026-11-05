@@ -1,7 +1,8 @@
 import React, { useEffect, useRef } from "react";
+import { IconBolt, IconBook } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
-import { RouterProvider, useRouter } from "./core/router";
+import { RouterProvider, updateDocumentFavicon, useRouter } from "./core/router";
 import { ThemeProvider, useTheme } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthForms } from "./features/auth/AuthForms";
@@ -51,7 +52,12 @@ const AppContent: React.FC = () => {
     if (!isDocsRoute && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
     }
-  }, [pathname, isDocsRoute, isAuthRoute]);
+    if (isDocsRoute) {
+      updateDocumentFavicon(IconBook);
+    } else if (isAuthRoute || !user) {
+      updateDocumentFavicon(IconBolt);
+    }
+  }, [pathname, isDocsRoute, isAuthRoute, user]);
 
   useEffect(() => {
     if (isLoading || isDocsRoute) return;

@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.database import get_db
+from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.models import User
+from src.slices.tickets import service as tickets_service
+from src.slices.tickets.schemas import (
+    TicketsBackofficeTaskCreate,
+    TicketsBackofficeTaskRead,
+    TicketsBackofficeTaskUpdate,
+    TicketsBootstrapResponse,
+    TicketsChannelCreate,
+    TicketsChannelRead,
+    TicketsChannelUpdate,
+    TicketsFieldOccurApplyMaterial,
+    TicketsFieldOccurCreate,
+    TicketsFieldOccurRead,
+    TicketsFieldOccurUpdate,
+    TicketsItemCreate,
+    TicketsItemRead,
+    TicketsItemUpdate,
+    TicketsOfsImportPayload,
+    TicketsSegmentCreate,
+    TicketsSegmentRead,
+    TicketsSegmentUpdate,
+    TicketsStatusConfigCreate,
+    TicketsStatusConfigRead,
+    TicketsStatusConfigUpdate,
+    TicketsTaskTemplateCreate,
+    TicketsTaskTemplateRead,
+    TicketsTaskTemplateUpdate,
+    TicketsTimelineEventCreate,
+    TicketsTimelineEventRead,
+)
+from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+router = APIRouter(
+    prefix="/workspaces/{workspace_id}/tickets",
+    tags=["Tickets (Chamados, Tarefas de BackOffice, Acionamentos de Campo FSM & Cadastros)"],
+)
+
+
+@router.get("/bootstrap", response_model=TicketsBootstrapResponse)
+async def get_tickets_bootstrap_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> TicketsBootstrapResponse:
+    _ = membership
+    return await tickets_service.get_tickets_bootstrap(db, workspace_id)
+
+
+# 1. Chamados (Tickets)
+@router.post("/items", response_model=TicketsItemRead)
+async def create_ticket_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsItemCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsItemRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    item = await tickets_service.create_ticket(
+        db, workspace_id, payload, author_name=author_name
+    )
+    return TicketsItemRead.model_validate(item)
+
+
+@router.put("/items/{ticket_id}", response_model=TicketsItemRead)
+async def update_ticket_endpoint(
+    workspace_id: uuid.UUID,
+    ticket_id: uuid.UUID,
+    payload: TicketsItemUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsItemRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    item = await tickets_service.update_ticket(
+        db, workspace_id, ticket_id, payload, author_name=author_name
+    )
+    return TicketsItemRead.model_validate(item)
+
+
+@router.delete("/items/{ticket_id}", status_code=204)
+async def delete_ticket_endpoint(
+    workspace_id: uuid.UUID,
+    ticket_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_ticket(db, workspace_id, ticket_id)
+
+
+@router.post("/items/{ticket_id}/timeline", response_model=TicketsTimelineEventRead)
+async def add_ticket_timeline_endpoint(
+    workspace_id: uuid.UUID,
+    ticket_id: uuid.UUID,
+    payload: TicketsTimelineEventCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsTimelineEventRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    ev = await tickets_service.add_ticket_timeline_event(
+        db, workspace_id, ticket_id, payload, author_name=author_name
+    )
+    return TicketsTimelineEventRead.model_validate(ev)
+
+
+# 2. Tarefas de BackOffice (Tasks)
+@router.post("/tasks", response_model=TicketsBackofficeTaskRead)
+async def create_backoffice_task_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsBackofficeTaskCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsBackofficeTaskRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    task = await tickets_service.create_backoffice_task(
+        db, workspace_id, payload, author_name=author_name
+    )
+    return TicketsBackofficeTaskRead.model_validate(task)
+
+
+@router.put("/tasks/{task_id}", response_model=TicketsBackofficeTaskRead)
+async def update_backoffice_task_endpoint(
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID,
+    payload: TicketsBackofficeTaskUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsBackofficeTaskRead:
+    _ = membership
+    task = await tickets_service.update_backoffice_task(db, workspace_id, task_id, payload)
+    return TicketsBackofficeTaskRead.model_validate(task)
+
+
+@router.delete("/tasks/{task_id}", status_code=204)
+async def delete_backoffice_task_endpoint(
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_backoffice_task(db, workspace_id, task_id)
+
+
+# 3. Acionamentos de Campo (Field Occurs / FSM)
+@router.post("/occurs", response_model=TicketsFieldOccurRead)
+async def create_field_occur_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsFieldOccurCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsFieldOccurRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    occur = await tickets_service.create_field_occur(
+        db, workspace_id, payload, author_name=author_name
+    )
+    return TicketsFieldOccurRead.model_validate(occur)
+
+
+@router.put("/occurs/{occur_id}", response_model=TicketsFieldOccurRead)
+async def update_field_occur_endpoint(
+    workspace_id: uuid.UUID,
+    occur_id: uuid.UUID,
+    payload: TicketsFieldOccurUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsFieldOccurRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    occur = await tickets_service.update_field_occur(
+        db, workspace_id, occur_id, payload, author_name=author_name
+    )
+    return TicketsFieldOccurRead.model_validate(occur)
+
+
+@router.post("/occurs/{occur_id}/apply-material", response_model=TicketsFieldOccurRead)
+async def apply_material_to_occur_endpoint(
+    workspace_id: uuid.UUID,
+    occur_id: uuid.UUID,
+    payload: TicketsFieldOccurApplyMaterial,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsFieldOccurRead:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    occur = await tickets_service.apply_material_to_field_occur(
+        db, workspace_id, occur_id, payload, author_name=author_name
+    )
+    return TicketsFieldOccurRead.model_validate(occur)
+
+
+@router.delete("/occurs/{occur_id}", status_code=204)
+async def delete_field_occur_endpoint(
+    workspace_id: uuid.UUID,
+    occur_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_field_occur(db, workspace_id, occur_id)
+
+
+# 4. Cadastros Auxiliares: Segmentos & Categorias
+@router.post("/segments", response_model=TicketsSegmentRead)
+async def create_segment_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsSegmentCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsSegmentRead:
+    _ = membership
+    s = await tickets_service.create_segment(db, workspace_id, payload)
+    return TicketsSegmentRead.model_validate(s)
+
+
+@router.put("/segments/{segment_id}", response_model=TicketsSegmentRead)
+async def update_segment_endpoint(
+    workspace_id: uuid.UUID,
+    segment_id: uuid.UUID,
+    payload: TicketsSegmentUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsSegmentRead:
+    _ = membership
+    s = await tickets_service.update_segment(db, workspace_id, segment_id, payload)
+    return TicketsSegmentRead.model_validate(s)
+
+
+@router.delete("/segments/{segment_id}", status_code=204)
+async def delete_segment_endpoint(
+    workspace_id: uuid.UUID,
+    segment_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_segment(db, workspace_id, segment_id)
+
+
+# 5. Cadastros Auxiliares: Canais de Atendimento & SLA
+@router.post("/channels", response_model=TicketsChannelRead)
+async def create_channel_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsChannelCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsChannelRead:
+    _ = membership
+    c = await tickets_service.create_channel(db, workspace_id, payload)
+    return TicketsChannelRead.model_validate(c)
+
+
+@router.put("/channels/{channel_id}", response_model=TicketsChannelRead)
+async def update_channel_endpoint(
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    payload: TicketsChannelUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsChannelRead:
+    _ = membership
+    c = await tickets_service.update_channel(db, workspace_id, channel_id, payload)
+    return TicketsChannelRead.model_validate(c)
+
+
+@router.delete("/channels/{channel_id}", status_code=204)
+async def delete_channel_endpoint(
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_channel(db, workspace_id, channel_id)
+
+
+# 6. Cadastros Auxiliares: Status de Chamados & Campo (FSM)
+@router.post("/status-configs", response_model=TicketsStatusConfigRead)
+async def create_status_config_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsStatusConfigCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsStatusConfigRead:
+    _ = membership
+    st = await tickets_service.create_status_config(db, workspace_id, payload)
+    return TicketsStatusConfigRead.model_validate(st)
+
+
+@router.put("/status-configs/{status_id}", response_model=TicketsStatusConfigRead)
+async def update_status_config_endpoint(
+    workspace_id: uuid.UUID,
+    status_id: uuid.UUID,
+    payload: TicketsStatusConfigUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsStatusConfigRead:
+    _ = membership
+    st = await tickets_service.update_status_config(db, workspace_id, status_id, payload)
+    return TicketsStatusConfigRead.model_validate(st)
+
+
+@router.delete("/status-configs/{status_id}", status_code=204)
+async def delete_status_config_endpoint(
+    workspace_id: uuid.UUID,
+    status_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_status_config(db, workspace_id, status_id)
+
+
+# 7. Cadastros Auxiliares: Templates de Tarefas & Prompts
+@router.post("/task-templates", response_model=TicketsTaskTemplateRead)
+async def create_task_template_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsTaskTemplateCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsTaskTemplateRead:
+    _ = membership
+    tp = await tickets_service.create_task_template(db, workspace_id, payload)
+    return TicketsTaskTemplateRead.model_validate(tp)
+
+
+@router.put("/task-templates/{template_id}", response_model=TicketsTaskTemplateRead)
+async def update_task_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    payload: TicketsTaskTemplateUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsTaskTemplateRead:
+    _ = membership
+    tp = await tickets_service.update_task_template(db, workspace_id, template_id, payload)
+    return TicketsTaskTemplateRead.model_validate(tp)
+
+
+@router.delete("/task-templates/{template_id}", status_code=204)
+async def delete_task_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_task_template(db, workspace_id, template_id)
+
+
+# 8. Importação em Lote OFS
+@router.post("/import-ofs")
+async def import_ofs_batch_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsOfsImportPayload,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, int]:
+    _ = membership
+    author_name = current_user.full_name or current_user.email
+    return await tickets_service.import_ofs_batch(
+        db, workspace_id, payload, author_name=author_name
+    )

@@ -384,7 +384,7 @@ export function SuprimentosInventarioView() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
           <form
             onSubmit={handleCreateInventory}
@@ -480,7 +480,7 @@ export function SuprimentosInventarioView() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
           <div className="w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">

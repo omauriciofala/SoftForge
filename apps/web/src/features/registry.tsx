@@ -13,6 +13,7 @@ import {
   IconBuildingStore,
   IconBuildingWarehouse,
   IconCalendarEvent,
+  IconCategory,
   IconChartBar,
   IconChartPie,
   IconClipboardList,
@@ -27,6 +28,7 @@ import {
   IconKey,
   IconLayout,
   IconLayoutKanban,
+  IconListCheck,
   IconMessageCircle,
   IconMessages,
   IconPackages,
@@ -37,7 +39,9 @@ import {
   IconScale,
   IconShieldCheck,
   IconSparkles,
+  IconTicket,
   IconTools,
+  IconTruckDelivery,
   IconUser,
   IconUserCheck,
   IconUsers,
@@ -150,6 +154,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Saldos por depósito, movimentações, inventário, seriais, catálogos de materiais/serviços e auditoria RFO.",
     icon: IconPackages,
     order: 5,
+  },
+  tickets: {
+    id: "tickets",
+    slug: "tickets",
+    aliases: ["om", "fss", "chamados", "acionamentos", "ocorrencias", "operacao"],
+    label: "Tickets",
+    subtitle: "Chamados, Tarefas & Acionamentos",
+    description: "Central de Operação & Manutenção: Chamados (OM), Tarefas de BackOffice e Acionamentos de Campo (FSM).",
+    icon: IconTicket,
+    order: 6,
   },
 };
 
@@ -754,6 +768,94 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 120,
     showInSidebar: false,
   },
+
+  // =========================================================================
+  // APP: Tickets (`appId: "tickets"`) — Chamados, Tarefas & Acionamentos FSM
+  // =========================================================================
+  tickets_chamados: {
+    id: "tickets_chamados",
+    appId: "tickets",
+    slug: "chamados",
+    aliases: ["om-tickets", "tickets-list", "ocorrencias"],
+    label: "Chamados",
+    icon: IconTicket,
+    exportName: "TicketsChamadosView",
+    category: "addon",
+    order: 10,
+    showInSidebar: true,
+  },
+  tickets_tarefas: {
+    id: "tickets_tarefas",
+    appId: "tickets",
+    slug: "tarefas",
+    aliases: ["om-tasks", "backoffice-tasks", "tarefas-operacionais"],
+    label: "Tarefas",
+    icon: IconListCheck,
+    exportName: "TicketsTarefasView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+  },
+  tickets_acionamentos: {
+    id: "tickets_acionamentos",
+    appId: "tickets",
+    slug: "acionamentos",
+    aliases: ["fss", "field-occurs", "campo"],
+    label: "Acionamentos",
+    icon: IconTruckDelivery,
+    exportName: "TicketsAcionamentosView",
+    category: "addon",
+    order: 30,
+    showInSidebar: true,
+  },
+  tickets_segmentos: {
+    id: "tickets_segmentos",
+    appId: "tickets",
+    slug: "segmentos",
+    aliases: ["segmentos-categorias", "tickets-segments"],
+    label: "Segmentos & Categorias",
+    icon: IconCategory,
+    exportName: "TicketsSegmentosView",
+    category: "addon",
+    order: 80,
+    showInSidebar: false,
+  },
+  tickets_status: {
+    id: "tickets_status",
+    appId: "tickets",
+    slug: "status",
+    aliases: ["status-fsm", "tickets-status"],
+    label: "Status de Chamados & Campo (FSM)",
+    icon: IconShieldCheck,
+    exportName: "TicketsStatusView",
+    category: "addon",
+    order: 90,
+    showInSidebar: false,
+  },
+  tickets_templates: {
+    id: "tickets_templates",
+    appId: "tickets",
+    slug: "templates-tarefas",
+    aliases: ["task-templates", "prompts-backoffice"],
+    label: "Templates de Tarefas & Prompts",
+    icon: IconClipboardList,
+    exportName: "TicketsTemplatesView",
+    category: "addon",
+    order: 100,
+    showInSidebar: false,
+  },
+  tickets_canais_sla: {
+    id: "tickets_canais_sla",
+    appId: "tickets",
+    slug: "canais-sla",
+    aliases: ["importacao-ofs", "tickets-channels"],
+    label: "Canais, SLA & Importação OFS",
+    icon: IconPlugConnected,
+    exportName: "TicketsCanaisSlaView",
+    category: "addon",
+    order: 110,
+    showInSidebar: false,
+  },
 };
 
 // Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx
@@ -850,7 +952,9 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
             ? "pessoas"
             : featureId.startsWith("suprimentos_")
               ? "suprimentos"
-              : "core");
+              : featureId.startsWith("tickets_")
+                ? "tickets"
+                : "core");
     const canonicalSlug =
       customMeta.slug || catalogEntry?.slug || slugifySliceName(featureId);
     const aliasSet = new Set<string>([
