@@ -3,19 +3,14 @@ import {
   IconArrowDownLeft,
   IconArrowUpRight,
   IconArrowsLeftRight,
-  IconBuildingBank,
-  IconChartPie,
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
   IconClock,
-  IconFileSpreadsheet,
-  IconFolders,
   IconRefresh,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { useRouter } from "@/core/router";
-import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -239,33 +234,6 @@ export const FinancasCashFlowView: React.FC = () => {
               <IconRefresh className="mr-1.5 h-4 w-4" />
               Atualizar
             </Button>
-            <ActionMenu align="right" title="Atalhos do Finanças">
-              <ActionMenuItem
-                icon={<IconFileSpreadsheet className="h-4 w-4" />}
-                onClick={() => navigate("/app/financas/extrato")}
-              >
-                Extrato de Movimentações
-              </ActionMenuItem>
-              <ActionMenuItem
-                icon={<IconBuildingBank className="h-4 w-4" />}
-                onClick={() => navigate("/app/financas/contas")}
-              >
-                Cadastros de Contas
-              </ActionMenuItem>
-              <ActionMenuSeparator />
-              <ActionMenuItem
-                icon={<IconChartPie className="h-4 w-4" />}
-                onClick={() => navigate("/app/financas/centros-de-custo")}
-              >
-                Centro de Custos
-              </ActionMenuItem>
-              <ActionMenuItem
-                icon={<IconFolders className="h-4 w-4" />}
-                onClick={() => navigate("/app/financas/categorias")}
-              >
-                Categorias Financeiras
-              </ActionMenuItem>
-            </ActionMenu>
           </div>
         }
       />
