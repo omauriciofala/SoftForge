@@ -1,0 +1,232 @@
+export interface PessoasGroupSummary {
+  id: string;
+  name: string;
+  color: string;
+}
+
+export interface PessoasGroup {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string | null;
+  color: string;
+  status: boolean;
+  members_count: number;
+  is_trashed: boolean;
+  deleted_at: string | null;
+  deleted_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PessoasPerson {
+  id: string;
+  workspace_id: string;
+  code: number;
+  name: string;
+  profile_name: string | null;
+  doc_num: string | null;
+  person_type: "PF" | "PJ" | "ND";
+  status: "active" | "inactive" | "blocked";
+  register_date: string;
+
+  // PF
+  pf_rg: string | null;
+  pf_birth_date: string | null;
+  pf_gender: string | null;
+  mother_name: string | null;
+  father_name: string | null;
+  place_of_birth: string | null;
+  education_level: string | null;
+  marital_status: string | null;
+
+  // PJ
+  pj_state_number: string | null;
+  pj_city_number: string | null;
+  pj_foundation_date: string | null;
+  pj_cnae: string | null;
+
+  // Contatos
+  ct_main_email: string | null;
+  ct_website_url: string | null;
+  ct_mobile_phone: string | null;
+  ct_whatsapp_phone: string | null;
+  ct_landline_phone: string | null;
+
+  // Endereço
+  addr_postcode: string | null;
+  addr_street: string | null;
+  addr_number: string | null;
+  addr_complement: string | null;
+  addr_neighborhood: string | null;
+  addr_city: string | null;
+  addr_state: string | null;
+  addr_ibge_code: string | null;
+
+  // 9 Papéis
+  is_customer: boolean;
+  is_supplier: boolean;
+  is_employee: boolean;
+  is_outsourced: boolean;
+  is_seller: boolean;
+  is_driver: boolean;
+  is_carrier: boolean;
+  is_requester: boolean;
+  is_user: boolean;
+
+  notes: string | null;
+
+  // Integrações
+  financas_party_id: string | null;
+  whatsapp_contact_id: string | null;
+  whatsapp_contact_name: string | null;
+  financial_entries_count: number;
+  groups: PessoasGroupSummary[];
+  group_ids: string[];
+
+  // Lixeira
+  is_trashed: boolean;
+  deleted_at: string | null;
+  deleted_by_name: string | null;
+
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PessoasOverviewKPIs {
+  total_active: number;
+  total_trashed: number;
+  pf_count: number;
+  pj_count: number;
+  nd_count: number;
+  customers_count: number;
+  suppliers_count: number;
+  employees_count: number;
+  groups_count: number;
+  whatsapp_linked_count: number;
+  financas_linked_count: number;
+}
+
+export interface PessoasBootstrapResponse {
+  kpis: PessoasOverviewKPIs;
+  persons: PessoasPerson[];
+  groups: PessoasGroup[];
+  education_levels: string[];
+  marital_statuses: string[];
+}
+
+export interface PessoasDependencyItem {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface PessoasDependenciesResponse {
+  person_id: string;
+  person_name: string;
+  can_hard_delete: boolean;
+  restrictions: string[];
+  movable_resources: PessoasDependencyItem[];
+}
+
+export interface PessoasMoveResponse {
+  source_person_id: string;
+  target_person_id: string;
+  moved_financial_entries: number;
+  moved_groups: number;
+  moved_whatsapp_link: boolean;
+  merged_roles: boolean;
+  source_trashed: boolean;
+}
+
+export interface PessoasInviteRead {
+  id: string;
+  token: string;
+  default_role: string;
+  expires_at: string;
+  registration_path: string;
+}
+
+export interface RoleDefinition {
+  key:
+    | "is_customer"
+    | "is_supplier"
+    | "is_employee"
+    | "is_outsourced"
+    | "is_seller"
+    | "is_driver"
+    | "is_carrier"
+    | "is_requester"
+    | "is_user";
+  filterValue: string;
+  label: string;
+  shortLabel: string;
+}
+
+export const PERSON_ROLE_DEFINITIONS: RoleDefinition[] = [
+  { key: "is_customer", filterValue: "customer", label: "Cliente", shortLabel: "Cliente" },
+  { key: "is_supplier", filterValue: "supplier", label: "Fornecedor", shortLabel: "Fornecedor" },
+  { key: "is_employee", filterValue: "employee", label: "Colaborador / Funcionário", shortLabel: "Colaborador" },
+  { key: "is_outsourced", filterValue: "outsourced", label: "Terceirizado", shortLabel: "Terceirizado" },
+  { key: "is_seller", filterValue: "seller", label: "Vendedor", shortLabel: "Vendedor" },
+  { key: "is_driver", filterValue: "driver", label: "Motorista", shortLabel: "Motorista" },
+  { key: "is_carrier", filterValue: "carrier", label: "Transportadora", shortLabel: "Transportadora" },
+  { key: "is_requester", filterValue: "requester", label: "Solicitante", shortLabel: "Solicitante" },
+  { key: "is_user", filterValue: "user", label: "Usuário do Sistema", shortLabel: "Usuário" },
+];
+
+export function onlyDigits(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return raw.replace(/\D+/g, "");
+}
+
+export function formatCpfCnpj(raw: string | null | undefined): string {
+  const d = onlyDigits(raw);
+  if (!d) return "—";
+  if (d.length === 11) {
+    return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9, 11)}`;
+  }
+  if (d.length === 14) {
+    return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12, 14)}`;
+  }
+  return raw || "—";
+}
+
+export function formatPhoneBr(raw: string | null | undefined): string {
+  const d = onlyDigits(raw);
+  if (!d) return "";
+  const local = d.length >= 12 && d.startsWith("55") ? d.slice(2) : d;
+  if (local.length === 11) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7, 11)}`;
+  }
+  if (local.length === 10) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6, 10)}`;
+  }
+  return raw || "";
+}
+
+export function buildWhatsAppUrl(raw: string | null | undefined): string | null {
+  const d = onlyDigits(raw);
+  if (d.length < 10) return null;
+  const full = d.startsWith("55") ? d : `55${d}`;
+  return `https://wa.me/${full}`;
+}
+
+export function isoToBrDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const clean = iso.slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function brToIsoDate(br: string | null | undefined): string | null {
+  if (!br) return null;
+  const trimmed = br.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parts = trimmed.split("/");
+  if (parts.length !== 3) return null;
+  const [dd, mm, yyyy] = parts;
+  if (!dd || !mm || !yyyy || yyyy.length !== 4) return null;
+  return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+}

@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class PessoasGroupSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    color: str = "#206bc4"
+
+
+class PessoasGroupCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=255)
+    color: str = Field(default="#206bc4", max_length=24)
+    status: bool = True
+
+
+class PessoasGroupUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=255)
+    color: str | None = Field(default=None, max_length=24)
+    status: bool | None = None
+
+
+class PessoasGroupRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    name: str
+    description: str | None = None
+    color: str
+    status: bool
+    members_count: int = 0
+    is_trashed: bool = False
+    deleted_at: datetime | None = None
+    deleted_by_name: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PessoasPersonCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    profile_name: str | None = Field(default=None, max_length=255)
+    doc_num: str | None = Field(default=None, max_length=30)
+    person_type: str | None = Field(default=None, max_length=10)
+    status: str = Field(default="active", max_length=20)
+    register_date: date | None = None
+
+    # PF
+    pf_rg: str | None = Field(default=None, max_length=30)
+    pf_birth_date: date | None = None
+    pf_gender: str | None = Field(default=None, max_length=40)
+    mother_name: str | None = Field(default=None, max_length=255)
+    father_name: str | None = Field(default=None, max_length=255)
+    place_of_birth: str | None = Field(default=None, max_length=120)
+    education_level: str | None = Field(default=None, max_length=80)
+    marital_status: str | None = Field(default=None, max_length=60)
+
+    # PJ
+    pj_state_number: str | None = Field(default=None, max_length=40)
+    pj_city_number: str | None = Field(default=None, max_length=40)
+    pj_foundation_date: date | None = None
+    pj_cnae: str | None = Field(default=None, max_length=160)
+
+    # Contatos
+    ct_main_email: str | None = Field(default=None, max_length=255)
+    ct_website_url: str | None = Field(default=None, max_length=255)
+    ct_mobile_phone: str | None = Field(default=None, max_length=40)
+    ct_whatsapp_phone: str | None = Field(default=None, max_length=40)
+    ct_landline_phone: str | None = Field(default=None, max_length=40)
+
+    # Endereço
+    addr_postcode: str | None = Field(default=None, max_length=20)
+    addr_street: str | None = Field(default=None, max_length=255)
+    addr_number: str | None = Field(default=None, max_length=40)
+    addr_complement: str | None = Field(default=None, max_length=255)
+    addr_neighborhood: str | None = Field(default=None, max_length=120)
+    addr_city: str | None = Field(default=None, max_length=120)
+    addr_state: str | None = Field(default=None, max_length=10)
+    addr_ibge_code: str | None = Field(default=None, max_length=20)
+
+    # 9 Papéis
+    is_customer: bool = False
+    is_supplier: bool = False
+    is_employee: bool = False
+    is_outsourced: bool = False
+    is_seller: bool = False
+    is_driver: bool = False
+    is_carrier: bool = False
+    is_requester: bool = False
+    is_user: bool = False
+
+    notes: str | None = None
+    group_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class PessoasPersonUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    profile_name: str | None = Field(default=None, max_length=255)
+    doc_num: str | None = Field(default=None, max_length=30)
+    person_type: str | None = Field(default=None, max_length=10)
+    status: str | None = Field(default=None, max_length=20)
+    register_date: date | None = None
+
+    # PF
+    pf_rg: str | None = Field(default=None, max_length=30)
+    pf_birth_date: date | None = None
+    pf_gender: str | None = Field(default=None, max_length=40)
+    mother_name: str | None = Field(default=None, max_length=255)
+    father_name: str | None = Field(default=None, max_length=255)
+    place_of_birth: str | None = Field(default=None, max_length=120)
+    education_level: str | None = Field(default=None, max_length=80)
+    marital_status: str | None = Field(default=None, max_length=60)
+
+    # PJ
+    pj_state_number: str | None = Field(default=None, max_length=40)
+    pj_city_number: str | None = Field(default=None, max_length=40)
+    pj_foundation_date: date | None = None
+    pj_cnae: str | None = Field(default=None, max_length=160)
+
+    # Contatos
+    ct_main_email: str | None = Field(default=None, max_length=255)
+    ct_website_url: str | None = Field(default=None, max_length=255)
+    ct_mobile_phone: str | None = Field(default=None, max_length=40)
+    ct_whatsapp_phone: str | None = Field(default=None, max_length=40)
+    ct_landline_phone: str | None = Field(default=None, max_length=40)
+
+    # Endereço
+    addr_postcode: str | None = Field(default=None, max_length=20)
+    addr_street: str | None = Field(default=None, max_length=255)
+    addr_number: str | None = Field(default=None, max_length=40)
+    addr_complement: str | None = Field(default=None, max_length=255)
+    addr_neighborhood: str | None = Field(default=None, max_length=120)
+    addr_city: str | None = Field(default=None, max_length=120)
+    addr_state: str | None = Field(default=None, max_length=10)
+    addr_ibge_code: str | None = Field(default=None, max_length=20)
+
+    # 9 Papéis
+    is_customer: bool | None = None
+    is_supplier: bool | None = None
+    is_employee: bool | None = None
+    is_outsourced: bool | None = None
+    is_seller: bool | None = None
+    is_driver: bool | None = None
+    is_carrier: bool | None = None
+    is_requester: bool | None = None
+    is_user: bool | None = None
+
+    notes: str | None = None
+    group_ids: list[uuid.UUID] | None = None
+
+
+class PessoasPersonRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    code: int
+    name: str
+    profile_name: str | None = None
+    doc_num: str | None = None
+    person_type: str
+    status: str
+    register_date: date
+
+    # PF
+    pf_rg: str | None = None
+    pf_birth_date: date | None = None
+    pf_gender: str | None = None
+    mother_name: str | None = None
+    father_name: str | None = None
+    place_of_birth: str | None = None
+    education_level: str | None = None
+    marital_status: str | None = None
+
+    # PJ
+    pj_state_number: str | None = None
+    pj_city_number: str | None = None
+    pj_foundation_date: date | None = None
+    pj_cnae: str | None = None
+
+    # Contatos
+    ct_main_email: str | None = None
+    ct_website_url: str | None = None
+    ct_mobile_phone: str | None = None
+    ct_whatsapp_phone: str | None = None
+    ct_landline_phone: str | None = None
+
+    # Endereço
+    addr_postcode: str | None = None
+    addr_street: str | None = None
+    addr_number: str | None = None
+    addr_complement: str | None = None
+    addr_neighborhood: str | None = None
+    addr_city: str | None = None
+    addr_state: str | None = None
+    addr_ibge_code: str | None = None
+
+    # 9 Papéis
+    is_customer: bool = False
+    is_supplier: bool = False
+    is_employee: bool = False
+    is_outsourced: bool = False
+    is_seller: bool = False
+    is_driver: bool = False
+    is_carrier: bool = False
+    is_requester: bool = False
+    is_user: bool = False
+
+    notes: str | None = None
+
+    # Integrações
+    financas_party_id: uuid.UUID | None = None
+    whatsapp_contact_id: uuid.UUID | None = None
+    whatsapp_contact_name: str | None = None
+    financial_entries_count: int = 0
+    groups: list[PessoasGroupSummary] = Field(default_factory=list)
+    group_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    # Lixeira
+    is_trashed: bool = False
+    deleted_at: datetime | None = None
+    deleted_by_name: str | None = None
+
+    created_at: datetime
+    updated_at: datetime
+
+
+class PessoasOverviewKPIs(BaseModel):
+    total_active: int = 0
+    total_trashed: int = 0
+    pf_count: int = 0
+    pj_count: int = 0
+    nd_count: int = 0
+    customers_count: int = 0
+    suppliers_count: int = 0
+    employees_count: int = 0
+    groups_count: int = 0
+    whatsapp_linked_count: int = 0
+    financas_linked_count: int = 0
+
+
+class PessoasBootstrapResponse(BaseModel):
+    kpis: PessoasOverviewKPIs
+    persons: list[PessoasPersonRead]
+    groups: list[PessoasGroupRead]
+    education_levels: list[str]
+    marital_statuses: list[str]
+
+
+class PessoasDependencyItem(BaseModel):
+    key: str
+    label: str
+    count: int
+
+
+class PessoasDependenciesResponse(BaseModel):
+    person_id: uuid.UUID
+    person_name: str
+    can_hard_delete: bool
+    restrictions: list[str] = Field(default_factory=list)
+    movable_resources: list[PessoasDependencyItem] = Field(default_factory=list)
+
+
+class PessoasMoveRequest(BaseModel):
+    target_person_id: uuid.UUID
+    move_keys: list[str] = Field(
+        default_factory=lambda: ["financas_entries", "whatsapp_contact", "groups", "roles"]
+    )
+    trash_source: bool = True
+
+
+class PessoasMoveResponse(BaseModel):
+    source_person_id: uuid.UUID
+    target_person_id: uuid.UUID
+    moved_financial_entries: int = 0
+    moved_groups: int = 0
+    moved_whatsapp_link: bool = False
+    merged_roles: bool = False
+    source_trashed: bool = False
+
+
+class PessoasInviteCreate(BaseModel):
+    default_role: str = Field(default="customer", max_length=40)
+
+
+class PessoasInviteRead(BaseModel):
+    id: uuid.UUID
+    token: str
+    default_role: str
+    expires_at: datetime
+    registration_path: str
