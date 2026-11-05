@@ -7,6 +7,11 @@ import {
 } from "@tabler/icons-react";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import {
+  getAppWindowName,
+  openOrFocusAppTab,
+  useOpenAppTabs,
+} from "@/core/router";
+import {
   getAppMetadata,
   getFeatureBasePath,
   getRegisteredApps,
@@ -49,6 +54,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const openAppTabs = useOpenAppTabs(open);
 
   const resolvedApps = useMemo(
     () => apps ?? getRegisteredApps(features),
@@ -83,7 +89,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
         ]
           .filter(Boolean)
           .map((k) => k.toLowerCase()),
-        openInNewTab: true,
+        openInNewTab: app.id !== activeAppId,
       };
     });
 
@@ -111,7 +117,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     }
 
     return list;
-  }, [resolvedApps, onOpenDocs]);
+  }, [resolvedApps, onOpenDocs, activeAppId]);
 
   // Nível 2: Slices individuais pesquisáveis via Ctrl+K
   const sliceSearchItems = useMemo<LauncherItem[]>(() => {
@@ -208,11 +214,14 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
       item.onClick();
       return;
     }
-    if (item.openInNewTab && typeof window !== "undefined") {
-      window.open(item.href, "_blank", "noopener,noreferrer");
-      return;
-    }
-    onNavigate(item.href);
+    const parentApp = resolvedApps.find((a) => a.id === item.appId);
+    const defaultAppHref = parentApp?.defaultPath || item.href;
+
+    openOrFocusAppTab(item.appId, defaultAppHref, {
+      currentAppId: activeAppId,
+      navigateToSliceHref: item.kind === "slice" ? item.href : undefined,
+      onSameTabNavigate: onNavigate,
+    });
   };
 
   return (
@@ -277,23 +286,15 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     item.kind === "app"
                       ? activeAppId === item.appId
                       : activeFeatureId === item.id.replace("slice:", "");
+                  const isOpenInOtherTab =
+                    item.appId !== activeAppId && openAppTabs.has(item.appId);
 
                   return (
                     <a
                       key={item.id}
                       href={item.href}
-                      target={item.openInNewTab ? "_blank" : undefined}
-                      rel={item.openInNewTab ? "noopener noreferrer" : undefined}
+                      target={item.openInNewTab ? getAppWindowName(item.appId) : undefined}
                       onClick={(e) => {
-                        if (item.onClick) {
-                          e.preventDefault();
-                          handleSelectItem(item);
-                          return;
-                        }
-                        if (item.openInNewTab) {
-                          setOpen(false);
-                          return;
-                        }
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                           e.preventDefault();
                           handleSelectItem(item);
@@ -302,9 +303,13 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                         }
                       }}
                       title={
-                        item.openInNewTab
-                          ? `${item.label} (${item.subtitle}) — Abre em nova página`
-                          : `${item.label} (${item.subtitle})`
+                        isActive
+                          ? `${item.label} (${item.subtitle}) — Aberto nesta aba`
+                          : isOpenInOtherTab
+                            ? `${item.label} (${item.subtitle}) — Já aberto em outra aba (clique para alternar)`
+                            : item.openInNewTab
+                              ? `${item.label} (${item.subtitle}) — Abre em nova página`
+                              : `${item.label} (${item.subtitle})`
                       }
                       className={cn(
                         "relative group flex flex-col items-center justify-start gap-1.5 rounded-lg p-2.5 text-center transition-all",
@@ -313,12 +318,19 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                           : "hover:bg-muted/70"
                       )}
                     >
-                      {item.openInNewTab && (
-                        <IconExternalLink
-                          size={11}
-                          stroke={1.8}
-                          className="absolute right-1.5 top-1.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                      {isOpenInOtherTab ? (
+                        <span
+                          title="Aba aberta"
+                          className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-card"
                         />
+                      ) : (
+                        item.openInNewTab && (
+                          <IconExternalLink
+                            size={11}
+                            stroke={1.8}
+                            className="absolute right-1.5 top-1.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                          />
+                        )
                       )}
                       <div
                         className={cn(

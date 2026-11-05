@@ -465,7 +465,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
+    <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
       <div className="relative flex flex-col lg:flex-row w-full max-w-6xl h-[90vh] bg-card border border-border rounded-xl shadow-2xl overflow-hidden">
         {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP */}
         <div className="relative flex-1 flex flex-col bg-zinc-950 text-zinc-100 min-w-0 min-h-0">

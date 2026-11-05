@@ -965,7 +965,7 @@ export const AiChatView: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label="Configurar Conexão de IA"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
         >
           <Card className="w-full max-w-2xl border-border bg-card shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150">
             <CardHeader className="border-b border-border pb-4 flex flex-row items-start justify-between gap-4">

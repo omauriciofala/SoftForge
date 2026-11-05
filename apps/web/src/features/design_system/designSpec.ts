@@ -194,7 +194,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 | Zona | Componente / Área do Esqueleto | Altura (\`H\`) | Largura (\`W\`) | Margens, Paddings e Gaps | Classes Tailwind Oficiais |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **\`ZONA 1\`** | **Sidebar Principal (\`<aside>\`)** | \`100vh\` (\`h-screen\`) | \`240px\` (\`w-60\` exp.) / \`56px\` (\`w-14\` rec.) | Fixa no topo (\`top-0\`), borda direita \`1px\` | \`sticky top-0 h-screen w-60 / w-14 border-r bg-card z-20\` |
-| **\`ZONA 1.1\`** | **Brand Header do App Ativo** | \`56px\` (\`h-14\`) | \`100%\` da Sidebar | Padding H: \`14px\` (\`px-3.5\`) / \`4px\` (\`px-1\`) | \`h-14 border-b border-border px-3.5 flex items-center\` |
+| **\`ZONA 1.1\`** | **Brand Header do App Ativo (Ícone + Nome do Módulo, sem subtítulo)** | \`56px\` (\`h-14\`) | \`100%\` da Sidebar | Padding H: \`14px\` (\`px-3.5\`) • Gap: \`10px\` (\`gap-2.5\`) | \`h-14 border-b border-border px-3.5 flex items-center\` |
 | **\`ZONA 1.2\`** | **Seletor de Workspace** | \`~44px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Select: \`28px\` (\`h-7\`) | \`px-2.5 py-2 border-b border-border bg-muted/30\` |
 | **\`ZONA 1.3\`** | **Navegação de Slices (\`<nav>\`)** | \`flex-1\` | \`100%\` da Sidebar | Container: \`px-2 py-1.5 space-y-0.5\` • Item: \`px-2.5 py-1.5\` (\`14px\`) | \`px-2 py-1.5 space-y-0.5 text-sm\` |
 | **\`ZONA 1.4\`** | **Rodapé de Perfil & Sessão** | \`~45px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Avatar: \`28x28px\` | \`border-t border-border bg-muted/20 px-2.5 py-2\` |
@@ -206,6 +206,9 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 | **\`ZONA 4.3\`** | **Barra de Filtros (\`<ListingFilters />\` )** | \`~48px\` | \`100%\` do container | Padding: \`14px × 8px\` (\`px-3.5 py-2\`) • Busca: \`h-8 w-64\` (\`32px × 256px\`) | \`rounded-lg border border-border bg-card px-3.5 py-2\` |
 | **\`ZONA 4.4\`** | **Tabela Canônica (\`<DataTableCard />\` ) + Paginação** | Fluida | \`100%\` do container | 1ª Coluna Ações: \`48px\` (\`w-12\`) • Células: \`py-2 px-3\` • Paginação externa: \`space-y-2.5\` | \`overflow-x-auto rounded-lg border border-border bg-card\` |
 | **\`ZONA 5\`** | **Menu Drawer Auxiliar (\`<SliceSettingsDrawer />\` )** | \`100vh\` (\`inset-y-0\`) | \`512px\` (\`max-w-lg\`) | Header: \`px-5 py-4\` • Body: \`p-5 space-y-6\` • Footer: \`p-4\` | \`fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l bg-card\` |
+
+- **Regra de Backdrop de Modais e Drawers (\`fixed inset-0 m-0\`):** Todo container de overlay (\`fixed inset-0\` ou \`fixed inset-y-0\`) renderizado dentro de views com \`.space-y-*\` deve conter \`m-0\` (reforçado globalmente em \`index.css\` por \`.fixed.inset-0, .fixed.inset-y-0, [class*="space-y-"] > .fixed { margin-top: 0 !important; margin-bottom: 0 !important; }\`), impedindo que o seletor \`.space-y-* > :not([hidden]) ~ :not([hidden])\` crie faixa sem escurecimento no topo da viewport.
+- **Favicon Dinâmico por Módulo Aberto (\`updateDocumentFavicon\`):** O favicon da aba do navegador (\`link[rel="icon"]\`) reflete dinamicamente o ícone \`@tabler/icons-react\` do módulo ativo (\`Pessoas\` → \`IconUsers\`, \`Finanças\` → \`IconCoins\`, \`Suprimentos\` → \`IconPackages\`, \`Conversa\` → \`IconMessages\`, \`Core\` → ícone da fatia ativa) sobre badge \`32x32\` na cor \`--primary\` do tenant.
 `;
 
 export const CODE_SNIPPETS = {

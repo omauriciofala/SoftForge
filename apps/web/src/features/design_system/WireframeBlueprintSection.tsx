@@ -134,7 +134,7 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                     </div>
                     {!sidebarCollapsed ? (
                       <div className="text-[9px] text-muted-foreground truncate mt-0.5">
-                        h-14 • px-3.5 (14px) • Ícone 28x28 (h-7 w-7)
+                        h-14 • px-3.5 • [Ícone 28x28] + Nome do Módulo (sem subtítulo)
                       </div>
                     ) : (
                       <div className="text-[9px] text-muted-foreground truncate mt-0.5">
@@ -560,10 +560,12 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 1.1</td>
-                  <td className="py-2 px-3 font-semibold">Brand Header do App Ativo</td>
+                  <td className="py-2 px-3 font-semibold">
+                    Brand Header (Apenas Ícone + Nome do Módulo, sem subtítulo)
+                  </td>
                   <td className="py-2 px-3 font-mono">56px (h-14)</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
-                  <td className="py-2 px-3 font-mono">Padding H: 14px (px-3.5) / 4px (px-1)</td>
+                  <td className="py-2 px-3 font-mono">Padding H: 14px (px-3.5) • Gap: 10px (gap-2.5)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                     h-14 border-b border-border px-3.5 flex items-center
                   </td>
