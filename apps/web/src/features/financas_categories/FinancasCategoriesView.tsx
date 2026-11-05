@@ -28,7 +28,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   icon: IconFolders,
   category: "addon",
   order: 70,
-  showInSidebar: true,
+  showInSidebar: false,
 };
 
 const TYPE_OPTIONS: SearchableOption[] = [

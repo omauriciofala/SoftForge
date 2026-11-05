@@ -4,9 +4,12 @@ import {
   IconArrowDown,
   IconArrowRight,
   IconArrowUp,
+  IconBuildingBank,
+  IconChartPie,
   IconCheck,
   IconChevronRight,
   IconExternalLink,
+  IconFolders,
   IconLayoutKanban,
   IconListDetails,
   IconLock,
@@ -248,7 +251,133 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/app/conversa/caixa-de-entrada",
     },
   ],
+  financas_cash_flow: [
+    {
+      title: "Extrato de Movimentações",
+      description: "Razão linha a linha e transferências entre contas.",
+      href: "/app/financas/extrato",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Despesas, fornecedores e baixas parciais/totais.",
+      href: "/app/financas/contas-a-pagar",
+    },
+    {
+      title: "Contas a Receber",
+      description: "Receitas, clientes e liquidações.",
+      href: "/app/financas/contas-a-receber",
+    },
+  ],
+  financas_statement: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Projeção consolidada, realizada e prevista.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Despesas e compromissos financeiros.",
+      href: "/app/financas/contas-a-pagar",
+    },
+    {
+      title: "Contas a Receber",
+      description: "Recebíveis e cobranças de clientes.",
+      href: "/app/financas/contas-a-receber",
+    },
+  ],
+  financas_payables: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Impacto projetado e realizado das saídas no caixa.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Extrato de Movimentações",
+      description: "Conferir baixas efetivadas e saldo acumulado.",
+      href: "/app/financas/extrato",
+    },
+  ],
+  financas_receivables: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Impacto projetado e realizado das entradas no caixa.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Extrato de Movimentações",
+      description: "Conferir recebimentos efetivados e saldo acumulado.",
+      href: "/app/financas/extrato",
+    },
+  ],
+  financas_accounts: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Voltar para a visão consolidada de caixa.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Extrato de Movimentações",
+      description: "Ver movimentações e transferências por carteira.",
+      href: "/app/financas/extrato",
+    },
+  ],
+  financas_cost_centers: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Filtrar fluxo de caixa por centro de resultado.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Alocar despesas por centro de custo.",
+      href: "/app/financas/contas-a-pagar",
+    },
+  ],
+  financas_categories: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Filtrar fluxo de caixa por natureza financeira.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Classificar títulos no plano de contas.",
+      href: "/app/financas/contas-a-pagar",
+    },
+  ],
 };
+
+interface AuxiliaryPageRouteLink {
+  id: string;
+  title: string;
+  description: string;
+  href: string;
+  icon: React.ComponentType<any>;
+}
+
+const FINANCAS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "financas_accounts",
+    title: "Cadastros de Contas",
+    description: "Carteiras, bancos COMPE/ISPB e cartões de crédito",
+    href: "/app/financas/contas",
+    icon: IconBuildingBank,
+  },
+  {
+    id: "financas_cost_centers",
+    title: "Centro de Custos",
+    description: "Estrutura de rateio e centros de resultado",
+    href: "/app/financas/centros-de-custo",
+    icon: IconChartPie,
+  },
+  {
+    id: "financas_categories",
+    title: "Categorias Financeiras",
+    description: "Plano de contas hierárquico (1.x Receitas e 2.x Despesas)",
+    href: "/app/financas/categorias",
+    icon: IconFolders,
+  },
+];
 
 interface SliceParamPresetField {
   key: string;
@@ -696,8 +825,12 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     },
   ];
   const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
+  const isFinancasSlice = sliceId.startsWith("financas_");
   const hasAuxSection =
-    sliceId === "conversa_pipeline" || auxDefinitions.length > 0 || Boolean(customSlot);
+    isFinancasSlice ||
+    sliceId === "conversa_pipeline" ||
+    auxDefinitions.length > 0 ||
+    Boolean(customSlot);
 
   return (
     <>
@@ -796,6 +929,45 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 </div>
 
                 <div className="space-y-2">
+                  {isFinancasSlice &&
+                    FINANCAS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
                   {sliceId === "conversa_pipeline" && (
                     <>
                       <button

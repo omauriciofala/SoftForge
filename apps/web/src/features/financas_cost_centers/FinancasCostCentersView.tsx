@@ -25,7 +25,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   icon: IconChartPie,
   category: "addon",
   order: 60,
-  showInSidebar: true,
+  showInSidebar: false,
 };
 
 function formatBrl(val: number | undefined | null): string {
