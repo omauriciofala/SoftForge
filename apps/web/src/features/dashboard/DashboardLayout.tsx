@@ -9,6 +9,8 @@ import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import {
+  getAppWindowName,
+  openOrFocusAppTab,
   updateDocumentFavicon,
   updateDocumentTitle,
   useRegisterActiveAppTab,
@@ -31,6 +33,7 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconBook,
   IconChevronRight,
+  IconHome,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
@@ -691,8 +694,32 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </div>
           </div>
 
-          {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
+          {/* Acesso Rápido à Home, Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
           <div className="flex items-center gap-2">
+            <a
+              href="/app/home/inicio"
+              target={activeAppId !== "home" ? getAppWindowName("home") : undefined}
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                  e.preventDefault();
+                  openOrFocusAppTab("home", "/app/home/inicio", {
+                    currentAppId: activeAppId,
+                    navigateToSliceHref: "/app/home/inicio",
+                    onSameTabNavigate: navigate,
+                  });
+                }
+              }}
+              title="Ir para a Home (/app/home/inicio)"
+              aria-label="Ir para a Home"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
+                activeAppId === "home" && activeTab === "startpage"
+                  ? "bg-primary/15 text-primary shadow-2xs"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              <IconHome size={18} stroke={1.8} />
+            </a>
+
             <AppLauncher
               apps={registeredApps}
               features={accessibleFeatures}
