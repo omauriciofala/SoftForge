@@ -345,6 +345,71 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/app/financas/contas-a-pagar",
     },
   ],
+  pessoas_todas: [
+    {
+      title: "Clientes",
+      description: "Carteira de clientes sincronizada com Contas a Receber.",
+      href: "/app/pessoas/clientes",
+    },
+    {
+      title: "Fornecedores",
+      description: "Fornecedores homologados em Contas a Pagar.",
+      href: "/app/pessoas/fornecedores",
+    },
+    {
+      title: "Colaboradores",
+      description: "Equipe interna, engenheiros e técnicos.",
+      href: "/app/pessoas/colaboradores",
+    },
+  ],
+  pessoas_clientes: [
+    {
+      title: "Todas as Pessoas",
+      description: "Visão consolidada do Cadastro Único PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+    {
+      title: "Contas a Receber (Finanças)",
+      description: "Recebíveis vinculados à carteira de clientes.",
+      href: "/app/financas/contas-a-receber",
+    },
+    {
+      title: "Contatos Omnichannel (Conversa)",
+      description: "Atendimentos e fichas vinculadas no WhatsApp.",
+      href: "/app/conversa/contatos",
+    },
+  ],
+  pessoas_fornecedores: [
+    {
+      title: "Todas as Pessoas",
+      description: "Visão consolidada do Cadastro Único PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+    {
+      title: "Contas a Pagar (Finanças)",
+      description: "Despesas e compromissos com fornecedores.",
+      href: "/app/financas/contas-a-pagar",
+    },
+  ],
+  pessoas_colaboradores: [
+    {
+      title: "Todas as Pessoas",
+      description: "Visão consolidada do Cadastro Único PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+  ],
+  pessoas_grupos: [
+    {
+      title: "Todas as Pessoas",
+      description: "Voltar para o Cadastro Único de Pessoas PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+    {
+      title: "Clientes",
+      description: "Segmentar clientes por grupo.",
+      href: "/app/pessoas/clientes",
+    },
+  ],
 };
 
 interface AuxiliaryPageRouteLink {
@@ -376,6 +441,16 @@ const FINANCAS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
     description: "Plano de contas hierárquico (1.x Receitas e 2.x Despesas)",
     href: "/app/financas/categorias",
     icon: IconFolders,
+  },
+];
+
+const PESSOAS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "pessoas_grupos",
+    title: "Grupos de Pessoas",
+    description: "Segmentação N:N de clientes, fornecedores e colaboradores",
+    href: "/app/pessoas/grupos",
+    icon: IconUsers,
   },
 ];
 
@@ -826,8 +901,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   ];
   const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
   const isFinancasSlice = sliceId.startsWith("financas_");
+  const isPessoasSlice = sliceId.startsWith("pessoas_");
   const hasAuxSection =
     isFinancasSlice ||
+    isPessoasSlice ||
     sliceId === "conversa_pipeline" ||
     auxDefinitions.length > 0 ||
     Boolean(customSlot);
@@ -931,6 +1008,45 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 <div className="space-y-2">
                   {isFinancasSlice &&
                     FINANCAS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
+                  {isPessoasSlice &&
+                    PESSOAS_AUXILIARY_ROUTES.map((item) => {
                       const ItemIcon = item.icon;
                       const isCurrentAux = sliceId === item.id;
                       return (

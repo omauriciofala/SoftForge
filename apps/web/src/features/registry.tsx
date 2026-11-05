@@ -8,6 +8,7 @@ import {
   IconBrain,
   IconBrandWhatsapp,
   IconBuildingBank,
+  IconBuildingStore,
   IconCalendarEvent,
   IconChartBar,
   IconChartPie,
@@ -16,6 +17,7 @@ import {
   IconDatabase,
   IconFileSpreadsheet,
   IconFolders,
+  IconIdBadge2,
   IconInbox,
   IconKey,
   IconLayout,
@@ -29,6 +31,7 @@ import {
   IconShieldCheck,
   IconSparkles,
   IconUser,
+  IconUserCheck,
   IconUsers,
   IconUsersGroup,
   IconWebhook,
@@ -119,6 +122,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Fluxo de Caixa, Extrato de Movimentações, Contas a Pagar/Receber, Carteiras, Centros de Custo e Categorias.",
     icon: IconCoins,
     order: 3,
+  },
+  pessoas: {
+    id: "pessoas",
+    slug: "pessoas",
+    aliases: ["in", "persons", "cadastro-unico", "clientes", "fornecedores", "colaboradores"],
+    label: "Pessoas",
+    subtitle: "Cadastro Único PF / PJ",
+    description: "Base mestra unificada de Pessoas Físicas e Jurídicas, Clientes, Fornecedores, Colaboradores e Grupos.",
+    icon: IconUsers,
+    order: 4,
   },
 };
 
@@ -515,6 +528,70 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 70,
     showInSidebar: false,
   },
+
+  // =========================================================================
+  // APP: Pessoas (`appId: "pessoas"` — rotas `/app/pessoas/<slug>`)
+  // =========================================================================
+  pessoas_todas: {
+    id: "pessoas_todas",
+    appId: "pessoas",
+    slug: "todas",
+    aliases: ["persons", "pessoas", "cadastro", "diretorio"],
+    label: "Todas as Pessoas",
+    icon: IconUsers,
+    exportName: "PessoasTodasView",
+    category: "addon",
+    order: 10,
+    showInSidebar: true,
+  },
+  pessoas_clientes: {
+    id: "pessoas_clientes",
+    appId: "pessoas",
+    slug: "clientes",
+    aliases: ["clients", "customers"],
+    label: "Clientes",
+    icon: IconUserCheck,
+    exportName: "PessoasClientesView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+  },
+  pessoas_fornecedores: {
+    id: "pessoas_fornecedores",
+    appId: "pessoas",
+    slug: "fornecedores",
+    aliases: ["suppliers", "providers"],
+    label: "Fornecedores",
+    icon: IconBuildingStore,
+    exportName: "PessoasFornecedoresView",
+    category: "addon",
+    order: 30,
+    showInSidebar: true,
+  },
+  pessoas_colaboradores: {
+    id: "pessoas_colaboradores",
+    appId: "pessoas",
+    slug: "colaboradores",
+    aliases: ["employees", "workers", "funcionarios", "equipe-interna"],
+    label: "Colaboradores",
+    icon: IconIdBadge2,
+    exportName: "PessoasColaboradoresView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+  },
+  pessoas_grupos: {
+    id: "pessoas_grupos",
+    appId: "pessoas",
+    slug: "grupos",
+    aliases: ["groups", "persons_groups", "grupos-de-pessoas"],
+    label: "Grupos de Pessoas",
+    icon: IconUsersGroup,
+    exportName: "PessoasGruposView",
+    category: "addon",
+    order: 50,
+    showInSidebar: false,
+  },
 };
 
 // Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx
@@ -607,7 +684,9 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
         ? "conversa"
         : featureId.startsWith("financas_")
           ? "financas"
-          : "core");
+          : featureId.startsWith("pessoas_")
+            ? "pessoas"
+            : "core");
     const canonicalSlug =
       customMeta.slug || catalogEntry?.slug || slugifySliceName(featureId);
     const aliasSet = new Set<string>([
