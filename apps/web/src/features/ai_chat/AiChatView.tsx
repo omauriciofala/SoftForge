@@ -33,12 +33,12 @@ import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "ai_chat",
-  slug: "inicio",
-  aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "home"],
-  label: "Início",
+  slug: "assistente",
+  aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
+  label: "Assistente IA",
   icon: IconSparkles,
   category: "addon",
-  order: 1,
+  order: 5,
   showInSidebar: true,
   customShellLayout: true,
 };
@@ -201,13 +201,29 @@ export const AiChatView: React.FC = () => {
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
 
   // Composer de Mensagem
-  const [messageInput, setMessageInput] = useState("");
+  const [messageInput, setMessageInput] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const params = new URLSearchParams(window.location.search);
+    return params.get("q") || "";
+  });
   const [useKnowledgeRag, setUseKnowledgeRag] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [lastSources, setLastSources] = useState<string[]>([]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("q")) {
+      params.delete("q");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+      setTimeout(() => composerRef.current?.focus(), 80);
+    }
+  }, []);
 
   // Edição inline de título de conversa
   const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
