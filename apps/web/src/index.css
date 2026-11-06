@@ -57,6 +57,9 @@
   body {
     @apply bg-background text-foreground;
   }
+  label {
+    @apply text-xs font-normal text-muted-foreground;
+  }
 }
 
 /* Escalonamento dinâmico universal para classes tipográficas arbitrárias da Matriz Oficial (--sf-font-scale) */
@@ -71,4 +74,15 @@
 }
 .text-\[13px\] {
   font-size: calc(13px * var(--sf-font-scale, 1)) !important;
+}
+
+/* Protege overlays, modais, drawers de tela cheia (fixed inset-0 / inset-y-0) e blocos sr-only contra margin-top/bottom injetado por .space-y-* */
+.fixed.inset-0,
+.fixed.inset-y-0,
+.sr-only,
+[class*="space-y-"] > .fixed,
+[class*="space-y-"] > .sr-only,
+[class*="space-y-"] > .sr-only:first-child + * {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
 }

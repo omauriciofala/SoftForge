@@ -104,7 +104,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
 
             {isRegister && (
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">Nome Completo</label>
+                <label className="text-xs font-normal text-muted-foreground">Nome Completo</label>
                 <Input
                   type="text"
                   placeholder="Seu nome ou nome do agente"
@@ -116,7 +116,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
             )}
 
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">E-mail</label>
+              <label className="text-xs font-normal text-muted-foreground">E-mail</label>
               <Input
                 type="email"
                 placeholder="dev@softforge.com"
@@ -127,7 +127,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-sm font-medium">Senha</label>
+              <label className="text-xs font-normal text-muted-foreground">Senha</label>
               <Input
                 type="password"
                 placeholder="Mínimo 8 caracteres"

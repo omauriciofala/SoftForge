@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { AppLauncher } from "@/components/ui/app-launcher";
@@ -8,7 +8,16 @@ import { Input } from "@/components/ui/input";
 import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
-import { updateDocumentTitle, useRouter } from "@/core/router";
+import {
+  closeSessionAppTab,
+  type SessionAppTab,
+  updateDocumentFavicon,
+  updateDocumentTitle,
+  useRegisterActiveAppTab,
+  useRouter,
+  useSessionAppTabs,
+  writeSessionAppTabs,
+} from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -26,6 +35,7 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconBook,
   IconChevronRight,
+  IconHome,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
@@ -33,6 +43,7 @@ import {
   IconPlus,
   IconSun,
   IconUserEdit,
+  IconX,
 } from "@tabler/icons-react";
 
 const STORAGE_PRIMARY_COLLAPSED_KEY = "softforge_primary_sidebar_collapsed";
@@ -141,7 +152,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     }
 
     const matchedFeature = resolveFeatureBySlug(first, accessibleFeatures);
-    const resolvedAppId = matchedFeature?.appId || "core";
+    const defaultRootAppId = registeredApps.some((a) => a.id === "home")
+      ? "home"
+      : "core";
+    const resolvedAppId =
+      matchedFeature?.appId || (first ? "core" : defaultRootAppId);
     return {
       appId: resolvedAppId,
       matchedFeature,
@@ -210,7 +225,98 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     navigate,
   ]);
 
-  // Atualiza título da aba do navegador dinamicamente com o nome do App + Slice
+  // Registra a aba ativa na barra de abas internas da sessão (memorizando a última tela visitada por App)
+  useRegisterActiveAppTab(activeAppId, pathname, navigate);
+
+  const sessionTabs = useSessionAppTabs();
+  const loadedWorkspaceTabsRef = useRef<string | null>(null);
+  const lastSavedTabsJsonRef = useRef<string>("");
+
+  // Carrega as abas abertas persistidas no banco de dados (workspace_members.open_tabs) para reproduzir em qualquer navegador
+  useEffect(() => {
+    if (!activeWorkspace) {
+      loadedWorkspaceTabsRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const wsId = activeWorkspace.id;
+
+    (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{ tabs?: SessionAppTab[] }>(
+          `/api/v1/workspaces/${wsId}/session-tabs`
+        );
+        if (cancelled) return;
+        const dbTabs = Array.isArray(res.data?.tabs) ? res.data.tabs : [];
+
+        // Se o usuário abriu diretamente uma rota de módulo (activeAppId !== "home"), garante que ela esteja presente
+        let merged = [...dbTabs];
+        if (activeAppId !== "home" && pathname && pathname !== "/") {
+          const idx = merged.findIndex((t) => t.app_id === activeAppId);
+          if (idx >= 0) {
+            merged[idx] = { app_id: activeAppId, last_path: pathname };
+          } else {
+            merged.push({ app_id: activeAppId, last_path: pathname });
+          }
+        }
+
+        const written = writeSessionAppTabs(merged);
+        lastSavedTabsJsonRef.current = JSON.stringify(written);
+        loadedWorkspaceTabsRef.current = wsId;
+      } catch {
+        if (!cancelled) {
+          loadedWorkspaceTabsRef.current = wsId;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace?.id]);
+
+  // Persiste no banco de dados sempre que a lista de abas abertas ou a última rota de um App mudar
+  useEffect(() => {
+    if (!activeWorkspace || loadedWorkspaceTabsRef.current !== activeWorkspace.id) {
+      return;
+    }
+    const serialized = JSON.stringify(sessionTabs);
+    if (serialized === lastSavedTabsJsonRef.current) {
+      return;
+    }
+    lastSavedTabsJsonRef.current = serialized;
+
+    const timer = window.setTimeout(() => {
+      AXIOS_INSTANCE.put(`/api/v1/workspaces/${activeWorkspace.id}/session-tabs`, {
+        tabs: sessionTabs,
+      }).catch(() => {
+        // Fallback silencioso
+      });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [sessionTabs, activeWorkspace]);
+
+  const handleCloseAppTab = useCallback(
+    (appIdToClose: string, e?: React.MouseEvent) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      const remaining = closeSessionAppTab(appIdToClose);
+      if (activeAppId === appIdToClose) {
+        const nextTab = remaining[remaining.length - 1];
+        if (nextTab?.last_path) {
+          navigate(nextTab.last_path);
+        } else {
+          navigate("/app/home/inicio");
+        }
+      }
+    },
+    [activeAppId, navigate]
+  );
+
+  // Atualiza título e favicon da aba do navegador dinamicamente com o módulo (App/Slice) ativo
   useEffect(() => {
     const sliceTitle = activeFeature?.label || "Dashboard";
     const sectionWithSub = activeSubItem
@@ -221,12 +327,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         ? `${sectionWithSub} — ${activeAppMeta.label}`
         : sectionWithSub;
     updateDocumentTitle(fullTitle, activeWorkspace?.name);
+
+    const moduleIcon =
+      activeAppId !== "core"
+        ? activeAppMeta.icon
+        : activeFeature?.icon || activeAppMeta.icon;
+    updateDocumentFavicon(moduleIcon);
   }, [
     activeFeature?.label,
+    activeFeature?.icon,
     activeSubItem,
     activeAppId,
     activeAppMeta.label,
+    activeAppMeta.icon,
     activeWorkspace?.name,
+    activeTheme,
   ]);
 
   const [isCreatingWs, setIsCreatingWs] = useState(false);
@@ -290,8 +405,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         ? activeTheme.theme_name.split(" ")[0]
         : activeAppMeta.label
       : activeAppMeta.label;
-  const brandSubtitle =
-    activeAppId === "core" ? "Dashboard" : activeAppMeta.subtitle;
 
   const userInitials = user?.full_name
     ? user.full_name
@@ -302,17 +415,24 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         .toUpperCase()
     : "U";
 
+  const isFixedViewportApp =
+    activeFeature?.id === "conversa_inbox" || activeFeature?.id === "conversa_groups";
+
   return (
-    <div className="flex min-h-screen bg-background text-foreground font-sans">
+    <div
+      className={`flex ${
+        isFixedViewportApp ? "h-screen overflow-hidden" : "min-h-screen"
+      } bg-background text-foreground font-sans`}
+    >
       {/* Sidebar Navigation - Exibe exclusivamente os Slices do App ativo */}
       <aside
         aria-label="Navegação principal"
         className={`${
           sidebarCollapsed ? "w-14" : "w-60"
-        } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-20`}
+        } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-30`}
       >
         <div className="flex flex-col min-h-0">
-          {/* Brand Header Contextual do App Ativo (h-14 / 56px alinhado com Sub-Sidebar e Topbar) */}
+          {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
           <div
             className={`h-14 border-b border-border flex items-center shrink-0 ${
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
@@ -326,9 +446,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   if (defaultFeature) navigate(getFeatureBasePath(defaultFeature));
                 }
               }}
-              title={`${brandTitle} — ${brandSubtitle}`}
+              title={brandTitle}
               className={`flex items-center truncate min-w-0 ${
-                sidebarCollapsed ? "justify-center" : "gap-2 pr-2"
+                sidebarCollapsed ? "justify-center" : "gap-2.5 pr-2"
               }`}
             >
               {activeAppId === "core" && activeTheme?.custom_logo_url ? (
@@ -347,23 +467,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                 </div>
               )}
               {!sidebarCollapsed && (
-                <div className="flex flex-col leading-tight truncate">
-                  <span className="font-bold text-sm tracking-tight truncate">
-                    {brandTitle}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground uppercase tracking-wider font-semibold truncate">
-                    {brandSubtitle}
-                  </span>
-                </div>
+                <span className="font-bold text-sm tracking-tight text-foreground truncate">
+                  {brandTitle}
+                </span>
               )}
             </a>
           </div>
 
-          {/* Workspace Switcher - Linha única compacta */}
+          {/* ZONA 1.2: Workspace Switcher - Altura exata 44px (h-11) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
           {!sidebarCollapsed && (
-            <div className="px-2.5 py-2 border-b border-border bg-muted/30 shrink-0">
+            <div
+              className={`${
+                isCreatingWs ? "px-2.5 py-2" : "h-11 px-2.5 flex items-center"
+              } border-b border-border bg-background shrink-0`}
+            >
               {isCreatingWs ? (
-                <form onSubmit={handleCreateWorkspace} className="space-y-1.5">
+                <form onSubmit={handleCreateWorkspace} className="w-full space-y-1.5">
                   <Input
                     placeholder="Nome do Workspace..."
                     value={newWsName}
@@ -387,7 +506,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   </div>
                 </form>
               ) : (
-                <div className="flex items-center gap-1.5">
+                <div className="flex w-full items-center gap-1.5">
                   {workspaces.length > 0 ? (
                     <select
                       value={activeWorkspace?.id || ""}
@@ -616,9 +735,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       </aside>
 
       {/* Coluna Direita: Topbar existente no topo + [Sub-Sidebar Contextual | Main Content] abaixo da Topbar */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header) */}
-        <header className="h-14 sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${
+          isFixedViewportApp ? "h-screen overflow-hidden" : ""
+        }`}
+        style={{
+          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "100px" : "56px",
+        }}
+      >
+        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
+        <header className="h-14 sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
           {/* Botão Colapsar/Expandir Sidebar Principal + Breadcrumb Contextual (App > Slice > Sub-página) */}
           <div className="flex items-center gap-2.5 text-xs min-w-0">
             <button
@@ -703,8 +829,90 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </div>
         </header>
 
-        {/* Área abaixo da Topbar: Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo) + Dynamic Body */}
-        <div className="flex-1 flex min-w-0">
+        {/* ZONA 2.1: Barra de Abas Internas (44px / h-11, fundo #f8fafb / bg-background, fixa abaixo da Topbar quando há outras abas abertas) */}
+        {sessionTabs.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="Aplicativos abertos na sessão"
+            className="h-11 sticky top-14 z-20 border-b border-border bg-background px-6 flex items-center gap-1.5 overflow-x-auto shrink-0 shadow-2xs"
+          >
+            {/* Aba fixa Home (exibida sempre que outras abas existirem abertas) */}
+            <div
+              role="tab"
+              aria-selected={activeAppId === "home"}
+              onClick={() => navigate("/app/home/inicio")}
+              title="Home (/app/home/inicio)"
+              className={`group inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
+                activeAppId === "home"
+                  ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
+                  : "border-border bg-card/80 text-muted-foreground hover:bg-card hover:text-foreground"
+              }`}
+            >
+              <IconHome
+                size={14}
+                stroke={activeAppId === "home" ? 2.1 : 1.75}
+                className={
+                  activeAppId === "home"
+                    ? "text-primary shrink-0"
+                    : "text-muted-foreground group-hover:text-foreground shrink-0"
+                }
+              />
+              <span>Home</span>
+            </div>
+
+            {sessionTabs.map((tab) => {
+              const appMeta = getAppMetadata(tab.app_id);
+              const TabIcon = appMeta.icon;
+              const isTabActive = activeAppId === tab.app_id;
+
+              return (
+                <div
+                  key={tab.app_id}
+                  role="tab"
+                  aria-selected={isTabActive}
+                  onClick={() => navigate(tab.last_path)}
+                  title={`${appMeta.label} (${tab.last_path})`}
+                  className={`group inline-flex h-7 items-center gap-2 rounded-md border pl-2.5 pr-1.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
+                    isTabActive
+                      ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
+                      : "border-border bg-card/80 text-muted-foreground hover:bg-card hover:text-foreground"
+                  }`}
+                >
+                  <TabIcon
+                    size={14}
+                    stroke={isTabActive ? 2.1 : 1.75}
+                    className={
+                      isTabActive
+                        ? "text-primary shrink-0"
+                        : "text-muted-foreground group-hover:text-foreground shrink-0"
+                    }
+                  />
+                  <span className="truncate max-w-[140px]">{appMeta.label}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => handleCloseAppTab(tab.app_id, e)}
+                    title={`Fechar aba ${appMeta.label}`}
+                    aria-label={`Fechar aba ${appMeta.label}`}
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                      isTabActive
+                        ? "text-primary/70 hover:bg-primary/15 hover:text-primary"
+                        : "text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <IconX size={12} stroke={2} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Área abaixo da Topbar e Barra de Abas: Sub-Sidebar Contextual + Dynamic Body */}
+        <div
+          className={`flex-1 flex min-w-0 ${
+            isFixedViewportApp ? "min-h-0 overflow-hidden" : ""
+          }`}
+        >
           {activeFeature?.customShellLayout && activeWorkspace ? (
             <ErrorBoundary fallbackTitle="Falha ao carregar visão">
               {renderActiveView()}
@@ -722,10 +930,15 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   searchPlaceholder={
                     activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
                   }
+                  className={
+                    sessionTabs.length > 0
+                      ? "top-[100px] h-[calc(100vh-100px)]"
+                      : undefined
+                  }
                 />
               )}
 
-              <main className="flex-1 p-6 bg-background min-w-0">
+              <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
                 <div className="max-w-6xl mx-auto space-y-6">
                   {!activeWorkspace ? (
                     <Card className="text-center py-16 border-border shadow-sm">

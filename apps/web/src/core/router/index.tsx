@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 export interface NavigateOptions {
   replace?: boolean;
@@ -32,10 +33,278 @@ export function splitPathSegments(pathname: string): string[] {
     .filter(Boolean);
 }
 
+function formatCssHslVar(raw: string, fallback: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (trimmed.startsWith("#") || trimmed.startsWith("rgb") || trimmed.startsWith("hsl")) {
+    return trimmed;
+  }
+  const parts = trimmed.split(/\s+/);
+  if (parts.length >= 3) {
+    return `hsl(${parts[0]}, ${parts[1]}, ${parts[2]})`;
+  }
+  return fallback;
+}
+
+export function updateDocumentFavicon(
+  IconComponent?: React.ComponentType<any>,
+  customColor?: string
+): void {
+  if (typeof document === "undefined") return;
+
+  let bgColor = customColor?.trim() || "";
+  let fgColor = "#ffffff";
+
+  if (!bgColor && typeof window !== "undefined") {
+    const rootStyle = window.getComputedStyle(document.documentElement);
+    bgColor = formatCssHslVar(rootStyle.getPropertyValue("--primary"), "#066fd1");
+    fgColor = formatCssHslVar(rootStyle.getPropertyValue("--primary-foreground"), "#ffffff");
+  } else if (!bgColor) {
+    bgColor = "#066fd1";
+  }
+
+  let innerSvgContent = `<path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11" />`;
+  if (IconComponent) {
+    try {
+      const rendered = renderToStaticMarkup(
+        React.createElement(IconComponent, {
+          size: 20,
+          stroke: 2.2,
+          color: fgColor,
+        })
+      );
+      const match = rendered.match(/<svg[^>]*>([\s\S]*?)<\/svg>/i);
+      if (match && match[1]) {
+        innerSvgContent = match[1];
+      }
+    } catch {
+      // Fallback para o ícone padrão (Bolt)
+    }
+  }
+
+  const svgMarkup =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">` +
+    `<rect width="32" height="32" rx="8" fill="${bgColor}"/>` +
+    `<svg x="6" y="6" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="${fgColor}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">` +
+    innerSvgContent +
+    `</svg>` +
+    `</svg>`;
+
+  const dataUrl = `data:image/svg+xml,${encodeURIComponent(svgMarkup)}`;
+
+  let link = document.querySelector<HTMLLinkElement>("link[rel*='icon']");
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "icon";
+    document.head.appendChild(link);
+  }
+  link.type = "image/svg+xml";
+  if (link.href !== dataUrl) {
+    link.href = dataUrl;
+  }
+}
+
 export function updateDocumentTitle(sectionTitle?: string, workspaceName?: string): void {
   if (typeof document === "undefined") return;
   const brand = workspaceName ? `${workspaceName} · SoftForge` : "SoftForge";
   document.title = sectionTitle ? `${sectionTitle} — ${brand}` : brand;
+}
+
+const SESSION_TABS_STORAGE_KEY = "softforge_session_app_tabs_v2";
+const SESSION_TABS_EVENT = "softforge:in-app-tabs-changed";
+
+export interface SessionAppTab {
+  app_id: string;
+  last_path: string;
+}
+
+let inMemorySessionTabs: SessionAppTab[] | null = null;
+
+export function getAppWindowName(appId: string): string {
+  const normalized = (appId || "core").trim().toLowerCase();
+  return `softforge-app-${normalized}`;
+}
+
+export function readSessionAppTabs(): SessionAppTab[] {
+  if (typeof window === "undefined") return [];
+  if (inMemorySessionTabs) return inMemorySessionTabs;
+  try {
+    const raw = window.localStorage.getItem(SESSION_TABS_STORAGE_KEY);
+    if (!raw) {
+      inMemorySessionTabs = [];
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      inMemorySessionTabs = [];
+      return [];
+    }
+    const seen = new Set<string>();
+    const valid: SessionAppTab[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const appId = String(item.app_id || "").trim().toLowerCase();
+      const lastPath = String(item.last_path || "").trim();
+      if (appId && lastPath && appId !== "home" && !seen.has(appId)) {
+        seen.add(appId);
+        valid.push({ app_id: appId, last_path: lastPath });
+      }
+    }
+    inMemorySessionTabs = valid;
+    return valid;
+  } catch {
+    inMemorySessionTabs = [];
+    return [];
+  }
+}
+
+export function writeSessionAppTabs(
+  tabs: SessionAppTab[],
+  emitEvent = true
+): SessionAppTab[] {
+  if (typeof window === "undefined") return [];
+  const seen = new Set<string>();
+  const deduped: SessionAppTab[] = [];
+  for (const item of tabs) {
+    const appId = String(item.app_id || "").trim().toLowerCase();
+    const lastPath = String(item.last_path || "").trim();
+    if (appId && lastPath && appId !== "home" && !seen.has(appId)) {
+      seen.add(appId);
+      deduped.push({ app_id: appId, last_path: lastPath });
+    }
+  }
+  inMemorySessionTabs = deduped;
+  try {
+    window.localStorage.setItem(SESSION_TABS_STORAGE_KEY, JSON.stringify(deduped));
+  } catch {
+    // Fallback silencioso
+  }
+  if (emitEvent) {
+    window.dispatchEvent(new CustomEvent(SESSION_TABS_EVENT, { detail: deduped }));
+  }
+  return deduped;
+}
+
+export function upsertSessionAppTab(
+  appId: string,
+  lastPath: string
+): SessionAppTab[] {
+  const normalizedAppId = (appId || "").trim().toLowerCase();
+  if (!normalizedAppId || normalizedAppId === "home" || !lastPath) {
+    return readSessionAppTabs();
+  }
+  const current = readSessionAppTabs();
+  const idx = current.findIndex((t) => t.app_id === normalizedAppId);
+  if (idx >= 0) {
+    if (current[idx].last_path === lastPath) {
+      return current;
+    }
+    const next = [...current];
+    next[idx] = { app_id: normalizedAppId, last_path: lastPath };
+    return writeSessionAppTabs(next);
+  }
+  return writeSessionAppTabs([
+    ...current,
+    { app_id: normalizedAppId, last_path: lastPath },
+  ]);
+}
+
+export function closeSessionAppTab(appId: string): SessionAppTab[] {
+  const normalizedAppId = (appId || "").trim().toLowerCase();
+  const current = readSessionAppTabs();
+  const next = current.filter((t) => t.app_id !== normalizedAppId);
+  return writeSessionAppTabs(next);
+}
+
+export function getOpenAppIds(): Set<string> {
+  return new Set(readSessionAppTabs().map((t) => t.app_id));
+}
+
+export function useSessionAppTabs(): SessionAppTab[] {
+  const [tabs, setTabs] = useState<SessionAppTab[]>(() => readSessionAppTabs());
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setTabs(readSessionAppTabs());
+
+    const handleCustom = () => {
+      setTabs([...readSessionAppTabs()]);
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_TABS_STORAGE_KEY) {
+        inMemorySessionTabs = null;
+        setTabs([...readSessionAppTabs()]);
+      }
+    };
+
+    window.addEventListener(SESSION_TABS_EVENT, handleCustom);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(SESSION_TABS_EVENT, handleCustom);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  return tabs;
+}
+
+export function useRegisterActiveAppTab(
+  activeAppId: string,
+  pathname: string,
+  _navigate: (to: string, options?: NavigateOptions) => void
+): void {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const normalizedAppId = (activeAppId || "core").toLowerCase();
+    if (normalizedAppId !== "home" && pathname && pathname !== "/") {
+      upsertSessionAppTab(normalizedAppId, pathname);
+    }
+  }, [activeAppId, pathname]);
+}
+
+export function useOpenAppTabs(_trigger?: boolean): Set<string> {
+  const tabs = useSessionAppTabs();
+  return useMemo(() => new Set(tabs.map((t) => t.app_id)), [tabs]);
+}
+
+export interface OpenOrFocusAppTabOptions {
+  currentAppId?: string;
+  /** Quando o operador seleciona uma sub-tela específica via busca Ctrl+K ou Startpage */
+  navigateToSliceHref?: string;
+  onSameTabNavigate?: (href: string) => void;
+}
+
+/**
+ * Abre ou alterna para a aba interna do Aplicativo dentro do próprio sistema (SPA):
+ * - Memoriza a última rota interna visitada em cada App (`last_path`).
+ * - Se o App já estiver aberto na barra de abas internas e nenhuma sub-rota explícita
+ *   tiver sido solicitada (`navigateToSliceHref`), restaura a última tela visitada (`last_path`).
+ */
+export function openOrFocusAppTab(
+  appId: string,
+  defaultHref: string,
+  options?: OpenOrFocusAppTabOptions
+): void {
+  if (typeof window === "undefined") return;
+  const normalizedTargetAppId = (appId || "core").toLowerCase();
+  const existingTab = readSessionAppTabs().find(
+    (t) => t.app_id === normalizedTargetAppId
+  );
+
+  const targetUrl =
+    options?.navigateToSliceHref || existingTab?.last_path || defaultHref;
+
+  if (normalizedTargetAppId !== "home") {
+    upsertSessionAppTab(normalizedTargetAppId, targetUrl);
+  }
+
+  if (options?.onSameTabNavigate) {
+    options.onSameTabNavigate(targetUrl);
+    return;
+  }
+
+  window.history.pushState(null, "", targetUrl);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
 const RouterContext = createContext<RouterContextValue | undefined>(undefined);

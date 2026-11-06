@@ -1,0 +1,2325 @@
+import calendar
+import random
+import uuid
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.slices.brasilapi.service import lookup_cnpj
+from src.slices.conversa.models import ConversaContact
+from src.slices.financas.models import (
+    FinancasAccount,
+    FinancasCategory,
+    FinancasCostCenter,
+    FinancasEntry,
+    FinancasParty,
+    FinancasPaymentMethod,
+    FinancasSettlement,
+    FinancasTag,
+)
+from src.slices.financas.schemas import (
+    FinancasAccountCreate,
+    FinancasAccountResponse,
+    FinancasAccountsOverviewResponse,
+    FinancasAccountUpdate,
+    FinancasCashFlowResponse,
+    FinancasCategoryCreate,
+    FinancasCategoryResponse,
+    FinancasCategoryUpdate,
+    FinancasCostCenterCreate,
+    FinancasCostCenterResponse,
+    FinancasCostCenterUpdate,
+    FinancasDirectMovementRequest,
+    FinancasEntriesListResponse,
+    FinancasEntryCreate,
+    FinancasEntryUpdate,
+    FinancasPartyCreate,
+    FinancasPartyResponse,
+    FinancasSettlementCreate,
+    FinancasStatementResponse,
+    FinancasTagCreate,
+    FinancasTagResponse,
+    FinancasTransferRequest,
+)
+
+
+def _account_type_label(account_type: str) -> str:
+    if account_type == "cash":
+        return "Dinheiro / Caixa Físico"
+    if account_type == "credit_card":
+        return "Cartão de Crédito"
+    return "Conta Corrente"
+
+
+def _advance_date_iso(base_iso: str, steps: int, frequency: str) -> str:
+    try:
+        dt = date.fromisoformat(base_iso[:10])
+    except Exception:
+        dt = date.today()
+    if steps <= 0:
+        return dt.isoformat()
+    if frequency == "weekly":
+        return (dt + timedelta(weeks=steps)).isoformat()
+    if frequency == "biweekly":
+        return (dt + timedelta(weeks=steps * 2)).isoformat()
+    if frequency == "yearly":
+        year = dt.year + steps
+        max_day = calendar.monthrange(year, dt.month)[1]
+        return date(year, dt.month, min(dt.day, max_day)).isoformat()
+    # monthly default
+    total_months = (dt.year * 12 + (dt.month - 1)) + steps
+    year = total_months // 12
+    month = (total_months % 12) + 1
+    max_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(dt.day, max_day)).isoformat()
+
+
+def _resolve_period_bounds(
+    period: str | None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> tuple[str, str, str]:
+    p = (period or "").strip()
+    df = (date_from or "").strip()
+    dt = (date_to or "").strip()
+    today = date.today()
+    if df and dt:
+        return (p or df[:7], df[:10], dt[:10])
+    if p == "all":
+        return ("all", "2000-01-01", "2099-12-31")
+    if len(p) == 4 and p.isdigit():
+        return (p, f"{p}-01-01", f"{p}-12-31")
+    if len(p) == 7 and p[4] == "-" and p[:4].isdigit() and p[5:7].isdigit():
+        y = int(p[:4])
+        m = int(p[5:7])
+        m = max(1, min(12, m))
+        last_day = calendar.monthrange(y, m)[1]
+        return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
+    y, m = today.year, today.month
+    last_day = calendar.monthrange(y, m)[1]
+    return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
+
+
+async def ensure_financas_defaults(db: AsyncSession, workspace_id: uuid.UUID) -> None:
+    """Provisiona automaticamente Contas, Plano de Contas, Centros de Custo, Formas de Pagamento e Tags para o Workspace."""
+    existing_acc = await db.scalar(
+        select(func.count(FinancasAccount.id)).where(FinancasAccount.workspace_id == workspace_id)
+    )
+    first_of_month = date.today().replace(day=1).isoformat()
+    if not existing_acc:
+        db.add_all(
+            [
+                FinancasAccount(
+                    workspace_id=workspace_id,
+                    name="Caixa Físico (Dinheiro)",
+                    account_type="cash",
+                    bank_name="Caixa Interno",
+                    initial_balance=0.0,
+                    initial_balance_date=first_of_month,
+                    color="#16a34a",
+                    is_default=False,
+                    status=True,
+                    observations="Carteira física para movimentações em espécie.",
+                ),
+                FinancasAccount(
+                    workspace_id=workspace_id,
+                    name="Conta Corrente Principal",
+                    account_type="checking",
+                    bank_code="001",
+                    bank_name="Banco Principal",
+                    agency="0001",
+                    account_number="12345-6",
+                    initial_balance=0.0,
+                    initial_balance_date=first_of_month,
+                    color="#06064D",
+                    is_default=True,
+                    status=True,
+                    observations="Conta bancária principal para pagamentos e recebimentos.",
+                ),
+                FinancasAccount(
+                    workspace_id=workspace_id,
+                    name="Cartão de Crédito Corporativo",
+                    account_type="credit_card",
+                    bank_name="Cartão Empresarial",
+                    account_number="**** 0000",
+                    credit_limit=15000.0,
+                    closing_day=25,
+                    due_day=5,
+                    initial_balance=0.0,
+                    initial_balance_date=first_of_month,
+                    color="#7c3aed",
+                    is_default=False,
+                    status=True,
+                    observations="Cartão corporativo para despesas operacionais e assinaturas.",
+                ),
+            ]
+        )
+
+    existing_pm = await db.scalar(
+        select(func.count(FinancasPaymentMethod.id)).where(
+            FinancasPaymentMethod.workspace_id == workspace_id
+        )
+    )
+    if not existing_pm:
+        for pm_name in [
+            "PIX",
+            "Boleto Bancário",
+            "Transferência / TED",
+            "Dinheiro (Espécie)",
+            "Cartão de Crédito",
+            "Cartão de Débito",
+            "Débito Automático",
+        ]:
+            db.add(FinancasPaymentMethod(workspace_id=workspace_id, name=pm_name, status=True))
+
+    existing_tags = await db.scalar(
+        select(func.count(FinancasTag.id)).where(FinancasTag.workspace_id == workspace_id)
+    )
+    if not existing_tags:
+        for tag_name, tag_color in [
+            ("Urgente / Prioritário", "#dc2626"),
+            ("Recorrente / Mensal", "#2563eb"),
+            ("Impostos & Tributos", "#d97706"),
+            ("Infraestrutura & Operação", "#7c3aed"),
+            ("Frota & Campo", "#16a34a"),
+            ("Reembolsável", "#0891b2"),
+        ]:
+            db.add(
+                FinancasTag(
+                    workspace_id=workspace_id,
+                    name=tag_name,
+                    color=tag_color,
+                    status=True,
+                )
+            )
+
+    existing_cc = await db.scalar(
+        select(func.count(FinancasCostCenter.id)).where(
+            FinancasCostCenter.workspace_id == workspace_id
+        )
+    )
+    if not existing_cc:
+        for cc_code, cc_name, cc_desc in [
+            ("CC-01", "Administrativo & Geral", "Despesas administrativas, contabilidade e backoffice."),
+            ("CC-02", "Operações & Campo", "Equipes técnicas, insumos, atendimento e projetos."),
+            ("CC-03", "Comercial & Marketing", "Vendas, tráfego pago, comissões e eventos."),
+            ("CC-04", "Tecnologia & Infraestrutura", "Servidores, licenças SaaS, links e telecom."),
+            ("CC-05", "Frota & Logística", "Combustível, manutenção veicular, pedágios e fretes."),
+            ("CC-06", "Diretoria & Societário", "Pró-labore, jurídico estratégico e governança."),
+        ]:
+            db.add(
+                FinancasCostCenter(
+                    workspace_id=workspace_id,
+                    code=cc_code,
+                    name=cc_name,
+                    description=cc_desc,
+                    status=True,
+                )
+            )
+
+    existing_cat = await db.scalar(
+        select(func.count(FinancasCategory.id)).where(
+            FinancasCategory.workspace_id == workspace_id
+        )
+    )
+    if not existing_cat:
+        default_categories = [
+            # Receitas (1.x)
+            ("1.01", "Receita de Serviços e Mensalidades", "income", "Faturamento recorrente e contratos ativos."),
+            ("1.02", "Projetos, Implantações e Consultoria", "income", "Receitas de escopo fechado e ativação."),
+            ("1.03", "Venda de Produtos e Equipamentos", "income", "Comercialização de materiais e ativos."),
+            ("1.04", "Rendimentos Financeiros", "income", "Juros ativos, aplicações e descontos obtidos."),
+            ("1.05", "Outras Receitas Operacionais", "income", "Reembolsos, recuperações e entradas diversas."),
+            # Despesas (2.x)
+            ("2.01", "Folha de Pagamento, Encargos e Benefícios", "expense", "Salários, FGTS, INSS, vale-refeição e plano de saúde."),
+            ("2.02", "Fornecedores, Insumos e Terceirizados", "expense", "Prestadores PJ, materiais de operação e parceiros."),
+            ("2.03", "Infraestrutura, Aluguel, Energia e Telecom", "expense", "Aluguel, condomínio, energia elétrica, água e links."),
+            ("2.04", "Softwares, Cloud, APIs e Licenças", "expense", "Hospedagem cloud, WhatsApp API, ERPs e assinaturas."),
+            ("2.05", "Marketing, Tráfego Pago e Comercial", "expense", "Meta Ads, Google Ads, comissões e brindes."),
+            ("2.06", "Frota, Combustível e Deslocamentos", "expense", "Abastecimento, manutenção preventiva, hospedagens e viagens."),
+            ("2.07", "Impostos, Taxas e Tributos (DAS / ISS / IRPJ)", "expense", "Tributos federais, estaduais e municipais."),
+            ("2.08", "Tarifas Bancárias, Juros e IOF", "expense", "Taxas de boleto/PIX, manutenção de conta e encargos."),
+        ]
+        for code, name, cat_type, desc in default_categories:
+            db.add(
+                FinancasCategory(
+                    workspace_id=workspace_id,
+                    code=code,
+                    name=name,
+                    category_type=cat_type,
+                    description=desc,
+                    status=True,
+                )
+            )
+
+    await db.commit()
+
+
+# =============================================================================
+# 1. CONTAS & CARTEIRAS FINANCEIRAS (/app/financas/contas)
+# =============================================================================
+
+
+async def list_accounts_overview(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_type: str | None = None,
+    q: str | None = None,
+) -> FinancasAccountsOverviewResponse:
+    await ensure_financas_defaults(db, workspace_id)
+
+    stmt = select(FinancasAccount).where(FinancasAccount.workspace_id == workspace_id)
+    if account_type and account_type in ("cash", "checking", "credit_card"):
+        stmt = stmt.where(FinancasAccount.account_type == account_type)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FinancasAccount.name.ilike(like),
+                FinancasAccount.bank_name.ilike(like),
+                FinancasAccount.account_number.ilike(like),
+                FinancasAccount.pix_key.ilike(like),
+            )
+        )
+    stmt = stmt.order_by(FinancasAccount.is_default.desc(), FinancasAccount.name.asc())
+    accounts = list((await db.scalars(stmt)).all())
+
+    # Carrega todas as baixas e títulos em aberto do workspace para cálculo sem N+1
+    settlements_stmt = (
+        select(
+            FinancasSettlement.account_id,
+            FinancasEntry.entry_type,
+            func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+            func.count(FinancasSettlement.id),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+        .where(
+            FinancasSettlement.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+        )
+        .group_by(FinancasSettlement.account_id, FinancasEntry.entry_type)
+    )
+    settlements_rows = (await db.execute(settlements_stmt)).all()
+
+    inflows_by_acc: dict[uuid.UUID, float] = {}
+    outflows_by_acc: dict[uuid.UUID, float] = {}
+    count_by_acc: dict[uuid.UUID, int] = {}
+
+    for acc_id, entry_type, sum_net, cnt in settlements_rows:
+        count_by_acc[acc_id] = count_by_acc.get(acc_id, 0) + int(cnt or 0)
+        if entry_type in ("receivable", "transfer_in"):
+            inflows_by_acc[acc_id] = inflows_by_acc.get(acc_id, 0.0) + float(sum_net or 0.0)
+        else:
+            outflows_by_acc[acc_id] = outflows_by_acc.get(acc_id, 0.0) + float(sum_net or 0.0)
+
+    pending_stmt = (
+        select(
+            FinancasEntry.account_id,
+            FinancasEntry.entry_type,
+            func.coalesce(func.sum(FinancasEntry.balance_amount), 0.0),
+        )
+        .where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.status.in_(["pending", "partial"]),
+            FinancasEntry.account_id.is_not(None),
+        )
+        .group_by(FinancasEntry.account_id, FinancasEntry.entry_type)
+    )
+    pending_rows = (await db.execute(pending_stmt)).all()
+    pending_in_by_acc: dict[uuid.UUID, float] = {}
+    pending_out_by_acc: dict[uuid.UUID, float] = {}
+
+    for acc_id, entry_type, sum_bal in pending_rows:
+        if not acc_id:
+            continue
+        if entry_type == "receivable":
+            pending_in_by_acc[acc_id] = pending_in_by_acc.get(acc_id, 0.0) + float(sum_bal or 0.0)
+        elif entry_type == "payable":
+            pending_out_by_acc[acc_id] = pending_out_by_acc.get(acc_id, 0.0) + float(sum_bal or 0.0)
+
+    rows: list[FinancasAccountResponse] = []
+    total_cash = 0.0
+    total_checking = 0.0
+    total_cc_open = 0.0
+    total_cc_limit = 0.0
+    count_cash = 0
+    count_checking = 0
+    count_cc = 0
+
+    for acc in accounts:
+        initial = float(acc.initial_balance or 0.0)
+        inflows = round(inflows_by_acc.get(acc.id, 0.0), 2)
+        outflows = round(outflows_by_acc.get(acc.id, 0.0), 2)
+        pending_in = round(pending_in_by_acc.get(acc.id, 0.0), 2)
+        pending_out = round(pending_out_by_acc.get(acc.id, 0.0), 2)
+        credit_limit = round(float(acc.credit_limit or 0.0), 2)
+        current_balance = round(initial + inflows - outflows, 2)
+        projected_balance = round(current_balance + pending_in - pending_out, 2)
+        available_limit = (
+            max(0.0, round(credit_limit - pending_out, 2))
+            if acc.account_type == "credit_card"
+            else 0.0
+        )
+
+        if acc.account_type == "cash":
+            count_cash += 1
+            if acc.status:
+                total_cash += current_balance
+        elif acc.account_type == "checking":
+            count_checking += 1
+            if acc.status:
+                total_checking += current_balance
+        elif acc.account_type == "credit_card":
+            count_cc += 1
+            if acc.status:
+                total_cc_open += pending_out
+                total_cc_limit += credit_limit
+
+        rows.append(
+            FinancasAccountResponse(
+                id=acc.id,
+                workspace_id=acc.workspace_id,
+                name=acc.name,
+                account_type=acc.account_type,
+                account_type_label=_account_type_label(acc.account_type),
+                bank_code=acc.bank_code,
+                bank_name=acc.bank_name,
+                agency=acc.agency,
+                account_number=acc.account_number,
+                pix_key=acc.pix_key,
+                credit_limit=credit_limit,
+                closing_day=acc.closing_day,
+                due_day=acc.due_day,
+                initial_balance=initial,
+                initial_balance_date=acc.initial_balance_date,
+                total_inflows=inflows,
+                total_outflows=outflows,
+                pending_inflows=pending_in,
+                pending_outflows=pending_out,
+                current_balance=current_balance,
+                projected_balance=projected_balance,
+                available_limit=available_limit,
+                settlements_count=count_by_acc.get(acc.id, 0),
+                color=acc.color or "#06064D",
+                is_default=acc.is_default,
+                status=acc.status,
+                observations=acc.observations,
+            )
+        )
+
+    return FinancasAccountsOverviewResponse(
+        rows=rows,
+        metrics={
+            "total_count": len(rows),
+            "cash_count": count_cash,
+            "checking_count": count_checking,
+            "credit_card_count": count_cc,
+            "cash_balance": round(total_cash, 2),
+            "checking_balance": round(total_checking, 2),
+            "immediate_liquidity": round(total_cash + total_checking, 2),
+            "credit_card_open_invoice": round(total_cc_open, 2),
+            "credit_card_limit": round(total_cc_limit, 2),
+        },
+    )
+
+
+async def create_account(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasAccountCreate,
+) -> FinancasAccountResponse:
+    if payload.is_default:
+        existing_defaults = (
+            await db.scalars(
+                select(FinancasAccount).where(
+                    FinancasAccount.workspace_id == workspace_id,
+                    FinancasAccount.is_default.is_(True),
+                )
+            )
+        ).all()
+        for item in existing_defaults:
+            item.is_default = False
+
+    acc_type = payload.account_type if payload.account_type in ("cash", "checking", "credit_card") else "checking"
+    acc = FinancasAccount(
+        workspace_id=workspace_id,
+        name=payload.name.strip(),
+        account_type=acc_type,
+        bank_code=(payload.bank_code or "").strip() or None,
+        bank_name=(payload.bank_name or "").strip() or None,
+        agency=(payload.agency or "").strip() or None,
+        account_number=(payload.account_number or "").strip() or None,
+        pix_key=(payload.pix_key or "").strip() or None,
+        credit_limit=round(float(payload.credit_limit or 0.0), 2),
+        closing_day=payload.closing_day,
+        due_day=payload.due_day,
+        initial_balance=round(float(payload.initial_balance or 0.0), 2),
+        initial_balance_date=payload.initial_balance_date or date.today().replace(day=1).isoformat(),
+        color=payload.color or "#06064D",
+        is_default=payload.is_default,
+        status=payload.status,
+        observations=(payload.observations or "").strip() or None,
+    )
+    db.add(acc)
+    await db.commit()
+    await db.refresh(acc)
+    overview = await list_accounts_overview(db, workspace_id)
+    for row in overview.rows:
+        if row.id == acc.id:
+            return row
+    raise HTTPException(status_code=404, detail="Conta criada não localizada.")
+
+
+async def update_account(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+    payload: FinancasAccountUpdate,
+) -> FinancasAccountResponse:
+    acc = await db.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.id == account_id,
+            FinancasAccount.workspace_id == workspace_id,
+        )
+    )
+    if not acc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conta não encontrada.")
+
+    if payload.is_default is True:
+        others = (
+            await db.scalars(
+                select(FinancasAccount).where(
+                    FinancasAccount.workspace_id == workspace_id,
+                    FinancasAccount.id != account_id,
+                )
+            )
+        ).all()
+        for o in others:
+            o.is_default = False
+
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(acc, field, val)
+
+    await db.commit()
+    overview = await list_accounts_overview(db, workspace_id)
+    for row in overview.rows:
+        if row.id == account_id:
+            return row
+    raise HTTPException(status_code=404, detail="Conta não encontrada.")
+
+
+async def delete_account(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+) -> dict[str, Any]:
+    acc = await db.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.id == account_id,
+            FinancasAccount.workspace_id == workspace_id,
+        )
+    )
+    if not acc:
+        raise HTTPException(status_code=404, detail="Conta não encontrada.")
+
+    has_settlements = await db.scalar(
+        select(func.count(FinancasSettlement.id)).where(
+            FinancasSettlement.account_id == account_id,
+            FinancasSettlement.workspace_id == workspace_id,
+        )
+    )
+    has_entries = await db.scalar(
+        select(func.count(FinancasEntry.id)).where(
+            FinancasEntry.account_id == account_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    if (has_settlements or 0) > 0 or (has_entries or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Não é possível excluir esta conta pois existem lançamentos ou movimentações vinculados. Inative-a se necessário.",
+        )
+
+    await db.delete(acc)
+    await db.commit()
+    return {"deleted": True, "message": "Conta / Carteira excluída com sucesso."}
+
+
+async def transfer_between_accounts(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasTransferRequest,
+) -> dict[str, Any]:
+    if payload.from_account_id == payload.to_account_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Selecione contas de origem e destino diferentes.",
+        )
+    from_acc = await db.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.id == payload.from_account_id,
+            FinancasAccount.workspace_id == workspace_id,
+        )
+    )
+    to_acc = await db.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.id == payload.to_account_id,
+            FinancasAccount.workspace_id == workspace_id,
+        )
+    )
+    if not from_acc or not to_acc:
+        raise HTTPException(status_code=404, detail="Conta de origem ou destino inválida.")
+
+    amount = round(float(payload.amount), 2)
+    t_date = (payload.transfer_date or date.today().isoformat())[:10]
+    group_code = f"TRF-{datetime.now().strftime('%y%m%d%H%M')}-{random.randint(10, 99)}"
+    base_desc = (payload.description or "").strip()
+    desc_out = f"{base_desc} (Para: {to_acc.name})" if base_desc else f"Transferência enviada para {to_acc.name}"
+    desc_in = f"{base_desc} (De: {from_acc.name})" if base_desc else f"Transferência recebida de {from_acc.name}"
+
+    out_entry = FinancasEntry(
+        workspace_id=workspace_id,
+        code=f"{group_code}-S",
+        entry_type="transfer_out",
+        description=desc_out[:220],
+        document_number=group_code,
+        party_name=f"Para: {to_acc.name}",
+        account_id=from_acc.id,
+        competence_date=t_date,
+        due_date=t_date,
+        original_amount=amount,
+        paid_amount=amount,
+        balance_amount=0.0,
+        status="paid",
+        last_settlement_date=t_date,
+        recurrence_type="single",
+        recurrence_group_id=group_code,
+    )
+    in_entry = FinancasEntry(
+        workspace_id=workspace_id,
+        code=f"{group_code}-E",
+        entry_type="transfer_in",
+        description=desc_in[:220],
+        document_number=group_code,
+        party_name=f"De: {from_acc.name}",
+        account_id=to_acc.id,
+        competence_date=t_date,
+        due_date=t_date,
+        original_amount=amount,
+        paid_amount=amount,
+        balance_amount=0.0,
+        status="paid",
+        last_settlement_date=t_date,
+        recurrence_type="single",
+        recurrence_group_id=group_code,
+    )
+    db.add_all([out_entry, in_entry])
+    await db.flush()
+
+    db.add_all(
+        [
+            FinancasSettlement(
+                workspace_id=workspace_id,
+                entry_id=out_entry.id,
+                account_id=from_acc.id,
+                settlement_date=t_date,
+                principal_amount=amount,
+                net_amount=amount,
+                document_ref=group_code,
+                observations=desc_out,
+            ),
+            FinancasSettlement(
+                workspace_id=workspace_id,
+                entry_id=in_entry.id,
+                account_id=to_acc.id,
+                settlement_date=t_date,
+                principal_amount=amount,
+                net_amount=amount,
+                document_ref=group_code,
+                observations=desc_in,
+            ),
+        ]
+    )
+    await db.commit()
+    return {
+        "status": "ok",
+        "group_code": group_code,
+        "message": f"Transferência de R$ {amount:,.2f} entre {from_acc.name} e {to_acc.name} registrada com sucesso.",
+    }
+
+
+# =============================================================================
+# 2. CATEGORIAS FINANCEIRAS (/app/financas/categorias)
+# =============================================================================
+
+
+async def list_categories(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_type: str | None = None,
+    q: str | None = None,
+) -> list[FinancasCategoryResponse]:
+    await ensure_financas_defaults(db, workspace_id)
+
+    stmt = select(FinancasCategory).where(FinancasCategory.workspace_id == workspace_id)
+    if category_type in ("income", "expense"):
+        stmt = stmt.where(FinancasCategory.category_type == category_type)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FinancasCategory.code.ilike(like),
+                FinancasCategory.name.ilike(like),
+                FinancasCategory.description.ilike(like),
+            )
+        )
+    stmt = stmt.order_by(FinancasCategory.code.asc(), FinancasCategory.name.asc())
+    cats = list((await db.scalars(stmt)).all())
+
+    all_cats_map = {c.id: c.name for c in cats}
+
+    usage_stmt = (
+        select(
+            FinancasEntry.category_id,
+            func.count(FinancasEntry.id),
+            func.coalesce(func.sum(FinancasEntry.original_amount), 0.0),
+        )
+        .where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+            FinancasEntry.category_id.is_not(None),
+        )
+        .group_by(FinancasEntry.category_id)
+    )
+    usage_rows = (await db.execute(usage_stmt)).all()
+    cnt_map = {cid: int(cnt or 0) for cid, cnt, _ in usage_rows if cid}
+    amt_map = {cid: round(float(amt or 0.0), 2) for cid, _, amt in usage_rows if cid}
+
+    sub_cnt_map: dict[uuid.UUID, int] = {}
+    for c in cats:
+        if c.parent_id:
+            sub_cnt_map[c.parent_id] = sub_cnt_map.get(c.parent_id, 0) + 1
+
+    return [
+        FinancasCategoryResponse(
+            id=c.id,
+            workspace_id=c.workspace_id,
+            code=c.code,
+            name=c.name,
+            category_type=c.category_type,
+            parent_id=c.parent_id,
+            parent_name=all_cats_map.get(c.parent_id) if c.parent_id else None,
+            status=c.status,
+            description=c.description,
+            entries_count=cnt_map.get(c.id, 0),
+            subcategories_count=sub_cnt_map.get(c.id, 0),
+            total_amount=amt_map.get(c.id, 0.0),
+        )
+        for c in cats
+    ]
+
+
+async def create_category(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasCategoryCreate,
+) -> FinancasCategoryResponse:
+    cat = FinancasCategory(
+        workspace_id=workspace_id,
+        code=payload.code.strip(),
+        name=payload.name.strip(),
+        category_type="income" if payload.category_type == "income" else "expense",
+        parent_id=payload.parent_id,
+        status=payload.status,
+        description=(payload.description or "").strip() or None,
+    )
+    db.add(cat)
+    await db.commit()
+    await db.refresh(cat)
+    return FinancasCategoryResponse(
+        id=cat.id,
+        workspace_id=cat.workspace_id,
+        code=cat.code,
+        name=cat.name,
+        category_type=cat.category_type,
+        parent_id=cat.parent_id,
+        status=cat.status,
+        description=cat.description,
+    )
+
+
+async def update_category(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID,
+    payload: FinancasCategoryUpdate,
+) -> FinancasCategoryResponse:
+    cat = await db.scalar(
+        select(FinancasCategory).where(
+            FinancasCategory.id == category_id,
+            FinancasCategory.workspace_id == workspace_id,
+        )
+    )
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria financeira não encontrada.")
+
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(cat, field, val)
+    await db.commit()
+    await db.refresh(cat)
+    return FinancasCategoryResponse(
+        id=cat.id,
+        workspace_id=cat.workspace_id,
+        code=cat.code,
+        name=cat.name,
+        category_type=cat.category_type,
+        parent_id=cat.parent_id,
+        status=cat.status,
+        description=cat.description,
+    )
+
+
+async def delete_category(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID,
+) -> dict[str, Any]:
+    cat = await db.scalar(
+        select(FinancasCategory).where(
+            FinancasCategory.id == category_id,
+            FinancasCategory.workspace_id == workspace_id,
+        )
+    )
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria financeira não encontrada.")
+
+    linked = await db.scalar(
+        select(func.count(FinancasEntry.id)).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.category_id == category_id,
+        )
+    )
+    if (linked or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f'Não é possível excluir a categoria "{cat.name}" pois possui {linked} lançamento(s) vinculado(s).',
+        )
+    await db.delete(cat)
+    await db.commit()
+    return {"deleted": True, "message": "Categoria financeira removida com sucesso."}
+
+
+# =============================================================================
+# 3. CENTROS DE CUSTO (/app/financas/centros-de-custo)
+# =============================================================================
+
+
+async def list_cost_centers(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    q: str | None = None,
+) -> list[FinancasCostCenterResponse]:
+    await ensure_financas_defaults(db, workspace_id)
+
+    stmt = select(FinancasCostCenter).where(FinancasCostCenter.workspace_id == workspace_id)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FinancasCostCenter.code.ilike(like),
+                FinancasCostCenter.name.ilike(like),
+                FinancasCostCenter.description.ilike(like),
+            )
+        )
+    stmt = stmt.order_by(FinancasCostCenter.code.asc(), FinancasCostCenter.name.asc())
+    ccs = list((await db.scalars(stmt)).all())
+
+    usage_stmt = (
+        select(
+            FinancasEntry.cost_center_id,
+            FinancasEntry.entry_type,
+            func.count(FinancasEntry.id),
+            func.coalesce(func.sum(FinancasEntry.original_amount), 0.0),
+        )
+        .where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+            FinancasEntry.cost_center_id.is_not(None),
+        )
+        .group_by(FinancasEntry.cost_center_id, FinancasEntry.entry_type)
+    )
+    usage_rows = (await db.execute(usage_stmt)).all()
+    cnt_map: dict[uuid.UUID, int] = {}
+    exp_map: dict[uuid.UUID, float] = {}
+    inc_map: dict[uuid.UUID, float] = {}
+
+    for cc_id, entry_type, cnt, amt in usage_rows:
+        if not cc_id:
+            continue
+        cnt_map[cc_id] = cnt_map.get(cc_id, 0) + int(cnt or 0)
+        if entry_type == "receivable":
+            inc_map[cc_id] = inc_map.get(cc_id, 0.0) + float(amt or 0.0)
+        elif entry_type == "payable":
+            exp_map[cc_id] = exp_map.get(cc_id, 0.0) + float(amt or 0.0)
+
+    return [
+        FinancasCostCenterResponse(
+            id=cc.id,
+            workspace_id=cc.workspace_id,
+            code=cc.code,
+            name=cc.name,
+            status=cc.status,
+            description=cc.description,
+            entries_count=cnt_map.get(cc.id, 0),
+            total_expenses=round(exp_map.get(cc.id, 0.0), 2),
+            total_incomes=round(inc_map.get(cc.id, 0.0), 2),
+        )
+        for cc in ccs
+    ]
+
+
+async def create_cost_center(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasCostCenterCreate,
+) -> FinancasCostCenterResponse:
+    cc = FinancasCostCenter(
+        workspace_id=workspace_id,
+        code=payload.code.strip(),
+        name=payload.name.strip(),
+        status=payload.status,
+        description=(payload.description or "").strip() or None,
+    )
+    db.add(cc)
+    await db.commit()
+    await db.refresh(cc)
+    return FinancasCostCenterResponse(
+        id=cc.id,
+        workspace_id=cc.workspace_id,
+        code=cc.code,
+        name=cc.name,
+        status=cc.status,
+        description=cc.description,
+    )
+
+
+async def update_cost_center(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    cost_center_id: uuid.UUID,
+    payload: FinancasCostCenterUpdate,
+) -> FinancasCostCenterResponse:
+    cc = await db.scalar(
+        select(FinancasCostCenter).where(
+            FinancasCostCenter.id == cost_center_id,
+            FinancasCostCenter.workspace_id == workspace_id,
+        )
+    )
+    if not cc:
+        raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(cc, field, val)
+    await db.commit()
+    await db.refresh(cc)
+    return FinancasCostCenterResponse(
+        id=cc.id,
+        workspace_id=cc.workspace_id,
+        code=cc.code,
+        name=cc.name,
+        status=cc.status,
+        description=cc.description,
+    )
+
+
+async def delete_cost_center(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    cost_center_id: uuid.UUID,
+) -> dict[str, Any]:
+    cc = await db.scalar(
+        select(FinancasCostCenter).where(
+            FinancasCostCenter.id == cost_center_id,
+            FinancasCostCenter.workspace_id == workspace_id,
+        )
+    )
+    if not cc:
+        raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
+
+    linked = await db.scalar(
+        select(func.count(FinancasEntry.id)).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.cost_center_id == cost_center_id,
+        )
+    )
+    if (linked or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f'Não é possível excluir o centro de custo "{cc.name}" pois possui {linked} lançamento(s) vinculado(s).',
+        )
+    await db.delete(cc)
+    await db.commit()
+    return {"deleted": True, "message": "Centro de custo removido com sucesso."}
+
+
+# =============================================================================
+# 4. FAVORECIDOS, FORNECEDORES E CLIENTES (financas_parties + BrasilAPI + Conversa)
+# =============================================================================
+
+
+async def list_parties(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    role: str | None = None,
+    q: str | None = None,
+) -> list[FinancasPartyResponse]:
+    stmt = select(FinancasParty).where(
+        FinancasParty.workspace_id == workspace_id,
+        FinancasParty.status.is_(True),
+    )
+    if role == "supplier":
+        stmt = stmt.where(FinancasParty.is_supplier.is_(True))
+    elif role == "customer":
+        stmt = stmt.where(FinancasParty.is_customer.is_(True))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FinancasParty.name.ilike(like),
+                FinancasParty.trade_name.ilike(like),
+                FinancasParty.document.ilike(like),
+            )
+        )
+    stmt = stmt.order_by(FinancasParty.name.asc()).limit(50)
+    rows = list((await db.scalars(stmt)).all())
+    return [
+        FinancasPartyResponse(
+            id=p.id,
+            workspace_id=p.workspace_id,
+            name=p.name,
+            trade_name=p.trade_name,
+            display_name=p.trade_name or p.name,
+            person_type=p.person_type,
+            document=p.document,
+            is_supplier=p.is_supplier,
+            is_customer=p.is_customer,
+            phone=p.phone,
+            email=p.email,
+            city=p.city,
+            uf=p.uf,
+            status=p.status,
+        )
+        for p in rows
+    ]
+
+
+async def create_party(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasPartyCreate,
+) -> FinancasPartyResponse:
+    digits = "".join(c for c in (payload.document or "") if c.isdigit())
+    name = payload.name.strip()
+    trade_name = (payload.trade_name or "").strip() or None
+    city = (payload.city or "").strip() or None
+    uf = (payload.uf or "").strip() or None
+    phone = (payload.phone or "").strip() or None
+    email = (payload.email or "").strip() or None
+    person_type = "PF" if len(digits) == 11 else ("PJ" if len(digits) == 14 else payload.person_type)
+
+    # Enriquecimento automático via BrasilAPI quando CNPJ de 14 dígitos for informado
+    if len(digits) == 14 and payload.enrich_cnpj:
+        try:
+            cnpj_info = await lookup_cnpj(digits)
+            if cnpj_info.razao_social and (not name or name == digits):
+                name = cnpj_info.razao_social
+            if cnpj_info.nome_fantasia and not trade_name:
+                trade_name = cnpj_info.nome_fantasia
+            if cnpj_info.municipio and not city:
+                city = cnpj_info.municipio
+            if cnpj_info.uf and not uf:
+                uf = cnpj_info.uf
+            if cnpj_info.ddd_telefone_1 and not phone:
+                phone = cnpj_info.ddd_telefone_1
+            if cnpj_info.email and not email:
+                email = cnpj_info.email
+        except Exception:
+            pass
+
+    party = FinancasParty(
+        workspace_id=workspace_id,
+        name=name,
+        trade_name=trade_name,
+        person_type=person_type,
+        document=digits or payload.document,
+        is_supplier=payload.is_supplier,
+        is_customer=payload.is_customer,
+        phone=phone,
+        email=email,
+        city=city,
+        uf=uf,
+        status=True,
+    )
+    db.add(party)
+    await db.commit()
+    await db.refresh(party)
+    return FinancasPartyResponse(
+        id=party.id,
+        workspace_id=party.workspace_id,
+        name=party.name,
+        trade_name=party.trade_name,
+        display_name=party.trade_name or party.name,
+        person_type=party.person_type,
+        document=party.document,
+        is_supplier=party.is_supplier,
+        is_customer=party.is_customer,
+        phone=party.phone,
+        email=party.email,
+        city=party.city,
+        uf=party.uf,
+        status=party.status,
+    )
+
+
+async def sync_parties_from_conversa(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Importa contatos do App Conversa como Clientes/Favorecidos no App Finanças sem duplicar."""
+    contacts = list(
+        (
+            await db.scalars(
+                select(ConversaContact)
+                .where(ConversaContact.workspace_id == workspace_id)
+                .limit(250)
+            )
+        ).all()
+    )
+    existing_parties = list(
+        (
+            await db.scalars(
+                select(FinancasParty).where(FinancasParty.workspace_id == workspace_id)
+            )
+        ).all()
+    )
+    existing_names = {p.name.lower() for p in existing_parties}
+    existing_phones = {p.phone for p in existing_parties if p.phone}
+
+    imported = 0
+    for c in contacts:
+        cname = (c.name or "").strip()
+        if not cname or cname.lower() in existing_names:
+            continue
+        if c.phone and c.phone in existing_phones:
+            continue
+        ficha = c.ficha if isinstance(c.ficha, dict) else {}
+        doc = ficha.get("cnpj") or ficha.get("cpf") or None
+        party = FinancasParty(
+            workspace_id=workspace_id,
+            name=ficha.get("razao_social") or cname,
+            trade_name=ficha.get("nome_fantasia") or None,
+            person_type="PJ" if ficha.get("cnpj") else "PF",
+            document=doc,
+            is_supplier=False,
+            is_customer=True,
+            phone=c.phone,
+            city=ficha.get("municipio") or None,
+            uf=ficha.get("uf") or None,
+            status=True,
+        )
+        db.add(party)
+        existing_names.add(cname.lower())
+        if c.phone:
+            existing_phones.add(c.phone)
+        imported += 1
+
+    await db.commit()
+    return {
+        "imported_count": imported,
+        "message": f"{imported} contato(s) sincronizado(s) do Conversa para o Finanças.",
+    }
+
+
+async def create_tag(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasTagCreate,
+) -> FinancasTagResponse:
+    tag = FinancasTag(
+        workspace_id=workspace_id,
+        name=payload.name.strip(),
+        color=payload.color or "#FC6714",
+        status=payload.status,
+    )
+    db.add(tag)
+    await db.commit()
+    await db.refresh(tag)
+    return FinancasTagResponse(id=tag.id, name=tag.name, color=tag.color, status=tag.status)
+
+
+# =============================================================================
+# 5. DEPENDÊNCIAS DE FORMULÁRIO & RECALCULO DE SALDOS DE TÍTULOS
+# =============================================================================
+
+
+async def get_form_dependencies(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> dict[str, Any]:
+    await ensure_financas_defaults(db, workspace_id)
+    accounts_ov = await list_accounts_overview(db, workspace_id)
+    categories = await list_categories(db, workspace_id)
+    cost_centers = await list_cost_centers(db, workspace_id)
+    parties = await list_parties(db, workspace_id)
+    pms = list(
+        (
+            await db.scalars(
+                select(FinancasPaymentMethod)
+                .where(
+                    FinancasPaymentMethod.workspace_id == workspace_id,
+                    FinancasPaymentMethod.status.is_(True),
+                )
+                .order_by(FinancasPaymentMethod.name.asc())
+            )
+        ).all()
+    )
+    tags = list(
+        (
+            await db.scalars(
+                select(FinancasTag)
+                .where(
+                    FinancasTag.workspace_id == workspace_id,
+                    FinancasTag.status.is_(True),
+                )
+                .order_by(FinancasTag.name.asc())
+            )
+        ).all()
+    )
+    return {
+        "accounts": [a.model_dump(mode="json") for a in accounts_ov.rows],
+        "categories": [c.model_dump(mode="json") for c in categories],
+        "cost_centers": [cc.model_dump(mode="json") for cc in cost_centers],
+        "parties": [p.model_dump(mode="json") for p in parties],
+        "payment_methods": [{"id": str(pm.id), "name": pm.name} for pm in pms],
+        "tags": [{"id": str(t.id), "name": t.name, "color": t.color} for t in tags],
+    }
+
+
+async def _recalculate_entry_totals(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    entry: FinancasEntry,
+) -> None:
+    settlements = list(
+        (
+            await db.scalars(
+                select(FinancasSettlement)
+                .where(
+                    FinancasSettlement.workspace_id == workspace_id,
+                    FinancasSettlement.entry_id == entry.id,
+                )
+                .order_by(FinancasSettlement.settlement_date.asc())
+            )
+        ).all()
+    )
+    sum_principal = sum(float(s.principal_amount or 0.0) for s in settlements)
+    sum_interest = sum(float(s.interest_amount or 0.0) for s in settlements)
+    sum_discount = sum(float(s.discount_amount or 0.0) for s in settlements)
+    sum_net = sum(float(s.net_amount or 0.0) for s in settlements)
+    last_date = settlements[-1].settlement_date if settlements else None
+
+    original = float(entry.original_amount or 0.0)
+    balance = max(0.0, round(original - sum_principal, 2))
+    if balance <= 0.009 and len(settlements) > 0:
+        balance = 0.0
+        new_status = "paid"
+    elif sum_net > 0.009 or sum_principal > 0.009:
+        new_status = "partial"
+    else:
+        new_status = "pending"
+
+    entry.discount_amount = round(sum_discount, 2)
+    entry.interest_amount = round(sum_interest, 2)
+    entry.paid_amount = round(sum_net, 2)
+    entry.balance_amount = balance
+    entry.status = new_status
+    entry.last_settlement_date = last_date
+
+
+# =============================================================================
+# 6. CONTAS A PAGAR & CONTAS A RECEBER (/app/financas/contas-a-pagar | contas-a-receber)
+# =============================================================================
+
+
+async def list_entries(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    entry_type: str = "payable",
+    period: str | None = None,
+    status_tab: str = "all",
+    account_id: uuid.UUID | None = None,
+    category_id: uuid.UUID | None = None,
+    cost_center_id: uuid.UUID | None = None,
+    party_id: uuid.UUID | None = None,
+    q: str | None = None,
+) -> FinancasEntriesListResponse:
+    await ensure_financas_defaults(db, workspace_id)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period)
+    today_iso = date.today().isoformat()
+
+    stmt = select(FinancasEntry).where(
+        FinancasEntry.workspace_id == workspace_id,
+        FinancasEntry.entry_type == entry_type,
+        FinancasEntry.status != "cancelled",
+        FinancasEntry.due_date >= date_from,
+        FinancasEntry.due_date <= date_to,
+    )
+    if account_id:
+        stmt = stmt.where(FinancasEntry.account_id == account_id)
+    if category_id:
+        stmt = stmt.where(FinancasEntry.category_id == category_id)
+    if cost_center_id:
+        stmt = stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+    if party_id:
+        stmt = stmt.where(FinancasEntry.party_id == party_id)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FinancasEntry.description.ilike(like),
+                FinancasEntry.code.ilike(like),
+                FinancasEntry.document_number.ilike(like),
+                FinancasEntry.party_name.ilike(like),
+            )
+        )
+
+    stmt = stmt.order_by(FinancasEntry.due_date.asc(), FinancasEntry.created_at.desc())
+    all_period_entries = list((await db.scalars(stmt)).all())
+
+    # Métricas antes do filtro de aba de status
+    total_count = len(all_period_entries)
+    total_amount = round(
+        sum(float(e.original_amount or 0) + float(e.interest_amount or 0) - float(e.discount_amount or 0) for e in all_period_entries),
+        2,
+    )
+    paid_amount = round(sum(float(e.paid_amount or 0) for e in all_period_entries), 2)
+    open_amount = round(sum(float(e.balance_amount or 0) for e in all_period_entries), 2)
+    overdue_entries = [
+        e for e in all_period_entries if e.status in ("pending", "partial") and e.due_date < today_iso
+    ]
+    due_today_entries = [
+        e for e in all_period_entries if e.status in ("pending", "partial") and e.due_date == today_iso
+    ]
+    pending_count = sum(1 for e in all_period_entries if e.status == "pending")
+    partial_count = sum(1 for e in all_period_entries if e.status == "partial")
+    paid_count = sum(1 for e in all_period_entries if e.status == "paid")
+
+    # Filtra pela aba ativa
+    if status_tab == "open":
+        filtered_entries = [e for e in all_period_entries if e.status in ("pending", "partial")]
+    elif status_tab == "overdue":
+        filtered_entries = overdue_entries
+    elif status_tab == "due_today":
+        filtered_entries = due_today_entries
+    elif status_tab == "partial":
+        filtered_entries = [e for e in all_period_entries if e.status == "partial"]
+    elif status_tab == "paid":
+        filtered_entries = [e for e in all_period_entries if e.status == "paid"]
+    else:
+        filtered_entries = all_period_entries
+
+    deps = await get_form_dependencies(db, workspace_id)
+    cat_map = {uuid.UUID(c["id"]): c for c in deps["categories"]}
+    cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
+    acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
+    pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    entry_ids = [e.id for e in filtered_entries]
+    settlements_by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    if entry_ids:
+        s_rows = list(
+            (
+                await db.scalars(
+                    select(FinancasSettlement)
+                    .where(FinancasSettlement.entry_id.in_(entry_ids))
+                    .order_by(FinancasSettlement.settlement_date.desc())
+                )
+            ).all()
+        )
+        for s in s_rows:
+            acc_info = acc_map.get(s.account_id)
+            pm_info = pm_map.get(s.payment_method_id) if s.payment_method_id else None
+            settlements_by_entry.setdefault(s.entry_id, []).append(
+                {
+                    "id": str(s.id),
+                    "entry_id": str(s.entry_id),
+                    "account_id": str(s.account_id),
+                    "account_name": acc_info["name"] if acc_info else "Conta Financeira",
+                    "payment_method_id": str(s.payment_method_id) if s.payment_method_id else None,
+                    "payment_method_name": pm_info["name"] if pm_info else "--",
+                    "settlement_date": s.settlement_date,
+                    "principal_amount": round(float(s.principal_amount or 0), 2),
+                    "interest_amount": round(float(s.interest_amount or 0), 2),
+                    "discount_amount": round(float(s.discount_amount or 0), 2),
+                    "net_amount": round(float(s.net_amount or 0), 2),
+                    "document_ref": s.document_ref,
+                    "observations": s.observations,
+                }
+            )
+
+    rows: list[dict[str, Any]] = []
+    for e in filtered_entries:
+        cat_info = cat_map.get(e.category_id) if e.category_id else None
+        cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
+        acc_info = acc_map.get(e.account_id) if e.account_id else None
+        pm_info = pm_map.get(e.payment_method_id) if e.payment_method_id else None
+        is_overdue = e.status in ("pending", "partial") and e.due_date < today_iso
+        is_due_today = e.status in ("pending", "partial") and e.due_date == today_iso
+
+        rows.append(
+            {
+                "id": str(e.id),
+                "code": e.code,
+                "entry_type": e.entry_type,
+                "description": e.description,
+                "document_number": e.document_number,
+                "party_id": str(e.party_id) if e.party_id else None,
+                "party_name": e.party_name or "Não vinculado",
+                "party_document": e.party_document,
+                "category_id": str(e.category_id) if e.category_id else None,
+                "category_code": cat_info["code"] if cat_info else None,
+                "category_name": cat_info["name"] if cat_info else None,
+                "cost_center_id": str(e.cost_center_id) if e.cost_center_id else None,
+                "cost_center_code": cc_info["code"] if cc_info else None,
+                "cost_center_name": cc_info["name"] if cc_info else None,
+                "account_id": str(e.account_id) if e.account_id else None,
+                "account_name": acc_info["name"] if acc_info else None,
+                "account_color": acc_info["color"] if acc_info else "#06064D",
+                "payment_method_id": str(e.payment_method_id) if e.payment_method_id else None,
+                "payment_method_name": pm_info["name"] if pm_info else None,
+                "competence_date": e.competence_date,
+                "due_date": e.due_date,
+                "original_amount": round(float(e.original_amount or 0), 2),
+                "discount_amount": round(float(e.discount_amount or 0), 2),
+                "interest_amount": round(float(e.interest_amount or 0), 2),
+                "paid_amount": round(float(e.paid_amount or 0), 2),
+                "balance_amount": round(float(e.balance_amount or 0), 2),
+                "status": e.status,
+                "is_overdue": is_overdue,
+                "is_due_today": is_due_today,
+                "last_settlement_date": e.last_settlement_date,
+                "recurrence_type": e.recurrence_type,
+                "recurrence_frequency": e.recurrence_frequency,
+                "recurrence_group_id": e.recurrence_group_id,
+                "installment_number": e.installment_number,
+                "installment_total": e.installment_total,
+                "tags": e.tags_json or [],
+                "observations": e.observations,
+                "settlements": settlements_by_entry.get(e.id, []),
+                "settlements_count": len(settlements_by_entry.get(e.id, [])),
+            }
+        )
+
+    return FinancasEntriesListResponse(
+        rows=rows,
+        metrics={
+            "total_count": total_count,
+            "total_amount": total_amount,
+            "paid_amount": paid_amount,
+            "open_amount": open_amount,
+            "overdue_amount": round(sum(float(x.balance_amount or 0) for x in overdue_entries), 2),
+            "overdue_count": len(overdue_entries),
+            "due_today_amount": round(sum(float(x.balance_amount or 0) for x in due_today_entries), 2),
+            "due_today_count": len(due_today_entries),
+            "pending_count": pending_count,
+            "partial_count": partial_count,
+            "paid_count": paid_count,
+            "open_count": pending_count + partial_count,
+        },
+        filters={
+            "period": resolved_period,
+            "date_from": date_from,
+            "date_to": date_to,
+            "status_tab": status_tab,
+            "account_id": str(account_id) if account_id else None,
+            "category_id": str(category_id) if category_id else None,
+            "cost_center_id": str(cost_center_id) if cost_center_id else None,
+            "party_id": str(party_id) if party_id else None,
+            "q": q or "",
+        },
+        deps=deps,
+    )
+
+
+async def create_entry(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasEntryCreate,
+) -> dict[str, Any]:
+    await ensure_financas_defaults(db, workspace_id)
+    entry_type = "receivable" if payload.entry_type == "receivable" else "payable"
+
+    party_name = (payload.party_name or "").strip() or None
+    party_document = (payload.party_document or "").strip() or None
+    if payload.party_id:
+        party = await db.scalar(
+            select(FinancasParty).where(
+                FinancasParty.id == payload.party_id,
+                FinancasParty.workspace_id == workspace_id,
+            )
+        )
+        if party:
+            party_name = party.trade_name or party.name
+            party_document = party.document
+            if entry_type == "payable" and not party.is_supplier:
+                party.is_supplier = True
+            elif entry_type == "receivable" and not party.is_customer:
+                party.is_customer = True
+
+    tags_resolved: list[dict[str, Any]] = []
+    if payload.tag_ids:
+        all_tags = list(
+            (
+                await db.scalars(
+                    select(FinancasTag).where(FinancasTag.workspace_id == workspace_id)
+                )
+            ).all()
+        )
+        tag_lookup = {str(t.id): {"id": str(t.id), "name": t.name, "color": t.color} for t in all_tags}
+        tags_resolved = [tag_lookup[tid] for tid in payload.tag_ids if tid in tag_lookup]
+
+    due_date_str = payload.due_date[:10]
+    comp_date_str = (payload.competence_date or due_date_str)[:10]
+    rec_type = payload.recurrence_type if payload.recurrence_type in ("single", "installment", "recurring") else "single"
+    rec_freq = payload.recurrence_frequency if payload.recurrence_frequency in ("weekly", "biweekly", "monthly", "yearly") else "monthly"
+    total_occ = 1 if rec_type == "single" else max(2, min(60, int(payload.installment_total or 2)))
+
+    base_amount = round(float(payload.original_amount), 2)
+    amounts: list[float] = []
+    if rec_type == "installment" and payload.installment_value_mode == "divide" and total_occ > 1:
+        parcel = round(int((base_amount / total_occ) * 100) / 100.0, 2)
+        remainder = round(base_amount - (parcel * total_occ), 2)
+        for idx in range(total_occ):
+            amounts.append(round(parcel + remainder, 2) if idx == 0 else parcel)
+    else:
+        amounts = [base_amount for _ in range(total_occ)]
+
+    prefix = "CP" if entry_type == "payable" else "CR"
+    group_id = (
+        f"GRP-{prefix}-{datetime.now().strftime('%y%m%d%H%M')}-{random.randint(10, 99)}"
+        if total_occ > 1
+        else None
+    )
+
+    created_entries: list[FinancasEntry] = []
+    for idx in range(total_occ):
+        step_freq = "monthly" if rec_type == "installment" else rec_freq
+        item_due = _advance_date_iso(due_date_str, idx, step_freq)
+        item_comp = _advance_date_iso(comp_date_str, idx, step_freq)
+        item_amt = amounts[idx]
+        item_desc = (
+            f"{payload.description.strip()} ({idx + 1}/{total_occ})"[:220]
+            if total_occ > 1
+            else payload.description.strip()[:220]
+        )
+        ym = item_due[:7].replace("-", "")
+        code = f"{prefix}-{ym}-{random.randint(1000, 9999)}"
+
+        entry = FinancasEntry(
+            workspace_id=workspace_id,
+            code=code,
+            entry_type=entry_type,
+            description=item_desc,
+            document_number=(payload.document_number or "").strip() or None,
+            party_id=payload.party_id,
+            party_name=party_name,
+            party_document=party_document,
+            category_id=payload.category_id,
+            cost_center_id=payload.cost_center_id,
+            account_id=payload.account_id,
+            payment_method_id=payload.payment_method_id,
+            competence_date=item_comp,
+            due_date=item_due,
+            original_amount=item_amt,
+            discount_amount=0.0,
+            interest_amount=0.0,
+            paid_amount=0.0,
+            balance_amount=item_amt,
+            status="pending",
+            recurrence_type=rec_type,
+            recurrence_frequency=None if rec_type == "single" else step_freq,
+            recurrence_group_id=group_id,
+            installment_number=idx + 1,
+            installment_total=total_occ,
+            tags_json=tags_resolved,
+            observations=(payload.observations or "").strip() or None,
+        )
+        db.add(entry)
+        created_entries.append(entry)
+
+    await db.flush()
+
+    if payload.settle_now and created_entries:
+        first_entry = created_entries[0]
+        target_acc_id = payload.account_id
+        if not target_acc_id:
+            default_acc = await db.scalar(
+                select(FinancasAccount)
+                .where(
+                    FinancasAccount.workspace_id == workspace_id,
+                    FinancasAccount.status.is_(True),
+                )
+                .order_by(FinancasAccount.is_default.desc())
+            )
+            if default_acc:
+                target_acc_id = default_acc.id
+        if target_acc_id:
+            s_date = (payload.settlement_date or due_date_str)[:10]
+            first_entry.account_id = target_acc_id
+            db.add(
+                FinancasSettlement(
+                    workspace_id=workspace_id,
+                    entry_id=first_entry.id,
+                    account_id=target_acc_id,
+                    payment_method_id=payload.payment_method_id,
+                    settlement_date=s_date,
+                    principal_amount=first_entry.original_amount,
+                    interest_amount=0.0,
+                    discount_amount=0.0,
+                    net_amount=first_entry.original_amount,
+                    observations="Baixa automática no lançamento.",
+                )
+            )
+            await db.flush()
+            await _recalculate_entry_totals(db, workspace_id, first_entry)
+
+    await db.commit()
+    return {
+        "status": "ok",
+        "id": str(created_entries[0].id),
+        "created_count": len(created_entries),
+        "message": (
+            f"Foram gerados {len(created_entries)} lançamentos com sucesso!"
+            if len(created_entries) > 1
+            else "Título cadastrado com sucesso!"
+        ),
+    }
+
+
+async def update_entry(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    payload: FinancasEntryUpdate,
+) -> dict[str, Any]:
+    entry = await db.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.id == entry_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+
+    data = payload.model_dump(exclude_unset=True)
+    if "tag_ids" in data:
+        tag_ids = data.pop("tag_ids") or []
+        all_tags = list(
+            (
+                await db.scalars(
+                    select(FinancasTag).where(FinancasTag.workspace_id == workspace_id)
+                )
+            ).all()
+        )
+        tag_lookup = {str(t.id): {"id": str(t.id), "name": t.name, "color": t.color} for t in all_tags}
+        entry.tags_json = [tag_lookup[tid] for tid in tag_ids if tid in tag_lookup]
+
+    if "party_id" in data and data["party_id"]:
+        party = await db.scalar(
+            select(FinancasParty).where(
+                FinancasParty.id == data["party_id"],
+                FinancasParty.workspace_id == workspace_id,
+            )
+        )
+        if party:
+            entry.party_name = party.trade_name or party.name
+            entry.party_document = party.document
+
+    for k, v in data.items():
+        setattr(entry, k, v)
+
+    await db.flush()
+    await _recalculate_entry_totals(db, workspace_id, entry)
+    await db.commit()
+    return {"status": "ok", "id": str(entry.id), "message": "Título atualizado com sucesso."}
+
+
+async def delete_entry(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    delete_future_group: bool = False,
+) -> dict[str, Any]:
+    entry = await db.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.id == entry_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+
+    to_delete = [entry]
+    if delete_future_group and entry.recurrence_group_id:
+        futures = list(
+            (
+                await db.scalars(
+                    select(FinancasEntry).where(
+                        FinancasEntry.workspace_id == workspace_id,
+                        FinancasEntry.recurrence_group_id == entry.recurrence_group_id,
+                        FinancasEntry.due_date >= entry.due_date,
+                        FinancasEntry.status == "pending",
+                        FinancasEntry.id != entry.id,
+                    )
+                )
+            ).all()
+        )
+        to_delete.extend(futures)
+
+    count = len(to_delete)
+    for item in to_delete:
+        await db.delete(item)
+    await db.commit()
+    return {
+        "deleted": True,
+        "deleted_count": count,
+        "message": (
+            f"{count} lançamentos da recorrência excluídos com sucesso."
+            if count > 1
+            else "Lançamento excluído com sucesso."
+        ),
+    }
+
+
+async def register_settlement(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    payload: FinancasSettlementCreate,
+) -> dict[str, Any]:
+    entry = await db.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.id == entry_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Título não encontrado para baixa.")
+
+    acc = await db.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.id == payload.account_id,
+            FinancasAccount.workspace_id == workspace_id,
+        )
+    )
+    if not acc:
+        raise HTTPException(status_code=400, detail="Selecione uma Conta / Carteira válida.")
+
+    principal = round(float(payload.principal_amount), 2)
+    interest = max(0.0, round(float(payload.interest_amount or 0.0), 2))
+    discount = max(0.0, round(float(payload.discount_amount or 0.0), 2))
+    current_balance = round(float(entry.balance_amount or 0.0), 2)
+
+    if principal > (current_balance + 0.05):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"O valor amortizado (R$ {principal:,.2f}) não pode ser maior que o saldo em aberto "
+                f"(R$ {current_balance:,.2f}). Use o campo Juros/Multa para acréscimos."
+            ),
+        )
+    if abs(principal - current_balance) <= 0.05:
+        principal = current_balance
+
+    net_amount = max(0.0, round(principal + interest - discount, 2))
+    s_date = (payload.settlement_date or date.today().isoformat())[:10]
+
+    settlement = FinancasSettlement(
+        workspace_id=workspace_id,
+        entry_id=entry.id,
+        account_id=acc.id,
+        payment_method_id=payload.payment_method_id or entry.payment_method_id,
+        settlement_date=s_date,
+        principal_amount=principal,
+        interest_amount=interest,
+        discount_amount=discount,
+        net_amount=net_amount,
+        document_ref=(payload.document_ref or "").strip() or None,
+        observations=(payload.observations or "").strip() or None,
+    )
+    db.add(settlement)
+    if not entry.account_id:
+        entry.account_id = acc.id
+    await db.flush()
+    await _recalculate_entry_totals(db, workspace_id, entry)
+    await db.commit()
+
+    return {
+        "status": "ok",
+        "entry_status": entry.status,
+        "balance_amount": entry.balance_amount,
+        "paid_amount": entry.paid_amount,
+        "message": (
+            "Título quitado integralmente!"
+            if entry.status == "paid"
+            else f"Baixa parcial registrada! Saldo restante: R$ {entry.balance_amount:,.2f}"
+        ),
+    }
+
+
+async def delete_settlement(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    settlement_id: uuid.UUID,
+) -> dict[str, Any]:
+    settlement = await db.scalar(
+        select(FinancasSettlement).where(
+            FinancasSettlement.id == settlement_id,
+            FinancasSettlement.workspace_id == workspace_id,
+        )
+    )
+    if not settlement:
+        raise HTTPException(status_code=404, detail="Registro de baixa não encontrado.")
+
+    entry = await db.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.id == settlement.entry_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    await db.delete(settlement)
+    await db.flush()
+    if entry:
+        await _recalculate_entry_totals(db, workspace_id, entry)
+    await db.commit()
+    return {
+        "status": "ok",
+        "message": "Baixa estornada com sucesso. O saldo do título foi recalculado.",
+    }
+
+
+# =============================================================================
+# 7. EXTRATO DE MOVIMENTAÇÕES (/app/financas/extrato) & LANÇAMENTO AVULSO
+# =============================================================================
+
+
+async def create_direct_movement(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    payload: FinancasDirectMovementRequest,
+) -> dict[str, Any]:
+    """Cria um título já liquidado (Entrada ou Saída Avulsa) diretamente pelo Extrato de Movimentações."""
+    acc = await db.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.id == payload.account_id,
+            FinancasAccount.workspace_id == workspace_id,
+        )
+    )
+    if not acc:
+        raise HTTPException(status_code=404, detail="Conta selecionada não encontrada.")
+
+    is_in = payload.direction == "in"
+    entry_type = "receivable" if is_in else "payable"
+    mov_date = (payload.movement_date or date.today().isoformat())[:10]
+    amount = round(float(payload.amount), 2)
+
+    party_name = "Lançamento Avulso de Caixa"
+    party_doc = None
+    if payload.party_id:
+        party = await db.scalar(
+            select(FinancasParty).where(
+                FinancasParty.id == payload.party_id,
+                FinancasParty.workspace_id == workspace_id,
+            )
+        )
+        if party:
+            party_name = party.trade_name or party.name
+            party_doc = party.document
+
+    code = f"AV-{'E' if is_in else 'S'}-{mov_date.replace('-', '')}-{random.randint(100, 999)}"
+    entry = FinancasEntry(
+        workspace_id=workspace_id,
+        code=code,
+        entry_type=entry_type,
+        description=payload.description.strip(),
+        document_number=(payload.document_number or "").strip() or code,
+        party_id=payload.party_id,
+        party_name=party_name,
+        party_document=party_doc,
+        category_id=payload.category_id,
+        cost_center_id=payload.cost_center_id,
+        account_id=acc.id,
+        payment_method_id=payload.payment_method_id,
+        competence_date=mov_date,
+        due_date=mov_date,
+        original_amount=amount,
+        paid_amount=amount,
+        balance_amount=0.0,
+        status="paid",
+        last_settlement_date=mov_date,
+        recurrence_type="single",
+        observations=(payload.observations or "").strip() or None,
+    )
+    db.add(entry)
+    await db.flush()
+
+    db.add(
+        FinancasSettlement(
+            workspace_id=workspace_id,
+            entry_id=entry.id,
+            account_id=acc.id,
+            payment_method_id=payload.payment_method_id,
+            settlement_date=mov_date,
+            principal_amount=amount,
+            net_amount=amount,
+            document_ref=(payload.document_number or "").strip() or code,
+            observations=(payload.observations or "").strip() or "Lançamento direto pelo Extrato.",
+        )
+    )
+    await db.commit()
+    return {
+        "status": "ok",
+        "entry_id": str(entry.id),
+        "message": f"{'Entrada' if is_in else 'Saída'} avulsa registrada no Extrato com sucesso!",
+    }
+
+
+async def get_statement(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    period: str | None = None,
+    account_id: uuid.UUID | None = None,
+    direction: str = "all",
+    category_id: uuid.UUID | None = None,
+    cost_center_id: uuid.UUID | None = None,
+    q: str | None = None,
+) -> FinancasStatementResponse:
+    """Retorna o Extrato Bancário / Razão de Movimentações Efetivadas (settlements) com saldo acumulado."""
+    await ensure_financas_defaults(db, workspace_id)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period)
+    deps = await get_form_dependencies(db, workspace_id)
+
+    # 1. Saldo Inicial Acumulado antes de date_from
+    acc_stmt = select(FinancasAccount).where(
+        FinancasAccount.workspace_id == workspace_id,
+        FinancasAccount.status.is_(True),
+    )
+    if account_id:
+        acc_stmt = acc_stmt.where(FinancasAccount.id == account_id)
+    selected_accounts = list((await db.scalars(acc_stmt)).all())
+    base_initial = sum(float(a.initial_balance or 0.0) for a in selected_accounts)
+
+    prior_stmt = (
+        select(
+            FinancasEntry.entry_type,
+            func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+        .where(
+            FinancasSettlement.workspace_id == workspace_id,
+            FinancasSettlement.settlement_date < date_from,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    if account_id:
+        prior_stmt = prior_stmt.where(FinancasSettlement.account_id == account_id)
+    prior_stmt = prior_stmt.group_by(FinancasEntry.entry_type)
+    prior_rows = (await db.execute(prior_stmt)).all()
+
+    prior_in = sum(float(amt or 0) for etype, amt in prior_rows if etype in ("receivable", "transfer_in"))
+    prior_out = sum(float(amt or 0) for etype, amt in prior_rows if etype in ("payable", "transfer_out"))
+    opening_balance = round(base_initial + prior_in - prior_out, 2)
+
+    # 2. Movimentações Efetivadas no período
+    mov_stmt = (
+        select(FinancasSettlement, FinancasEntry)
+        .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+        .where(
+            FinancasSettlement.workspace_id == workspace_id,
+            FinancasSettlement.settlement_date >= date_from,
+            FinancasSettlement.settlement_date <= date_to,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    if account_id:
+        mov_stmt = mov_stmt.where(FinancasSettlement.account_id == account_id)
+    if category_id:
+        mov_stmt = mov_stmt.where(FinancasEntry.category_id == category_id)
+    if cost_center_id:
+        mov_stmt = mov_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+    if direction == "in":
+        mov_stmt = mov_stmt.where(FinancasEntry.entry_type.in_(["receivable", "transfer_in"]))
+    elif direction == "out":
+        mov_stmt = mov_stmt.where(FinancasEntry.entry_type.in_(["payable", "transfer_out"]))
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        mov_stmt = mov_stmt.where(
+            or_(
+                FinancasEntry.description.ilike(like),
+                FinancasEntry.code.ilike(like),
+                FinancasEntry.party_name.ilike(like),
+                FinancasSettlement.document_ref.ilike(like),
+            )
+        )
+    mov_stmt = mov_stmt.order_by(
+        FinancasSettlement.settlement_date.asc(),
+        FinancasSettlement.created_at.asc(),
+    )
+    pairs = (await db.execute(mov_stmt)).all()
+
+    cat_map = {uuid.UUID(c["id"]): c for c in deps["categories"]}
+    cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
+    acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
+    pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    running_balance = opening_balance
+    total_in = 0.0
+    total_out = 0.0
+    rows: list[dict[str, Any]] = []
+
+    for s, e in pairs:
+        is_in = e.entry_type in ("receivable", "transfer_in")
+        amt = round(float(s.net_amount or 0.0), 2)
+        if is_in:
+            running_balance = round(running_balance + amt, 2)
+            total_in = round(total_in + amt, 2)
+        else:
+            running_balance = round(running_balance - amt, 2)
+            total_out = round(total_out + amt, 2)
+
+        acc_info = acc_map.get(s.account_id)
+        cat_info = cat_map.get(e.category_id) if e.category_id else None
+        cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
+        pm_info = pm_map.get(s.payment_method_id) if s.payment_method_id else None
+
+        rows.append(
+            {
+                "settlement_id": str(s.id),
+                "entry_id": str(e.id),
+                "code": e.code,
+                "entry_type": e.entry_type,
+                "direction": "in" if is_in else "out",
+                "movement_date": s.settlement_date,
+                "due_date": e.due_date,
+                "description": e.description,
+                "document_ref": s.document_ref or e.document_number,
+                "party_name": e.party_name or ("Transferência Interna" if "transfer" in e.entry_type else "Caixa"),
+                "category_name": f"{cat_info['code']} - {cat_info['name']}" if cat_info else "--",
+                "cost_center_name": f"{cc_info['code']} - {cc_info['name']}" if cc_info else "--",
+                "account_id": str(s.account_id),
+                "account_name": acc_info["name"] if acc_info else "Conta Financeira",
+                "account_color": acc_info["color"] if acc_info else "#06064D",
+                "payment_method_name": pm_info["name"] if pm_info else "--",
+                "principal_amount": round(float(s.principal_amount or 0), 2),
+                "interest_amount": round(float(s.interest_amount or 0), 2),
+                "discount_amount": round(float(s.discount_amount or 0), 2),
+                "amount": amt,
+                "running_balance": running_balance,
+                "observations": s.observations,
+            }
+        )
+
+    return FinancasStatementResponse(
+        rows=rows,
+        metrics={
+            "opening_balance": opening_balance,
+            "total_inflows": total_in,
+            "total_outflows": total_out,
+            "net_result": round(total_in - total_out, 2),
+            "closing_balance": round(opening_balance + total_in - total_out, 2),
+            "movements_count": len(rows),
+        },
+        filters={
+            "period": resolved_period,
+            "date_from": date_from,
+            "date_to": date_to,
+            "account_id": str(account_id) if account_id else None,
+            "direction": direction,
+            "category_id": str(category_id) if category_id else None,
+            "cost_center_id": str(cost_center_id) if cost_center_id else None,
+            "q": q or "",
+        },
+        deps=deps,
+    )
+
+
+# =============================================================================
+# 8. FLUXO DE CAIXA (/app/financas/fluxo-de-caixa) — CONSOLIDADO, REALIZADO E PREVISTO
+# =============================================================================
+
+
+async def get_cash_flow(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    period: str | None = None,
+    regime: str = "all",
+    situation: str = "all",
+    direction: str = "all",
+    account_id: uuid.UUID | None = None,
+    category_id: uuid.UUID | None = None,
+    cost_center_id: uuid.UUID | None = None,
+    q: str | None = None,
+) -> FinancasCashFlowResponse:
+    await ensure_financas_defaults(db, workspace_id)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period)
+    today_iso = date.today().isoformat()
+    deps = await get_form_dependencies(db, workspace_id)
+
+    acc_stmt = select(FinancasAccount).where(
+        FinancasAccount.workspace_id == workspace_id,
+        FinancasAccount.status.is_(True),
+    )
+    if account_id:
+        acc_stmt = acc_stmt.where(FinancasAccount.id == account_id)
+    selected_accounts = list((await db.scalars(acc_stmt)).all())
+    base_initial = sum(float(a.initial_balance or 0.0) for a in selected_accounts)
+
+    prior_stmt = (
+        select(
+            FinancasEntry.entry_type,
+            func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+        .where(
+            FinancasSettlement.workspace_id == workspace_id,
+            FinancasSettlement.settlement_date < date_from,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    if account_id:
+        prior_stmt = prior_stmt.where(FinancasSettlement.account_id == account_id)
+    prior_stmt = prior_stmt.group_by(FinancasEntry.entry_type)
+    prior_rows = (await db.execute(prior_stmt)).all()
+    prior_in = sum(float(amt or 0) for etype, amt in prior_rows if etype in ("receivable", "transfer_in"))
+    prior_out = sum(float(amt or 0) for etype, amt in prior_rows if etype in ("payable", "transfer_out"))
+    opening_balance = round(base_initial + prior_in - prior_out, 2)
+
+    cat_map = {uuid.UUID(c["id"]): c for c in deps["categories"]}
+    cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
+    acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
+    pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    movements: list[dict[str, Any]] = []
+
+    # 1. Realizados
+    if regime in ("all", "realized") and situation in ("all", "realized"):
+        r_stmt = (
+            select(FinancasSettlement, FinancasEntry)
+            .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+            .where(
+                FinancasSettlement.workspace_id == workspace_id,
+                FinancasSettlement.settlement_date >= date_from,
+                FinancasSettlement.settlement_date <= date_to,
+                FinancasEntry.status != "cancelled",
+            )
+        )
+        if account_id:
+            r_stmt = r_stmt.where(FinancasSettlement.account_id == account_id)
+        if category_id:
+            r_stmt = r_stmt.where(FinancasEntry.category_id == category_id)
+        if cost_center_id:
+            r_stmt = r_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+        if direction == "in":
+            r_stmt = r_stmt.where(FinancasEntry.entry_type.in_(["receivable", "transfer_in"]))
+        elif direction == "out":
+            r_stmt = r_stmt.where(FinancasEntry.entry_type.in_(["payable", "transfer_out"]))
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            r_stmt = r_stmt.where(
+                or_(
+                    FinancasEntry.description.ilike(like),
+                    FinancasEntry.code.ilike(like),
+                    FinancasEntry.party_name.ilike(like),
+                )
+            )
+        for s, e in (await db.execute(r_stmt)).all():
+            is_in = e.entry_type in ("receivable", "transfer_in")
+            acc_info = acc_map.get(s.account_id)
+            cat_info = cat_map.get(e.category_id) if e.category_id else None
+            cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
+            pm_info = pm_map.get(s.payment_method_id) if s.payment_method_id else None
+            movements.append(
+                {
+                    "uid": f"R-{s.id}",
+                    "settlement_id": str(s.id),
+                    "entry_id": str(e.id),
+                    "code": e.code,
+                    "entry_type": e.entry_type,
+                    "direction": "in" if is_in else "out",
+                    "regime": "realized",
+                    "status_label": "Realizado",
+                    "movement_date": s.settlement_date,
+                    "due_date": e.due_date,
+                    "description": e.description,
+                    "document_number": e.document_number,
+                    "party_name": e.party_name or "Transferência / Caixa",
+                    "category_name": f"{cat_info['code']} - {cat_info['name']}" if cat_info else "--",
+                    "cost_center_name": f"{cc_info['code']} - {cc_info['name']}" if cc_info else "--",
+                    "account_id": str(s.account_id),
+                    "account_name": acc_info["name"] if acc_info else "Conta Financeira",
+                    "payment_method_name": pm_info["name"] if pm_info else "--",
+                    "amount": round(float(s.net_amount or 0), 2),
+                }
+            )
+
+    # 2. Previstos (Saldos em aberto de títulos pendentes/parciais)
+    if regime in ("all", "projected") and situation in ("all", "overdue", "due_today", "upcoming", "open"):
+        p_stmt = select(FinancasEntry).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.due_date >= date_from,
+            FinancasEntry.due_date <= date_to,
+            FinancasEntry.status.in_(["pending", "partial"]),
+            FinancasEntry.balance_amount > 0,
+        )
+        if account_id:
+            p_stmt = p_stmt.where(FinancasEntry.account_id == account_id)
+        if category_id:
+            p_stmt = p_stmt.where(FinancasEntry.category_id == category_id)
+        if cost_center_id:
+            p_stmt = p_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+        if direction == "in":
+            p_stmt = p_stmt.where(FinancasEntry.entry_type == "receivable")
+        elif direction == "out":
+            p_stmt = p_stmt.where(FinancasEntry.entry_type == "payable")
+        if situation == "overdue":
+            p_stmt = p_stmt.where(FinancasEntry.due_date < today_iso)
+        elif situation == "due_today":
+            p_stmt = p_stmt.where(FinancasEntry.due_date == today_iso)
+        elif situation == "upcoming":
+            p_stmt = p_stmt.where(FinancasEntry.due_date > today_iso)
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            p_stmt = p_stmt.where(
+                or_(
+                    FinancasEntry.description.ilike(like),
+                    FinancasEntry.code.ilike(like),
+                    FinancasEntry.party_name.ilike(like),
+                )
+            )
+        for e in (await db.scalars(p_stmt)).all():
+            is_in = e.entry_type == "receivable"
+            acc_info = acc_map.get(e.account_id) if e.account_id else None
+            cat_info = cat_map.get(e.category_id) if e.category_id else None
+            cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
+            pm_info = pm_map.get(e.payment_method_id) if e.payment_method_id else None
+            movements.append(
+                {
+                    "uid": f"P-{e.id}",
+                    "settlement_id": None,
+                    "entry_id": str(e.id),
+                    "code": e.code,
+                    "entry_type": e.entry_type,
+                    "direction": "in" if is_in else "out",
+                    "regime": "projected",
+                    "status_label": (
+                        "Previsto (Vencido)"
+                        if e.due_date < today_iso
+                        else ("Previsto (Saldo Parcial)" if e.status == "partial" else "Previsto (Em Aberto)")
+                    ),
+                    "movement_date": e.due_date,
+                    "due_date": e.due_date,
+                    "description": e.description,
+                    "document_number": e.document_number,
+                    "party_name": e.party_name or "Não vinculado",
+                    "category_name": f"{cat_info['code']} - {cat_info['name']}" if cat_info else "--",
+                    "cost_center_name": f"{cc_info['code']} - {cc_info['name']}" if cc_info else "--",
+                    "account_id": str(e.account_id) if e.account_id else None,
+                    "account_name": acc_info["name"] if acc_info else "A definir na baixa",
+                    "payment_method_name": pm_info["name"] if pm_info else "--",
+                    "amount": round(float(e.balance_amount or 0), 2),
+                }
+            )
+
+    movements.sort(
+        key=lambda m: (
+            m["movement_date"],
+            0 if m["regime"] == "realized" else 1,
+            m["code"],
+        )
+    )
+
+    running_balance = opening_balance
+    realized_in = 0.0
+    realized_out = 0.0
+    projected_in = 0.0
+    projected_out = 0.0
+    daily_map: dict[str, dict[str, Any]] = {}
+
+    for mov in movements:
+        amt = mov["amount"]
+        if mov["direction"] == "in":
+            running_balance = round(running_balance + amt, 2)
+            if mov["regime"] == "realized":
+                realized_in += amt
+            else:
+                projected_in += amt
+        else:
+            running_balance = round(running_balance - amt, 2)
+            if mov["regime"] == "realized":
+                realized_out += amt
+            else:
+                projected_out += amt
+        mov["running_balance"] = running_balance
+
+        d = mov["movement_date"]
+        if d not in daily_map:
+            daily_map[d] = {
+                "date": d,
+                "inflows": 0.0,
+                "outflows": 0.0,
+                "net": 0.0,
+                "closing_balance": running_balance,
+            }
+        if mov["direction"] == "in":
+            daily_map[d]["inflows"] = round(daily_map[d]["inflows"] + amt, 2)
+        else:
+            daily_map[d]["outflows"] = round(daily_map[d]["outflows"] + amt, 2)
+        daily_map[d]["net"] = round(daily_map[d]["inflows"] - daily_map[d]["outflows"], 2)
+        daily_map[d]["closing_balance"] = running_balance
+
+    total_in = round(realized_in + projected_in, 2)
+    total_out = round(realized_out + projected_out, 2)
+
+    return FinancasCashFlowResponse(
+        rows=movements,
+        daily_summary=list(daily_map.values()),
+        metrics={
+            "opening_balance": opening_balance,
+            "realized_inflows": round(realized_in, 2),
+            "realized_outflows": round(realized_out, 2),
+            "projected_inflows": round(projected_in, 2),
+            "projected_outflows": round(projected_out, 2),
+            "total_inflows": total_in,
+            "total_outflows": total_out,
+            "net_result": round(total_in - total_out, 2),
+            "realized_net_result": round(realized_in - realized_out, 2),
+            "closing_realized_balance": round(opening_balance + realized_in - realized_out, 2),
+            "closing_projected_balance": round(opening_balance + total_in - total_out, 2),
+            "movements_count": len(movements),
+        },
+        filters={
+            "period": resolved_period,
+            "date_from": date_from,
+            "date_to": date_to,
+            "regime": regime,
+            "situation": situation,
+            "direction": direction,
+            "account_id": str(account_id) if account_id else None,
+            "category_id": str(category_id) if category_id else None,
+            "cost_center_id": str(cost_center_id) if cost_center_id else None,
+            "q": q or "",
+        },
+        deps=deps,
+    )

@@ -465,7 +465,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
+    <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
       <div className="relative flex flex-col lg:flex-row w-full max-w-6xl h-[90vh] bg-card border border-border rounded-xl shadow-2xl overflow-hidden">
         {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP */}
         <div className="relative flex-1 flex flex-col bg-zinc-950 text-zinc-100 min-w-0 min-h-0">
@@ -770,7 +770,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           {/* Formulário de Metadados */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
             <div className="space-y-1.5">
-              <label className="font-semibold text-foreground">Nome do Arquivo</label>
+              <label className="text-xs font-normal text-muted-foreground">Nome do Arquivo</label>
               <Input
                 value={filename}
                 onChange={(e) => setFilename(e.target.value)}
@@ -781,7 +781,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <label className="font-semibold text-foreground">Módulo (`entity_type`)</label>
+                <label className="text-xs font-normal text-muted-foreground">Módulo (`entity_type`)</label>
                 <select
                   value={entityType}
                   disabled={lockEntityBinding}
@@ -797,7 +797,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-foreground">Categoria (`category`)</label>
+                <label className="text-xs font-normal text-muted-foreground">Categoria (`category`)</label>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -813,7 +813,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-semibold text-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 ID da Entidade no Módulo (`entity_id` opcional)
               </label>
               <Input
@@ -826,7 +826,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-semibold text-foreground">Descrição / Observação Técnica</label>
+              <label className="text-xs font-normal text-muted-foreground">Descrição / Observação Técnica</label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -837,7 +837,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="font-semibold text-foreground">Tags (separadas por vírgula)</label>
+              <label className="text-xs font-normal text-muted-foreground">Tags (separadas por vírgula)</label>
               <Input
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
@@ -847,7 +847,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
+              <label className="text-xs font-normal text-muted-foreground flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={isPublic}

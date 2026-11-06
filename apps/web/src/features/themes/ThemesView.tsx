@@ -270,7 +270,7 @@ export const ThemesView: React.FC = () => {
           <form onSubmit={handleSaveTheme} className="space-y-6">
             {/* Seletor de Cores */}
             <div className="space-y-3">
-              <label className="text-xs font-semibold uppercase text-muted-foreground block">
+              <label className="text-xs font-normal text-muted-foreground block">
                 Cor Primária do Tenant
               </label>
               <div className="flex flex-wrap items-center gap-3">
@@ -309,7 +309,7 @@ export const ThemesView: React.FC = () => {
             {/* Intensidade do Arredondamento dos Cantos */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1.5">
+                <label className="text-xs font-normal text-muted-foreground flex items-center gap-1.5">
                   <Square className="h-4 w-4" />
                   Intensidade do Arredondamento dos Cantos (Border Radius)
                 </label>
@@ -371,7 +371,7 @@ export const ThemesView: React.FC = () => {
             {/* Escala Global de Tipografia / Tamanho das Fontes */}
             <div className="space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <label className="text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1.5">
+                <label className="text-xs font-normal text-muted-foreground flex items-center gap-1.5">
                   <IconTypography size={16} />
                   Escala Global de Tipografia (Tamanho das Fontes)
                 </label>
@@ -451,7 +451,7 @@ export const ThemesView: React.FC = () => {
 
             {/* URL do Logotipo */}
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase text-muted-foreground block">
+              <label className="text-xs font-normal text-muted-foreground block">
                 URL do Logotipo Customizado
               </label>
               <Input
@@ -467,7 +467,7 @@ export const ThemesView: React.FC = () => {
 
             {/* CSS Customizado */}
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase text-muted-foreground block flex items-center gap-1.5">
+              <label className="text-xs font-normal text-muted-foreground block flex items-center gap-1.5">
                 <Code2 className="h-4 w-4" />
                 CSS Personalizado Injetado
               </label>

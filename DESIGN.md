@@ -40,6 +40,7 @@
 | **Sub-Sidebar Contextual — Rótulo de Grupo** | `10px` (`0.625rem`) | — | `text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85` |
 | **Topbar Global — Breadcrumb Ativo** | `14px` (`0.875rem`) | `16px` (`stroke 1.8`) | `text-sm font-semibold text-foreground` |
 | **`CardHeader` / Modal — Título de Seção** | `14px–16px` (`0.875rem–1rem`) | `16px–18px` | `text-sm sm:text-base font-bold text-foreground` |
+| **Rótulos de Campos de Formulário (`<label>`)** | **`12px` (`0.75rem`) • Regular (`400`)** | — | **`text-xs font-normal text-muted-foreground`** (Sem negrito e sem `uppercase`) |
 | **Inputs, Selects & Botões Operacionais** | `12px–14px` (`0.75rem–0.875rem`) | `14px–16px` | `text-xs sm:text-sm font-medium` |
 | **`DataTableCard` — Cabeçalho (`<th>`)** | `11px` (`0.6875rem`) | — | `text-[11px] font-bold uppercase tracking-wider text-muted-foreground` |
 | **`DataTableCard` — Células (`<td>`)** | `12px–13px` (`0.75rem–0.8125rem`) | `15px` (Kebab `32x32px`) | `text-xs text-foreground` |
@@ -51,6 +52,7 @@
 
 | Necessidade | Componente Canônico Obrigatório | Regras Estritas de UX/UI |
 | :--- | :--- | :--- |
+| **Rótulos de Campos (`<label>`)** | `<label className="text-xs font-normal text-muted-foreground">` | **Proibido negrito (`font-semibold` / `font-bold`) ou `uppercase` em labels de formulário.** Use peso regular (`400`) e tom suavizado (`text-muted-foreground`) para leitura leve, dando protagonismo ao valor preenchido no input (`text-foreground`). |
 | **Busca ou Texto Limpável** | `<ClearableInput />` | Exibe ícone opcional à esquerda e botão rápido `×` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar. |
 | **Datas (`DD/MM/AAAA`)** | `<MaskedInput mask="date" />` | **É proibido usar `<input type="date">` nativo do navegador.** Sempre use máscara `DD/MM/AAAA` (`maxLength={10}`, `font-mono`) ou `mask="datetime"` (`DD/MM/AAAA HH:mm`). |
 | **Documentos, Moeda e Códigos** | `<MaskedInput mask="cpf_cnpj \| phone \| cep \| currency \| lpu" />` | Formatação automática em tempo real; para `currency` (`R$`) e `lpu` (`0.0.00`), aplique alinhamento numérico e tipografia `font-mono`. |
@@ -101,6 +103,29 @@
    - **Lado Direito:** `<ClearableInput />` de busca rápida com lupa, filtros complementares e `<ActionMenu />` (Kebab) para ações globais da listagem (Exportar CSV/PDF, Atualizar, Colunas).
 4. **Cabeçalho de Card Operacional (`<CardHeader />`):**
    - Em painéis de detalhes e widgets lado a lado, mantenha cabeçalhos compactos e alinhados horizontalmente, posicionando barras de progresso ou textos longos dentro do `<CardContent />`.
+
+### 5.1 Wireframe Estrutural, Zonas e Cotas de Layout (Blueprint — `/design-system/wireframe`)
+
+| Zona | Componente / Área do Esqueleto | Altura (`H`) | Largura (`W`) | Margens, Paddings e Gaps | Classes Tailwind Oficiais |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`ZONA 1`** | **Sidebar Principal (`<aside>`)** | `100vh` (`h-screen`) | `240px` (`w-60` exp.) / `56px` (`w-14` rec.) | Fixa no topo (`top-0`), borda direita `1px` | `sticky top-0 h-screen w-60 / w-14 border-r bg-card z-20` |
+| **`ZONA 1.1`** | **Brand Header do App Ativo (Ícone + Nome do Módulo, sem subtítulo)** | `56px` (`h-14`) | `100%` da Sidebar | Padding H: `14px` (`px-3.5`) • Gap: `10px` (`gap-2.5`) | `h-14 border-b border-border px-3.5 flex items-center` |
+| **`ZONA 1.2`** | **Seletor de Workspace (Alinhado à ZONA 2.1)** | `44px` (`h-11`) | `100%` da Sidebar | Padding H: `10px` (`px-2.5`) • Select: `28px` (`h-7`) | `h-11 px-2.5 flex items-center border-b border-border bg-muted/30` |
+| **`ZONA 1.3`** | **Navegação de Slices (`<nav>`)** | `flex-1` | `100%` da Sidebar | Container: `px-2 py-1.5 space-y-0.5` • Item: `px-2.5 py-1.5` (`14px`) | `px-2 py-1.5 space-y-0.5 text-sm` |
+| **`ZONA 1.4`** | **Rodapé de Perfil & Sessão** | `~45px` | `100%` da Sidebar | Padding: `10px × 8px` (`px-2.5 py-2`) • Avatar: `28x28px` | `border-t border-border bg-muted/20 px-2.5 py-2` |
+| **`ZONA 2`** | **Topbar Global (`<header>`)** | `56px` (`h-14`) | `calc(100vw - ZONA 1)` | Padding H: `24px` (`px-6`) • Botões: `32x32px` (`h-8 w-8`) | `h-14 sticky top-0 z-20 border-b bg-card/95 px-6` |
+| **`ZONA 2.1`** | **Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)** | `44px` (`h-11`) ou `0px` | `calc(100vw - ZONA 1)` | Padding H: `24px` (`px-6`) • Abas: `h-7` (`28px`) `gap-1.5` | `h-11 sticky top-14 z-20 border-b bg-card/95 backdrop-blur px-6` |
+| **`ZONA 3`** | **Sub-Sidebar Contextual (`<SecondarySidebar />`)** | `calc(100vh - 56px)` | `224px` (`w-56`) ou `0px` | Topo busca: `p-2.5` (`10px`) • Nav: `px-2 py-2 space-y-2` | `w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r` |
+| **`ZONA 4`** | **Área Útil Principal (`<main>`)** | `flex-1` (fluida) | `calc(100vw - ZONA 1 - ZONA 3)` | Padding externo: `16px 24px 24px` (`px-6 pt-4 pb-6`) • Container: `max-w-6xl mx-auto space-y-6` | `relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0` |
+| **`ZONA 4.1`** | **Topo de Ações & Engrenagem (`<PageHeader />` / `<ListingHeader />`)** | `32px` (`h-8`) ou `0px` | `100%` do container | Sem título/subtítulo visíveis (`sr-only`) • Alinhado no canto superior direito (`justify-end gap-2`) | `flex flex-wrap items-center justify-end gap-2 -mb-2` |
+| **`ZONA 4.2`** | **Barra de Indicadores (`<KpiGrid />` / `<KpiCard />`)** | `~68px` | `100%` (`2` a `5` colunas) | Gap entre cards: `12px` (`gap-3`) • Card: `px-4 py-3` (`16px × 12px`) | `grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3` |
+| **`ZONA 4.3`** | **Barra de Filtros (`<ListingFilters />`)** | `~48px` | `100%` do container | Padding: `14px × 8px` (`px-3.5 py-2`) • Busca: `h-8 w-64` (`32px × 256px`) | `rounded-lg border border-border bg-card px-3.5 py-2` |
+| **`ZONA 4.4`** | **Tabela Canônica (`<DataTableCard />`) + Paginação** | Fluida | `100%` do container | 1ª Coluna Ações: `48px` (`w-12`) • Células: `py-2 px-3` • Paginação externa: `space-y-2.5` | `overflow-x-auto rounded-lg border border-border bg-card` |
+| **`ZONA 5`** | **Menu Drawer Auxiliar (`<SliceSettingsDrawer />`)** | `100vh` (`inset-y-0`) | `512px` (`max-w-lg`) | Header: `px-5 py-4` • Body: `p-5 space-y-6` • Footer: `p-4` | `fixed inset-y-0 right-0 z-50 w-full max-w-lg border-l bg-card` |
+
+- **Regra de Backdrop de Modais e Drawers (`fixed inset-0 m-0`):** Todo container de overlay (`fixed inset-0` ou `fixed inset-y-0`) renderizado dentro de views com `.space-y-*` deve conter `m-0` (reforçado globalmente em `index.css` por `.fixed.inset-0, .fixed.inset-y-0, [class*="space-y-"] > .fixed { margin-top: 0 !important; margin-bottom: 0 !important; }`), impedindo que o seletor `.space-y-* > :not([hidden]) ~ :not([hidden])` crie faixa sem escurecimento no topo da viewport.
+- **Favicon Dinâmico por Módulo Aberto (`updateDocumentFavicon`):** O favicon da aba do navegador (`link[rel="icon"]`) reflete dinamicamente o ícone `@tabler/icons-react` do módulo ativo (`Pessoas` → `IconUsers`, `Finanças` → `IconCoins`, `Suprimentos` → `IconPackages`, `Conversa` → `IconMessages`, `Core` → ícone da fatia ativa) sobre badge `32x32` na cor `--primary` do tenant.
+
 
 ---
 

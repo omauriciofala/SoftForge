@@ -33,12 +33,13 @@ import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "ai_chat",
-  slug: "inicio",
-  aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "home"],
-  label: "Início",
+  appId: "home",
+  slug: "assistente",
+  aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
+  label: "Assistente IA",
   icon: IconSparkles,
   category: "addon",
-  order: 1,
+  order: 5,
   showInSidebar: true,
   customShellLayout: true,
 };
@@ -201,13 +202,29 @@ export const AiChatView: React.FC = () => {
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
 
   // Composer de Mensagem
-  const [messageInput, setMessageInput] = useState("");
+  const [messageInput, setMessageInput] = useState(() => {
+    if (typeof window === "undefined") return "";
+    const params = new URLSearchParams(window.location.search);
+    return params.get("q") || "";
+  });
   const [useKnowledgeRag, setUseKnowledgeRag] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [lastSources, setLastSources] = useState<string[]>([]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("q")) {
+      params.delete("q");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+      setTimeout(() => composerRef.current?.focus(), 80);
+    }
+  }, []);
 
   // Edição inline de título de conversa
   const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
@@ -583,35 +600,20 @@ export const AiChatView: React.FC = () => {
       {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico + Conexão IA */}
       <aside
         aria-label="Histórico de conversas de IA"
-        className="w-60 sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
+        className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
       >
         <div className="flex flex-col min-h-0">
-          {/* Topo Direto: Botão + Nova Conversa & Engrenagem do Slice (Owner) & Busca Rápida */}
+          {/* Topo Direto: Botão + Nova Conversa & Busca Rápida */}
           <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleCreateNewConversation}
-                className="flex-1 h-8 text-xs gap-1.5 shadow-2xs"
-              >
-                <IconMessagePlus size={15} stroke={2} />
-                Nova Conversa
-              </Button>
-              {activeWorkspace?.role === "owner" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title="Configurações do Slice: Início (Exclusivo Owner)"
-                  aria-label="Configurações do Slice Início"
-                  className="h-8 w-8 p-0 shrink-0 text-muted-foreground hover:text-primary hover:border-primary/50 shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.9} />
-                </Button>
-              )}
-            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCreateNewConversation}
+              className="w-full h-8 text-xs gap-1.5 shadow-2xs"
+            >
+              <IconMessagePlus size={15} stroke={2} />
+              Nova Conversa
+            </Button>
             <ClearableInput
               value={historyFilter}
               onChange={(e) => setHistoryFilter(e.target.value)}
@@ -733,7 +735,20 @@ export const AiChatView: React.FC = () => {
       </aside>
 
       {/* Canvas Principal 100% Limpo (Sem PageHeader redundante — estilo ChatGPT / Claude) */}
-      <main className="flex-1 p-6 bg-background min-w-0">
+      <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
+        {activeWorkspace?.role === "owner" && (
+          <div className="flex items-center justify-end mb-3">
+            <button
+              type="button"
+              onClick={() => setIsSliceDrawerOpen(true)}
+              title="Configurações do Slice: Assistente IA (Exclusivo Owner)"
+              aria-label="Configurações do Slice Assistente IA"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+            >
+              <IconSettings size={16} stroke={1.8} />
+            </button>
+          </div>
+        )}
         <div className="max-w-4xl mx-auto space-y-5">
 
           {/* Aviso de Conexão Pendente caso nenhuma chave esteja configurada */}
@@ -965,7 +980,7 @@ export const AiChatView: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label="Configurar Conexão de IA"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
         >
           <Card className="w-full max-w-2xl border-border bg-card shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150">
             <CardHeader className="border-b border-border pb-4 flex flex-row items-start justify-between gap-4">
@@ -1057,7 +1072,7 @@ export const AiChatView: React.FC = () => {
                 {/* Provedor e Modelo */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Provedor do Serviço de IA
                     </label>
                     <SearchableSelect
@@ -1075,7 +1090,7 @@ export const AiChatView: React.FC = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Modelo (`model`)
                     </label>
                     <ClearableInput
@@ -1107,7 +1122,7 @@ export const AiChatView: React.FC = () => {
 
                 {/* Chave de API */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Chave de API (`API Key`)
                   </label>
                   <ClearableInput
@@ -1130,7 +1145,7 @@ export const AiChatView: React.FC = () => {
                 {/* URL Base opcional (para OpenRouter / Groq / Ollama) */}
                 {cfgProvider === "openai_compatible" && (
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Endpoint Base (`Base URL`)
                     </label>
                     <ClearableInput
@@ -1144,7 +1159,7 @@ export const AiChatView: React.FC = () => {
 
                 {/* System Prompt Opcional */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Instrução de Sistema (`System Prompt` opcional)
                   </label>
                   <textarea

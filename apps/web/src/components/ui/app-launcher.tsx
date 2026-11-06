@@ -1,11 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   IconBook,
-  IconExternalLink,
   IconGridDots,
   IconSearch,
 } from "@tabler/icons-react";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import {
+  openOrFocusAppTab,
+  useOpenAppTabs,
+} from "@/core/router";
 import {
   getAppMetadata,
   getFeatureBasePath,
@@ -48,7 +52,33 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [popoverCoords, setPopoverCoords] = useState<{ top: number; right: number }>({
+    top: 52,
+    right: 24,
+  });
+  const openAppTabs = useOpenAppTabs(open);
+
+  const updatePopoverPosition = useCallback(() => {
+    if (!containerRef.current || typeof window === "undefined") return;
+    const rect = containerRef.current.getBoundingClientRect();
+    setPopoverCoords({
+      top: Math.round(rect.bottom + 8),
+      right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePopoverPosition();
+    window.addEventListener("resize", updatePopoverPosition);
+    window.addEventListener("scroll", updatePopoverPosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePopoverPosition);
+      window.removeEventListener("scroll", updatePopoverPosition, true);
+    };
+  }, [open, updatePopoverPosition]);
 
   const resolvedApps = useMemo(
     () => apps ?? getRegisteredApps(features),
@@ -83,7 +113,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
         ]
           .filter(Boolean)
           .map((k) => k.toLowerCase()),
-        openInNewTab: true,
+        openInNewTab: app.id !== activeAppId,
       };
     });
 
@@ -111,7 +141,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     }
 
     return list;
-  }, [resolvedApps, onOpenDocs]);
+  }, [resolvedApps, onOpenDocs, activeAppId]);
 
   // Nível 2: Slices individuais pesquisáveis via Ctrl+K
   const sliceSearchItems = useMemo<LauncherItem[]>(() => {
@@ -193,7 +223,13 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     if (!open) return;
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        popoverRef.current &&
+        !popoverRef.current.contains(target)
+      ) {
         setOpen(false);
       }
     };
@@ -208,11 +244,14 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
       item.onClick();
       return;
     }
-    if (item.openInNewTab && typeof window !== "undefined") {
-      window.open(item.href, "_blank", "noopener,noreferrer");
-      return;
-    }
-    onNavigate(item.href);
+    const parentApp = resolvedApps.find((a) => a.id === item.appId);
+    const defaultAppHref = parentApp?.defaultPath || item.href;
+
+    openOrFocusAppTab(item.appId, defaultAppHref, {
+      currentAppId: activeAppId,
+      navigateToSliceHref: item.kind === "slice" ? item.href : undefined,
+      onSameTabNavigate: onNavigate,
+    });
   };
 
   return (
@@ -234,12 +273,19 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
         <IconGridDots size={18} stroke={1.8} />
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Aplicativos do Sistema"
-          className="absolute right-0 top-[calc(100%+8px)] z-50 w-[330px] sm:w-[372px] rounded-xl border border-border bg-card text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
-        >
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Aplicativos do Sistema"
+            style={{
+              top: `${popoverCoords.top}px`,
+              right: `${popoverCoords.right}px`,
+            }}
+            className="fixed z-[9999] m-0 w-[330px] sm:w-[372px] rounded-xl border border-border bg-card text-card-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
+          >
           {/* Cabeçalho + Caixa de Pesquisa (Ctrl+K) */}
           <div className="p-3 border-b border-border bg-muted/20 space-y-2">
             <div className="flex items-center justify-between px-0.5">
@@ -277,23 +323,14 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     item.kind === "app"
                       ? activeAppId === item.appId
                       : activeFeatureId === item.id.replace("slice:", "");
+                  const isOpenInOtherTab =
+                    item.appId !== activeAppId && openAppTabs.has(item.appId);
 
                   return (
                     <a
                       key={item.id}
                       href={item.href}
-                      target={item.openInNewTab ? "_blank" : undefined}
-                      rel={item.openInNewTab ? "noopener noreferrer" : undefined}
                       onClick={(e) => {
-                        if (item.onClick) {
-                          e.preventDefault();
-                          handleSelectItem(item);
-                          return;
-                        }
-                        if (item.openInNewTab) {
-                          setOpen(false);
-                          return;
-                        }
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                           e.preventDefault();
                           handleSelectItem(item);
@@ -302,9 +339,11 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                         }
                       }}
                       title={
-                        item.openInNewTab
-                          ? `${item.label} (${item.subtitle}) — Abre em nova página`
-                          : `${item.label} (${item.subtitle})`
+                        isActive
+                          ? `${item.label} (${item.subtitle}) — Ativo`
+                          : isOpenInOtherTab
+                            ? `${item.label} (${item.subtitle}) — Aba aberta (clique para alternar)`
+                            : `${item.label} (${item.subtitle})`
                       }
                       className={cn(
                         "relative group flex flex-col items-center justify-start gap-1.5 rounded-lg p-2.5 text-center transition-all",
@@ -313,11 +352,10 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                           : "hover:bg-muted/70"
                       )}
                     >
-                      {item.openInNewTab && (
-                        <IconExternalLink
-                          size={11}
-                          stroke={1.8}
-                          className="absolute right-1.5 top-1.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                      {isOpenInOtherTab && (
+                        <span
+                          title="Aba aberta"
+                          className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-card"
                         />
                       )}
                       <div
@@ -362,7 +400,8 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

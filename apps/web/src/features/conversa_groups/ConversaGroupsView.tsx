@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconBrandWhatsapp,
   IconCheck,
@@ -200,6 +200,7 @@ export const ConversaGroupsView: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   const fetchGroups = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -246,6 +247,7 @@ export const ConversaGroupsView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
+    setMessages([]);
     if (selectedGroupId) {
       fetchGroupMessages(selectedGroupId);
       if (activeWorkspace) {
@@ -259,13 +261,13 @@ export const ConversaGroupsView: React.FC = () => {
             .catch(() => undefined);
         }
       }
-    } else {
-      setMessages([]);
     }
   }, [selectedGroupId, fetchGroupMessages, activeWorkspace, groups, fetchGroups]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  useLayoutEffect(() => {
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+    }
   }, [messages.length, selectedGroupId]);
 
   useEffect(() => {
@@ -448,7 +450,7 @@ export const ConversaGroupsView: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 flex h-[calc(100vh-3.5rem)] w-full min-w-0 overflow-hidden bg-background">
+    <div className="flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background">
       {/* =====================================================================
           COLUNA 1 (SUB-SIDEBAR ESQUERDA): LISTA DE GRUPOS DE WHATSAPP
          ===================================================================== */}
@@ -493,19 +495,6 @@ export const ConversaGroupsView: React.FC = () => {
               >
                 <IconRefresh size={13} />
               </Button>
-              {activeWorkspace.role === "owner" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title="Painel de Operações: Grupos"
-                  aria-label="Painel de Operações de Grupos"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
-                >
-                  <IconSettings size={13} />
-                </Button>
-              )}
             </div>
           </div>
 
@@ -705,12 +694,25 @@ export const ConversaGroupsView: React.FC = () => {
          ===================================================================== */}
       <section
         className={cn(
-          "flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
+          "relative flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
           !activeGroup && "max-md:hidden"
         )}
       >
         {!activeGroup ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+          <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
+            {activeWorkspace.role === "owner" && (
+              <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title="Painel de Operações: Grupos (Exclusivo Owner)"
+                  aria-label="Painel de Operações de Grupos"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+                >
+                  <IconSettings size={16} stroke={1.8} />
+                </button>
+              </div>
+            )}
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconUsersGroup className="h-6 w-6" />
             </div>
@@ -787,10 +789,25 @@ export const ConversaGroupsView: React.FC = () => {
                   <IconCheck className="mr-1 h-3.5 w-3.5" />
                   {!activeGroup.is_monitored ? "Reabrir" : "Arquivar"}
                 </Button>
+
+                {activeWorkspace.role === "owner" && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSliceDrawerOpen(true)}
+                    title="Painel de Operações: Grupos (Exclusivo Owner)"
+                    aria-label="Painel de Operações de Grupos"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+                  >
+                    <IconSettings size={16} stroke={1.8} />
+                  </button>
+                )}
               </div>
             </header>
 
-            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0">
+            <div
+              ref={messagesContainerRef}
+              className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
+            >
               {loadingMessages && messages.length === 0 ? (
                 <div className="text-center text-xs text-muted-foreground py-12">
                   Carregando mensagens do grupo...

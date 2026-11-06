@@ -23,6 +23,7 @@ import {
   DESIGN_SUB_NAV,
   type DesignSectionMeta,
 } from "./designSpec";
+import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import {
   IconAlertTriangle,
   IconBell,
@@ -538,12 +539,20 @@ export const DesignSystemView: React.FC = () => {
                 ]}
               />
 
+              <WireframeBlueprintSection
+                showOpenDedicatedButton={true}
+                onOpenDedicated={() => navigate("/design-system/wireframe")}
+              />
+
               <DesignMdDocumentBox
                 title="DESIGN.md (Especificação Oficial na Raiz do Repositório)"
                 markdown={DESIGN_MD_RAW}
               />
             </div>
           )}
+
+          {/* 1.5. SEÇÃO: WIREFRAME & ESQUELETO DE LAYOUT */}
+          {activeSection.id === "wireframe" && <WireframeBlueprintSection />}
 
           {/* 2. SEÇÃO: CORES, TOKENS & STATUS */}
           {activeSection.id === "cores-tokens" && (
@@ -804,6 +813,18 @@ export const DesignSystemView: React.FC = () => {
                             ),
                           },
                           {
+                            region: "Rótulos de Campos de Formulário (<label>)",
+                            fileRef: "index.css / Views",
+                            sizeSpec: "12px (0.75rem) • Regular (400 • Sem Negrito)",
+                            iconSpec: "—",
+                            tailwindClass: "text-xs font-normal text-muted-foreground",
+                            preview: (
+                              <span className="text-xs font-normal text-muted-foreground">
+                                Nome do Cliente / Razão Social *
+                              </span>
+                            ),
+                          },
+                          {
                             region: "Inputs, Selects & Botões Operacionais",
                             fileRef: "input.tsx / button.tsx",
                             sizeSpec: "12px–14px (0.75rem–0.875rem) • Medium",
@@ -963,7 +984,7 @@ export const DesignSystemView: React.FC = () => {
                   {/* Bloco 1: ClearableInput e Estados de Input */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                      <label className="text-xs font-normal text-muted-foreground flex items-center justify-between">
                         <span>1. Input Limpável Canônico (&lt;ClearableInput /&gt;)</span>
                         <span className="font-mono text-[10px] text-primary">Botão (×) automático</span>
                       </label>
@@ -980,7 +1001,7 @@ export const DesignSystemView: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                      <label className="text-xs font-normal text-muted-foreground flex items-center justify-between">
                         <span>2. Input com Estado de Erro / Validação</span>
                         <span className="font-mono text-[10px] text-destructive">border-destructive</span>
                       </label>
@@ -1009,7 +1030,7 @@ export const DesignSystemView: React.FC = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           Data Canônica (<code>mask=&quot;date&quot;</code>) *
                         </label>
                         <MaskedInput
@@ -1023,7 +1044,7 @@ export const DesignSystemView: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           Data e Hora (<code>mask=&quot;datetime&quot;</code>)
                         </label>
                         <MaskedInput
@@ -1037,7 +1058,7 @@ export const DesignSystemView: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           CPF / CNPJ Dinâmico (<code>mask=&quot;cpf_cnpj&quot;</code>)
                         </label>
                         <MaskedInput
@@ -1051,7 +1072,7 @@ export const DesignSystemView: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           Telefone / WhatsApp (<code>mask=&quot;phone&quot;</code>)
                         </label>
                         <MaskedInput
@@ -1065,7 +1086,7 @@ export const DesignSystemView: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           CEP (<code>mask=&quot;cep&quot;</code>)
                         </label>
                         <MaskedInput
@@ -1079,7 +1100,7 @@ export const DesignSystemView: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           Moeda BRL (<code>mask=&quot;currency&quot;</code>)
                         </label>
                         <MaskedInput
@@ -1093,7 +1114,7 @@ export const DesignSystemView: React.FC = () => {
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           LPU * (<code>mask=&quot;lpu&quot;</code>)
                         </label>
                         <MaskedInput
@@ -1143,7 +1164,7 @@ export const DesignSystemView: React.FC = () => {
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
-                    <label className="text-xs font-semibold text-foreground block">
+                    <label className="text-xs font-normal text-muted-foreground block">
                       Seleção de Cidade / Unidade Operacional (&lt;SearchableSelect /&gt;)
                     </label>
                     <SearchableSelect
@@ -1608,7 +1629,7 @@ export const DesignSystemView: React.FC = () => {
               </Card>
 
               {demoModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
+                <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
                   <Card className="w-full max-w-md border-border shadow-xl">
                     <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
                       <div className="flex items-center gap-2">

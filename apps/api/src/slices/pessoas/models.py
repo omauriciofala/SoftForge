@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.core.database import Base
+
+
+class PessoasPerson(Base):
+    """Cadastro Único Mestre de Pessoas Físicas (PF) e Jurídicas (PJ) do Ecossistema SoftForge."""
+
+    __tablename__ = "pessoas_persons"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    code: Mapped[int] = mapped_column(Integer, default=1, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    profile_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    doc_num: Mapped[str | None] = mapped_column(String(20), index=True, nullable=True)
+    person_type: Mapped[str] = mapped_column(
+        String(10),
+        default="PF",
+        index=True,
+        nullable=False,
+    )  # PF | PJ | ND
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="active",
+        index=True,
+        nullable=False,
+    )  # active | inactive | blocked
+    register_date: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
+
+    # Documentos e Informações PF
+    pf_rg: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    pf_birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    pf_gender: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    mother_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    father_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    place_of_birth: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    education_level: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    marital_status: Mapped[str | None] = mapped_column(String(60), nullable=True)
+
+    # Documentos e Informações PJ
+    pj_state_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    pj_city_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    pj_foundation_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    pj_cnae: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+    # Canais de Comunicação / Contatos
+    ct_main_email: Mapped[str | None] = mapped_column(String(255), index=True, nullable=True)
+    ct_website_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    ct_mobile_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    ct_whatsapp_phone: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
+    ct_landline_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    # Endereço e Localização
+    addr_postcode: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    addr_street: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    addr_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    addr_complement: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    addr_neighborhood: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    addr_city: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
+    addr_state: Mapped[str | None] = mapped_column(String(10), index=True, nullable=True)
+    addr_ibge_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    # 9 Papéis Transversais no Sistema
+    is_customer: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_supplier: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_employee: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_outsourced: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_seller: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_driver: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_carrier: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_requester: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_user: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Vínculos Bidirecionais com Finanças e Conversa
+    financas_party_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("financas_parties.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    whatsapp_contact_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_contacts.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+
+    # Lixeira (Soft Delete com Restauração)
+    is_trashed: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+
+class PessoasGroup(Base):
+    """Grupos de Segmentação de Pessoas (Cadastro Auxiliar no Menu Drawer)."""
+
+    __tablename__ = "pessoas_groups"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    color: Mapped[str] = mapped_column(String(24), default="#206bc4", nullable=False)
+    status: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+
+    # Lixeira (Soft Delete com Restauração)
+    is_trashed: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+
+class PessoasPersonGroupLink(Base):
+    """Relacionamento N:N entre Pessoas e Grupos de Pessoas."""
+
+    __tablename__ = "pessoas_person_group_links"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "person_id", "group_id", name="uq_pessoas_person_group_link"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_groups.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+
+
+class PessoasRegistrationInvite(Base):
+    """Links temporários (24h) para Auto-Cadastro Externo de Pessoas."""
+
+    __tablename__ = "pessoas_registration_invites"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    default_role: Mapped[str] = mapped_column(String(40), default="customer", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    person_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    created_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)

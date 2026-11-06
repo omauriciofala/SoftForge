@@ -1,0 +1,638 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  IconBan,
+  IconBarcode,
+  IconCheck,
+  IconEdit,
+  IconPackages,
+  IconPlus,
+  IconRefresh,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
+import { Button } from "@/components/ui/button";
+import { ClearableInput } from "@/components/ui/clearable-input";
+import { DataTableCard } from "@/components/ui/data-table-card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
+import { ListingFilters } from "@/components/ui/listing-filters";
+import { ListingHeader } from "@/components/ui/listing-header";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Switch } from "@/components/ui/switch";
+import {
+  SuprimentosBootstrapResponse,
+  SuprimentosMaterial,
+  SuprimentosRequesterCode,
+  fetchSuprimentosBootstrap,
+  formatCurrencyBRL,
+  formatQty,
+} from "../suprimentos_saldos/suprimentosApi";
+
+export const FEATURE_META = {
+  id: "suprimentos_materiais",
+  appId: "suprimentos",
+  slug: "materiais",
+  aliases: ["materials", "catalogo-materiais", "skus"],
+  label: "Catálogo de Materiais",
+  icon: IconPackages,
+  category: "addon" as const,
+  order: 50,
+  showInSidebar: true,
+};
+
+export function SuprimentosMateriaisView() {
+  const { activeWorkspace } = useWorkspaces();
+
+  const [data, setData] = useState<SuprimentosBootstrapResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [search, setSearch] = useState("");
+  const [tabFilter, setTabFilter] = useState<"all" | "serial" | "no_serial" | "blocked">("all");
+
+  // Modal de cadastro/edição
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingMat, setEditingMat] = useState<SuprimentosMaterial | null>(null);
+  const [code, setCode] = useState("");
+  const [codeOwn, setCodeOwn] = useState("");
+  const [name, setName] = useState("");
+  const [shortName, setShortName] = useState("");
+  const [unitId, setUnitId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [hasSerial, setHasSerial] = useState(false);
+  const [hasBatch, setHasBatch] = useState(false);
+  const [appControl, setAppControl] = useState(true);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [minStock, setMinStock] = useState("0");
+  const [unitCost, setUnitCost] = useState("0");
+  const [requesterCodes, setRequesterCodes] = useState<SuprimentosRequesterCode[]>([]);
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (!activeWorkspace?.id) return;
+    setLoading(true);
+    try {
+      const res = await fetchSuprimentosBootstrap(activeWorkspace.id);
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
+  }, [activeWorkspace?.id]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const materials = data?.materials || [];
+  const units = data?.units || [];
+  const departments = data?.departments || [];
+  const persons = data?.persons || [];
+
+  const filteredMaterials = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return materials.filter((m) => {
+      if (tabFilter === "serial" && !m.has_serial_number) return false;
+      if (tabFilter === "no_serial" && m.has_serial_number) return false;
+      if (tabFilter === "blocked" && !m.is_blocked) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.code.toLowerCase().includes(q) ||
+        (m.code_own || "").toLowerCase().includes(q) ||
+        (m.short_name || "").toLowerCase().includes(q) ||
+        (m.department_name || "").toLowerCase().includes(q)
+      );
+    });
+  }, [materials, tabFilter, search]);
+
+  const openModal = (mat?: SuprimentosMaterial) => {
+    if (mat) {
+      setEditingMat(mat);
+      setCode(mat.code);
+      setCodeOwn(mat.code_own || "");
+      setName(mat.name);
+      setShortName(mat.short_name || "");
+      setUnitId(mat.unit_id || "");
+      setDepartmentId(mat.department_id || "");
+      setHasSerial(mat.has_serial_number);
+      setHasBatch(mat.has_batch_number);
+      setAppControl(mat.app_control_enabled);
+      setIsBlocked(mat.is_blocked);
+      setMinStock(String(mat.min_stock || 0));
+      setUnitCost(String(mat.unit_cost || 0));
+      setRequesterCodes(mat.requester_codes || []);
+      setNotes(mat.notes || "");
+    } else {
+      setEditingMat(null);
+      setCode("");
+      setCodeOwn("");
+      setName("");
+      setShortName("");
+      setUnitId(units[0]?.id || "");
+      setDepartmentId(departments[0]?.id || "");
+      setHasSerial(false);
+      setHasBatch(false);
+      setAppControl(true);
+      setIsBlocked(false);
+      setMinStock("0");
+      setUnitCost("0");
+      setRequesterCodes([]);
+      setNotes("");
+    }
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspace?.id || !name.trim()) return;
+    setSaving(true);
+    try {
+      const payload = {
+        code: code.trim() || null,
+        code_own: codeOwn.trim() || null,
+        name: name.trim(),
+        short_name: shortName.trim() || null,
+        unit_id: unitId || null,
+        department_id: departmentId || null,
+        has_serial_number: hasSerial,
+        has_batch_number: hasBatch,
+        app_control_enabled: appControl,
+        is_blocked: isBlocked,
+        min_stock: Number(minStock || 0),
+        unit_cost: Number(unitCost || 0),
+        requester_codes: requesterCodes.filter((rc) => rc.code.trim()),
+        notes: notes.trim() || null,
+      };
+      if (editingMat) {
+        await AXIOS_INSTANCE.put(
+          `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/materials/${editingMat.id}`,
+          payload
+        );
+      } else {
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/materials`,
+          payload
+        );
+      }
+      setModalOpen(false);
+      await loadData();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (mat: SuprimentosMaterial) => {
+    if (!activeWorkspace?.id) return;
+    await AXIOS_INSTANCE.delete(
+      `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/materials/${mat.id}`
+    );
+    await loadData();
+  };
+
+  return (
+    <div className="space-y-6">
+      <ListingHeader
+        title="Catálogo de Materiais"
+        subtitle="Cadastro de SKUs, especificações, controle serial e códigos."
+        count={filteredMaterials.length}
+        countLabel="materiais"
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={loadData}
+              disabled={loading}
+            >
+              <IconRefresh size={15} className={loading ? "animate-spin" : ""} />
+              <span>Atualizar</span>
+            </Button>
+            <Button type="button" size="sm" onClick={() => openModal()}>
+              <IconPlus size={15} />
+              <span>Novo Material</span>
+            </Button>
+          </div>
+        }
+      />
+
+      <KpiGrid cols={4}>
+        <KpiCard
+          label="Total no Catálogo"
+          value={materials.length}
+          icon={<IconPackages size={18} />}
+          variant="default"
+        />
+        <KpiCard
+          label="Controlam Nº de Série"
+          value={materials.filter((m) => m.has_serial_number).length}
+          icon={<IconBarcode size={18} />}
+          variant="info"
+        />
+        <KpiCard
+          label="Ativos no App Campo"
+          value={materials.filter((m) => m.app_control_enabled && !m.is_blocked).length}
+          icon={<IconCheck size={18} />}
+          variant="success"
+        />
+        <KpiCard
+          label="Bloqueados / Inativos"
+          value={materials.filter((m) => m.is_blocked).length}
+          icon={<IconBan size={18} />}
+          variant="danger"
+        />
+      </KpiGrid>
+
+      <ListingFilters
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por código SKU, descrição, nome curto ou setor..."
+        onReset={() => {
+          setSearch("");
+          setTabFilter("all");
+        }}
+      >
+        <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+          {[
+            { id: "all", label: "Todos" },
+            { id: "serial", label: "Serializados" },
+            { id: "no_serial", label: "Não Serializados" },
+            { id: "blocked", label: "Bloqueados" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() =>
+                setTabFilter(t.id as "all" | "serial" | "no_serial" | "blocked")
+              }
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                tabFilter === t.id
+                  ? "bg-background text-primary shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </ListingFilters>
+
+      <DataTableCard>
+        {filteredMaterials.length === 0 ? (
+          <EmptyState
+            icon={<IconPackages size={28} />}
+            title="Nenhum material cadastrado"
+            description="Cadastre os SKUs, equipamentos serializados e insumos do seu almoxarifado."
+            action={
+              <Button type="button" size="sm" onClick={() => openModal()}>
+                <IconPlus size={15} />
+                <span>Cadastrar Primeiro Material</span>
+              </Button>
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead className="bg-muted/40 text-muted-foreground font-semibold border-b border-border">
+                <tr>
+                  <th className="py-2.5 px-3 w-12 text-center">Ações</th>
+                  <th className="py-2.5 px-3 w-36">Código SKU</th>
+                  <th className="py-2.5 px-3">Descrição do Material</th>
+                  <th className="py-2.5 px-3 w-44">Departamento</th>
+                  <th className="py-2.5 px-3 w-16 text-center">UN</th>
+                  <th className="py-2.5 px-3 w-28 text-center">Controle</th>
+                  <th className="py-2.5 px-3 w-28 text-right">Custo Unit.</th>
+                  <th className="py-2.5 px-3 w-28 text-right">Saldo Atual</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredMaterials.map((mat) => (
+                  <tr key={mat.id} className="hover:bg-muted/30 transition-colors">
+                    <td className="py-2 px-3 text-center">
+                      <ActionMenu align="left">
+                        <ActionMenuItem
+                          icon={<IconEdit size={14} />}
+                          onClick={() => openModal(mat)}
+                        >
+                          Editar Material
+                        </ActionMenuItem>
+                        <ActionMenuDivider />
+                        <ActionMenuItem
+                          icon={<IconTrash size={14} />}
+                          variant="danger"
+                          onClick={() => handleDelete(mat)}
+                        >
+                          Excluir Material
+                        </ActionMenuItem>
+                      </ActionMenu>
+                    </td>
+                    <td className="py-2 px-3 font-mono font-semibold">
+                      <div>{mat.code}</div>
+                      {mat.code_own && (
+                        <div className="text-[10px] text-muted-foreground">
+                          Próprio: {mat.code_own}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3">
+                      <div className="font-medium text-foreground">{mat.name}</div>
+                      {mat.short_name && (
+                        <div className="text-[11px] text-muted-foreground">{mat.short_name}</div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 text-muted-foreground">
+                      {mat.department_name || "—"}
+                    </td>
+                    <td className="py-2 px-3 text-center font-mono">{mat.unit_symbol}</td>
+                    <td className="py-2 px-3 text-center">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            mat.is_blocked
+                              ? "bg-destructive"
+                              : mat.has_serial_number
+                                ? "bg-sky-500"
+                                : "bg-emerald-500"
+                          }`}
+                        />
+                        {mat.is_blocked
+                          ? "Bloqueado"
+                          : mat.has_serial_number
+                            ? "Serializado"
+                            : "Quantidade"}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono">
+                      {formatCurrencyBRL(mat.unit_cost)}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono font-bold">
+                      {formatQty(mat.total_balance)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </DataTableCard>
+
+      {modalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <form
+            onSubmit={handleSave}
+            className="w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">
+              <h3 className="text-sm font-bold">
+                {editingMat ? "Editar Material" : "Novo Material no Catálogo"}
+              </h3>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setModalOpen(false)}
+                className="h-7 w-7 p-0"
+              >
+                <IconX size={15} />
+              </Button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código SKU</label>
+                  <ClearableInput
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    onClear={() => setCode("")}
+                    placeholder="Auto (ex.: MAT-0001)"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código Interno / Próprio</label>
+                  <ClearableInput
+                    value={codeOwn}
+                    onChange={(e) => setCodeOwn(e.target.value)}
+                    onClear={() => setCodeOwn("")}
+                    placeholder="Opcional"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nome Curto / Apelido</label>
+                  <ClearableInput
+                    value={shortName}
+                    onChange={(e) => setShortName(e.target.value)}
+                    onClear={() => setShortName("")}
+                    placeholder="Ex.: ONU Wi-Fi 6"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição Completa do Material *</label>
+                <ClearableInput
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onClear={() => setName("")}
+                  placeholder="Ex.: ONU GPON Dual Band AX3000 Gigabit"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Unidade de Medida</label>
+                  <SearchableSelect
+                    value={unitId}
+                    onChange={setUnitId}
+                    options={units.map((u) => ({
+                      value: u.id,
+                      label: `${u.symbol} — ${u.name}`,
+                    }))}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Departamento / Setor</label>
+                  <SearchableSelect
+                    value={departmentId}
+                    onChange={setDepartmentId}
+                    options={[
+                      { value: "", label: "— Nenhum —" },
+                      ...departments.map((d) => ({ value: d.id, label: d.name })),
+                    ]}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Estoque Mínimo</label>
+                  <ClearableInput
+                    type="number"
+                    step="0.01"
+                    value={minStock}
+                    onChange={(e) => setMinStock(e.target.value)}
+                    onClear={() => setMinStock("0")}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Custo Unitário (R$)</label>
+                  <ClearableInput
+                    type="number"
+                    step="0.01"
+                    value={unitCost}
+                    onChange={(e) => setUnitCost(e.target.value)}
+                    onClear={() => setUnitCost("0")}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
+                  <div>
+                    <div className="font-semibold">Exige Número de Série (S/N)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Rastreabilidade unitária no Estoque Serializado
+                    </div>
+                  </div>
+                  <Switch checked={hasSerial} onCheckedChange={setHasSerial} />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
+                  <div>
+                    <div className="font-semibold">Controla Lote</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Identificação por lote/bobina
+                    </div>
+                  </div>
+                  <Switch checked={hasBatch} onCheckedChange={setHasBatch} />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
+                  <div>
+                    <div className="font-semibold">Disponível para Aplicação no App</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Exibir nas baixas em campo / RFO
+                    </div>
+                  </div>
+                  <Switch checked={appControl} onCheckedChange={setAppControl} />
+                </div>
+                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
+                  <div>
+                    <div className="font-semibold">Bloquear Material</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Impede novas saídas e requisições
+                    </div>
+                  </div>
+                  <Switch checked={isBlocked} onCheckedChange={setIsBlocked} />
+                </div>
+              </div>
+
+              {/* Códigos por Solicitante / Operadora */}
+              <div className="space-y-2 pt-2 border-t border-border">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold">Códigos Equivalentes por Solicitante / Cliente</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setRequesterCodes((prev) => [
+                        ...prev,
+                        {
+                          requester_person_id: persons[0]?.id || null,
+                          requester_name: persons[0]?.name || "",
+                          code: "",
+                        },
+                      ])
+                    }
+                  >
+                    <IconPlus size={14} />
+                    <span>Adicionar Código</span>
+                  </Button>
+                </div>
+                {requesterCodes.map((rc, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                    <div className="col-span-6">
+                      <SearchableSelect
+                        value={rc.requester_person_id || ""}
+                        onChange={(val) => {
+                          const p = persons.find((x) => x.id === val);
+                          setRequesterCodes((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    requester_person_id: val || null,
+                                    requester_name: p?.name || "",
+                                  }
+                                : item
+                            )
+                          );
+                        }}
+                        options={[
+                          { value: "", label: "Selecione o solicitante..." },
+                          ...persons.map((p) => ({
+                            value: p.id,
+                            label: `#${p.code} ${p.name}`,
+                          })),
+                        ]}
+                      />
+                    </div>
+                    <div className="col-span-5">
+                      <ClearableInput
+                        value={rc.code}
+                        onChange={(e) =>
+                          setRequesterCodes((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, code: e.target.value } : item
+                            )
+                          )
+                        }
+                        onClear={() =>
+                          setRequesterCodes((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, code: "" } : item))
+                          )
+                        }
+                        placeholder="Código SAP / Solicitante"
+                      />
+                    </div>
+                    <div className="col-span-1 flex justify-end">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setRequesterCodes((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="h-7 w-7 p-0 text-destructive"
+                      >
+                        <IconTrash size={14} />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-border px-5 py-3 bg-muted/20">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" size="sm" disabled={saving}>
+                {saving ? "Salvando..." : "Salvar Material"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default SuprimentosMateriaisView;

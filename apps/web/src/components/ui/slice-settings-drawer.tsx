@@ -4,14 +4,24 @@ import {
   IconArrowDown,
   IconArrowRight,
   IconArrowUp,
+  IconArrowsLeftRight,
+  IconBoxMultiple,
+  IconBuildingBank,
+  IconBuildingWarehouse,
+  IconCategory,
+  IconChartPie,
   IconCheck,
   IconChevronRight,
+  IconClipboardList,
   IconExternalLink,
+  IconFolders,
   IconLayoutKanban,
   IconListDetails,
   IconLock,
+  IconPlugConnected,
   IconPlus,
   IconRefresh,
+  IconScale,
   IconSettings,
   IconShieldCheck,
   IconTrash,
@@ -248,7 +258,277 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/app/conversa/caixa-de-entrada",
     },
   ],
+  financas_cash_flow: [
+    {
+      title: "Extrato",
+      description: "Razão linha a linha e transferências entre contas.",
+      href: "/app/financas/extrato",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Despesas, fornecedores e baixas parciais/totais.",
+      href: "/app/financas/contas-a-pagar",
+    },
+    {
+      title: "Contas a Receber",
+      description: "Receitas, clientes e liquidações.",
+      href: "/app/financas/contas-a-receber",
+    },
+  ],
+  financas_statement: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Projeção consolidada, realizada e prevista.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Despesas e compromissos financeiros.",
+      href: "/app/financas/contas-a-pagar",
+    },
+    {
+      title: "Contas a Receber",
+      description: "Recebíveis e cobranças de clientes.",
+      href: "/app/financas/contas-a-receber",
+    },
+  ],
+  financas_payables: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Impacto projetado e realizado das saídas no caixa.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Extrato",
+      description: "Conferir baixas efetivadas e saldo acumulado.",
+      href: "/app/financas/extrato",
+    },
+  ],
+  financas_receivables: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Impacto projetado e realizado das entradas no caixa.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Extrato",
+      description: "Conferir recebimentos efetivados e saldo acumulado.",
+      href: "/app/financas/extrato",
+    },
+  ],
+  financas_accounts: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Voltar para a visão consolidada de caixa.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Extrato",
+      description: "Ver movimentações e transferências por carteira.",
+      href: "/app/financas/extrato",
+    },
+  ],
+  financas_cost_centers: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Filtrar fluxo de caixa por centro de resultado.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Alocar despesas por centro de custo.",
+      href: "/app/financas/contas-a-pagar",
+    },
+  ],
+  financas_categories: [
+    {
+      title: "Fluxo de Caixa",
+      description: "Filtrar fluxo de caixa por natureza financeira.",
+      href: "/app/financas/fluxo-de-caixa",
+    },
+    {
+      title: "Contas a Pagar",
+      description: "Classificar títulos no plano de contas.",
+      href: "/app/financas/contas-a-pagar",
+    },
+  ],
+  pessoas_todas: [
+    {
+      title: "Clientes",
+      description: "Carteira de clientes sincronizada com Contas a Receber.",
+      href: "/app/pessoas/clientes",
+    },
+    {
+      title: "Fornecedores",
+      description: "Fornecedores homologados em Contas a Pagar.",
+      href: "/app/pessoas/fornecedores",
+    },
+    {
+      title: "Colaboradores",
+      description: "Equipe interna, engenheiros e técnicos.",
+      href: "/app/pessoas/colaboradores",
+    },
+  ],
+  pessoas_clientes: [
+    {
+      title: "Todas as Pessoas",
+      description: "Visão consolidada do Cadastro Único PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+    {
+      title: "Contas a Receber (Finanças)",
+      description: "Recebíveis vinculados à carteira de clientes.",
+      href: "/app/financas/contas-a-receber",
+    },
+    {
+      title: "Contatos Omnichannel (Conversa)",
+      description: "Atendimentos e fichas vinculadas no WhatsApp.",
+      href: "/app/conversa/contatos",
+    },
+  ],
+  pessoas_fornecedores: [
+    {
+      title: "Todas as Pessoas",
+      description: "Visão consolidada do Cadastro Único PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+    {
+      title: "Contas a Pagar (Finanças)",
+      description: "Despesas e compromissos com fornecedores.",
+      href: "/app/financas/contas-a-pagar",
+    },
+  ],
+  pessoas_colaboradores: [
+    {
+      title: "Todas as Pessoas",
+      description: "Visão consolidada do Cadastro Único PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+  ],
+  pessoas_grupos: [
+    {
+      title: "Todas as Pessoas",
+      description: "Voltar para o Cadastro Único de Pessoas PF / PJ.",
+      href: "/app/pessoas/todas",
+    },
+    {
+      title: "Clientes",
+      description: "Segmentar clientes por grupo.",
+      href: "/app/pessoas/clientes",
+    },
+  ],
 };
+
+interface AuxiliaryPageRouteLink {
+  id: string;
+  title: string;
+  description: string;
+  href: string;
+  icon: React.ComponentType<any>;
+}
+
+const FINANCAS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "financas_accounts",
+    title: "Cadastros de Contas",
+    description: "Carteiras, bancos COMPE/ISPB e cartões de crédito",
+    href: "/app/financas/contas",
+    icon: IconBuildingBank,
+  },
+  {
+    id: "financas_cost_centers",
+    title: "Centro de Custos",
+    description: "Estrutura de rateio e centros de resultado",
+    href: "/app/financas/centros-de-custo",
+    icon: IconChartPie,
+  },
+  {
+    id: "financas_categories",
+    title: "Categorias Financeiras",
+    description: "Plano de contas hierárquico (1.x Receitas e 2.x Despesas)",
+    href: "/app/financas/categorias",
+    icon: IconFolders,
+  },
+];
+
+const PESSOAS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "pessoas_grupos",
+    title: "Grupos de Pessoas",
+    description: "Segmentação N:N de clientes, fornecedores e colaboradores",
+    href: "/app/pessoas/grupos",
+    icon: IconUsers,
+  },
+];
+
+const SUPRIMENTOS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "suprimentos_depositos",
+    title: "Depósitos Físicos",
+    description: "Árvore P1 Central -> P2 Regional -> P3 Depósito Físico / Técnico",
+    href: "/app/suprimentos/depositos",
+    icon: IconBuildingWarehouse,
+  },
+  {
+    id: "suprimentos_departamentos",
+    title: "Departamentos / Setores",
+    description: "Setores operacionais de almoxarifado, rede externa, POP e frota",
+    href: "/app/suprimentos/departamentos",
+    icon: IconFolders,
+  },
+  {
+    id: "suprimentos_tipos_movimentacao",
+    title: "Tipos de Movimentação",
+    description: "Naturezas de Entrada, Saída, Transferência e Ajuste de Inventário",
+    href: "/app/suprimentos/tipos-movimentacao",
+    icon: IconArrowsLeftRight,
+  },
+  {
+    id: "suprimentos_unidades",
+    title: "Unidades de Medida",
+    description: "Unidades de controle de materiais e serviços (UN, M, CX, RL, KG, SV)",
+    href: "/app/suprimentos/unidades",
+    icon: IconScale,
+  },
+  {
+    id: "suprimentos_aplicacoes",
+    title: "Aplicações no App",
+    description: "Conferência e conciliação de materiais aplicados por técnicos no App",
+    href: "/app/suprimentos/aplicacoes",
+    icon: IconBoxMultiple,
+  },
+];
+
+const TICKETS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "tickets_segmentos",
+    title: "Segmentos & Categorias",
+    description: "Segmentos B2B, B2C, Backbone, FTTH, POP e metas de SLA",
+    href: "/app/tickets/segmentos",
+    icon: IconCategory,
+  },
+  {
+    id: "tickets_status",
+    title: "Status de Chamados & Campo (FSM)",
+    description: "Etapas de chamados, tarefas e acionamentos de campo (Mobilizado -> Encerrado)",
+    href: "/app/tickets/status",
+    icon: IconShieldCheck,
+  },
+  {
+    id: "tickets_templates",
+    title: "Templates de Tarefas & Prompts",
+    description: "Modelos operacionais de BackOffice, prompts e checklists técnicos",
+    href: "/app/tickets/templates-tarefas",
+    icon: IconClipboardList,
+  },
+  {
+    id: "tickets_canais_sla",
+    title: "Canais, SLA & Importação OFS",
+    description: "Canais de entrada (WhatsApp, NOC, Portal) e importação em lote OFS",
+    href: "/app/tickets/canais-sla",
+    icon: IconPlugConnected,
+  },
+];
 
 interface SliceParamPresetField {
   key: string;
@@ -400,7 +680,8 @@ type ActiveModalType =
   | { kind: "permissions" };
 
 export interface SliceSettingsDrawerProps {
-  open: boolean;
+  open?: boolean;
+  isOpen?: boolean;
   onClose: () => void;
   sliceId: string;
   sliceLabel: string;
@@ -409,13 +690,15 @@ export interface SliceSettingsDrawerProps {
 }
 
 export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
-  open,
+  open: openProp,
+  isOpen,
   onClose,
   sliceId,
   sliceLabel,
   sliceSlug,
   customSlot,
 }) => {
+  const open = openProp ?? isOpen ?? false;
   const { activeWorkspace } = useWorkspaces();
   const { navigate } = useRouter();
 
@@ -696,8 +979,18 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     },
   ];
   const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
+  const isFinancasSlice = sliceId.startsWith("financas_");
+  const isPessoasSlice = sliceId.startsWith("pessoas_");
+  const isSuprimentosSlice = sliceId.startsWith("suprimentos_");
+  const isTicketsSlice = sliceId.startsWith("tickets_");
   const hasAuxSection =
-    sliceId === "conversa_pipeline" || auxDefinitions.length > 0 || Boolean(customSlot);
+    isFinancasSlice ||
+    isPessoasSlice ||
+    isSuprimentosSlice ||
+    isTicketsSlice ||
+    sliceId === "conversa_pipeline" ||
+    auxDefinitions.length > 0 ||
+    Boolean(customSlot);
 
   return (
     <>
@@ -709,10 +1002,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={`Painel de Operações de ${sliceLabel}`}
-        className="fixed inset-0 z-50 flex justify-end"
+        className="fixed inset-0 m-0 z-50 flex justify-end"
       >
         <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
+          className="fixed inset-0 m-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
           onClick={onClose}
         />
 
@@ -796,6 +1089,162 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 </div>
 
                 <div className="space-y-2">
+                  {isFinancasSlice &&
+                    FINANCAS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
+                  {isPessoasSlice &&
+                    PESSOAS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
+                  {isSuprimentosSlice &&
+                    SUPRIMENTOS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
+                  {isTicketsSlice &&
+                    TICKETS_AUXILIARY_ROUTES.map((item) => {
+                      const ItemIcon = item.icon;
+                      const isCurrentAux = sliceId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            navigate(item.href);
+                          }}
+                          className={`w-full text-left rounded-lg border p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs ${
+                            isCurrentAux
+                              ? "border-primary/50 bg-primary/5"
+                              : "border-border bg-background hover:bg-muted/50 hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                              <ItemIcon size={16} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                                {item.title}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {item.description}
+                              </p>
+                            </div>
+                          </div>
+                          <IconChevronRight
+                            size={15}
+                            className="text-muted-foreground group-hover:text-primary shrink-0"
+                          />
+                        </button>
+                      );
+                    })}
+
                   {sliceId === "conversa_pipeline" && (
                     <>
                       <button
@@ -1026,10 +1475,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Gerenciar Etapas do Funil"
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1207,10 +1656,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Gerenciar Origens de Captação"
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1324,10 +1773,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={activeModal.def.title}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1458,10 +1907,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Parâmetros e Governança de ${sliceLabel}`}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1519,7 +1968,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
 
                     return (
                       <div key={field.key} className="space-y-1">
-                        <label className="block font-semibold text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground block">
                           {field.label}
                         </label>
                         <p className="text-[11px] text-muted-foreground">
@@ -1624,10 +2073,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Opções de ${sliceLabel}`}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
           <div className="relative z-10 w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -1658,10 +2107,10 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Permissões RBAC do módulo ${sliceLabel}`}
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
         >
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
             onClick={() => setActiveModal(null)}
           />
 

@@ -556,11 +556,11 @@ export const DevTasksView: React.FC = () => {
           role="dialog"
           aria-modal="true"
           aria-label={`Conteúdo da tarefa ${formatTaskNumber(selectedTask)}`}
-          className="fixed inset-0 z-50 flex justify-end"
+          className="fixed inset-0 m-0 z-50 flex justify-end"
         >
           {/* Backdrop suave — fecha ao clicar fora */}
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
+            className="fixed inset-0 m-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
             onClick={() => setSelectedTaskId(null)}
           />
 

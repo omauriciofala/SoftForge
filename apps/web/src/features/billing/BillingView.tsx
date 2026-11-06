@@ -134,7 +134,7 @@ export const BillingView: React.FC = () => {
             </div>
 
             <div className="space-y-3 w-full">
-              <label className="text-xs font-semibold uppercase text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Código Copia e Cola
               </label>
               <div className="flex gap-2">

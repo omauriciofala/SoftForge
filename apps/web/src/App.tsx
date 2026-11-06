@@ -1,17 +1,43 @@
 import React, { useEffect, useRef } from "react";
+import { IconBolt, IconBook } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
-import { RouterProvider, useRouter } from "./core/router";
+import { RouterProvider, updateDocumentFavicon, useRouter } from "./core/router";
 import { ThemeProvider, useTheme } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthForms } from "./features/auth/AuthForms";
 import { DashboardLayout } from "./features/dashboard/DashboardLayout";
 import { DocsViewer } from "./features/docs/DocsViewer";
+import { PessoasPublicAutoCadastroPage } from "./features/pessoas_todas/PessoasPublicAutoCadastroPage";
 import { WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
 
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
+const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["auto-cadastro", "cadastro-pessoa"]);
 const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
+
+function extractAutoCadastroToken(pathname: string, search: string): string | null {
+  try {
+    const rawSearch =
+      search || (typeof window !== "undefined" ? window.location.search : "");
+    if (rawSearch) {
+      const params = new URLSearchParams(rawSearch);
+      const qToken = params.get("auto_cadastro")?.trim();
+      if (qToken) return qToken;
+    }
+  } catch {
+    // ignore
+  }
+
+  const rawParts = (pathname || "").split("/").filter(Boolean);
+  if (
+    rawParts.length >= 2 &&
+    PUBLIC_AUTO_CADASTRO_SLUGS.has(rawParts[0].toLowerCase())
+  ) {
+    return decodeURIComponent(rawParts[1].trim());
+  }
+  return null;
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -41,20 +67,28 @@ const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }
 
 const AppContent: React.FC = () => {
   const { user, isLoading } = useAuth();
-  const { pathname, segments, navigate } = useRouter();
+  const { pathname, search, segments, navigate } = useRouter();
   const firstSegment = segments[0] || "";
   const isDocsRoute = DOCS_SLUGS.has(firstSegment);
   const isAuthRoute = AUTH_SLUGS.has(firstSegment);
+  const autoCadastroToken = extractAutoCadastroToken(pathname, search);
+  const isPublicAutoCadastro = Boolean(autoCadastroToken);
   const previousAppPathRef = useRef<string>("/");
 
   useEffect(() => {
+    if (isPublicAutoCadastro) return;
     if (!isDocsRoute && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
     }
-  }, [pathname, isDocsRoute, isAuthRoute]);
+    if (isDocsRoute) {
+      updateDocumentFavicon(IconBook);
+    } else if (isAuthRoute || !user) {
+      updateDocumentFavicon(IconBolt);
+    }
+  }, [pathname, isDocsRoute, isAuthRoute, isPublicAutoCadastro, user]);
 
   useEffect(() => {
-    if (isLoading || isDocsRoute) return;
+    if (isLoading || isDocsRoute || isPublicAutoCadastro) return;
 
     if (!user) {
       if (!isAuthRoute) {
@@ -78,7 +112,7 @@ const AppContent: React.FC = () => {
       }
       navigate(target, { replace: true });
     }
-  }, [user, isLoading, isDocsRoute, isAuthRoute, pathname, navigate]);
+  }, [user, isLoading, isDocsRoute, isAuthRoute, isPublicAutoCadastro, pathname, navigate]);
 
   const openDocs = () => {
     navigate("/docs/inicio-rapido");
@@ -95,6 +129,10 @@ const AppContent: React.FC = () => {
         : "/projetos";
     navigate(backTarget);
   };
+
+  if (autoCadastroToken) {
+    return <PessoasPublicAutoCadastroPage token={autoCadastroToken} />;
+  }
 
   if (isDocsRoute) {
     return <DocsViewer onClose={closeDocs} />;

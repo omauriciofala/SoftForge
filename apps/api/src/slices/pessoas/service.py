@@ -1,0 +1,1278 @@
+from __future__ import annotations
+
+import re
+import secrets
+import uuid
+from datetime import UTC, date, datetime, timedelta
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.slices.conversa.models import ConversaContact
+from src.slices.financas.models import FinancasEntry, FinancasParty
+from src.slices.pessoas.models import (
+    PessoasGroup,
+    PessoasPerson,
+    PessoasPersonGroupLink,
+    PessoasRegistrationInvite,
+)
+from src.slices.pessoas.schemas import (
+    PessoasBootstrapResponse,
+    PessoasDependenciesResponse,
+    PessoasDependencyItem,
+    PessoasGroupCreate,
+    PessoasGroupRead,
+    PessoasGroupSummary,
+    PessoasGroupUpdate,
+    PessoasInviteCreate,
+    PessoasInviteRead,
+    PessoasMoveRequest,
+    PessoasMoveResponse,
+    PessoasOverviewKPIs,
+    PessoasPersonCreate,
+    PessoasPersonRead,
+    PessoasPersonUpdate,
+    PessoasPublicInviteInfo,
+    PessoasPublicRegistrationPayload,
+    PessoasPublicRegistrationResponse,
+)
+from src.slices.workspaces.models import Workspace
+
+EDUCATION_LEVELS: list[str] = [
+    "Ensino Fundamental Incompleto",
+    "Ensino Fundamental Completo",
+    "Ensino Médio Incompleto",
+    "Ensino Médio Completo",
+    "Ensino Técnico",
+    "Ensino Superior Incompleto",
+    "Ensino Superior Completo",
+    "Pós-Graduação / MBA",
+    "Mestrado / Doutorado",
+]
+
+MARITAL_STATUSES: list[str] = [
+    "Solteiro(a)",
+    "Casado(a)",
+    "União Estável",
+    "Divorciado(a)",
+    "Separado(a)",
+    "Viúvo(a)",
+]
+
+
+def normalize_digits(raw: str | None) -> str:
+    if not raw:
+        return ""
+    return re.sub(r"\D+", "", raw)
+
+
+def infer_person_type(doc_num: str | None, explicit_type: str | None = None) -> str:
+    digits = normalize_digits(doc_num)
+    if len(digits) == 11:
+        return "PF"
+    if len(digits) == 14:
+        return "PJ"
+    if explicit_type in {"PF", "PJ", "ND"}:
+        return explicit_type
+    return "ND"
+
+
+class PessoasService:
+    """Serviço de domínio do App Pessoas — Cadastro Único PF/PJ e Base Mestra Bidirecional."""
+
+    async def ensure_seed_and_sync(self, db: AsyncSession, workspace_id: uuid.UUID) -> None:
+        # 1. Seed default groups if empty
+        existing_groups_count = await db.scalar(
+            select(func.count(PessoasGroup.id)).where(PessoasGroup.workspace_id == workspace_id)
+        )
+        if not existing_groups_count:
+            default_groups = [
+                PessoasGroup(
+                    workspace_id=workspace_id,
+                    name="Clientes Corporativos (B2B)",
+                    description="Empresas e contratos corporativos ativos",
+                    color="#206bc4",
+                    status=True,
+                ),
+                PessoasGroup(
+                    workspace_id=workspace_id,
+                    name="Fornecedores Homologados",
+                    description="Parceiros de tecnologia, infraestrutura e insumos",
+                    color="#2fb344",
+                    status=True,
+                ),
+                PessoasGroup(
+                    workspace_id=workspace_id,
+                    name="Equipe Técnica & Operações",
+                    description="Colaboradores internos, engenheiros e técnicos de campo",
+                    color="#f76707",
+                    status=True,
+                ),
+                PessoasGroup(
+                    workspace_id=workspace_id,
+                    name="Parceiros & Terceirizados",
+                    description="Prestadores de serviço credenciados e representantes",
+                    color="#ae3ec9",
+                    status=True,
+                ),
+            ]
+            db.add_all(default_groups)
+            await db.flush()
+
+        # 2. Import / Sync any existing FinancasParty records not yet in PessoasPerson
+        parties = (
+            await db.scalars(
+                select(FinancasParty).where(FinancasParty.workspace_id == workspace_id)
+            )
+        ).all()
+        existing_persons = (
+            await db.scalars(
+                select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
+            )
+        ).all()
+
+        by_party_id = {p.financas_party_id: p for p in existing_persons if p.financas_party_id}
+        by_doc = {normalize_digits(p.doc_num): p for p in existing_persons if normalize_digits(p.doc_num)}
+        max_code = max((p.code for p in existing_persons), default=100)
+
+        changed = False
+        for party in parties:
+            doc_digits = normalize_digits(party.document)
+            matched = by_party_id.get(party.id) or (by_doc.get(doc_digits) if doc_digits else None)
+            if matched:
+                if not matched.financas_party_id:
+                    matched.financas_party_id = party.id
+                    changed = True
+                if party.is_customer and not matched.is_customer:
+                    matched.is_customer = True
+                    changed = True
+                if party.is_supplier and not matched.is_supplier:
+                    matched.is_supplier = True
+                    changed = True
+            else:
+                max_code += 1
+                new_person = PessoasPerson(
+                    workspace_id=workspace_id,
+                    code=max_code,
+                    name=party.name,
+                    profile_name=party.trade_name or party.name,
+                    doc_num=doc_digits or None,
+                    person_type=infer_person_type(doc_digits, party.person_type),
+                    status="active" if party.status else "inactive",
+                    register_date=date.today(),
+                    ct_main_email=party.email,
+                    ct_mobile_phone=party.phone,
+                    ct_whatsapp_phone=party.phone,
+                    addr_city=party.city,
+                    addr_state=party.uf,
+                    is_customer=bool(party.is_customer),
+                    is_supplier=bool(party.is_supplier),
+                    financas_party_id=party.id,
+                )
+                db.add(new_person)
+                existing_persons.append(new_person)
+                by_party_id[party.id] = new_person
+                if doc_digits:
+                    by_doc[doc_digits] = new_person
+                changed = True
+
+        # 3. Seed sample employees/collaborators if no employee exists yet
+        has_employee = any(p.is_employee for p in existing_persons)
+        if not has_employee:
+            max_code += 1
+            emp1 = PessoasPerson(
+                workspace_id=workspace_id,
+                code=max_code,
+                name="Carlos Eduardo Mendes",
+                profile_name="Carlos Mendes (Coord. Operações)",
+                doc_num="34892104822",
+                person_type="PF",
+                status="active",
+                register_date=date.today(),
+                pf_rg="428192019",
+                pf_birth_date=date(1989, 5, 14),
+                pf_gender="Masculino",
+                education_level="Ensino Superior Completo",
+                marital_status="Casado(a)",
+                ct_main_email="carlos.mendes@redepronta.com",
+                ct_mobile_phone="(31) 99812-4410",
+                ct_whatsapp_phone="(31) 99812-4410",
+                addr_postcode="30140-071",
+                addr_street="Av. Brasil",
+                addr_number="1450",
+                addr_neighborhood="Funcionários",
+                addr_city="Belo Horizonte",
+                addr_state="MG",
+                is_employee=True,
+                is_requester=True,
+                is_user=True,
+            )
+            max_code += 1
+            emp2 = PessoasPerson(
+                workspace_id=workspace_id,
+                code=max_code,
+                name="Fernanda Oliveira Costa",
+                profile_name="Fernanda Costa (Eng. Telecom)",
+                doc_num="71940283615",
+                person_type="PF",
+                status="active",
+                register_date=date.today(),
+                pf_rg="192837465",
+                pf_birth_date=date(1993, 9, 22),
+                pf_gender="Feminino",
+                education_level="Pós-Graduação / MBA",
+                marital_status="Solteiro(a)",
+                ct_main_email="fernanda.costa@redepronta.com",
+                ct_mobile_phone="(31) 99741-8820",
+                ct_whatsapp_phone="(31) 99741-8820",
+                addr_postcode="30130-008",
+                addr_street="Av. Afonso Pena",
+                addr_number="2100",
+                addr_neighborhood="Centro",
+                addr_city="Belo Horizonte",
+                addr_state="MG",
+                is_employee=True,
+                is_driver=True,
+            )
+            db.add_all([emp1, emp2])
+            existing_persons.extend([emp1, emp2])
+            changed = True
+
+        # 4. Link with ConversaContact by phone digits when matching
+        contacts = (
+            await db.scalars(
+                select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+            )
+        ).all()
+        if contacts:
+            contact_by_digits: dict[str, ConversaContact] = {}
+            for c in contacts:
+                for raw_phone in (c.phone, c.wa_identity):
+                    d = normalize_digits(raw_phone)
+                    if len(d) >= 10:
+                        contact_by_digits[d[-10:]] = c
+                        contact_by_digits[d] = c
+
+            for person in existing_persons:
+                if not person.whatsapp_contact_id:
+                    for ph in (person.ct_whatsapp_phone, person.ct_mobile_phone):
+                        d = normalize_digits(ph)
+                        if len(d) >= 10:
+                            matched_contact = contact_by_digits.get(d) or contact_by_digits.get(d[-10:])
+                            if matched_contact:
+                                person.whatsapp_contact_id = matched_contact.id
+                                changed = True
+                                break
+
+        if changed:
+            await db.commit()
+
+    async def _sync_person_integrations(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person: PessoasPerson,
+    ) -> None:
+        """Sincroniza bidirecionalmente a Pessoa com `FinancasParty` e `ConversaContact`."""
+        # 1. Sync with FinancasParty when customer/supplier or already linked
+        if person.is_customer or person.is_supplier or person.financas_party_id:
+            party: FinancasParty | None = None
+            if person.financas_party_id:
+                party = await db.scalar(
+                    select(FinancasParty).where(
+                        FinancasParty.id == person.financas_party_id,
+                        FinancasParty.workspace_id == workspace_id,
+                    )
+                )
+            if not party and person.doc_num:
+                party = await db.scalar(
+                    select(FinancasParty).where(
+                        FinancasParty.workspace_id == workspace_id,
+                        FinancasParty.document == person.doc_num,
+                    )
+                )
+            if not party:
+                party = FinancasParty(
+                    workspace_id=workspace_id,
+                    name=person.name[:160],
+                    trade_name=(person.profile_name or person.name)[:160],
+                    person_type="PJ" if person.person_type == "PJ" else "PF",
+                    document=person.doc_num,
+                    is_customer=bool(person.is_customer),
+                    is_supplier=bool(person.is_supplier),
+                    phone=person.ct_whatsapp_phone or person.ct_mobile_phone or person.ct_landline_phone,
+                    email=person.ct_main_email,
+                    city=person.addr_city,
+                    uf=person.addr_state,
+                    status=person.status == "active" and not person.is_trashed,
+                )
+                db.add(party)
+                await db.flush()
+                person.financas_party_id = party.id
+            else:
+                party.name = person.name[:160]
+                party.trade_name = (person.profile_name or person.name)[:160]
+                party.person_type = "PJ" if person.person_type == "PJ" else "PF"
+                party.document = person.doc_num
+                party.is_customer = bool(person.is_customer)
+                party.is_supplier = bool(person.is_supplier)
+                party.phone = person.ct_whatsapp_phone or person.ct_mobile_phone or person.ct_landline_phone
+                party.email = person.ct_main_email
+                party.city = person.addr_city
+                party.uf = person.addr_state
+                party.status = person.status == "active" and not person.is_trashed
+
+        # 2. Sync with ConversaContact by WhatsApp / Mobile phone
+        wa_digits = normalize_digits(person.ct_whatsapp_phone or person.ct_mobile_phone)
+        if len(wa_digits) >= 10:
+            contacts = (
+                await db.scalars(
+                    select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+                )
+            ).all()
+            for c in contacts:
+                c_digits = normalize_digits(c.phone or c.wa_identity)
+                if c_digits and (c_digits == wa_digits or c_digits[-10:] == wa_digits[-10:]):
+                    person.whatsapp_contact_id = c.id
+                    break
+
+    async def _serialize_persons(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        persons: list[PessoasPerson],
+    ) -> list[PessoasPersonRead]:
+        if not persons:
+            return []
+
+        person_ids = [p.id for p in persons]
+        links = (
+            await db.scalars(
+                select(PessoasPersonGroupLink).where(
+                    PessoasPersonGroupLink.workspace_id == workspace_id,
+                    PessoasPersonGroupLink.person_id.in_(person_ids),
+                )
+            )
+        ).all()
+
+        groups_rows = (
+            await db.scalars(
+                select(PessoasGroup).where(
+                    PessoasGroup.workspace_id == workspace_id,
+                    PessoasGroup.is_trashed.is_(False),
+                )
+            )
+        ).all()
+        group_map = {g.id: g for g in groups_rows}
+
+        groups_by_person: dict[uuid.UUID, list[PessoasGroupSummary]] = {}
+        for link in links:
+            grp = group_map.get(link.group_id)
+            if grp:
+                groups_by_person.setdefault(link.person_id, []).append(
+                    PessoasGroupSummary(id=grp.id, name=grp.name, color=grp.color)
+                )
+
+        # WhatsApp contact names
+        wa_ids = [p.whatsapp_contact_id for p in persons if p.whatsapp_contact_id]
+        wa_names: dict[uuid.UUID, str] = {}
+        if wa_ids:
+            wa_rows = (
+                await db.scalars(
+                    select(ConversaContact).where(ConversaContact.id.in_(wa_ids))
+                )
+            ).all()
+            wa_names = {c.id: c.name for c in wa_rows}
+
+        # Financial entries counts by financas_party_id
+        party_ids = [p.financas_party_id for p in persons if p.financas_party_id]
+        fin_counts: dict[uuid.UUID, int] = {}
+        if party_ids:
+            rows_cnt = (
+                await db.execute(
+                    select(FinancasEntry.party_id, func.count(FinancasEntry.id))
+                    .where(
+                        FinancasEntry.workspace_id == workspace_id,
+                        FinancasEntry.party_id.in_(party_ids),
+                    )
+                    .group_by(FinancasEntry.party_id)
+                )
+            ).all()
+            for pid, cnt in rows_cnt:
+                if pid:
+                    fin_counts[pid] = int(cnt)
+
+        result: list[PessoasPersonRead] = []
+        for p in persons:
+            dto = PessoasPersonRead.model_validate(p)
+            p_groups = groups_by_person.get(p.id, [])
+            dto.groups = p_groups
+            dto.group_ids = [g.id for g in p_groups]
+            dto.whatsapp_contact_name = wa_names.get(p.whatsapp_contact_id) if p.whatsapp_contact_id else None
+            dto.financial_entries_count = fin_counts.get(p.financas_party_id, 0) if p.financas_party_id else 0
+            result.append(dto)
+        return result
+
+    async def get_bootstrap(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        trashed: bool = False,
+    ) -> PessoasBootstrapResponse:
+        await self.ensure_seed_and_sync(db, workspace_id)
+
+        all_persons = (
+            await db.scalars(
+                select(PessoasPerson)
+                .where(PessoasPerson.workspace_id == workspace_id)
+                .order_by(PessoasPerson.name.asc())
+            )
+        ).all()
+
+        active_persons = [p for p in all_persons if not p.is_trashed]
+        trashed_persons = [p for p in all_persons if p.is_trashed]
+
+        groups = await self.list_groups(db, workspace_id, trashed=False)
+
+        kpis = PessoasOverviewKPIs(
+            total_active=len(active_persons),
+            total_trashed=len(trashed_persons),
+            pf_count=sum(1 for p in active_persons if p.person_type == "PF"),
+            pj_count=sum(1 for p in active_persons if p.person_type == "PJ"),
+            nd_count=sum(1 for p in active_persons if p.person_type == "ND"),
+            customers_count=sum(1 for p in active_persons if p.is_customer),
+            suppliers_count=sum(1 for p in active_persons if p.is_supplier),
+            employees_count=sum(1 for p in active_persons if p.is_employee),
+            groups_count=len(groups),
+            whatsapp_linked_count=sum(1 for p in active_persons if p.whatsapp_contact_id is not None),
+            financas_linked_count=sum(1 for p in active_persons if p.financas_party_id is not None),
+        )
+
+        target_list = trashed_persons if trashed else active_persons
+        serialized = await self._serialize_persons(db, workspace_id, target_list)
+
+        return PessoasBootstrapResponse(
+            kpis=kpis,
+            persons=serialized,
+            groups=groups,
+            education_levels=EDUCATION_LEVELS,
+            marital_statuses=MARITAL_STATUSES,
+        )
+
+    async def list_persons(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        q: str | None = None,
+        person_type: str | None = None,
+        role: str | None = None,
+        group_id: uuid.UUID | None = None,
+        status_filter: str | None = None,
+        trashed: bool = False,
+    ) -> list[PessoasPersonRead]:
+        await self.ensure_seed_and_sync(db, workspace_id)
+
+        stmt = select(PessoasPerson).where(
+            PessoasPerson.workspace_id == workspace_id,
+            PessoasPerson.is_trashed.is_(trashed),
+        )
+        if person_type in {"PF", "PJ", "ND"}:
+            stmt = stmt.where(PessoasPerson.person_type == person_type)
+        if status_filter in {"active", "inactive", "blocked"}:
+            stmt = stmt.where(PessoasPerson.status == status_filter)
+
+        role_map = {
+            "customer": PessoasPerson.is_customer,
+            "supplier": PessoasPerson.is_supplier,
+            "employee": PessoasPerson.is_employee,
+            "outsourced": PessoasPerson.is_outsourced,
+            "seller": PessoasPerson.is_seller,
+            "driver": PessoasPerson.is_driver,
+            "carrier": PessoasPerson.is_carrier,
+            "requester": PessoasPerson.is_requester,
+            "user": PessoasPerson.is_user,
+        }
+        if role and role in role_map:
+            stmt = stmt.where(role_map[role].is_(True))
+
+        if group_id:
+            subq = select(PessoasPersonGroupLink.person_id).where(
+                PessoasPersonGroupLink.workspace_id == workspace_id,
+                PessoasPersonGroupLink.group_id == group_id,
+            )
+            stmt = stmt.where(PessoasPerson.id.in_(subq))
+
+        rows = (await db.scalars(stmt.order_by(PessoasPerson.name.asc()))).all()
+
+        if q and q.strip():
+            term = q.strip().lower()
+            digits_term = normalize_digits(term)
+            filtered: list[PessoasPerson] = []
+            for p in rows:
+                haystack = " ".join(
+                    filter(
+                        None,
+                        [
+                            p.name,
+                            p.profile_name,
+                            p.doc_num,
+                            p.ct_main_email,
+                            p.ct_mobile_phone,
+                            p.ct_whatsapp_phone,
+                            p.addr_city,
+                            str(p.code),
+                        ],
+                    )
+                ).lower()
+                if term in haystack or (digits_term and digits_term in normalize_digits(haystack)):
+                    filtered.append(p)
+            rows = filtered
+
+        return await self._serialize_persons(db, workspace_id, rows)
+
+    async def create_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        payload: PessoasPersonCreate,
+    ) -> PessoasPersonRead:
+        await self.ensure_seed_and_sync(db, workspace_id)
+
+        doc_digits = normalize_digits(payload.doc_num) or None
+        if doc_digits:
+            dup = await db.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.doc_num == doc_digits,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+            if dup:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Já existe uma pessoa ativa com o CPF/CNPJ informado ({dup.name}).",
+                )
+
+        max_code = await db.scalar(
+            select(func.max(PessoasPerson.code)).where(PessoasPerson.workspace_id == workspace_id)
+        )
+        next_code = (max_code or 100) + 1
+
+        person = PessoasPerson(
+            workspace_id=workspace_id,
+            code=next_code,
+            name=payload.name.strip(),
+            profile_name=(payload.profile_name or payload.name).strip(),
+            doc_num=doc_digits,
+            person_type=infer_person_type(doc_digits, payload.person_type),
+            status=payload.status or "active",
+            register_date=payload.register_date or date.today(),
+            pf_rg=payload.pf_rg,
+            pf_birth_date=payload.pf_birth_date,
+            pf_gender=payload.pf_gender,
+            mother_name=payload.mother_name,
+            father_name=payload.father_name,
+            place_of_birth=payload.place_of_birth,
+            education_level=payload.education_level,
+            marital_status=payload.marital_status,
+            pj_state_number=payload.pj_state_number,
+            pj_city_number=payload.pj_city_number,
+            pj_foundation_date=payload.pj_foundation_date,
+            pj_cnae=payload.pj_cnae,
+            ct_main_email=payload.ct_main_email,
+            ct_website_url=payload.ct_website_url,
+            ct_mobile_phone=payload.ct_mobile_phone,
+            ct_whatsapp_phone=payload.ct_whatsapp_phone or payload.ct_mobile_phone,
+            ct_landline_phone=payload.ct_landline_phone,
+            addr_postcode=payload.addr_postcode,
+            addr_street=payload.addr_street,
+            addr_number=payload.addr_number,
+            addr_complement=payload.addr_complement,
+            addr_neighborhood=payload.addr_neighborhood,
+            addr_city=payload.addr_city,
+            addr_state=payload.addr_state,
+            addr_ibge_code=payload.addr_ibge_code,
+            is_customer=payload.is_customer,
+            is_supplier=payload.is_supplier,
+            is_employee=payload.is_employee,
+            is_outsourced=payload.is_outsourced,
+            is_seller=payload.is_seller,
+            is_driver=payload.is_driver,
+            is_carrier=payload.is_carrier,
+            is_requester=payload.is_requester,
+            is_user=payload.is_user,
+            notes=payload.notes,
+        )
+        db.add(person)
+        await db.flush()
+
+        # Sync groups
+        if payload.group_ids:
+            for gid in set(payload.group_ids):
+                db.add(
+                    PessoasPersonGroupLink(
+                        workspace_id=workspace_id,
+                        person_id=person.id,
+                        group_id=gid,
+                    )
+                )
+
+        await self._sync_person_integrations(db, workspace_id, person)
+        await db.commit()
+        await db.refresh(person)
+        serialized = await self._serialize_persons(db, workspace_id, [person])
+        return serialized[0]
+
+    async def update_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+        payload: PessoasPersonUpdate,
+    ) -> PessoasPersonRead:
+        person = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not person:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa não encontrada.")
+
+        data = payload.model_dump(exclude_unset=True)
+        group_ids = data.pop("group_ids", None)
+
+        if "doc_num" in data:
+            doc_digits = normalize_digits(data["doc_num"]) or None
+            if doc_digits and doc_digits != person.doc_num:
+                dup = await db.scalar(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.doc_num == doc_digits,
+                        PessoasPerson.id != person.id,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+                if dup:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"Já existe outra pessoa ativa com o CPF/CNPJ informado ({dup.name}).",
+                    )
+            data["doc_num"] = doc_digits
+            data["person_type"] = infer_person_type(doc_digits, data.get("person_type") or person.person_type)
+
+        for key, value in data.items():
+            setattr(person, key, value)
+
+        if group_ids is not None:
+            existing_links = (
+                await db.scalars(
+                    select(PessoasPersonGroupLink).where(
+                        PessoasPersonGroupLink.workspace_id == workspace_id,
+                        PessoasPersonGroupLink.person_id == person.id,
+                    )
+                )
+            ).all()
+            for link in existing_links:
+                await db.delete(link)
+            await db.flush()
+            for gid in set(group_ids):
+                db.add(
+                    PessoasPersonGroupLink(
+                        workspace_id=workspace_id,
+                        person_id=person.id,
+                        group_id=gid,
+                    )
+                )
+
+        await self._sync_person_integrations(db, workspace_id, person)
+        await db.commit()
+        await db.refresh(person)
+        serialized = await self._serialize_persons(db, workspace_id, [person])
+        return serialized[0]
+
+    async def get_person_dependencies(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+    ) -> PessoasDependenciesResponse:
+        person = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not person:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa não encontrada.")
+
+        fin_count = 0
+        if person.financas_party_id:
+            fin_count = int(
+                await db.scalar(
+                    select(func.count(FinancasEntry.id)).where(
+                        FinancasEntry.workspace_id == workspace_id,
+                        FinancasEntry.party_id == person.financas_party_id,
+                    )
+                )
+                or 0
+            )
+
+        groups_count = int(
+            await db.scalar(
+                select(func.count(PessoasPersonGroupLink.id)).where(
+                    PessoasPersonGroupLink.workspace_id == workspace_id,
+                    PessoasPersonGroupLink.person_id == person.id,
+                )
+            )
+            or 0
+        )
+
+        restrictions: list[str] = []
+        movable: list[PessoasDependencyItem] = []
+
+        if fin_count > 0:
+            restrictions.append(f"Possui {fin_count} lançamento(s) financeiro(s) no App Finanças.")
+            movable.append(
+                PessoasDependencyItem(
+                    key="financas_entries",
+                    label=f"Lançamentos Financeiros ({fin_count} título(s) em Contas a Pagar/Receber)",
+                    count=fin_count,
+                )
+            )
+
+        if person.whatsapp_contact_id:
+            movable.append(
+                PessoasDependencyItem(
+                    key="whatsapp_contact",
+                    label="Vínculo de Contato Omnichannel (App Conversa / WhatsApp)",
+                    count=1,
+                )
+            )
+
+        if groups_count > 0:
+            movable.append(
+                PessoasDependencyItem(
+                    key="groups",
+                    label=f"Grupos de Pessoas vinculados ({groups_count} grupo(s))",
+                    count=groups_count,
+                )
+            )
+
+        movable.append(
+            PessoasDependencyItem(
+                key="roles",
+                label="Unificar Papéis no Sistema (Cliente, Fornecedor, Colaborador, etc.)",
+                count=1,
+            )
+        )
+
+        return PessoasDependenciesResponse(
+            person_id=person.id,
+            person_name=person.name,
+            can_hard_delete=len(restrictions) == 0,
+            restrictions=restrictions,
+            movable_resources=movable,
+        )
+
+    async def delete_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+        deleted_by_name: str = "Operador",
+        permanent: bool = False,
+    ) -> dict[str, str]:
+        person = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not person:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa não encontrada.")
+
+        if permanent or person.is_trashed:
+            deps = await self.get_person_dependencies(db, workspace_id, person_id)
+            if not deps.can_hard_delete:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Não é possível excluir definitivamente pois existem lançamentos financeiros vinculados. Utilize 'Mover / Unificar' primeiro.",
+                )
+            await db.delete(person)
+            await db.commit()
+            return {"status": "deleted_permanently"}
+
+        person.is_trashed = True
+        person.deleted_at = datetime.now(UTC)
+        person.deleted_by_name = deleted_by_name
+        await self._sync_person_integrations(db, workspace_id, person)
+        await db.commit()
+        return {"status": "moved_to_trash"}
+
+    async def restore_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+    ) -> PessoasPersonRead:
+        person = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not person:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa não encontrada.")
+
+        person.is_trashed = False
+        person.deleted_at = None
+        person.deleted_by_name = None
+        await self._sync_person_integrations(db, workspace_id, person)
+        await db.commit()
+        await db.refresh(person)
+        serialized = await self._serialize_persons(db, workspace_id, [person])
+        return serialized[0]
+
+    async def move_person_resources(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        source_person_id: uuid.UUID,
+        payload: PessoasMoveRequest,
+        actor_name: str = "Operador",
+    ) -> PessoasMoveResponse:
+        if source_person_id == payload.target_person_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A pessoa de destino deve ser diferente da pessoa de origem.",
+            )
+
+        source = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == source_person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        target = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == payload.target_person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not source or not target:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa de origem ou destino não encontrada.")
+
+        moved_fin = 0
+        moved_groups = 0
+        moved_wa = False
+        merged_roles = False
+
+        # Ensure target has a FinancasParty if we are moving financial entries or roles
+        if "roles" in payload.move_keys:
+            target.is_customer = target.is_customer or source.is_customer
+            target.is_supplier = target.is_supplier or source.is_supplier
+            target.is_employee = target.is_employee or source.is_employee
+            target.is_outsourced = target.is_outsourced or source.is_outsourced
+            target.is_seller = target.is_seller or source.is_seller
+            target.is_driver = target.is_driver or source.is_driver
+            target.is_carrier = target.is_carrier or source.is_carrier
+            target.is_requester = target.is_requester or source.is_requester
+            target.is_user = target.is_user or source.is_user
+            merged_roles = True
+
+        await self._sync_person_integrations(db, workspace_id, target)
+
+        if "financas_entries" in payload.move_keys and source.financas_party_id:
+            if not target.financas_party_id:
+                target.is_customer = target.is_customer or source.is_customer or True
+                await self._sync_person_integrations(db, workspace_id, target)
+            if target.financas_party_id:
+                entries = (
+                    await db.scalars(
+                        select(FinancasEntry).where(
+                            FinancasEntry.workspace_id == workspace_id,
+                            FinancasEntry.party_id == source.financas_party_id,
+                        )
+                    )
+                ).all()
+                for entry in entries:
+                    entry.party_id = target.financas_party_id
+                    entry.party_name = target.name[:160]
+                    entry.party_document = target.doc_num
+                    moved_fin += 1
+
+        if "whatsapp_contact" in payload.move_keys and source.whatsapp_contact_id:
+            if not target.whatsapp_contact_id:
+                target.whatsapp_contact_id = source.whatsapp_contact_id
+            if not target.ct_whatsapp_phone and source.ct_whatsapp_phone:
+                target.ct_whatsapp_phone = source.ct_whatsapp_phone
+            source.whatsapp_contact_id = None
+            moved_wa = True
+
+        if "groups" in payload.move_keys:
+            source_links = (
+                await db.scalars(
+                    select(PessoasPersonGroupLink).where(
+                        PessoasPersonGroupLink.workspace_id == workspace_id,
+                        PessoasPersonGroupLink.person_id == source.id,
+                    )
+                )
+            ).all()
+            target_links = (
+                await db.scalars(
+                    select(PessoasPersonGroupLink).where(
+                        PessoasPersonGroupLink.workspace_id == workspace_id,
+                        PessoasPersonGroupLink.person_id == target.id,
+                    )
+                )
+            ).all()
+            target_gids = {tl.group_id for tl in target_links}
+            for sl in source_links:
+                if sl.group_id not in target_gids:
+                    db.add(
+                        PessoasPersonGroupLink(
+                            workspace_id=workspace_id,
+                            person_id=target.id,
+                            group_id=sl.group_id,
+                        )
+                    )
+                    moved_groups += 1
+                await db.delete(sl)
+
+        source_trashed = False
+        if payload.trash_source and not source.is_trashed:
+            source.is_trashed = True
+            source.deleted_at = datetime.now(UTC)
+            source.deleted_by_name = actor_name
+            source_trashed = True
+
+        await db.commit()
+        return PessoasMoveResponse(
+            source_person_id=source.id,
+            target_person_id=target.id,
+            moved_financial_entries=moved_fin,
+            moved_groups=moved_groups,
+            moved_whatsapp_link=moved_wa,
+            merged_roles=merged_roles,
+            source_trashed=source_trashed,
+        )
+
+    # ====== GRUPOS DE PESSOAS (CADASTRO AUXILIAR NO MENU DRAWER) ======
+
+    async def list_groups(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        q: str | None = None,
+        trashed: bool = False,
+    ) -> list[PessoasGroupRead]:
+        stmt = select(PessoasGroup).where(
+            PessoasGroup.workspace_id == workspace_id,
+            PessoasGroup.is_trashed.is_(trashed),
+        )
+        rows = (await db.scalars(stmt.order_by(PessoasGroup.name.asc()))).all()
+        if q and q.strip():
+            term = q.strip().lower()
+            rows = [g for g in rows if term in g.name.lower() or (g.description and term in g.description.lower())]
+
+        counts_rows = (
+            await db.execute(
+                select(PessoasPersonGroupLink.group_id, func.count(PessoasPersonGroupLink.id))
+                .where(PessoasPersonGroupLink.workspace_id == workspace_id)
+                .group_by(PessoasPersonGroupLink.group_id)
+            )
+        ).all()
+        counts_map = {gid: int(cnt) for gid, cnt in counts_rows}
+
+        result: list[PessoasGroupRead] = []
+        for g in rows:
+            dto = PessoasGroupRead.model_validate(g)
+            dto.members_count = counts_map.get(g.id, 0)
+            result.append(dto)
+        return result
+
+    async def create_group(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        payload: PessoasGroupCreate,
+    ) -> PessoasGroupRead:
+        group = PessoasGroup(
+            workspace_id=workspace_id,
+            name=payload.name.strip(),
+            description=payload.description,
+            color=payload.color or "#206bc4",
+            status=payload.status,
+        )
+        db.add(group)
+        await db.commit()
+        await db.refresh(group)
+        dto = PessoasGroupRead.model_validate(group)
+        dto.members_count = 0
+        return dto
+
+    async def update_group(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        group_id: uuid.UUID,
+        payload: PessoasGroupUpdate,
+    ) -> PessoasGroupRead:
+        group = await db.scalar(
+            select(PessoasGroup).where(
+                PessoasGroup.id == group_id,
+                PessoasGroup.workspace_id == workspace_id,
+            )
+        )
+        if not group:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grupo não encontrado.")
+
+        for k, v in payload.model_dump(exclude_unset=True).items():
+            setattr(group, k, v)
+        await db.commit()
+        await db.refresh(group)
+        cnt = int(
+            await db.scalar(
+                select(func.count(PessoasPersonGroupLink.id)).where(
+                    PessoasPersonGroupLink.workspace_id == workspace_id,
+                    PessoasPersonGroupLink.group_id == group.id,
+                )
+            )
+            or 0
+        )
+        dto = PessoasGroupRead.model_validate(group)
+        dto.members_count = cnt
+        return dto
+
+    async def delete_group(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        group_id: uuid.UUID,
+        deleted_by_name: str = "Operador",
+        permanent: bool = False,
+    ) -> dict[str, str]:
+        group = await db.scalar(
+            select(PessoasGroup).where(
+                PessoasGroup.id == group_id,
+                PessoasGroup.workspace_id == workspace_id,
+            )
+        )
+        if not group:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grupo não encontrado.")
+
+        if permanent or group.is_trashed:
+            await db.delete(group)
+            await db.commit()
+            return {"status": "deleted_permanently"}
+
+        group.is_trashed = True
+        group.deleted_at = datetime.now(UTC)
+        group.deleted_by_name = deleted_by_name
+        await db.commit()
+        return {"status": "moved_to_trash"}
+
+    async def restore_group(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        group_id: uuid.UUID,
+    ) -> PessoasGroupRead:
+        group = await db.scalar(
+            select(PessoasGroup).where(
+                PessoasGroup.id == group_id,
+                PessoasGroup.workspace_id == workspace_id,
+            )
+        )
+        if not group:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grupo não encontrado.")
+
+        group.is_trashed = False
+        group.deleted_at = None
+        group.deleted_by_name = None
+        await db.commit()
+        await db.refresh(group)
+        dto = PessoasGroupRead.model_validate(group)
+        return dto
+
+    async def create_registration_invite(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        payload: PessoasInviteCreate,
+        created_by_name: str = "Operador",
+    ) -> PessoasInviteRead:
+        token = secrets.token_urlsafe(24)
+        expires_at = datetime.now(UTC) + timedelta(hours=24)
+        invite = PessoasRegistrationInvite(
+            workspace_id=workspace_id,
+            token=token,
+            default_role=payload.default_role or "customer",
+            expires_at=expires_at,
+            created_by_name=created_by_name,
+        )
+        db.add(invite)
+        await db.commit()
+        await db.refresh(invite)
+        return PessoasInviteRead(
+            id=invite.id,
+            token=invite.token,
+            default_role=invite.default_role,
+            expires_at=invite.expires_at,
+            registration_path=f"/app/pessoas/todas?auto_cadastro={invite.token}",
+        )
+
+    async def get_valid_registration_invite(
+        self,
+        db: AsyncSession,
+        token: str,
+    ) -> PessoasRegistrationInvite:
+        clean_token = (token or "").strip()
+        if not clean_token:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Código de acesso inválido.",
+            )
+
+        invite = await db.scalar(
+            select(PessoasRegistrationInvite).where(
+                PessoasRegistrationInvite.token == clean_token
+            )
+        )
+        if not invite:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Código de acesso inválido ou link inexistente.",
+            )
+
+        if invite.used_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Este link de auto-cadastro é de uso único e já foi utilizado.",
+            )
+
+        now_utc = datetime.now(UTC)
+        exp = invite.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        if exp < now_utc:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Este link de auto-cadastro expirou (validade de 24 horas).",
+            )
+
+        return invite
+
+    async def get_public_invite_info(
+        self,
+        db: AsyncSession,
+        token: str,
+    ) -> PessoasPublicInviteInfo:
+        invite = await self.get_valid_registration_invite(db, token)
+        ws = await db.scalar(
+            select(Workspace).where(Workspace.id == invite.workspace_id)
+        )
+        ws_name = ws.name if ws else "Workspace"
+        return PessoasPublicInviteInfo(
+            token=invite.token,
+            workspace_name=ws_name,
+            default_role=invite.default_role or "customer",
+            expires_at=invite.expires_at,
+            education_levels=EDUCATION_LEVELS,
+            marital_statuses=MARITAL_STATUSES,
+        )
+
+    async def submit_public_registration(
+        self,
+        db: AsyncSession,
+        token: str,
+        payload: PessoasPublicRegistrationPayload,
+    ) -> PessoasPublicRegistrationResponse:
+        invite = await self.get_valid_registration_invite(db, token)
+        doc_digits = normalize_digits(payload.doc_num)
+        if len(doc_digits) not in (11, 14):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.",
+            )
+
+        existing = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == invite.workspace_id,
+                PessoasPerson.doc_num == doc_digits,
+            )
+        )
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"O CPF/CNPJ {payload.doc_num.strip()} já está no cadastro.",
+            )
+
+        role = (invite.default_role or "customer").lower()
+        is_customer = role == "customer"
+        is_supplier = role == "supplier"
+        is_employee = role == "employee"
+        if not (is_customer or is_supplier or is_employee):
+            is_customer = True
+
+        create_dto = PessoasPersonCreate(
+            name=payload.name.strip(),
+            profile_name=payload.profile_name,
+            doc_num=doc_digits,
+            person_type=infer_person_type(doc_digits, payload.person_type),
+            status="active",
+            register_date=date.today(),
+            pf_rg=payload.pf_rg,
+            pf_birth_date=payload.pf_birth_date,
+            pf_gender=payload.pf_gender,
+            mother_name=payload.mother_name,
+            father_name=payload.father_name,
+            place_of_birth=payload.place_of_birth,
+            education_level=payload.education_level,
+            marital_status=payload.marital_status,
+            pj_state_number=payload.pj_state_number,
+            pj_city_number=payload.pj_city_number,
+            pj_foundation_date=payload.pj_foundation_date,
+            pj_cnae=payload.pj_cnae,
+            ct_main_email=payload.ct_main_email,
+            ct_website_url=payload.ct_website_url,
+            ct_mobile_phone=payload.ct_mobile_phone,
+            ct_whatsapp_phone=payload.ct_whatsapp_phone or payload.ct_mobile_phone,
+            ct_landline_phone=payload.ct_landline_phone,
+            addr_postcode=payload.addr_postcode,
+            addr_street=payload.addr_street,
+            addr_number=payload.addr_number,
+            addr_complement=payload.addr_complement,
+            addr_neighborhood=payload.addr_neighborhood,
+            addr_city=payload.addr_city,
+            addr_state=payload.addr_state,
+            addr_ibge_code=payload.addr_ibge_code,
+            is_customer=is_customer,
+            is_supplier=is_supplier,
+            is_employee=is_employee,
+        )
+
+        created = await self.create_person(db, invite.workspace_id, create_dto)
+
+        invite_row = await db.scalar(
+            select(PessoasRegistrationInvite).where(
+                PessoasRegistrationInvite.id == invite.id
+            )
+        )
+        if invite_row:
+            invite_row.used_at = datetime.now(UTC)
+            invite_row.person_id = created.id
+            await db.commit()
+
+        return PessoasPublicRegistrationResponse(
+            status="registered",
+            person_id=created.id,
+            name=created.name,
+            person_type=created.person_type,
+            doc_num=created.doc_num or doc_digits,
+        )
+
+
+pessoas_service = PessoasService()

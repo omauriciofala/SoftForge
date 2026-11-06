@@ -24,6 +24,9 @@ from src.slices.workspaces.schemas import (
     WorkspaceRoleDefinitionCreate,
     WorkspaceRoleDefinitionResponse,
     WorkspaceRoleDefinitionUpdate,
+    WorkspaceSessionTabItem,
+    WorkspaceSessionTabsResponse,
+    WorkspaceSessionTabsUpdate,
     WorkspaceSliceConfigResponse,
     WorkspaceSliceSettingsResponse,
     WorkspaceSliceSettingsUpdate,
@@ -565,3 +568,67 @@ async def put_slice_settings(
     )
 
     return updated
+
+
+@router.get(
+    "/{workspace_id}/session-tabs",
+    response_model=WorkspaceSessionTabsResponse,
+    summary="Obter abas abertas na sessão do usuário neste workspace",
+    description="Retorna a lista de abas de aplicativos abertas e a última rota visitada em cada App para sincronização entre navegadores.",
+)
+async def get_session_tabs(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+) -> WorkspaceSessionTabsResponse:
+    raw_tabs = membership.open_tabs if isinstance(membership.open_tabs, list) else []
+    valid_tabs: list[WorkspaceSessionTabItem] = []
+    seen_apps: set[str] = set()
+    for entry in raw_tabs:
+        if not isinstance(entry, dict):
+            continue
+        app_id = str(entry.get("app_id", "")).strip()
+        last_path = str(entry.get("last_path", "")).strip()
+        if app_id and last_path and app_id != "home" and app_id not in seen_apps:
+            seen_apps.add(app_id)
+            valid_tabs.append(WorkspaceSessionTabItem(app_id=app_id, last_path=last_path))
+
+    return WorkspaceSessionTabsResponse(
+        workspace_id=workspace_id,
+        user_id=membership.user_id,
+        tabs=valid_tabs,
+    )
+
+
+@router.put(
+    "/{workspace_id}/session-tabs",
+    response_model=WorkspaceSessionTabsResponse,
+    summary="Atualizar abas abertas na sessão do usuário neste workspace",
+    description="Persiste no banco de dados a lista de abas de aplicativos abertas e a última rota visitada em cada App.",
+)
+async def put_session_tabs(
+    workspace_id: uuid.UUID,
+    req: WorkspaceSessionTabsUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WorkspaceSessionTabsResponse:
+    deduped: list[dict[str, str]] = []
+    seen_apps: set[str] = set()
+    for item in req.tabs:
+        app_id = item.app_id.strip()
+        last_path = item.last_path.strip()
+        if not app_id or not last_path or app_id == "home" or app_id in seen_apps:
+            continue
+        seen_apps.add(app_id)
+        deduped.append({"app_id": app_id, "last_path": last_path})
+
+    membership.open_tabs = deduped
+    session.add(membership)
+    await session.commit()
+    await session.refresh(membership)
+
+    return WorkspaceSessionTabsResponse(
+        workspace_id=workspace_id,
+        user_id=membership.user_id,
+        tabs=[WorkspaceSessionTabItem(**t) for t in deduped],
+    )
+

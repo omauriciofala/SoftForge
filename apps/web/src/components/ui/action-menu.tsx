@@ -211,3 +211,6 @@ export const ActionMenuItem: React.FC<ActionMenuItemProps> = ({
 export const ActionMenuSeparator: React.FC = () => (
   <div className="my-1 h-px bg-border" role="separator" />
 );
+
+export const ActionMenuDivider = ActionMenuSeparator;
+

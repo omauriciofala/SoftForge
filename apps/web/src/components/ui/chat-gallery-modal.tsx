@@ -383,7 +383,7 @@ export const ChatGalleryModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-xs sm:p-6"
       onClick={onClose}
     >
       <div
@@ -886,7 +886,7 @@ export const ChatMediaLightbox: React.FC<{
       role="dialog"
       aria-modal="true"
       aria-label="Visualizador de mídia em tela cheia"
-      className="fixed inset-0 z-50 flex flex-col bg-background/95 backdrop-blur-md text-foreground select-none"
+      className="fixed inset-0 m-0 z-50 flex flex-col bg-background/95 backdrop-blur-md text-foreground select-none"
     >
       {/* Barra superior */}
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">

@@ -345,7 +345,7 @@ export const ConversaResultsView: React.FC = () => {
             <CardContent>
               <form onSubmit={handleCreateCapiEvent} className="grid gap-4 md:grid-cols-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Lead Relacionado
                   </label>
                   <SearchableSelect
@@ -356,7 +356,7 @@ export const ConversaResultsView: React.FC = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Evento de Conversão
                   </label>
                   <SearchableSelect
@@ -367,7 +367,7 @@ export const ConversaResultsView: React.FC = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Valor da Conversão (R$)
                   </label>
                   <ClearableInput
@@ -378,7 +378,7 @@ export const ConversaResultsView: React.FC = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     CTWA Click ID (Opcional se herdado)
                   </label>
                   <ClearableInput
