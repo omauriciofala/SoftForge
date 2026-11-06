@@ -521,7 +521,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     appId: "financas",
     slug: "extrato",
     aliases: ["statement", "extrato-movimentacoes", "movimentacoes"],
-    label: "Extrato de Movimentações",
+    label: "Extrato",
     icon: IconFileSpreadsheet,
     exportName: "FinancasStatementView",
     category: "addon",
