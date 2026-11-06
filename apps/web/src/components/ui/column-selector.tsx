@@ -7,6 +7,7 @@ import {
   IconLock,
   IconRotateClockwise,
 } from "@tabler/icons-react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 export interface TableColumnConfig {
@@ -17,7 +18,7 @@ export interface TableColumnConfig {
   defaultVisible?: boolean;
 }
 
-interface StoredColumnState {
+export interface StoredColumnState {
   order: string[];
   hidden: string[];
 }
@@ -118,6 +119,10 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
   ],
 };
 
+let currentUserId: string | null = null;
+let userDbColumnsMap: Record<string, StoredColumnState> = {};
+const debounceSaveTimers = new Map<string, number>();
+
 export function resolveActiveTableKey(explicitKey?: string): string {
   if (explicitKey) return explicitKey;
   if (typeof window !== "undefined") {
@@ -126,11 +131,114 @@ export function resolveActiveTableKey(explicitKey?: string): string {
   return "default-table";
 }
 
-function getStorageKey(tableKey: string): string {
-  return `sf:table-cols:v1:${tableKey}`;
+function getStorageKey(tableKey: string, userId?: string | null): string {
+  const uid = userId ?? currentUserId;
+  return uid
+    ? `sf:table-cols:v2:${uid}:${tableKey}`
+    : `sf:table-cols:v1:${tableKey}`;
+}
+
+function schedulePersistTableColumnToDb(
+  tableKey: string,
+  state: StoredColumnState | null
+): void {
+  if (!currentUserId || typeof window === "undefined") return;
+  const existingTimer = debounceSaveTimers.get(tableKey);
+  if (existingTimer) {
+    window.clearTimeout(existingTimer);
+  }
+  const timer = window.setTimeout(() => {
+    debounceSaveTimers.delete(tableKey);
+    AXIOS_INSTANCE.put("/api/v1/auth/me/table-columns", {
+      table_key: tableKey,
+      state,
+    }).catch(() => {
+      // Fallback silencioso caso offline
+    });
+  }, 250);
+  debounceSaveTimers.set(tableKey, timer);
+}
+
+export function hydrateUserTableColumnsConfig(
+  userId: string,
+  dbConfig?: Record<string, StoredColumnState> | null
+): void {
+  currentUserId = userId;
+  const normalized: Record<string, StoredColumnState> = {};
+
+  if (dbConfig && typeof dbConfig === "object") {
+    for (const [key, val] of Object.entries(dbConfig)) {
+      if (
+        val &&
+        Array.isArray(val.order) &&
+        Array.isArray(val.hidden) &&
+        (val.order.length > 0 || val.hidden.length > 0)
+      ) {
+        normalized[key] = {
+          order: val.order.map(String),
+          hidden: val.hidden.map(String),
+        };
+      }
+    }
+  }
+
+  // Migra eventuais customizações locais v1 para o banco do usuário logado
+  if (typeof window !== "undefined") {
+    try {
+      const legacyPrefix = "sf:table-cols:v1:";
+      const legacyKeys: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(legacyPrefix)) {
+          legacyKeys.push(k);
+        }
+      }
+      for (const fullKey of legacyKeys) {
+        const tKey = fullKey.slice(legacyPrefix.length);
+        const raw = window.localStorage.getItem(fullKey);
+        window.localStorage.removeItem(fullKey);
+        if (!tKey || normalized[tKey] || !raw) continue;
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.order) && Array.isArray(parsed.hidden)) {
+          const state: StoredColumnState = {
+            order: parsed.order.map(String),
+            hidden: parsed.hidden.map(String),
+          };
+          normalized[tKey] = state;
+          schedulePersistTableColumnToDb(tKey, state);
+        }
+      }
+
+      // Sincroniza cache local v2 por usuário
+      for (const [tKey, state] of Object.entries(normalized)) {
+        window.localStorage.setItem(
+          getStorageKey(tKey, userId),
+          JSON.stringify(state)
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  userDbColumnsMap = normalized;
+  registry.forEach((entry) => {
+    entry.listeners.forEach((fn) => fn());
+  });
+}
+
+export function clearUserTableColumnsConfig(): void {
+  currentUserId = null;
+  userDbColumnsMap = {};
+  registry.forEach((entry) => {
+    entry.listeners.forEach((fn) => fn());
+  });
 }
 
 function loadStoredState(tableKey: string): StoredColumnState | null {
+  if (currentUserId && userDbColumnsMap[tableKey]) {
+    return userDbColumnsMap[tableKey];
+  }
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(getStorageKey(tableKey));
@@ -146,6 +254,14 @@ function loadStoredState(tableKey: string): StoredColumnState | null {
 }
 
 function saveStoredState(tableKey: string, state: StoredColumnState | null): void {
+  if (currentUserId) {
+    if (!state) {
+      delete userDbColumnsMap[tableKey];
+    } else {
+      userDbColumnsMap[tableKey] = state;
+    }
+    schedulePersistTableColumnToDb(tableKey, state);
+  }
   if (typeof window === "undefined") return;
   try {
     if (!state) {
