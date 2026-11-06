@@ -97,3 +97,45 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert restore_resp.status_code == 200
     assert restore_resp.json()["is_trashed"] is False
 
+    # 5. Public Self-Registration (Auto-Cadastro 24h + Single-Use)
+    invite_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/invites",
+        headers=headers,
+        json={"default_role": "customer"},
+    )
+    assert invite_resp.status_code == 200
+    invite_data = invite_resp.json()
+    invite_token = invite_data["token"]
+    assert f"auto_cadastro={invite_token}" in invite_data["registration_path"]
+
+    # Public GET without auth header
+    pub_info_resp = await client.get(f"/api/v1/pessoas/auto-cadastro/{invite_token}")
+    assert pub_info_resp.status_code == 200
+    pub_info = pub_info_resp.json()
+    assert pub_info["workspace_name"] == "Workspace Pessoas"
+    assert pub_info["default_role"] == "customer"
+
+    # Public POST without auth header
+    pub_submit_resp = await client.post(
+        f"/api/v1/pessoas/auto-cadastro/{invite_token}",
+        json={
+            "name": "Carlos Auto Cadastro",
+            "doc_num": "987.654.321-09",
+            "person_type": "PF",
+            "ct_main_email": "carlos@autocadastro.com.br",
+            "ct_mobile_phone": "(31) 98888-7777",
+            "addr_postcode": "30140-071",
+            "addr_city": "Belo Horizonte",
+            "addr_state": "MG",
+        },
+    )
+    assert pub_submit_resp.status_code == 200
+    pub_submit = pub_submit_resp.json()
+    assert pub_submit["status"] == "registered"
+    assert pub_submit["name"] == "Carlos Auto Cadastro"
+
+    # Single-use: subsequent GET or POST with same token returns 410 Gone
+    pub_second_resp = await client.get(f"/api/v1/pessoas/auto-cadastro/{invite_token}")
+    assert pub_second_resp.status_code == 410
+
+
