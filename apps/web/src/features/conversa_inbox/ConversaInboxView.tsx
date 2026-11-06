@@ -892,19 +892,6 @@ export const ConversaInboxView: React.FC = () => {
               >
                 <IconRefresh size={13} />
               </Button>
-              {activeWorkspace.role === "owner" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title="Painel de Operações: Caixa de Entrada"
-                  aria-label="Painel de Operações da Caixa de Entrada"
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
-                >
-                  <IconSettings size={13} />
-                </Button>
-              )}
             </div>
           </div>
 
@@ -1137,12 +1124,25 @@ export const ConversaInboxView: React.FC = () => {
          ===================================================================== */}
       <section
         className={cn(
-          "flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
+          "relative flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
           !activeThread && "max-md:hidden"
         )}
       >
         {!activeThread ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+          <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
+            {activeWorkspace.role === "owner" && (
+              <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title="Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
+                  aria-label="Painel de Operações da Caixa de Entrada"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+                >
+                  <IconSettings size={16} stroke={1.8} />
+                </button>
+              </div>
+            )}
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconInbox className="h-6 w-6" />
             </div>
@@ -1273,6 +1273,18 @@ export const ConversaInboxView: React.FC = () => {
                   )}
                   <span className="hidden lg:inline">Ficha</span>
                 </Button>
+
+                {activeWorkspace.role === "owner" && (
+                  <button
+                    type="button"
+                    onClick={() => setIsSliceDrawerOpen(true)}
+                    title="Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
+                    aria-label="Painel de Operações da Caixa de Entrada"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+                  >
+                    <IconSettings size={16} stroke={1.8} />
+                  </button>
+                )}
               </div>
             </header>
 

@@ -603,32 +603,17 @@ export const AiChatView: React.FC = () => {
         className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
       >
         <div className="flex flex-col min-h-0">
-          {/* Topo Direto: Botão + Nova Conversa & Engrenagem do Slice (Owner) & Busca Rápida */}
+          {/* Topo Direto: Botão + Nova Conversa & Busca Rápida */}
           <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleCreateNewConversation}
-                className="flex-1 h-8 text-xs gap-1.5 shadow-2xs"
-              >
-                <IconMessagePlus size={15} stroke={2} />
-                Nova Conversa
-              </Button>
-              {activeWorkspace?.role === "owner" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title="Configurações do Slice: Início (Exclusivo Owner)"
-                  aria-label="Configurações do Slice Início"
-                  className="h-8 w-8 p-0 shrink-0 text-muted-foreground hover:text-primary hover:border-primary/50 shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.9} />
-                </Button>
-              )}
-            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleCreateNewConversation}
+              className="w-full h-8 text-xs gap-1.5 shadow-2xs"
+            >
+              <IconMessagePlus size={15} stroke={2} />
+              Nova Conversa
+            </Button>
             <ClearableInput
               value={historyFilter}
               onChange={(e) => setHistoryFilter(e.target.value)}
@@ -750,7 +735,20 @@ export const AiChatView: React.FC = () => {
       </aside>
 
       {/* Canvas Principal 100% Limpo (Sem PageHeader redundante — estilo ChatGPT / Claude) */}
-      <main className="flex-1 p-6 bg-background min-w-0">
+      <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
+        {activeWorkspace?.role === "owner" && (
+          <div className="flex items-center justify-end mb-3">
+            <button
+              type="button"
+              onClick={() => setIsSliceDrawerOpen(true)}
+              title="Configurações do Slice: Assistente IA (Exclusivo Owner)"
+              aria-label="Configurações do Slice Assistente IA"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+            >
+              <IconSettings size={16} stroke={1.8} />
+            </button>
+          </div>
+        )}
         <div className="max-w-4xl mx-auto space-y-5">
 
           {/* Aviso de Conexão Pendente caso nenhuma chave esteja configurada */}

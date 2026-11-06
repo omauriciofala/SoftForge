@@ -76,10 +76,13 @@
   font-size: calc(13px * var(--sf-font-scale, 1)) !important;
 }
 
-/* Protege overlays, modais e drawers de tela cheia (fixed inset-0 / inset-y-0) contra margin-top/bottom injetado por .space-y-* */
+/* Protege overlays, modais, drawers de tela cheia (fixed inset-0 / inset-y-0) e blocos sr-only contra margin-top/bottom injetado por .space-y-* */
 .fixed.inset-0,
 .fixed.inset-y-0,
-[class*="space-y-"] > .fixed {
+.sr-only,
+[class*="space-y-"] > .fixed,
+[class*="space-y-"] > .sr-only,
+[class*="space-y-"] > .sr-only:first-child + * {
   margin-top: 0 !important;
   margin-bottom: 0 !important;
 }
