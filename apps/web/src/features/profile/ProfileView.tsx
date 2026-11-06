@@ -366,7 +366,7 @@ export const ProfileView: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground block">
+                  <label className="text-xs font-normal text-muted-foreground block">
                     Nome Completo de Exibição
                   </label>
                   <ClearableInput
@@ -379,7 +379,7 @@ export const ProfileView: React.FC = () => {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground block">
+                  <label className="text-xs font-normal text-muted-foreground block">
                     Endereço de E-mail
                   </label>
                   <ClearableInput
@@ -394,7 +394,7 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground block">
+                <label className="text-xs font-normal text-muted-foreground block">
                   URL da Foto / Avatar (Opcional)
                 </label>
                 <ClearableInput
@@ -412,7 +412,7 @@ export const ProfileView: React.FC = () => {
               <div className="space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
-                    <label className="text-xs font-semibold uppercase text-muted-foreground flex items-center gap-1.5">
+                    <label className="text-xs font-normal text-muted-foreground flex items-center gap-1.5">
                       <IconTypography size={16} className="text-primary" />
                       <span>Escala de Fontes da Minha Sessão (Apenas Meu Perfil)</span>
                     </label>
@@ -555,7 +555,7 @@ export const ProfileView: React.FC = () => {
               )}
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground block">
+                <label className="text-xs font-normal text-muted-foreground block">
                   Senha Atual
                 </label>
                 <Input
@@ -569,7 +569,7 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground block">
+                <label className="text-xs font-normal text-muted-foreground block">
                   Nova Senha (mín. 8 caracteres)
                 </label>
                 <Input
@@ -583,7 +583,7 @@ export const ProfileView: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground block">
+                <label className="text-xs font-normal text-muted-foreground block">
                   Confirmar Nova Senha
                 </label>
                 <Input

@@ -40,6 +40,7 @@
 | **Sub-Sidebar Contextual — Rótulo de Grupo** | `10px` (`0.625rem`) | — | `text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85` |
 | **Topbar Global — Breadcrumb Ativo** | `14px` (`0.875rem`) | `16px` (`stroke 1.8`) | `text-sm font-semibold text-foreground` |
 | **`CardHeader` / Modal — Título de Seção** | `14px–16px` (`0.875rem–1rem`) | `16px–18px` | `text-sm sm:text-base font-bold text-foreground` |
+| **Rótulos de Campos de Formulário (`<label>`)** | **`12px` (`0.75rem`) • Regular (`400`)** | — | **`text-xs font-normal text-muted-foreground`** (Sem negrito e sem `uppercase`) |
 | **Inputs, Selects & Botões Operacionais** | `12px–14px` (`0.75rem–0.875rem`) | `14px–16px` | `text-xs sm:text-sm font-medium` |
 | **`DataTableCard` — Cabeçalho (`<th>`)** | `11px` (`0.6875rem`) | — | `text-[11px] font-bold uppercase tracking-wider text-muted-foreground` |
 | **`DataTableCard` — Células (`<td>`)** | `12px–13px` (`0.75rem–0.8125rem`) | `15px` (Kebab `32x32px`) | `text-xs text-foreground` |
@@ -51,6 +52,7 @@
 
 | Necessidade | Componente Canônico Obrigatório | Regras Estritas de UX/UI |
 | :--- | :--- | :--- |
+| **Rótulos de Campos (`<label>`)** | `<label className="text-xs font-normal text-muted-foreground">` | **Proibido negrito (`font-semibold` / `font-bold`) ou `uppercase` em labels de formulário.** Use peso regular (`400`) e tom suavizado (`text-muted-foreground`) para leitura leve, dando protagonismo ao valor preenchido no input (`text-foreground`). |
 | **Busca ou Texto Limpável** | `<ClearableInput />` | Exibe ícone opcional à esquerda e botão rápido `×` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar. |
 | **Datas (`DD/MM/AAAA`)** | `<MaskedInput mask="date" />` | **É proibido usar `<input type="date">` nativo do navegador.** Sempre use máscara `DD/MM/AAAA` (`maxLength={10}`, `font-mono`) ou `mask="datetime"` (`DD/MM/AAAA HH:mm`). |
 | **Documentos, Moeda e Códigos** | `<MaskedInput mask="cpf_cnpj \| phone \| cep \| currency \| lpu" />` | Formatação automática em tempo real; para `currency` (`R$`) e `lpu` (`0.0.00`), aplique alinhamento numérico e tipografia `font-mono`. |
@@ -108,7 +110,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`ZONA 1`** | **Sidebar Principal (`<aside>`)** | `100vh` (`h-screen`) | `240px` (`w-60` exp.) / `56px` (`w-14` rec.) | Fixa no topo (`top-0`), borda direita `1px` | `sticky top-0 h-screen w-60 / w-14 border-r bg-card z-20` |
 | **`ZONA 1.1`** | **Brand Header do App Ativo (Ícone + Nome do Módulo, sem subtítulo)** | `56px` (`h-14`) | `100%` da Sidebar | Padding H: `14px` (`px-3.5`) • Gap: `10px` (`gap-2.5`) | `h-14 border-b border-border px-3.5 flex items-center` |
-| **`ZONA 1.2`** | **Seletor de Workspace** | `~44px` | `100%` da Sidebar | Padding: `10px × 8px` (`px-2.5 py-2`) • Select: `28px` (`h-7`) | `px-2.5 py-2 border-b border-border bg-muted/30` |
+| **`ZONA 1.2`** | **Seletor de Workspace (Alinhado à ZONA 2.1)** | `44px` (`h-11`) | `100%` da Sidebar | Padding H: `10px` (`px-2.5`) • Select: `28px` (`h-7`) | `h-11 px-2.5 flex items-center border-b border-border bg-muted/30` |
 | **`ZONA 1.3`** | **Navegação de Slices (`<nav>`)** | `flex-1` | `100%` da Sidebar | Container: `px-2 py-1.5 space-y-0.5` • Item: `px-2.5 py-1.5` (`14px`) | `px-2 py-1.5 space-y-0.5 text-sm` |
 | **`ZONA 1.4`** | **Rodapé de Perfil & Sessão** | `~45px` | `100%` da Sidebar | Padding: `10px × 8px` (`px-2.5 py-2`) • Avatar: `28x28px` | `border-t border-border bg-muted/20 px-2.5 py-2` |
 | **`ZONA 2`** | **Topbar Global (`<header>`)** | `56px` (`h-14`) | `calc(100vw - ZONA 1)` | Padding H: `24px` (`px-6`) • Botões: `32x32px` (`h-8 w-8`) | `h-14 sticky top-0 z-20 border-b bg-card/95 px-6` |

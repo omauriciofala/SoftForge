@@ -129,7 +129,7 @@ export const ProjectsView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleCreateProject} className="space-y-4 max-w-lg">
               <div>
-                <label className="text-xs font-semibold uppercase text-muted-foreground">Nome do Projeto</label>
+                <label className="text-xs font-normal text-muted-foreground">Nome do Projeto</label>
                 <Input
                   placeholder="Ex: Motor de Recomendação com IA"
                   value={newProjectName}
@@ -139,7 +139,7 @@ export const ProjectsView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold uppercase text-muted-foreground">Descrição (Opcional)</label>
+                <label className="text-xs font-normal text-muted-foreground">Descrição (Opcional)</label>
                 <Input
                   placeholder="Ex: Pipeline RAG com busca vetorial e embeddings"
                   value={newProjectDesc}

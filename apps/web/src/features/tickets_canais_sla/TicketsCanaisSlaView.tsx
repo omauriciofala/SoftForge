@@ -261,7 +261,7 @@ export function TicketsCanaisSlaView() {
             <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Código *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código *</label>
                   <ClearableInput
                     required
                     value={code}
@@ -270,7 +270,7 @@ export function TicketsCanaisSlaView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     SLA Padrão (Horas) *
                   </label>
                   <ClearableInput
@@ -283,7 +283,7 @@ export function TicketsCanaisSlaView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-foreground mb-1">Nome do Canal *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Nome do Canal *</label>
                 <ClearableInput
                   required
                   value={name}
@@ -292,7 +292,7 @@ export function TicketsCanaisSlaView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold text-foreground mb-1">Descrição</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição</label>
                 <ClearableInput
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}

@@ -108,7 +108,7 @@ export const WebhooksView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleCreateWebhook} className="space-y-4 max-w-lg">
               <div>
-                <label className="text-xs font-semibold uppercase text-muted-foreground">URL de Destino</label>
+                <label className="text-xs font-normal text-muted-foreground">URL de Destino</label>
                 <Input
                   type="url"
                   placeholder="https://api.seuservico.com/webhooks"
@@ -119,7 +119,7 @@ export const WebhooksView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold uppercase text-muted-foreground">Descrição</label>
+                <label className="text-xs font-normal text-muted-foreground">Descrição</label>
                 <Input
                   placeholder="Ex: Disparador de pipeline de CI/CD"
                   value={newDesc}
@@ -128,7 +128,7 @@ export const WebhooksView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-xs font-semibold uppercase text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Eventos Assinados (separados por vírgula)
                 </label>
                 <Input

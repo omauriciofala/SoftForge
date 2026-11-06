@@ -210,22 +210,15 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                     )}
                   </div>
 
-                  {/* ZONA 1.2: SELETOR DE WORKSPACE (Apenas quando expandida) */}
+                  {/* ZONA 1.2: SELETOR DE WORKSPACE (44px / h-11, alinhado à ZONA 2.1) */}
                   {!sidebarCollapsed && (
-                    <div className="border-b border-dashed border-border px-3 py-2.5 bg-muted/30 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-bold text-foreground">
-                          ZONA 1.2 • WORKSPACE
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">~44px</span>
-                      </div>
-                      <div className="h-7 border border-dashed border-border rounded px-2 flex items-center justify-between text-[10px] text-muted-foreground bg-background">
-                        <span>Select h-7 (28px)</span>
-                        <span className="font-semibold text-foreground">[+ 28×28]</span>
-                      </div>
-                      <div className="text-[10px] text-muted-foreground">
-                        Padding: px-2.5 (10px) • py-2 (8px)
-                      </div>
+                    <div className="h-11 border-b-2 border-dashed border-foreground/80 px-3 flex items-center justify-between gap-2 bg-muted/30">
+                      <span className="font-bold text-[10px] text-foreground shrink-0">
+                        ZONA 1.2 • WORKSPACE
+                      </span>
+                      <span className="text-[10px] text-muted-foreground truncate">
+                        44px (h-11) • Select h-7 + [+]
+                      </span>
                     </div>
                   )}
 
@@ -675,12 +668,12 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 1.2</td>
-                  <td className="py-2 px-3 font-semibold">Seletor de Workspace</td>
-                  <td className="py-2 px-3 font-mono">~44px</td>
+                  <td className="py-2 px-3 font-semibold">Seletor de Workspace (Alinhado à ZONA 2.1)</td>
+                  <td className="py-2 px-3 font-mono">44px (h-11)</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
-                  <td className="py-2 px-3 font-mono">Padding: 10px × 8px (px-2.5 py-2) • Select: 28px</td>
+                  <td className="py-2 px-3 font-mono">Padding H: 10px (px-2.5) • Select: 28px (h-7)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    px-2.5 py-2 border-b border-border bg-muted/30
+                    h-11 px-2.5 flex items-center border-b border-border bg-muted/30
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">

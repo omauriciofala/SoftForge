@@ -3,10 +3,16 @@ import {
   IconArrowRight,
   IconBook,
   IconHome,
+  IconRefresh,
   IconSearch,
+  IconSettings,
+  IconShieldCheck,
   IconSparkles,
   IconX,
 } from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import { Switch } from "@/components/ui/switch";
 import {
   openOrFocusAppTab,
   useOpenAppTabs,
@@ -36,6 +42,60 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   showInSidebar: true,
   customShellLayout: true,
 };
+
+export type HomeElementId =
+  | "clock"
+  | "date"
+  | "greeting"
+  | "search_bar"
+  | "apps_grid";
+
+export interface HomeElementConfigMeta {
+  id: HomeElementId;
+  label: string;
+  description: string;
+  defaultEnabled: boolean;
+}
+
+/**
+ * Catálogo declarativo de elementos da Home (/app/home/inicio).
+ * Qualquer novo elemento adicionado a esta lista passa a ter automaticamente
+ * controle Liga/Desliga (<Switch />) no Menu Drawer de configuração da Home.
+ */
+export const HOME_ELEMENTS_CATALOG: HomeElementConfigMeta[] = [
+  {
+    id: "clock",
+    label: "Relógio ao Vivo (HH:MM)",
+    description: "Exibe o relógio digital em destaque no topo da Home.",
+    defaultEnabled: true,
+  },
+  {
+    id: "date",
+    label: "Data por Extenso",
+    description: "Exibe o dia da semana, dia, mês e ano abaixo do relógio.",
+    defaultEnabled: true,
+  },
+  {
+    id: "greeting",
+    label: "Saudação por Turno",
+    description: "Exibe Bom dia, Boa tarde ou Boa noite com o seu nome.",
+    defaultEnabled: true,
+  },
+  {
+    id: "search_bar",
+    label: "Barra de Busca Central",
+    description: "Caixa de pesquisa global de aplicativos, telas, cadastros e consulta à IA.",
+    defaultEnabled: true,
+  },
+  {
+    id: "apps_grid",
+    label: "Botões de Aplicativos",
+    description: "Exibe a grade de ícones de acesso rápido aos aplicativos do sistema.",
+    defaultEnabled: true,
+  },
+];
+
+const HOME_CONFIG_STORAGE_PREFIX = "softforge_home_elements_config_";
 
 interface StartpageAppTile {
   id: string;
@@ -70,7 +130,68 @@ export const StartpageView: React.FC = () => {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
   const [now, setNow] = useState<Date>(() => new Date());
+  const [isHomeDrawerOpen, setIsHomeDrawerOpen] = useState(false);
+  const [isRbacDrawerOpen, setIsRbacDrawerOpen] = useState(false);
+  const [elementsVisibility, setElementsVisibility] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const storageKey = `${HOME_CONFIG_STORAGE_PREFIX}${activeWorkspace?.id || "default"}_${user?.id || "anon"}`;
+
+  // Carrega preferências dos elementos da Home do localStorage e sincroniza com custom_params da fatia
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setElementsVisibility(parsed);
+        }
+      } else {
+        setElementsVisibility({});
+      }
+    } catch {
+      setElementsVisibility({});
+    }
+  }, [storageKey]);
+
+  const isElementEnabled = useCallback(
+    (key: string, defaultEnabled = true): boolean => {
+      if (Object.prototype.hasOwnProperty.call(elementsVisibility, key)) {
+        return Boolean(elementsVisibility[key]);
+      }
+      return defaultEnabled;
+    },
+    [elementsVisibility]
+  );
+
+  const handleToggleElement = useCallback(
+    (key: string, nextValue: boolean) => {
+      setElementsVisibility((prev) => {
+        const next = { ...prev, [key]: nextValue };
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(storageKey, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+        }
+        return next;
+      });
+    },
+    [storageKey]
+  );
+
+  const handleResetHomeElements = useCallback(() => {
+    setElementsVisibility({});
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(storageKey);
+      } catch {
+        // ignore
+      }
+    }
+  }, [storageKey]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -242,12 +363,17 @@ export const StartpageView: React.FC = () => {
 
   const normalizedQuery = search.trim().toLowerCase();
 
+  const visibleAppTiles = useMemo(
+    () => appTiles.filter((tile) => isElementEnabled(`tile:${tile.id}`, true)),
+    [appTiles, isElementEnabled]
+  );
+
   const filteredApps = useMemo(() => {
-    if (!normalizedQuery) return appTiles;
-    return appTiles.filter((tile) =>
+    if (!normalizedQuery) return visibleAppTiles;
+    return visibleAppTiles.filter((tile) =>
       tile.keywords.some((kw) => kw.includes(normalizedQuery))
     );
-  }, [appTiles, normalizedQuery]);
+  }, [visibleAppTiles, normalizedQuery]);
 
   const matchingScreens = useMemo(() => {
     if (!normalizedQuery) return [];
@@ -345,23 +471,53 @@ export const StartpageView: React.FC = () => {
     return "Boa noite";
   }, [now]);
 
+  const showClock = isElementEnabled("clock", true);
+  const showDate = isElementEnabled("date", true);
+  const showGreeting = isElementEnabled("greeting", true);
+  const showSearchBar = isElementEnabled("search_bar", true);
+  const showAppsGrid = isElementEnabled("apps_grid", true);
+  const hasAnyHeaderElement = showClock || showDate || showGreeting;
+  const hasAnyVisibleElement = hasAnyHeaderElement || showSearchBar || showAppsGrid;
+
   return (
-    <div className="flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-3.5rem)] px-6 py-12 bg-background overflow-y-auto">
+    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,56px))] px-6 py-12 bg-background overflow-y-auto">
+      {/* Botão de Engrenagem no canto superior direito para abrir o Menu Drawer da Home */}
+      <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setIsHomeDrawerOpen(true)}
+          title="Configurar elementos da Home"
+          aria-label="Configurar elementos da Home"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+        >
+          <IconSettings size={16} stroke={1.8} />
+        </button>
+      </div>
+
       <div className="w-full max-w-4xl mx-auto flex flex-col items-center space-y-10">
         {/* Relógio, Data por Extenso e Saudação Curta */}
-        <div className="text-center space-y-1.5">
-          <div className="text-5xl sm:text-6xl font-bold tracking-tight tabular-nums text-foreground leading-none">
-            {formattedTime}
+        {hasAnyHeaderElement && (
+          <div className="text-center space-y-1.5">
+            {showClock && (
+              <div className="text-5xl sm:text-6xl font-bold tracking-tight tabular-nums text-foreground leading-none">
+                {formattedTime}
+              </div>
+            )}
+            {showDate && (
+              <p className="text-sm font-medium text-muted-foreground">
+                {formattedDate}
+              </p>
+            )}
+            {showGreeting && (
+              <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-foreground pt-1">
+                {periodGreeting}, {firstName}
+              </h1>
+            )}
           </div>
-          <p className="text-sm font-medium text-muted-foreground">
-            {formattedDate}
-          </p>
-          <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-foreground pt-1">
-            {periodGreeting}, {firstName}
-          </h1>
-        </div>
+        )}
 
         {/* Caixa de Busca Grande no Centro da Tela */}
+        {showSearchBar && (
         <div className="w-full max-w-2xl space-y-3">
           <div className="relative flex items-center">
             <IconSearch
@@ -516,8 +672,10 @@ export const StartpageView: React.FC = () => {
             </div>
           )}
         </div>
+        )}
 
         {/* Grade de Ícones dos Aplicativos do Sistema */}
+        {showAppsGrid && (
         <div className="w-full">
           {filteredApps.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
@@ -577,15 +735,233 @@ export const StartpageView: React.FC = () => {
           ) : (
             <div className="rounded-xl border border-dashed border-border bg-card/50 p-8 text-center space-y-2">
               <p className="text-sm font-medium text-foreground">
-                Nenhum aplicativo encontrado para &ldquo;{search}&rdquo;
+                {normalizedQuery
+                  ? `Nenhum aplicativo encontrado para "${search}"`
+                  : "Todos os botões de aplicativos estão ocultos"}
               </p>
               <p className="text-xs text-muted-foreground">
-                Pressione Enter para consultar o Assistente IA ou limpe o filtro de pesquisa.
+                {normalizedQuery
+                  ? "Pressione Enter para consultar o Assistente IA ou limpe o filtro de pesquisa."
+                  : "Ative os aplicativos desejados no menu de engrenagem no canto superior direito."}
               </p>
             </div>
           )}
         </div>
+        )}
+
+        {!hasAnyVisibleElement && (
+          <div className="rounded-xl border border-dashed border-border bg-card/40 p-8 text-center space-y-3 max-w-md">
+            <p className="text-sm font-medium text-foreground">
+              Todos os elementos da Home estão desativados
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Use o botão de engrenagem no canto superior direito para reativar os elementos desejados.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsHomeDrawerOpen(true)}
+              className="h-8 text-xs gap-1.5"
+            >
+              <IconSettings size={14} />
+              <span>Configurar Home</span>
+            </Button>
+          </div>
+        )}
       </div>
+
+      {/* ZONA 5: Menu Drawer Lateral Direito de Configuração da Home */}
+      {isHomeDrawerOpen && (
+        <div className="fixed inset-0 m-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px] animate-in fade-in duration-150">
+          <div
+            className="flex-1"
+            onClick={() => setIsHomeDrawerOpen(false)}
+            aria-hidden="true"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configurações da Home"
+            className="relative w-full max-w-md bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col h-full animate-in slide-in-from-right duration-200"
+          >
+            {/* Cabeçalho do Drawer */}
+            <div className="px-5 py-4 border-b border-border flex items-center justify-between gap-3 bg-muted/20">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-8 w-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <IconSettings size={18} stroke={2} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold tracking-tight truncate">
+                    Configurações da Home
+                  </h2>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    Personalize os elementos visíveis em /app/home/inicio
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsHomeDrawerOpen(false)}
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                title="Fechar configurações (Esc)"
+              >
+                <IconX size={16} />
+              </Button>
+            </div>
+
+            {/* Corpo do Drawer */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-6">
+              {/* Seção 1: Liga / Desliga dos Elementos Principais da Home */}
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    1. Elementos da Startpage
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Ligue ou desligue cada componente exibido na tela inicial. Novos widgets adicionados à Home aparecem automaticamente nesta lista.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/15 divide-y divide-border">
+                  {HOME_ELEMENTS_CATALOG.map((elem) => {
+                    const checked = isElementEnabled(elem.id, elem.defaultEnabled);
+                    return (
+                      <div
+                        key={elem.id}
+                        className="p-3.5 flex items-start justify-between gap-3"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="text-xs font-semibold text-foreground">
+                            {elem.label}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground leading-relaxed">
+                            {elem.description}
+                          </div>
+                        </div>
+                        <Switch
+                          checked={checked}
+                          onCheckedChange={(next) => handleToggleElement(elem.id, next)}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Seção 2: Liga / Desliga Individual de cada Botão de Aplicativo na Grade */}
+              {showAppsGrid && (
+                <div className="space-y-3">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                      2. Aplicativos Visíveis na Grade
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Escolha quais botões de aplicativos devem aparecer nos atalhos da Home.
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-border bg-muted/15 divide-y divide-border">
+                    {appTiles.map((tile) => {
+                      const TileIcon = tile.icon;
+                      const tileKey = `tile:${tile.id}`;
+                      const checked = isElementEnabled(tileKey, true);
+                      return (
+                        <div
+                          key={tile.id}
+                          className="p-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                              <TileIcon size={15} stroke={1.8} />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground truncate">
+                                {tile.label}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground truncate">
+                                {tile.subtitle}
+                              </div>
+                            </div>
+                          </div>
+                          <Switch
+                            checked={checked}
+                            onCheckedChange={(next) => handleToggleElement(tileKey, next)}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Seção 3: Permissões e Governança RBAC da Fatia (Exclusivo Owner) */}
+              {activeWorkspace?.role === "owner" && (
+                <div className="space-y-2.5 pt-2 border-t border-border">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                        3. Governança & Permissões RBAC
+                      </h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        Configurações avançadas do módulo para o Workspace.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setIsHomeDrawerOpen(false);
+                        setIsRbacDrawerOpen(true);
+                      }}
+                      className="h-8 text-xs gap-1.5 shrink-0"
+                    >
+                      <IconShieldCheck size={14} />
+                      <span>Permissões RBAC</span>
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Rodapé do Drawer */}
+            <div className="p-4 border-t border-border bg-muted/20 flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleResetHomeElements}
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconRefresh size={14} />
+                <span>Restaurar Padrão</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setIsHomeDrawerOpen(false)}
+                className="h-8 text-xs"
+              >
+                Concluir
+              </Button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Drawer RBAC da Fatia (Owner) */}
+      {activeWorkspace?.role === "owner" && (
+        <SliceSettingsDrawer
+          isOpen={isRbacDrawerOpen}
+          onClose={() => setIsRbacDrawerOpen(false)}
+          sliceId="startpage"
+          sliceLabel="Início (Home)"
+          sliceSlug="app/home/inicio"
+        />
+      )}
     </div>
   );
 };

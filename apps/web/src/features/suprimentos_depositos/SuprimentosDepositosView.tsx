@@ -451,7 +451,7 @@ export function SuprimentosDepositosView() {
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Nível Hierárquico</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nível Hierárquico</label>
                   <SearchableSelect
                     value={String(positionLevel)}
                     onChange={(v) => setPositionLevel(Number(v || 3))}
@@ -463,7 +463,7 @@ export function SuprimentosDepositosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Código</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código</label>
                   <ClearableInput
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
@@ -472,7 +472,7 @@ export function SuprimentosDepositosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Depósito Superior (Pai)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Superior (Pai)</label>
                   <SearchableSelect
                     value={parentId}
                     onChange={setParentId}
@@ -490,7 +490,7 @@ export function SuprimentosDepositosView() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Nome do Depósito / Almoxarifado *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Nome do Depósito / Almoxarifado *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -501,7 +501,7 @@ export function SuprimentosDepositosView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Responsável (App Pessoas)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Responsável (App Pessoas)</label>
                   <SearchableSelect
                     value={responsiblePersonId}
                     onChange={setResponsiblePersonId}
@@ -515,7 +515,7 @@ export function SuprimentosDepositosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Solicitante / Contrato</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Solicitante / Contrato</label>
                   <SearchableSelect
                     value={requesterPersonId}
                     onChange={setRequesterPersonId}
@@ -529,7 +529,7 @@ export function SuprimentosDepositosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Departamento / Setor</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Departamento / Setor</label>
                   <SearchableSelect
                     value={departmentId}
                     onChange={setDepartmentId}
@@ -549,7 +549,7 @@ export function SuprimentosDepositosView() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                   <div className="sm:col-span-4">
-                    <label className="block font-semibold mb-1">CEP</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">CEP</label>
                     <div className="flex gap-1.5">
                       <MaskedInput
                         mask="cep"
@@ -570,7 +570,7 @@ export function SuprimentosDepositosView() {
                     </div>
                   </div>
                   <div className="sm:col-span-6">
-                    <label className="block font-semibold mb-1">Logradouro / Rua</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Logradouro / Rua</label>
                     <ClearableInput
                       value={street}
                       onChange={(e) => setStreet(e.target.value)}
@@ -578,7 +578,7 @@ export function SuprimentosDepositosView() {
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1">Número</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Número</label>
                     <ClearableInput
                       value={number}
                       onChange={(e) => setNumber(e.target.value)}
@@ -588,7 +588,7 @@ export function SuprimentosDepositosView() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block font-semibold mb-1">Bairro</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Bairro</label>
                     <ClearableInput
                       value={neighborhood}
                       onChange={(e) => setNeighborhood(e.target.value)}
@@ -596,7 +596,7 @@ export function SuprimentosDepositosView() {
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">Cidade</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Cidade</label>
                     <ClearableInput
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
@@ -604,7 +604,7 @@ export function SuprimentosDepositosView() {
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold mb-1">UF</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">UF</label>
                     <ClearableInput
                       value={stateUf}
                       onChange={(e) => setStateUf(e.target.value)}

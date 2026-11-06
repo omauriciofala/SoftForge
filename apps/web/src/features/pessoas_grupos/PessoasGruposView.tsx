@@ -361,7 +361,7 @@ export const PessoasGruposView: React.FC = () => {
 
             <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Nome do Grupo <span className="text-destructive">*</span>
                 </label>
                 <ClearableInput
@@ -374,7 +374,7 @@ export const PessoasGruposView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Descrição</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição</label>
                 <ClearableInput
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -384,7 +384,7 @@ export const PessoasGruposView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1.5">Cor de Identificação</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1.5">Cor de Identificação</label>
                 <div className="flex items-center gap-2">
                   {GROUP_COLOR_SWATCHES.map((swatch) => (
                     <button

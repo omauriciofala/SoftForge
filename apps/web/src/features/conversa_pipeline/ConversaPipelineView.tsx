@@ -335,7 +335,7 @@ export const ConversaPipelineView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleCreateLead} className="grid gap-4 md:grid-cols-5">
               <div className="space-y-1.5 md:col-span-2">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Título da Oportunidade
                 </label>
                 <ClearableInput
@@ -347,7 +347,7 @@ export const ConversaPipelineView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Contato Vinculado
                 </label>
                 <SearchableSelect
@@ -358,7 +358,7 @@ export const ConversaPipelineView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Estágio Inicial
                 </label>
                 <SearchableSelect
@@ -369,7 +369,7 @@ export const ConversaPipelineView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Valor Estimado (R$)
                 </label>
                 <ClearableInput
@@ -380,7 +380,7 @@ export const ConversaPipelineView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Origem do Lead
                 </label>
                 <SearchableSelect

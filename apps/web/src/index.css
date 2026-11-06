@@ -57,6 +57,9 @@
   body {
     @apply bg-background text-foreground;
   }
+  label {
+    @apply text-xs font-normal text-muted-foreground;
+  }
 }
 
 /* Escalonamento dinâmico universal para classes tipográficas arbitrárias da Matriz Oficial (--sf-font-scale) */

@@ -415,14 +415,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         .toUpperCase()
     : "U";
 
+  const isFixedViewportApp =
+    activeFeature?.id === "conversa_inbox" || activeFeature?.id === "conversa_groups";
+
   return (
-    <div className="flex min-h-screen bg-background text-foreground font-sans">
+    <div
+      className={`flex ${
+        isFixedViewportApp ? "h-screen overflow-hidden" : "min-h-screen"
+      } bg-background text-foreground font-sans`}
+    >
       {/* Sidebar Navigation - Exibe exclusivamente os Slices do App ativo */}
       <aside
         aria-label="Navegação principal"
         className={`${
           sidebarCollapsed ? "w-14" : "w-60"
-        } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-20`}
+        } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-30`}
       >
         <div className="flex flex-col min-h-0">
           {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
@@ -467,11 +474,15 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </a>
           </div>
 
-          {/* Workspace Switcher - Linha única compacta */}
+          {/* ZONA 1.2: Workspace Switcher - Altura exata 44px (h-11) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
           {!sidebarCollapsed && (
-            <div className="px-2.5 py-2 border-b border-border bg-muted/30 shrink-0">
+            <div
+              className={`${
+                isCreatingWs ? "px-2.5 py-2" : "h-11 px-2.5 flex items-center"
+              } border-b border-border bg-background shrink-0`}
+            >
               {isCreatingWs ? (
-                <form onSubmit={handleCreateWorkspace} className="space-y-1.5">
+                <form onSubmit={handleCreateWorkspace} className="w-full space-y-1.5">
                   <Input
                     placeholder="Nome do Workspace..."
                     value={newWsName}
@@ -495,7 +506,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   </div>
                 </form>
               ) : (
-                <div className="flex items-center gap-1.5">
+                <div className="flex w-full items-center gap-1.5">
                   {workspaces.length > 0 ? (
                     <select
                       value={activeWorkspace?.id || ""}
@@ -724,9 +735,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       </aside>
 
       {/* Coluna Direita: Topbar existente no topo + [Sub-Sidebar Contextual | Main Content] abaixo da Topbar */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header) */}
-        <header className="h-14 sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
+      <div
+        className={`flex-1 flex flex-col min-w-0 ${
+          isFixedViewportApp ? "h-screen overflow-hidden" : ""
+        }`}
+        style={{
+          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "100px" : "56px",
+        }}
+      >
+        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
+        <header className="h-14 sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
           {/* Botão Colapsar/Expandir Sidebar Principal + Breadcrumb Contextual (App > Slice > Sub-página) */}
           <div className="flex items-center gap-2.5 text-xs min-w-0">
             <button
@@ -811,12 +829,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </div>
         </header>
 
-        {/* ZONA 2.1: Barra de Abas Internas (44px / h-11, fixa abaixo da Topbar quando há outras abas abertas) */}
+        {/* ZONA 2.1: Barra de Abas Internas (44px / h-11, fundo #f8fafb / bg-background, fixa abaixo da Topbar quando há outras abas abertas) */}
         {sessionTabs.length > 0 && (
           <div
             role="tablist"
             aria-label="Aplicativos abertos na sessão"
-            className="h-11 sticky top-14 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center gap-1.5 overflow-x-auto shrink-0 shadow-2xs"
+            className="h-11 sticky top-14 z-20 border-b border-border bg-background px-6 flex items-center gap-1.5 overflow-x-auto shrink-0 shadow-2xs"
           >
             {/* Aba fixa Home (exibida sempre que outras abas existirem abertas) */}
             <div
@@ -827,7 +845,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               className={`group inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
                 activeAppId === "home"
                   ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
-                  : "border-border bg-background/70 text-muted-foreground hover:bg-card hover:text-foreground"
+                  : "border-border bg-card/80 text-muted-foreground hover:bg-card hover:text-foreground"
               }`}
             >
               <IconHome
@@ -857,7 +875,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   className={`group inline-flex h-7 items-center gap-2 rounded-md border pl-2.5 pr-1.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
                     isTabActive
                       ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
-                      : "border-border bg-background/70 text-muted-foreground hover:bg-card hover:text-foreground"
+                      : "border-border bg-card/80 text-muted-foreground hover:bg-card hover:text-foreground"
                   }`}
                 >
                   <TabIcon
@@ -890,7 +908,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         )}
 
         {/* Área abaixo da Topbar e Barra de Abas: Sub-Sidebar Contextual + Dynamic Body */}
-        <div className="flex-1 flex min-w-0">
+        <div
+          className={`flex-1 flex min-w-0 ${
+            isFixedViewportApp ? "min-h-0 overflow-hidden" : ""
+          }`}
+        >
           {activeFeature?.customShellLayout && activeWorkspace ? (
             <ErrorBoundary fallbackTitle="Falha ao carregar visão">
               {renderActiveView()}

@@ -498,7 +498,7 @@ export function SuprimentosMovimentacoesView() {
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Natureza da Operação</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Natureza da Operação</label>
                   <SearchableSelect
                     value={nature}
                     onChange={(v) =>
@@ -513,7 +513,7 @@ export function SuprimentosMovimentacoesView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Tipo de Movimentação</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Tipo de Movimentação</label>
                   <SearchableSelect
                     value={operationTypeId}
                     onChange={setOperationTypeId}
@@ -524,7 +524,7 @@ export function SuprimentosMovimentacoesView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Data (DD/MM/AAAA)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Data (DD/MM/AAAA)</label>
                   <MaskedInput
                     mask="date"
                     value={operationDateBr}
@@ -537,7 +537,7 @@ export function SuprimentosMovimentacoesView() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(nature === "EXIT" || nature === "TRANSFER") && (
                   <div>
-                    <label className="block font-semibold mb-1">Depósito de Origem *</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito de Origem *</label>
                     <SearchableSelect
                       value={sourceDepotId}
                       onChange={setSourceDepotId}
@@ -551,7 +551,7 @@ export function SuprimentosMovimentacoesView() {
                 )}
                 {(nature === "ENTRY" || nature === "TRANSFER" || nature === "ADJUSTMENT") && (
                   <div>
-                    <label className="block font-semibold mb-1">Depósito de Destino *</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito de Destino *</label>
                     <SearchableSelect
                       value={targetDepotId}
                       onChange={setTargetDepotId}
@@ -564,7 +564,7 @@ export function SuprimentosMovimentacoesView() {
                   </div>
                 )}
                 <div>
-                  <label className="block font-semibold mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Fornecedor / Solicitante / Técnico (App Pessoas)
                   </label>
                   <SearchableSelect
@@ -581,7 +581,7 @@ export function SuprimentosMovimentacoesView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Nº Documento / NF-e / OS</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nº Documento / NF-e / OS</label>
                   <ClearableInput
                     value={documentNumber}
                     onChange={(e) => setDocumentNumber(e.target.value)}
@@ -623,7 +623,7 @@ export function SuprimentosMovimentacoesView() {
                     className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end rounded-lg border border-border bg-muted/15 p-2.5"
                   >
                     <div className="sm:col-span-5">
-                      <label className="block text-[11px] font-medium mb-1">Material</label>
+                      <label className="block font-normal text-muted-foreground text-[11px] mb-1">Material</label>
                       <SearchableSelect
                         value={item.material_id}
                         onChange={(val) => {
@@ -647,7 +647,7 @@ export function SuprimentosMovimentacoesView() {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-medium mb-1">Qtd.</label>
+                      <label className="block font-normal text-muted-foreground text-[11px] mb-1">Qtd.</label>
                       <ClearableInput
                         type="number"
                         step="0.01"
@@ -667,7 +667,7 @@ export function SuprimentosMovimentacoesView() {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-medium mb-1">Custo Unit. (R$)</label>
+                      <label className="block font-normal text-muted-foreground text-[11px] mb-1">Custo Unit. (R$)</label>
                       <ClearableInput
                         type="number"
                         step="0.01"
@@ -687,7 +687,7 @@ export function SuprimentosMovimentacoesView() {
                       />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-medium mb-1">
+                      <label className="block font-normal text-muted-foreground text-[11px] mb-1">
                         Seriais (sep. vírgula)
                       </label>
                       <ClearableInput
@@ -724,7 +724,7 @@ export function SuprimentosMovimentacoesView() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Observações</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Observações</label>
                 <ClearableInput
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

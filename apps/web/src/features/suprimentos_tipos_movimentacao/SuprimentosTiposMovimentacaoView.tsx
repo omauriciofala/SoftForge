@@ -348,7 +348,7 @@ export function SuprimentosTiposMovimentacaoView() {
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div>
-                <label className="block font-semibold mb-1">Nome do Tipo *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Nome do Tipo *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -357,7 +357,7 @@ export function SuprimentosTiposMovimentacaoView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Natureza da Operação *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Natureza da Operação *</label>
                 <SearchableSelect
                   value={nature}
                   onChange={(val) =>
@@ -375,7 +375,7 @@ export function SuprimentosTiposMovimentacaoView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Descrição</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição</label>
                 <ClearableInput
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}

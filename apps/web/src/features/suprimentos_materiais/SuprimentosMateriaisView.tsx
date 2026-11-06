@@ -406,7 +406,7 @@ export function SuprimentosMateriaisView() {
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Código SKU</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código SKU</label>
                   <ClearableInput
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
@@ -415,7 +415,7 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Código Interno / Próprio</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código Interno / Próprio</label>
                   <ClearableInput
                     value={codeOwn}
                     onChange={(e) => setCodeOwn(e.target.value)}
@@ -424,7 +424,7 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Nome Curto / Apelido</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nome Curto / Apelido</label>
                   <ClearableInput
                     value={shortName}
                     onChange={(e) => setShortName(e.target.value)}
@@ -435,7 +435,7 @@ export function SuprimentosMateriaisView() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Descrição Completa do Material *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição Completa do Material *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -446,7 +446,7 @@ export function SuprimentosMateriaisView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Unidade de Medida</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Unidade de Medida</label>
                   <SearchableSelect
                     value={unitId}
                     onChange={setUnitId}
@@ -457,7 +457,7 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Departamento / Setor</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Departamento / Setor</label>
                   <SearchableSelect
                     value={departmentId}
                     onChange={setDepartmentId}
@@ -468,7 +468,7 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Estoque Mínimo</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Estoque Mínimo</label>
                   <ClearableInput
                     type="number"
                     step="0.01"
@@ -478,7 +478,7 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Custo Unitário (R$)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Custo Unitário (R$)</label>
                   <ClearableInput
                     type="number"
                     step="0.01"

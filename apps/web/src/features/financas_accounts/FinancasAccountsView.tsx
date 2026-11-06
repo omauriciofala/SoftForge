@@ -324,7 +324,7 @@ export const FinancasAccountsView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleSaveAccount} className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Nome da Conta / Carteira
                 </label>
                 <ClearableInput
@@ -337,7 +337,7 @@ export const FinancasAccountsView: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Modalidade
                 </label>
                 <SearchableSelect
@@ -349,7 +349,7 @@ export const FinancasAccountsView: React.FC = () => {
               </div>
 
               <div className="space-y-1 md:col-span-2">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Instituição Bancária (Catálogo COMPE — BrasilAPI)
                 </label>
                 <SearchableSelect
@@ -369,7 +369,7 @@ export const FinancasAccountsView: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Nome do Banco / Instituição
                 </label>
                 <ClearableInput
@@ -383,7 +383,7 @@ export const FinancasAccountsView: React.FC = () => {
               {accountType !== "credit_card" ? (
                 <>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">Agência</label>
+                    <label className="text-xs font-normal text-muted-foreground">Agência</label>
                     <ClearableInput
                       value={agency}
                       onChange={(e) => setAgency(e.target.value)}
@@ -392,7 +392,7 @@ export const FinancasAccountsView: React.FC = () => {
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Número da Conta
                     </label>
                     <ClearableInput
@@ -403,7 +403,7 @@ export const FinancasAccountsView: React.FC = () => {
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">Chave PIX</label>
+                    <label className="text-xs font-normal text-muted-foreground">Chave PIX</label>
                     <ClearableInput
                       value={pixKey}
                       onChange={(e) => setPixKey(e.target.value)}
@@ -415,7 +415,7 @@ export const FinancasAccountsView: React.FC = () => {
               ) : (
                 <>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Limite do Cartão (R$)
                     </label>
                     <ClearableInput
@@ -426,7 +426,7 @@ export const FinancasAccountsView: React.FC = () => {
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Dia de Fechamento
                     </label>
                     <ClearableInput
@@ -437,7 +437,7 @@ export const FinancasAccountsView: React.FC = () => {
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Dia de Vencimento
                     </label>
                     <ClearableInput
@@ -451,7 +451,7 @@ export const FinancasAccountsView: React.FC = () => {
               )}
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Saldo Inicial (R$)
                 </label>
                 <ClearableInput
@@ -463,7 +463,7 @@ export const FinancasAccountsView: React.FC = () => {
               </div>
 
               <div className="space-y-1 md:col-span-2">
-                <label className="text-xs font-medium text-muted-foreground">Observações</label>
+                <label className="text-xs font-normal text-muted-foreground">Observações</label>
                 <ClearableInput
                   value={observations}
                   onChange={(e) => setObservations(e.target.value)}

@@ -1968,7 +1968,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
 
                     return (
                       <div key={field.key} className="space-y-1">
-                        <label className="block font-semibold text-foreground">
+                        <label className="text-xs font-normal text-muted-foreground block">
                           {field.label}
                         </label>
                         <p className="text-[11px] text-muted-foreground">

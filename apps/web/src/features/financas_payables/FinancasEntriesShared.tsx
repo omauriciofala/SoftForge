@@ -694,7 +694,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
 
             <form onSubmit={handleSaveEntry} className="grid grid-cols-1 gap-3 md:grid-cols-4">
               <div className="md:col-span-2 space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Descrição do Lançamento
                 </label>
                 <ClearableInput
@@ -711,7 +711,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   {isPayable ? "Fornecedor / Favorecido" : "Cliente / Pagador"}
                 </label>
                 <SearchableSelect
@@ -723,7 +723,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Valor (R$)
                 </label>
                 <ClearableInput
@@ -736,7 +736,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Data de Vencimento
                 </label>
                 <MaskedInput
@@ -748,7 +748,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Categoria Financeira
                 </label>
                 <SearchableSelect
@@ -760,7 +760,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Centro de Custo
                 </label>
                 <SearchableSelect
@@ -772,7 +772,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Conta / Carteira Prevista
                 </label>
                 <SearchableSelect
@@ -784,7 +784,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Meio de Pagamento
                 </label>
                 <SearchableSelect
@@ -796,7 +796,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Nº Documento / NF / Boleto
                 </label>
                 <ClearableInput
@@ -810,7 +810,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               {!editingEntryId && (
                 <>
                   <div className="space-y-1">
-                    <label className="text-xs font-medium text-muted-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Recorrência / Parcelamento
                     </label>
                     <SearchableSelect
@@ -824,7 +824,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   {recurrenceType !== "single" && (
                     <>
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-muted-foreground">
+                        <label className="text-xs font-normal text-muted-foreground">
                           Quantidade de Ocorrências (2 a 60)
                         </label>
                         <ClearableInput
@@ -837,7 +837,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
 
                       {recurrenceType === "recurring" ? (
                         <div className="space-y-1">
-                          <label className="text-xs font-medium text-muted-foreground">
+                          <label className="text-xs font-normal text-muted-foreground">
                             Periodicidade
                           </label>
                           <SearchableSelect
@@ -849,7 +849,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         </div>
                       ) : (
                         <div className="space-y-1">
-                          <label className="text-xs font-medium text-muted-foreground">
+                          <label className="text-xs font-normal text-muted-foreground">
                             Regra de Valor das Parcelas
                           </label>
                           <SearchableSelect
@@ -904,7 +904,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
           <CardContent>
             <form onSubmit={handleSaveSettlement} className="grid grid-cols-1 gap-3 md:grid-cols-6">
               <div className="md:col-span-2 space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Conta / Carteira da Movimentação
                 </label>
                 <SearchableSelect
@@ -915,7 +915,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Valor Amortizado (R$)
                 </label>
                 <ClearableInput
@@ -926,7 +926,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Juros / Multa (+)
                 </label>
                 <ClearableInput
@@ -936,7 +936,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Desconto (-)
                 </label>
                 <ClearableInput
@@ -946,7 +946,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Data da Baixa
                 </label>
                 <MaskedInput

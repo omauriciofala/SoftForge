@@ -232,7 +232,7 @@ export function TicketsStatusView() {
             <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Escopo</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Escopo</label>
                   <SearchableSelect
                     value={scope}
                     onChange={(v) => setScope((v as any) || "TICKET")}
@@ -244,7 +244,7 @@ export function TicketsStatusView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Ordem</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Ordem</label>
                   <ClearableInput
                     type="number"
                     value={sortOrder}
@@ -255,7 +255,7 @@ export function TicketsStatusView() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Código *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código *</label>
                   <ClearableInput
                     required
                     value={code}
@@ -264,7 +264,7 @@ export function TicketsStatusView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Chave FSM *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Chave FSM *</label>
                   <ClearableInput
                     required
                     value={stageKey}
@@ -274,7 +274,7 @@ export function TicketsStatusView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Nome de Exibição *
                 </label>
                 <ClearableInput

@@ -334,7 +334,7 @@ export function SuprimentosServicosView() {
             <div className="p-5 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Código</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código</label>
                   <ClearableInput
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
@@ -343,7 +343,7 @@ export function SuprimentosServicosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Código Fiscal (LC 116 / CNAE)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código Fiscal (LC 116 / CNAE)</label>
                   <ClearableInput
                     value={taxCode}
                     onChange={(e) => setTaxCode(e.target.value)}
@@ -353,7 +353,7 @@ export function SuprimentosServicosView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold mb-1">Descrição do Serviço *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição do Serviço *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -363,7 +363,7 @@ export function SuprimentosServicosView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Unidade</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Unidade</label>
                   <SearchableSelect
                     value={unitId}
                     onChange={setUnitId}
@@ -374,7 +374,7 @@ export function SuprimentosServicosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Departamento</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Departamento</label>
                   <SearchableSelect
                     value={departmentId}
                     onChange={setDepartmentId}
@@ -385,7 +385,7 @@ export function SuprimentosServicosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Valor Unitário (R$)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Valor Unitário (R$)</label>
                   <ClearableInput
                     type="number"
                     step="0.01"

@@ -493,7 +493,7 @@ export function TicketsAcionamentosView() {
 
             <form onSubmit={handleSaveOccur} className="p-5 space-y-4 overflow-y-auto text-xs">
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Título do Acionamento *
                 </label>
                 <ClearableInput
@@ -507,7 +507,7 @@ export function TicketsAcionamentosView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Chamado Vinculado (Opcional)
                   </label>
                   <SearchableSelect
@@ -523,7 +523,7 @@ export function TicketsAcionamentosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Técnico / Equipe de Campo (Pessoas)
                   </label>
                   <SearchableSelect
@@ -542,7 +542,7 @@ export function TicketsAcionamentosView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Etapa FSM</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Etapa FSM</label>
                   <SearchableSelect
                     value={stage}
                     onChange={(v) => setStage(v || "MOBILIZED")}
@@ -553,7 +553,7 @@ export function TicketsAcionamentosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Prioridade</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Prioridade</label>
                   <SearchableSelect
                     value={priority}
                     onChange={(v) => setPriority(v || "NORMAL")}
@@ -564,7 +564,7 @@ export function TicketsAcionamentosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Depósito / Almoxarifado Técnico
                   </label>
                   <SearchableSelect
@@ -583,7 +583,7 @@ export function TicketsAcionamentosView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block font-semibold text-foreground mb-1">Município</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Município</label>
                   <ClearableInput
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
@@ -591,7 +591,7 @@ export function TicketsAcionamentosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">UF</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">UF</label>
                   <ClearableInput
                     value={stateUf}
                     onChange={(e) => setStateUf(e.target.value)}
@@ -601,7 +601,7 @@ export function TicketsAcionamentosView() {
               </div>
 
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Endereço / Coordenada de Atuação
                 </label>
                 <ClearableInput
@@ -624,7 +624,7 @@ export function TicketsAcionamentosView() {
               </div>
 
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Relatório RFO / Causa Raiz e Solução Adotada em Campo
                 </label>
                 <textarea
@@ -692,7 +692,7 @@ export function TicketsAcionamentosView() {
 
             <form onSubmit={handleApplyMaterial} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Material do Catálogo (App Suprimentos) *
                 </label>
                 <SearchableSelect
@@ -708,7 +708,7 @@ export function TicketsAcionamentosView() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Quantidade *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Quantidade *</label>
                   <ClearableInput
                     type="number"
                     required
@@ -718,7 +718,7 @@ export function TicketsAcionamentosView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Nº de Série (Opcional)
                   </label>
                   <ClearableInput
@@ -731,7 +731,7 @@ export function TicketsAcionamentosView() {
               </div>
 
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Observação de Aplicação / RFO
                 </label>
                 <ClearableInput

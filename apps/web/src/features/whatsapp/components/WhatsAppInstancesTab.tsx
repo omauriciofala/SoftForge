@@ -198,7 +198,7 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
             <form onSubmit={handleCreateInstance} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Nome da Instância *
                   </label>
                   <Input
@@ -210,7 +210,7 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Telefone (Opcional - preenchido ao ler o QR)
                   </label>
                   <Input

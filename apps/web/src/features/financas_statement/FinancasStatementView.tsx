@@ -459,7 +459,7 @@ export const FinancasStatementView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleSaveTransfer} className="grid grid-cols-1 gap-3 md:grid-cols-6">
               <div>
-                <label className="text-[11px] text-muted-foreground">Conta de Origem (-)</label>
+                <label className="text-[11px] font-normal text-muted-foreground">Conta de Origem (-)</label>
                 <SearchableSelect
                   options={selectAccountOptions}
                   value={fromAccountId}
@@ -468,7 +468,7 @@ export const FinancasStatementView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-muted-foreground">Conta de Destino (+)</label>
+                <label className="text-[11px] font-normal text-muted-foreground">Conta de Destino (+)</label>
                 <SearchableSelect
                   options={selectAccountOptions}
                   value={toAccountId}
@@ -477,7 +477,7 @@ export const FinancasStatementView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-muted-foreground">Valor (R$)</label>
+                <label className="text-[11px] font-normal text-muted-foreground">Valor (R$)</label>
                 <ClearableInput
                   value={transferAmount}
                   onChange={(e) => setTransferAmount(e.target.value)}
@@ -487,7 +487,7 @@ export const FinancasStatementView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-muted-foreground">Data</label>
+                <label className="text-[11px] font-normal text-muted-foreground">Data</label>
                 <MaskedInput
                   mask="date"
                   value={transferDate}
@@ -495,7 +495,7 @@ export const FinancasStatementView: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[11px] text-muted-foreground">Histórico</label>
+                <label className="text-[11px] font-normal text-muted-foreground">Histórico</label>
                 <ClearableInput
                   value={transferDesc}
                   onChange={(e) => setTransferDesc(e.target.value)}
@@ -525,7 +525,7 @@ export const FinancasStatementView: React.FC = () => {
       <Card>
         <CardContent className="pt-4 grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
           <div className="md:col-span-3 space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Período</label>
+            <label className="text-xs font-normal text-muted-foreground">Período</label>
             <div className="flex items-center h-9 rounded-md border border-border bg-muted/20">
               <button
                 type="button"
@@ -556,7 +556,7 @@ export const FinancasStatementView: React.FC = () => {
           </div>
 
           <div className="md:col-span-4 space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">
+            <label className="text-xs font-normal text-muted-foreground">
               Filtrar por Conta / Carteira
             </label>
             <SearchableSelect
@@ -568,7 +568,7 @@ export const FinancasStatementView: React.FC = () => {
           </div>
 
           <div className="md:col-span-2 space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Tipo</label>
+            <label className="text-xs font-normal text-muted-foreground">Tipo</label>
             <SearchableSelect
               options={DIRECTION_OPTIONS}
               value={direction}
@@ -578,7 +578,7 @@ export const FinancasStatementView: React.FC = () => {
           </div>
 
           <div className="md:col-span-3 space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">Buscar</label>
+            <label className="text-xs font-normal text-muted-foreground">Buscar</label>
             <ClearableInput
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}

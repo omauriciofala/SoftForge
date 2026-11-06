@@ -600,7 +600,7 @@ export const AiChatView: React.FC = () => {
       {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico + Conexão IA */}
       <aside
         aria-label="Histórico de conversas de IA"
-        className="w-60 sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
+        className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
       >
         <div className="flex flex-col min-h-0">
           {/* Topo Direto: Botão + Nova Conversa & Engrenagem do Slice (Owner) & Busca Rápida */}
@@ -1074,7 +1074,7 @@ export const AiChatView: React.FC = () => {
                 {/* Provedor e Modelo */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Provedor do Serviço de IA
                     </label>
                     <SearchableSelect
@@ -1092,7 +1092,7 @@ export const AiChatView: React.FC = () => {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Modelo (`model`)
                     </label>
                     <ClearableInput
@@ -1124,7 +1124,7 @@ export const AiChatView: React.FC = () => {
 
                 {/* Chave de API */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Chave de API (`API Key`)
                   </label>
                   <ClearableInput
@@ -1147,7 +1147,7 @@ export const AiChatView: React.FC = () => {
                 {/* URL Base opcional (para OpenRouter / Groq / Ollama) */}
                 {cfgProvider === "openai_compatible" && (
                   <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Endpoint Base (`Base URL`)
                     </label>
                     <ClearableInput
@@ -1161,7 +1161,7 @@ export const AiChatView: React.FC = () => {
 
                 {/* System Prompt Opcional */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Instrução de Sistema (`System Prompt` opcional)
                   </label>
                   <textarea
