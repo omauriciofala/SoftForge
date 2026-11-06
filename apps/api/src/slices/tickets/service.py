@@ -138,14 +138,15 @@ DEFAULT_TASK_TEMPLATES = [
 
 
 async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None:
-    """Garante cadastros auxiliares e dados fictícios de demonstração para o Workspace."""
+    """Garante apenas os cadastros auxiliares básicos (Segmentos, Canais, Status e Templates) para o Workspace."""
+    changed = False
+
     seg_existing = (
         await db.execute(
             select(TicketsSegment).where(TicketsSegment.workspace_id == workspace_id).limit(1)
         )
     ).scalar_one_or_none()
 
-    seg_map: dict[str, TicketsSegment] = {}
     if not seg_existing:
         for code, name, cat, sla, desc in DEFAULT_SEGMENTS:
             s = TicketsSegment(
@@ -158,14 +159,7 @@ async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None
                 description=desc,
             )
             db.add(s)
-            seg_map[code] = s
-        await db.flush()
-    else:
-        rows = (
-            await db.execute(select(TicketsSegment).where(TicketsSegment.workspace_id == workspace_id))
-        ).scalars().all()
-        for r in rows:
-            seg_map[r.code] = r
+        changed = True
 
     ch_existing = (
         await db.execute(
@@ -173,7 +167,6 @@ async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None
         )
     ).scalar_one_or_none()
 
-    ch_map: dict[str, TicketsChannel] = {}
     if not ch_existing:
         for code, name, sla, desc in DEFAULT_CHANNELS:
             c = TicketsChannel(
@@ -185,14 +178,7 @@ async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None
                 description=desc,
             )
             db.add(c)
-            ch_map[code] = c
-        await db.flush()
-    else:
-        rows = (
-            await db.execute(select(TicketsChannel).where(TicketsChannel.workspace_id == workspace_id))
-        ).scalars().all()
-        for r in rows:
-            ch_map[r.code] = r
+        changed = True
 
     st_existing = (
         await db.execute(
@@ -214,7 +200,7 @@ async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None
                     sort_order=order,
                 )
             )
-        await db.flush()
+        changed = True
 
     tpl_existing = (
         await db.execute(
@@ -222,7 +208,6 @@ async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None
         )
     ).scalar_one_or_none()
 
-    tpl_map: dict[str, TicketsTaskTemplate] = {}
     if not tpl_existing:
         for code, title, cat, prio, mins, prompt, checklist in DEFAULT_TASK_TEMPLATES:
             t = TicketsTaskTemplate(
@@ -237,322 +222,9 @@ async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None
                 is_active=True,
             )
             db.add(t)
-            tpl_map[code] = t
-        await db.flush()
-    else:
-        rows = (
-            await db.execute(select(TicketsTaskTemplate).where(TicketsTaskTemplate.workspace_id == workspace_id))
-        ).scalars().all()
-        for r in rows:
-            tpl_map[r.code] = r
+        changed = True
 
-    # Seed de Demonstração (Chamados, Tarefas e Acionamentos fictícios) caso o workspace ainda não possua chamados
-    ticket_existing = (
-        await db.execute(
-            select(TicketsItem).where(TicketsItem.workspace_id == workspace_id).limit(1)
-        )
-    ).scalar_one_or_none()
-
-    if not ticket_existing:
-        persons = (
-            await db.execute(
-                select(PessoasPerson)
-                .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed == False)  # noqa: E712
-                .limit(5)
-            )
-        ).scalars().all()
-        p_customer = persons[0].id if len(persons) > 0 else None
-        p_tech = persons[1].id if len(persons) > 1 else p_customer
-        p_analyst = persons[2].id if len(persons) > 2 else p_customer
-
-        now = _utcnow()
-        seg_backbone = seg_map.get("SEG-BACKBONE")
-        seg_ftth = seg_map.get("SEG-FTTH")
-        seg_b2b = seg_map.get("SEG-B2B")
-        seg_pop = seg_map.get("SEG-POP")
-
-        ch_noc = ch_map.get("CH-NOC")
-        ch_wa = ch_map.get("CH-WHATSAPP")
-        ch_portal = ch_map.get("CH-PORTAL")
-
-        t1 = TicketsItem(
-            workspace_id=workspace_id,
-            protocol="CHM-2026-0001",
-            title="Rompimento de Fibra Óptica 72FO — Enlace Backbone BR-040 (KM 512)",
-            description="Queda total de sinal óptico (LOS) detectada entre POP Belo Horizonte e POP Contagem. Medição OTDR preliminar aponta corte a 8,4 km do POP A.",
-            status="WAITING_FIELD",
-            priority="CRITICAL",
-            segment_id=seg_backbone.id if seg_backbone else None,
-            channel_id=ch_noc.id if ch_noc else None,
-            customer_person_id=p_customer,
-            requester_person_id=p_analyst,
-            assigned_person_id=p_tech,
-            city="Contagem",
-            state="MG",
-            address="Rodovia BR-040, KM 512 — Sentido Sete Lagoas",
-            facility_type="DWDM",
-            equipment_label="Huawei OSN-1800V",
-            interface_label="GE-1/0/4",
-            external_protocols={"atrix": "ATX-998120", "ta": "TA-440192", "bdesk": "BD-7712"},
-            sla_due_at=now + timedelta(hours=4),
-            created_by_name="NOC Central",
-        )
-        t2 = TicketsItem(
-            workspace_id=workspace_id,
-            protocol="CHM-2026-0002",
-            title="Atenuação Elevada em Caixa CTO-14 — OLT Savassi PON 0/2/7",
-            description="12 assinantes na mesma caixa CTO apresentando sinal óptico médio de -29.4 dBm. Necessária inspeção de splitter 1:16 e conectorização.",
-            status="IN_PROGRESS",
-            priority="HIGH",
-            segment_id=seg_ftth.id if seg_ftth else None,
-            channel_id=ch_wa.id if ch_wa else None,
-            customer_person_id=p_customer,
-            requester_person_id=p_customer,
-            assigned_person_id=p_tech,
-            city="Belo Horizonte",
-            state="MG",
-            address="Av. do Contorno, 6200 — Savassi",
-            facility_type="GPON",
-            equipment_label="Nokia ISAM FX-8",
-            interface_label="PON-1/1/2/7",
-            external_protocols={"atrix": "ATX-998145", "eve": "EVE-3019"},
-            sla_due_at=now + timedelta(hours=8),
-            created_by_name="Atendimento N2",
-        )
-        t3 = TicketsItem(
-            workspace_id=workspace_id,
-            protocol="CHM-2026-0003",
-            title="Ativação de Circuito Dedicado B2B 1Gbps — Matriz Industrial",
-            description="Viabilidade física concluída. Pendente lançamento de drop óptico interno, fusão no DIO do cliente e certificação RFC2544 com gerência.",
-            status="OPEN",
-            priority="NORMAL",
-            segment_id=seg_b2b.id if seg_b2b else None,
-            channel_id=ch_portal.id if ch_portal else None,
-            customer_person_id=p_customer,
-            requester_person_id=p_customer,
-            assigned_person_id=p_analyst,
-            city="Betim",
-            state="MG",
-            address="Distrito Industrial Paulo Camilo, Rua 4, Nº 850",
-            facility_type="FIBRA_OPTICA",
-            equipment_label="Switch Datacom DM4170",
-            interface_label="TenGigE-0/0/1",
-            external_protocols={"arco": "ARC-55012", "tks": "TKS-8810"},
-            sla_due_at=now + timedelta(hours=24),
-            created_by_name="Engenharia B2B",
-        )
-        t4 = TicketsItem(
-            workspace_id=workspace_id,
-            protocol="CHM-2026-0004",
-            title="Substituição de Módulo Retificador -48V no POP Regional Sul",
-            description="Alarme de falha na unidade retificadora UR-02 sanado com substituição em campo e aferição de carga das baterias.",
-            status="CLOSED",
-            priority="HIGH",
-            segment_id=seg_pop.id if seg_pop else None,
-            channel_id=ch_noc.id if ch_noc else None,
-            customer_person_id=p_customer,
-            requester_person_id=p_analyst,
-            assigned_person_id=p_tech,
-            city="Nova Lima",
-            state="MG",
-            address="Alameda Oscar Niemeyer, 1100 — Vila da Serra",
-            facility_type="ENERGIA",
-            equipment_label="Fonte Eltek Flatpack2 48V",
-            interface_label="UR-SLOT-02",
-            external_protocols={"ta": "TA-439800"},
-            sla_due_at=now - timedelta(hours=2),
-            closed_at=now - timedelta(hours=3),
-            created_by_name="NOC Central",
-        )
-        db.add_all([t1, t2, t3, t4])
-        await db.flush()
-
-        # Eventos de Timeline para os chamados
-        db.add_all(
-            [
-                TicketsTimelineEvent(
-                    workspace_id=workspace_id,
-                    ticket_id=t1.id,
-                    event_type="CREATED",
-                    author_name="NOC Central",
-                    message="Chamado aberto via alarme de queda LOS na porta GE-1/0/4. Medição OTDR anexada (distância 8.420m).",
-                ),
-                TicketsTimelineEvent(
-                    workspace_id=workspace_id,
-                    ticket_id=t1.id,
-                    event_type="DISPATCH_OCCUR",
-                    author_name="NOC Central",
-                    message="Acionamento de campo ACI-2026-0001 despachado para equipe de fusão óptica.",
-                ),
-                TicketsTimelineEvent(
-                    workspace_id=workspace_id,
-                    ticket_id=t2.id,
-                    event_type="CREATED",
-                    author_name="Atendimento N2",
-                    message="Chamado aberto após identificação de degradação óptica coletiva na PON-1/1/2/7.",
-                ),
-                TicketsTimelineEvent(
-                    workspace_id=workspace_id,
-                    ticket_id=t4.id,
-                    event_type="STATUS_CHANGE",
-                    author_name="Equipe Infra",
-                    message="Módulo retificador substituído e testado em carga. Chamado encerrado com RFO aprovado.",
-                ),
-            ]
-        )
-
-        # Tarefas de BackOffice (vinculadas e avulsas)
-        tpl_otdr = tpl_map.get("TPL-OTDR")
-        tpl_cgr = tpl_map.get("TPL-CGR")
-        tpl_ativ = tpl_map.get("TPL-ATIV")
-        tpl_energia = tpl_map.get("TPL-ENERGIA")
-
-        db.add_all(
-            [
-                TicketsBackofficeTask(
-                    workspace_id=workspace_id,
-                    protocol="TRF-2026-0001",
-                    ticket_id=t1.id,
-                    template_id=tpl_otdr.id if tpl_otdr else None,
-                    title="Validar Curva OTDR Pós-Fusão — Trecho BR-040 KM 512",
-                    description="Aferir atenuação bidirecional em 1310nm/1550nm após conclusão da caixa de emenda CEO-48.",
-                    prompt_text=tpl_otdr.prompt_instructions if tpl_otdr else None,
-                    status="IN_PROGRESS",
-                    priority="CRITICAL",
-                    assigned_person_id=p_analyst,
-                    requester_person_id=p_tech,
-                    due_date=date.today(),
-                ),
-                TicketsBackofficeTask(
-                    workspace_id=workspace_id,
-                    protocol="TRF-2026-0002",
-                    ticket_id=t2.id,
-                    template_id=tpl_cgr.id if tpl_cgr else None,
-                    title="Auditar Fotos da CTO-14 e Atualizar Mapa de Portas GPON",
-                    description="Conferir portas livres na CTO-14 após limpeza e troca de splitter 1:16.",
-                    prompt_text=tpl_cgr.prompt_instructions if tpl_cgr else None,
-                    status="OPEN",
-                    priority="HIGH",
-                    assigned_person_id=p_analyst,
-                    requester_person_id=p_customer,
-                    due_date=date.today(),
-                ),
-                TicketsBackofficeTask(
-                    workspace_id=workspace_id,
-                    protocol="TRF-2026-0003",
-                    ticket_id=t3.id,
-                    template_id=tpl_ativ.id if tpl_ativ else None,
-                    title="Provisionar VLAN 2410 e Script BGP para Cliente Matriz Industrial",
-                    description="Configurar sessão eBGP /30 e política de QoS 1Gbps simétrico no roteador de borda.",
-                    prompt_text=tpl_ativ.prompt_instructions if tpl_ativ else None,
-                    status="OPEN",
-                    priority="NORMAL",
-                    assigned_person_id=p_analyst,
-                    requester_person_id=p_customer,
-                    due_date=date.today() + timedelta(days=1),
-                ),
-                TicketsBackofficeTask(
-                    workspace_id=workspace_id,
-                    protocol="TRF-2026-0004",
-                    ticket_id=t4.id,
-                    template_id=tpl_energia.id if tpl_energia else None,
-                    title="Consolidar Relatório Preventivo de Energia do POP Regional Sul",
-                    description="Laudo de autonomia e aferição dos módulos retificadoras concluído.",
-                    prompt_text=tpl_energia.prompt_instructions if tpl_energia else None,
-                    status="COMPLETED",
-                    priority="NORMAL",
-                    assigned_person_id=p_tech,
-                    requester_person_id=p_analyst,
-                    due_date=date.today() - timedelta(days=1),
-                    completed_at=now - timedelta(hours=3),
-                ),
-            ]
-        )
-
-        # Acionamentos de Campo FSM
-        db.add_all(
-            [
-                TicketsFieldOccur(
-                    workspace_id=workspace_id,
-                    protocol="ACI-2026-0001",
-                    ticket_id=t1.id,
-                    title="Reparo Emergencial de Cabo 72FO — BR-040 KM 512",
-                    description="Equipe em local executando preparação de pontas e fusão de 36 fibras na caixa CEO.",
-                    stage="RESOLVING",
-                    priority="CRITICAL",
-                    technician_person_id=p_tech,
-                    segment_id=seg_backbone.id if seg_backbone else None,
-                    city="Contagem",
-                    state="MG",
-                    address="Rodovia BR-040, KM 512",
-                    is_fast_dispatch=True,
-                    mobilized_at=now - timedelta(hours=2),
-                    displaced_at=now - timedelta(hours=1, minutes=40),
-                    arrived_at=now - timedelta(hours=1),
-                    applied_materials=[
-                        {"name": "Caixa de Emenda Óptica CEO 72FO", "quantity": 1, "unit": "UN"},
-                        {"name": "Cabo Óptico AS80 72FO", "quantity": 180, "unit": "M"},
-                    ],
-                    rfo_summary="Rompimento causado por poda de árvore sobre travessia aérea. Lançada reserva técnica de 180m.",
-                ),
-                TicketsFieldOccur(
-                    workspace_id=workspace_id,
-                    protocol="ACI-2026-0002",
-                    ticket_id=t2.id,
-                    title="Manutenção Preventiva e Troca de Splitter na CTO-14 Savassi",
-                    description="Técnico em deslocamento para aferição de potência na caixa de atendimento.",
-                    stage="DISPLACED",
-                    priority="HIGH",
-                    technician_person_id=p_tech,
-                    segment_id=seg_ftth.id if seg_ftth else None,
-                    city="Belo Horizonte",
-                    state="MG",
-                    address="Av. do Contorno, 6200 — Savassi",
-                    is_fast_dispatch=False,
-                    mobilized_at=now - timedelta(minutes=45),
-                    displaced_at=now - timedelta(minutes=20),
-                ),
-                TicketsFieldOccur(
-                    workspace_id=workspace_id,
-                    protocol="ACI-2026-0003",
-                    ticket_id=t3.id,
-                    title="Instalação Física e Fusão DIO — Cliente Matriz Industrial",
-                    description="Acionamento mobilizado aguardando janela de acesso na portaria da planta industrial.",
-                    stage="MOBILIZED",
-                    priority="NORMAL",
-                    technician_person_id=p_tech,
-                    segment_id=seg_b2b.id if seg_b2b else None,
-                    city="Betim",
-                    state="MG",
-                    address="Distrito Industrial Paulo Camilo, Rua 4, Nº 850",
-                    is_fast_dispatch=False,
-                    mobilized_at=now - timedelta(minutes=30),
-                ),
-                TicketsFieldOccur(
-                    workspace_id=workspace_id,
-                    protocol="ACI-2026-0004",
-                    ticket_id=t4.id,
-                    title="Substituição de Retificadora UR-02 — POP Regional Sul",
-                    description="Atuação concluída em campo com substituição de módulo 48V/2000W.",
-                    stage="CLOSED",
-                    priority="HIGH",
-                    technician_person_id=p_tech,
-                    segment_id=seg_pop.id if seg_pop else None,
-                    city="Nova Lima",
-                    state="MG",
-                    address="Alameda Oscar Niemeyer, 1100",
-                    is_fast_dispatch=True,
-                    mobilized_at=now - timedelta(hours=5),
-                    displaced_at=now - timedelta(hours=4, minutes=30),
-                    arrived_at=now - timedelta(hours=4),
-                    closed_at=now - timedelta(hours=3),
-                    applied_materials=[
-                        {"name": "Módulo Retificador 48V 2000W", "quantity": 1, "unit": "UN"}
-                    ],
-                    rfo_summary="Substituído módulo em falha por sobressalente homologado. Tensão estabilizada em -53.6V.",
-                ),
-            ]
-        )
+    if changed:
         await db.commit()
 
 
