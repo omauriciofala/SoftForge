@@ -404,7 +404,7 @@ export function SuprimentosInventarioView() {
             </div>
             <div className="p-5 space-y-3.5 text-xs">
               <div>
-                <label className="block font-semibold mb-1">Depósito Físico *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico *</label>
                 <SearchableSelect
                   value={depotId}
                   onChange={setDepotId}
@@ -416,7 +416,7 @@ export function SuprimentosInventarioView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Responsável pela Conferência</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Responsável pela Conferência</label>
                 <SearchableSelect
                   value={responsibleId}
                   onChange={setResponsibleId}
@@ -431,7 +431,7 @@ export function SuprimentosInventarioView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Data do Balanço (DD/MM/AAAA)</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Data do Balanço (DD/MM/AAAA)</label>
                 <MaskedInput
                   mask="date"
                   value={invDateBr}
@@ -449,7 +449,7 @@ export function SuprimentosInventarioView() {
                 <Switch checked={isUnified} onCheckedChange={setIsUnified} />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Observações</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Observações</label>
                 <ClearableInput
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

@@ -51,19 +51,19 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
     <aside
       aria-label={`Sub-navegação de ${title}`}
       className={cn(
-        "w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
+        "w-56 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
         className
       )}
     >
-      {/* Busca rápida nas seções */}
-      <div className="p-2.5 border-b border-border bg-card/40 shrink-0">
+      {/* Busca rápida nas seções (ZONA 3.1 • 44px / h-11) */}
+      <div className="h-11 px-2.5 flex items-center border-b border-border bg-card/40 shrink-0">
         <ClearableInput
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onClear={() => setQuery("")}
           placeholder={searchPlaceholder}
           leftIcon={<IconSearch size={12} />}
-          className="h-7 text-xs"
+          className="h-7 text-xs w-full"
         />
       </div>
 

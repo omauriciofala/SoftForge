@@ -53,7 +53,7 @@ export const Switch: React.FC<SwitchProps> = ({
 
       {(label || description) && (
         <div className="flex flex-col leading-tight">
-          {label && <span className="text-xs font-medium text-foreground">{label}</span>}
+          {label && <span className="text-xs font-normal text-foreground">{label}</span>}
           {description && (
             <span className="text-[11px] text-muted-foreground mt-0.5">{description}</span>
           )}

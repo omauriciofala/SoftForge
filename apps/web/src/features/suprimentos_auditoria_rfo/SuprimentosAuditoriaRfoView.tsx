@@ -397,7 +397,7 @@ export function SuprimentosAuditoriaRfoView() {
             <div className="p-5 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Ordem de Serviço / RFO *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Ordem de Serviço / RFO *</label>
                   <ClearableInput
                     value={workOrderRef}
                     onChange={(e) => setWorkOrderRef(e.target.value)}
@@ -406,7 +406,7 @@ export function SuprimentosAuditoriaRfoView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Data da Baixa (DD/MM/AAAA)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Data da Baixa (DD/MM/AAAA)</label>
                   <MaskedInput
                     mask="date"
                     value={checkDateBr}
@@ -416,7 +416,7 @@ export function SuprimentosAuditoriaRfoView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold mb-1">Material Aplicado *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Material Aplicado *</label>
                 <SearchableSelect
                   value={materialId}
                   onChange={setMaterialId}
@@ -428,7 +428,7 @@ export function SuprimentosAuditoriaRfoView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Técnico Responsável (Pessoas)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Técnico Responsável (Pessoas)</label>
                   <SearchableSelect
                     value={technicianId}
                     onChange={setTechnicianId}
@@ -442,7 +442,7 @@ export function SuprimentosAuditoriaRfoView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Depósito / Viatura</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito / Viatura</label>
                   <SearchableSelect
                     value={depotId}
                     onChange={setDepotId}
@@ -458,7 +458,7 @@ export function SuprimentosAuditoriaRfoView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Qtd. Recebida</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Qtd. Recebida</label>
                   <ClearableInput
                     type="number"
                     step="0.01"
@@ -468,7 +468,7 @@ export function SuprimentosAuditoriaRfoView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Qtd. Aplicada</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Qtd. Aplicada</label>
                   <ClearableInput
                     type="number"
                     step="0.01"
@@ -478,7 +478,7 @@ export function SuprimentosAuditoriaRfoView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Qtd. Conciliada</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Qtd. Conciliada</label>
                   <ClearableInput
                     type="number"
                     step="0.01"
@@ -490,7 +490,7 @@ export function SuprimentosAuditoriaRfoView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Número de Série (Opcional)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Número de Série (Opcional)</label>
                   <ClearableInput
                     value={serialNumber}
                     onChange={(e) => setSerialNumber(e.target.value)}
@@ -499,7 +499,7 @@ export function SuprimentosAuditoriaRfoView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Situação da Auditoria</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Situação da Auditoria</label>
                   <SearchableSelect
                     value={situation}
                     onChange={setSituation}

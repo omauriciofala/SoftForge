@@ -291,7 +291,7 @@ export function SuprimentosUnidadesView() {
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div>
-                <label className="block font-semibold mb-1">Sigla (Ex.: UN, M, KG) *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Sigla (Ex.: UN, M, KG) *</label>
                 <ClearableInput
                   value={symbol}
                   onChange={(e) => setSymbol(e.target.value)}
@@ -300,7 +300,7 @@ export function SuprimentosUnidadesView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Descrição da Unidade *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição da Unidade *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}

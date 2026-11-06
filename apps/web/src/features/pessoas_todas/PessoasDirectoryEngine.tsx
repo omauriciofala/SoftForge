@@ -1182,7 +1182,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                       <div className="md:col-span-4">
-                        <label className="block text-xs font-semibold mb-1">
+                        <label className="block font-normal text-muted-foreground text-xs mb-1">
                           CPF / CNPJ (Auto PF/PJ)
                         </label>
                         <div className="flex items-center gap-1.5">
@@ -1214,7 +1214,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                       </div>
 
                       <div className="md:col-span-3">
-                        <label className="block text-xs font-semibold mb-1">Natureza</label>
+                        <label className="block font-normal text-muted-foreground text-xs mb-1">Natureza</label>
                         <SearchableSelect
                           value={form.person_type}
                           onChange={(val) =>
@@ -1232,7 +1232,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                       </div>
 
                       <div className="md:col-span-3">
-                        <label className="block text-xs font-semibold mb-1">Status</label>
+                        <label className="block font-normal text-muted-foreground text-xs mb-1">Status</label>
                         <SearchableSelect
                           value={form.status}
                           onChange={(val) =>
@@ -1250,7 +1250,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                       </div>
 
                       <div className="md:col-span-2">
-                        <label className="block text-xs font-semibold mb-1">Data Cadastro</label>
+                        <label className="block font-normal text-muted-foreground text-xs mb-1">Data Cadastro</label>
                         <MaskedInput
                           mask="date"
                           value={form.register_date_br}
@@ -1262,7 +1262,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                       </div>
 
                       <div className="md:col-span-7">
-                        <label className="block text-xs font-semibold mb-1">
+                        <label className="block font-normal text-muted-foreground text-xs mb-1">
                           Nome Completo / Razão Social <span className="text-destructive">*</span>
                         </label>
                         <ClearableInput
@@ -1275,7 +1275,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                       </div>
 
                       <div className="md:col-span-5">
-                        <label className="block text-xs font-semibold mb-1">
+                        <label className="block font-normal text-muted-foreground text-xs mb-1">
                           Nome de Perfil / Nome Fantasia
                         </label>
                         <ClearableInput
@@ -1383,7 +1383,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                         <div className="md:col-span-3">
-                          <label className="block text-xs font-semibold mb-1">RG</label>
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">RG</label>
                           <ClearableInput
                             value={form.pf_rg}
                             onChange={(e) => setForm((p) => ({ ...p, pf_rg: e.target.value }))}
@@ -1393,7 +1393,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-3">
-                          <label className="block text-xs font-semibold mb-1">
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">
                             Data de Nascimento
                           </label>
                           <MaskedInput
@@ -1407,7 +1407,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-3">
-                          <label className="block text-xs font-semibold mb-1">Gênero</label>
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">Gênero</label>
                           <SearchableSelect
                             value={form.pf_gender}
                             onChange={(val) => setForm((p) => ({ ...p, pf_gender: val }))}
@@ -1422,7 +1422,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-3">
-                          <label className="block text-xs font-semibold mb-1">Naturalidade</label>
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">Naturalidade</label>
                           <ClearableInput
                             value={form.place_of_birth}
                             onChange={(e) =>
@@ -1434,7 +1434,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-6">
-                          <label className="block text-xs font-semibold mb-1">
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">
                             Grau de Instrução
                           </label>
                           <SearchableSelect
@@ -1448,7 +1448,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-6">
-                          <label className="block text-xs font-semibold mb-1">Estado Civil</label>
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">Estado Civil</label>
                           <SearchableSelect
                             value={form.marital_status}
                             onChange={(val) => setForm((p) => ({ ...p, marital_status: val }))}
@@ -1460,7 +1460,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-6">
-                          <label className="block text-xs font-semibold mb-1">Nome da Mãe</label>
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">Nome da Mãe</label>
                           <ClearableInput
                             value={form.mother_name}
                             onChange={(e) =>
@@ -1472,7 +1472,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-6">
-                          <label className="block text-xs font-semibold mb-1">Nome do Pai</label>
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">Nome do Pai</label>
                           <ClearableInput
                             value={form.father_name}
                             onChange={(e) =>
@@ -1507,7 +1507,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                         <div className="md:col-span-4">
-                          <label className="block text-xs font-semibold mb-1">
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">
                             Inscrição Estadual (IE)
                           </label>
                           <ClearableInput
@@ -1521,7 +1521,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-4">
-                          <label className="block text-xs font-semibold mb-1">
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">
                             Inscrição Municipal (IM)
                           </label>
                           <ClearableInput
@@ -1535,7 +1535,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-4">
-                          <label className="block text-xs font-semibold mb-1">
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">
                             Data de Fundação
                           </label>
                           <MaskedInput
@@ -1549,7 +1549,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         </div>
 
                         <div className="md:col-span-12">
-                          <label className="block text-xs font-semibold mb-1">
+                          <label className="block font-normal text-muted-foreground text-xs mb-1">
                             Atividade Econômica Principal (CNAE)
                           </label>
                           <ClearableInput
@@ -1581,7 +1581,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                     <div className="md:col-span-6">
-                      <label className="block text-xs font-semibold mb-1">E-mail Principal</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">E-mail Principal</label>
                       <ClearableInput
                         type="email"
                         value={form.ct_main_email}
@@ -1592,7 +1592,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-6">
-                      <label className="block text-xs font-semibold mb-1">
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">
                         Site ou Rede Social
                       </label>
                       <ClearableInput
@@ -1606,7 +1606,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-4">
-                      <label className="block text-xs font-semibold mb-1">Celular</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Celular</label>
                       <ClearableInput
                         value={form.ct_mobile_phone}
                         onChange={(e) =>
@@ -1618,7 +1618,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-4">
-                      <label className="block text-xs font-semibold mb-1">WhatsApp</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">WhatsApp</label>
                       <ClearableInput
                         value={form.ct_whatsapp_phone}
                         onChange={(e) =>
@@ -1630,7 +1630,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-4">
-                      <label className="block text-xs font-semibold mb-1">Telefone Fixo</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Telefone Fixo</label>
                       <ClearableInput
                         value={form.ct_landline_phone}
                         onChange={(e) =>
@@ -1642,7 +1642,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-12">
-                      <label className="block text-xs font-semibold mb-1">
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">
                         Observações / Histórico Geral
                       </label>
                       <textarea
@@ -1678,7 +1678,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                     <div className="md:col-span-3">
-                      <label className="block text-xs font-semibold mb-1">CEP</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">CEP</label>
                       <ClearableInput
                         value={form.addr_postcode}
                         onChange={(e) => setForm((p) => ({ ...p, addr_postcode: e.target.value }))}
@@ -1689,7 +1689,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-6">
-                      <label className="block text-xs font-semibold mb-1">Logradouro</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Logradouro</label>
                       <ClearableInput
                         value={form.addr_street}
                         onChange={(e) => setForm((p) => ({ ...p, addr_street: e.target.value }))}
@@ -1699,7 +1699,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-3">
-                      <label className="block text-xs font-semibold mb-1">Número</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Número</label>
                       <ClearableInput
                         value={form.addr_number}
                         onChange={(e) => setForm((p) => ({ ...p, addr_number: e.target.value }))}
@@ -1709,7 +1709,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-4">
-                      <label className="block text-xs font-semibold mb-1">Complemento</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Complemento</label>
                       <ClearableInput
                         value={form.addr_complement}
                         onChange={(e) =>
@@ -1721,7 +1721,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-4">
-                      <label className="block text-xs font-semibold mb-1">Bairro</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Bairro</label>
                       <ClearableInput
                         value={form.addr_neighborhood}
                         onChange={(e) =>
@@ -1733,7 +1733,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-3">
-                      <label className="block text-xs font-semibold mb-1">Cidade</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">Cidade</label>
                       <ClearableInput
                         value={form.addr_city}
                         onChange={(e) => setForm((p) => ({ ...p, addr_city: e.target.value }))}
@@ -1743,7 +1743,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </div>
 
                     <div className="md:col-span-1">
-                      <label className="block text-xs font-semibold mb-1">UF</label>
+                      <label className="block font-normal text-muted-foreground text-xs mb-1">UF</label>
                       <ClearableInput
                         value={form.addr_state}
                         onChange={(e) =>
@@ -1802,7 +1802,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
             <div className="p-5 space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-muted-foreground mb-1">
+                  <label className="text-xs font-normal block text-muted-foreground mb-1">
                     Pessoa de Origem (Duplicada)
                   </label>
                   <div className="rounded-md border border-border bg-muted/40 px-3 py-2 font-semibold text-foreground">
@@ -1811,7 +1811,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Pessoa de Destino <span className="text-destructive">*</span>
                   </label>
                   <SearchableSelect

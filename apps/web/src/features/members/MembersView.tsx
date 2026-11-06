@@ -840,7 +840,7 @@ export const MembersView: React.FC = () => {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         E-mail Corporativo
                       </label>
                       <ClearableInput
@@ -855,7 +855,7 @@ export const MembersView: React.FC = () => {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         Papel / Cargo RBAC (Nativo ou Customizado)
                       </label>
                       <SearchableSelect
@@ -1119,7 +1119,7 @@ export const MembersView: React.FC = () => {
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         E-mail do Convidado
                       </label>
                       <ClearableInput
@@ -1134,7 +1134,7 @@ export const MembersView: React.FC = () => {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         Papel Proposto ao Ingressar
                       </label>
                       <SearchableSelect
@@ -1320,7 +1320,7 @@ export const MembersView: React.FC = () => {
                 <form onSubmit={handleSaveRole} className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         Nome do Papel / Cargo
                       </label>
                       <ClearableInput
@@ -1334,7 +1334,7 @@ export const MembersView: React.FC = () => {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         Identificador Técnico (Slug)
                       </label>
                       <ClearableInput
@@ -1348,7 +1348,7 @@ export const MembersView: React.FC = () => {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-foreground">
+                      <label className="text-xs font-normal text-muted-foreground">
                         Nível Hierárquico Base (Fallback API)
                       </label>
                       <SearchableSelect
@@ -1363,7 +1363,7 @@ export const MembersView: React.FC = () => {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold text-foreground">
+                    <label className="text-xs font-normal text-muted-foreground">
                       Descrição & Escopo de Atuação
                     </label>
                     <ClearableInput

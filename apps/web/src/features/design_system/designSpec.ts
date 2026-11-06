@@ -149,6 +149,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 ## 3. Formulários, Inputs e Controles de Entrada (\`@/components/ui/\`)
 
+- **Rótulos de Campos de Formulário (\`<label>\` — Leitura Suave Sem Negrito):** Todos os \`<label>\` de formulários e modais devem utilizar **peso regular (\`font-normal\` / \`400\`), tamanho \`12px\` (\`text-xs\`) e tom suavizado (\`text-muted-foreground\`)**, sem negrito (\`font-semibold\` / \`font-bold\`) e sem caixa alta (\`uppercase\`), garantindo leitura leve e destacando visualmente o valor digitado dentro do campo (\`text-foreground\`).
 - **Busca ou Texto Limpável (\`<ClearableInput />\`):** Exibe ícone opcional à esquerda e botão rápido \`×\` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar.
 - **Datas (\`<MaskedInput mask="date" />\` — \`DD/MM/AAAA\`):** **É estritamente proibido usar \`<input type="date">\` nativo do navegador.** Sempre utilize máscara \`DD/MM/AAAA\` (\`maxLength={10}\`, \`font-mono\`) ou \`mask="datetime"\` (\`DD/MM/AAAA HH:mm\`).
 - **Documentos, Moeda e Códigos (\`<MaskedInput mask="cpf_cnpj | phone | cep | currency | lpu" />\`):** Formatação automática em tempo real; para \`currency\` (\`R$\`) e \`lpu\` (\`0.0.00\`), aplique alinhamento à direita e tipografia \`font-mono\`.
@@ -195,7 +196,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **\`ZONA 1\`** | **Sidebar Principal (\`<aside>\`)** | \`100vh\` (\`h-screen\`) | \`240px\` (\`w-60\` exp.) / \`56px\` (\`w-14\` rec.) | Fixa no topo (\`top-0\`), borda direita \`1px\` | \`sticky top-0 h-screen w-60 / w-14 border-r bg-card z-20\` |
 | **\`ZONA 1.1\`** | **Brand Header do App Ativo (Ícone + Nome do Módulo, sem subtítulo)** | \`56px\` (\`h-14\`) | \`100%\` da Sidebar | Padding H: \`14px\` (\`px-3.5\`) • Gap: \`10px\` (\`gap-2.5\`) | \`h-14 border-b border-border px-3.5 flex items-center\` |
-| **\`ZONA 1.2\`** | **Seletor de Workspace** | \`~44px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Select: \`28px\` (\`h-7\`) | \`px-2.5 py-2 border-b border-border bg-muted/30\` |
+| **\`ZONA 1.2\`** | **Seletor de Workspace (Alinhado à ZONA 2.1)** | \`44px\` (\`h-11\`) | \`100%\` da Sidebar | Padding H: \`10px\` (\`px-2.5\`) • Select: \`28px\` (\`h-7\`) | \`h-11 px-2.5 flex items-center border-b border-border bg-muted/30\` |
 | **\`ZONA 1.3\`** | **Navegação de Slices (\`<nav>\`)** | \`flex-1\` | \`100%\` da Sidebar | Container: \`px-2 py-1.5 space-y-0.5\` • Item: \`px-2.5 py-1.5\` (\`14px\`) | \`px-2 py-1.5 space-y-0.5 text-sm\` |
 | **\`ZONA 1.4\`** | **Rodapé de Perfil & Sessão** | \`~45px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Avatar: \`28x28px\` | \`border-t border-border bg-muted/20 px-2.5 py-2\` |
 | **\`ZONA 2\`** | **Topbar Global (\`<header>\`)** | \`56px\` (\`h-14\`) | \`calc(100vw - ZONA 1)\` | Padding H: \`24px\` (\`px-6\`) • Botões: \`32x32px\` (\`h-8 w-8\`) | \`h-14 sticky top-0 z-20 border-b bg-card/95 px-6\` |

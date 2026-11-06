@@ -162,7 +162,7 @@ export const ApiKeysView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleCreateKey} className="space-y-4 max-w-lg">
               <div>
-                <label className="text-xs font-semibold uppercase text-muted-foreground">Nome Identificador</label>
+                <label className="text-xs font-normal text-muted-foreground">Nome Identificador</label>
                 <Input
                   placeholder="Ex: Agente Autônomo Claude / GitHub Actions"
                   value={newKeyName}

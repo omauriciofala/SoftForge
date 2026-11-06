@@ -274,7 +274,7 @@ export const ConversaAgentView: React.FC = () => {
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     URL do Webhook do Bot Externo
                   </label>
                   <ClearableInput
@@ -285,7 +285,7 @@ export const ConversaAgentView: React.FC = () => {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-xs font-normal text-muted-foreground">
                     Bearer Token de Autenticação{" "}
                     {config?.external_bot_token_last4
                       ? `(Atual: ${config.external_bot_token_last4})`
@@ -347,7 +347,7 @@ export const ConversaAgentView: React.FC = () => {
           <CardContent>
             <form onSubmit={handleRunLabSimulation} className="grid gap-4 md:grid-cols-3">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Persona do Cliente Simulado
                 </label>
                 <ClearableInput
@@ -359,7 +359,7 @@ export const ConversaAgentView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5 md:col-span-2">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Contexto / Cenário de Teste
                 </label>
                 <ClearableInput
@@ -371,7 +371,7 @@ export const ConversaAgentView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5 md:col-span-3">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Mensagem Simulada do Cliente
                 </label>
                 <ClearableInput
@@ -487,7 +487,7 @@ export const ConversaAgentView: React.FC = () => {
 
             <div className="grid gap-4 md:grid-cols-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Nome da Persona IA
                 </label>
                 <ClearableInput
@@ -499,7 +499,7 @@ export const ConversaAgentView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Provedor LLM
                 </label>
                 <SearchableSelect
@@ -510,7 +510,7 @@ export const ConversaAgentView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Modelo LLM
                 </label>
                 <ClearableInput
@@ -521,7 +521,7 @@ export const ConversaAgentView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Janela de Coalescência (ms)
                 </label>
                 <ClearableInput
@@ -535,7 +535,7 @@ export const ConversaAgentView: React.FC = () => {
 
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Campos da Ficha de Qualificação (separados por vírgula)
                 </label>
                 <ClearableInput
@@ -546,7 +546,7 @@ export const ConversaAgentView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Palavras-Chave de Handoff Humano (pausam a IA automaticamente)
                 </label>
                 <ClearableInput
@@ -559,7 +559,7 @@ export const ConversaAgentView: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Prompt de Sistema (Instruções Mestras do Agente)
               </label>
               <textarea

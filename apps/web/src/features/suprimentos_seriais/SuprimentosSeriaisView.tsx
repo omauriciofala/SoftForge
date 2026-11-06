@@ -381,7 +381,7 @@ export function SuprimentosSeriaisView() {
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div>
-                <label className="block font-semibold mb-1">Material / Equipamento *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Material / Equipamento *</label>
                 <SearchableSelect
                   value={materialId}
                   onChange={setMaterialId}
@@ -393,7 +393,7 @@ export function SuprimentosSeriaisView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Número de Série (S/N) *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Número de Série (S/N) *</label>
                   <ClearableInput
                     value={serialNumber}
                     onChange={(e) => setSerialNumber(e.target.value)}
@@ -402,7 +402,7 @@ export function SuprimentosSeriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Endereço MAC</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Endereço MAC</label>
                   <ClearableInput
                     value={macAddress}
                     onChange={(e) => setMacAddress(e.target.value)}
@@ -413,7 +413,7 @@ export function SuprimentosSeriaisView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Depósito Atual</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Atual</label>
                   <SearchableSelect
                     value={depotId}
                     onChange={setDepotId}
@@ -427,7 +427,7 @@ export function SuprimentosSeriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Situação</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Situação</label>
                   <SearchableSelect
                     value={statusVal}
                     onChange={setStatusVal}
@@ -440,7 +440,7 @@ export function SuprimentosSeriaisView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Técnico / Detentor (Pessoas)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Técnico / Detentor (Pessoas)</label>
                   <SearchableSelect
                     value={holderPersonId}
                     onChange={setHolderPersonId}
@@ -454,7 +454,7 @@ export function SuprimentosSeriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Ordem de Serviço / Protocolo</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Ordem de Serviço / Protocolo</label>
                   <ClearableInput
                     value={workOrderRef}
                     onChange={(e) => setWorkOrderRef(e.target.value)}
@@ -464,7 +464,7 @@ export function SuprimentosSeriaisView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold mb-1">Observações</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Observações</label>
                 <ClearableInput
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

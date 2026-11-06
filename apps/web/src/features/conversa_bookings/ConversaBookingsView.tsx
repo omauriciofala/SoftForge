@@ -258,7 +258,7 @@ export const ConversaBookingsView: React.FC = () => {
             </div>
 
             <div className="max-w-xs space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Intervalo Mínimo entre Compromissos (minutos)
               </label>
               <ClearableInput
@@ -391,7 +391,7 @@ export const ConversaBookingsView: React.FC = () => {
             )}
             <form onSubmit={handleCreateBooking} className="grid gap-4 md:grid-cols-5">
               <div className="space-y-1.5 md:col-span-2">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Título do Compromisso
                 </label>
                 <ClearableInput
@@ -403,7 +403,7 @@ export const ConversaBookingsView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Especialista / Agenda
                 </label>
                 <ClearableInput
@@ -415,7 +415,7 @@ export const ConversaBookingsView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Início (ISO)
                 </label>
                 <ClearableInput
@@ -427,7 +427,7 @@ export const ConversaBookingsView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Término (ISO)
                 </label>
                 <ClearableInput
@@ -439,7 +439,7 @@ export const ConversaBookingsView: React.FC = () => {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-xs font-medium text-muted-foreground">
+                <label className="text-xs font-normal text-muted-foreground">
                   Canal da Reunião
                 </label>
                 <SearchableSelect

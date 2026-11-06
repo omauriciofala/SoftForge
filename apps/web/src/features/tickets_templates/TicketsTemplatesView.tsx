@@ -207,7 +207,7 @@ export function TicketsTemplatesView() {
             <form onSubmit={handleSave} className="p-5 space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Código *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código *</label>
                   <ClearableInput
                     required
                     value={code}
@@ -216,7 +216,7 @@ export function TicketsTemplatesView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Setor *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Setor *</label>
                   <SearchableSelect
                     value={category}
                     onChange={(v) => setCategory(v || "ENGENHARIA")}
@@ -230,7 +230,7 @@ export function TicketsTemplatesView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Título do Template *
                 </label>
                 <ClearableInput
@@ -242,7 +242,7 @@ export function TicketsTemplatesView() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Prioridade Padrão
                   </label>
                   <SearchableSelect
@@ -255,7 +255,7 @@ export function TicketsTemplatesView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Tempo Estimado (min)
                   </label>
                   <ClearableInput
@@ -267,7 +267,7 @@ export function TicketsTemplatesView() {
                 </div>
               </div>
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Prompt / Roteiro de Instruções Operacionais
                 </label>
                 <textarea

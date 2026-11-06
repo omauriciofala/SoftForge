@@ -438,7 +438,7 @@ export function TicketsTarefasView() {
             <form onSubmit={handleSaveTask} className="p-5 space-y-4 overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Template Operacional (Opcional)
                   </label>
                   <SearchableSelect
@@ -455,7 +455,7 @@ export function TicketsTarefasView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Chamado Vinculado (Opcional)
                   </label>
                   <SearchableSelect
@@ -474,7 +474,7 @@ export function TicketsTarefasView() {
               </div>
 
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Título da Tarefa *
                 </label>
                 <ClearableInput
@@ -488,7 +488,7 @@ export function TicketsTarefasView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Status</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Status</label>
                   <SearchableSelect
                     value={status}
                     onChange={(v) => setStatus(v || "OPEN")}
@@ -499,7 +499,7 @@ export function TicketsTarefasView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Prioridade</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Prioridade</label>
                   <SearchableSelect
                     value={priority}
                     onChange={(v) => setPriority(v || "NORMAL")}
@@ -510,7 +510,7 @@ export function TicketsTarefasView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Prazo (DD/MM/AAAA)
                   </label>
                   <MaskedInput
@@ -524,7 +524,7 @@ export function TicketsTarefasView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
                     Responsável pela Execução (Pessoas)
                   </label>
                   <SearchableSelect
@@ -540,7 +540,7 @@ export function TicketsTarefasView() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-foreground mb-1">Solicitante</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Solicitante</label>
                   <SearchableSelect
                     value={requesterPersonId}
                     onChange={(v) => setRequesterPersonId(v)}
@@ -556,7 +556,7 @@ export function TicketsTarefasView() {
               </div>
 
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Descrição da Atividade
                 </label>
                 <textarea
@@ -569,7 +569,7 @@ export function TicketsTarefasView() {
               </div>
 
               <div>
-                <label className="block font-semibold text-foreground mb-1">
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Prompt / Roteiro de Execução Padronizado
                 </label>
                 <textarea

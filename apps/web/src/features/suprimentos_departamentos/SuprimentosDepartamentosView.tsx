@@ -278,7 +278,7 @@ export function SuprimentosDepartamentosView() {
             </div>
             <div className="p-5 space-y-3 text-xs">
               <div>
-                <label className="block font-semibold mb-1">Nome do Departamento *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Nome do Departamento *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -287,7 +287,7 @@ export function SuprimentosDepartamentosView() {
                 />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Descrição</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição</label>
                 <ClearableInput
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}

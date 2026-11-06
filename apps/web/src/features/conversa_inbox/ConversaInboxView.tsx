@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconBrandFacebook,
@@ -319,6 +319,7 @@ export const ConversaInboxView: React.FC = () => {
   const highlightTimeoutRef = useRef<number | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   const toggleFichaPanel = () => {
     const next = !isFichaOpen;
@@ -387,15 +388,16 @@ export const ConversaInboxView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
+    setMessages([]);
     if (selectedThreadId) {
       fetchThreadMessages(selectedThreadId);
-    } else {
-      setMessages([]);
     }
   }, [selectedThreadId, fetchThreadMessages]);
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  useLayoutEffect(() => {
+    if (messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+    }
   }, [messages.length, selectedThreadId]);
 
   useEffect(() => {
@@ -831,7 +833,7 @@ export const ConversaInboxView: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 flex h-[calc(100vh-3.5rem)] w-full min-w-0 overflow-hidden bg-background">
+    <div className="flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background">
       {/* =====================================================================
           COLUNA 1 (SUB-SIDEBAR ESQUERDA): LISTA DE CONVERSAS COM CONTATOS
          ===================================================================== */}
@@ -1275,7 +1277,10 @@ export const ConversaInboxView: React.FC = () => {
             </header>
 
             {/* Timeline de Mensagens (100% da área vertical disponível) */}
-            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0">
+            <div
+              ref={messagesContainerRef}
+              className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
+            >
               {loadingMessages && messages.length === 0 ? (
                 <div className="text-center text-xs text-muted-foreground py-12">
                   Carregando histórico de mensagens...
@@ -1658,7 +1663,7 @@ export const ConversaInboxView: React.FC = () => {
       {isFichaOpen && activeThread && (
         <aside
           aria-label="Ficha de Qualificação do Contato"
-          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-14 max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
+          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,56px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
         >
           <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
             <div className="flex items-center gap-2 min-w-0">

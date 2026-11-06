@@ -636,7 +636,7 @@ export function TicketsChamadosView() {
               {activeTab === "GERAL" && (
                 <div className="space-y-4">
                   <div>
-                    <label className="block font-semibold text-foreground mb-1">
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">
                       Título / Assunto do Chamado *
                     </label>
                     <ClearableInput
@@ -650,7 +650,7 @@ export function TicketsChamadosView() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Segmento Operacional
                       </label>
                       <SearchableSelect
@@ -664,7 +664,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Canal de Entrada
                       </label>
                       <SearchableSelect
@@ -681,7 +681,7 @@ export function TicketsChamadosView() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">Prioridade</label>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">Prioridade</label>
                       <SearchableSelect
                         value={priority}
                         onChange={(v) => setPriority(v || "NORMAL")}
@@ -694,7 +694,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">Status</label>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">Status</label>
                       <SearchableSelect
                         value={status}
                         onChange={(v) => setStatus(v || "OPEN")}
@@ -707,7 +707,7 @@ export function TicketsChamadosView() {
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-foreground mb-1">
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">
                       Descrição Técnica / Diagnóstico Inicial
                     </label>
                     <textarea
@@ -761,7 +761,7 @@ export function TicketsChamadosView() {
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Cliente (App Pessoas)
                       </label>
                       <SearchableSelect
@@ -778,7 +778,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Solicitante
                       </label>
                       <SearchableSelect
@@ -795,7 +795,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Responsável / Técnico Designado
                       </label>
                       <SearchableSelect
@@ -815,7 +815,7 @@ export function TicketsChamadosView() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="sm:col-span-2">
-                      <label className="block font-semibold text-foreground mb-1">Município</label>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">Município</label>
                       <ClearableInput
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
@@ -824,7 +824,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">UF</label>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">UF</label>
                       <ClearableInput
                         value={stateUf}
                         onChange={(e) => setStateUf(e.target.value)}
@@ -835,7 +835,7 @@ export function TicketsChamadosView() {
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-foreground mb-1">
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">
                       Endereço / Coordenada / Referência de Campo
                     </label>
                     <ClearableInput
@@ -852,7 +852,7 @@ export function TicketsChamadosView() {
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Site / POP Ponta A (Suprimentos)
                       </label>
                       <SearchableSelect
@@ -869,7 +869,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Site / POP Ponta B (Suprimentos)
                       </label>
                       <SearchableSelect
@@ -889,7 +889,7 @@ export function TicketsChamadosView() {
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Tipo de Facilidade
                       </label>
                       <SearchableSelect
@@ -905,7 +905,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Equipamento / Elemento de Rede
                       </label>
                       <ClearableInput
@@ -916,7 +916,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Porta / Fibra / Interface
                       </label>
                       <ClearableInput
@@ -934,7 +934,7 @@ export function TicketsChamadosView() {
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Protocolo OFS / Operadora Parceira
                       </label>
                       <ClearableInput
@@ -945,7 +945,7 @@ export function TicketsChamadosView() {
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-foreground mb-1">
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
                         Protocolo Interno do Cliente
                       </label>
                       <ClearableInput
@@ -958,7 +958,7 @@ export function TicketsChamadosView() {
                   </div>
 
                   <div>
-                    <label className="block font-semibold text-foreground mb-1">
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">
                       Observações & Parecer de Fechamento
                     </label>
                     <textarea

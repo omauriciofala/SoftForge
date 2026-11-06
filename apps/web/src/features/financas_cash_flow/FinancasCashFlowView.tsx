@@ -243,7 +243,7 @@ export const FinancasCashFlowView: React.FC = () => {
         <CardContent className="pt-4 space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
             <div className="md:col-span-3 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Período de Competência / Caixa
               </label>
               <div className="flex items-center h-9 rounded-md border border-border bg-muted/20">
@@ -279,7 +279,7 @@ export const FinancasCashFlowView: React.FC = () => {
             </div>
 
             <div className="md:col-span-3 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Visão de Regime
               </label>
               <SearchableSelect
@@ -291,7 +291,7 @@ export const FinancasCashFlowView: React.FC = () => {
             </div>
 
             <div className="md:col-span-3 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Conta / Carteira
               </label>
               <SearchableSelect
@@ -303,7 +303,7 @@ export const FinancasCashFlowView: React.FC = () => {
             </div>
 
             <div className="md:col-span-3 space-y-1">
-              <label className="text-xs font-medium text-muted-foreground">
+              <label className="text-xs font-normal text-muted-foreground">
                 Buscar no período
               </label>
               <ClearableInput

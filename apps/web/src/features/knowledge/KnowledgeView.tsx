@@ -439,7 +439,7 @@ export const KnowledgeView: React.FC = () => {
 
             <form onSubmit={handleIngest} className="space-y-4 text-xs">
               <div className="space-y-1.5">
-                <label className="font-semibold text-foreground">Título do Documento</label>
+                <label className="text-xs font-normal text-muted-foreground">Título do Documento</label>
                 <Input
                   placeholder="Ex: Política de Reembolso e Prazos"
                   value={newTitle}
@@ -450,7 +450,7 @@ export const KnowledgeView: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-foreground">Tipo de Origem</label>
+                <label className="text-xs font-normal text-muted-foreground">Tipo de Origem</label>
                 <select
                   value={newSourceType}
                   onChange={(e) => setNewSourceType(e.target.value)}
@@ -464,7 +464,7 @@ export const KnowledgeView: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-semibold text-foreground">Conteúdo Completo (Será segmentado em Chunks)</label>
+                <label className="text-xs font-normal text-muted-foreground">Conteúdo Completo (Será segmentado em Chunks)</label>
                 <textarea
                   rows={8}
                   placeholder="Cole aqui o texto completo ou perguntas e respostas..."

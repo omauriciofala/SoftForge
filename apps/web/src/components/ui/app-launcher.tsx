@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   IconBook,
   IconGridDots,
@@ -51,8 +52,33 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [popoverCoords, setPopoverCoords] = useState<{ top: number; right: number }>({
+    top: 52,
+    right: 24,
+  });
   const openAppTabs = useOpenAppTabs(open);
+
+  const updatePopoverPosition = useCallback(() => {
+    if (!containerRef.current || typeof window === "undefined") return;
+    const rect = containerRef.current.getBoundingClientRect();
+    setPopoverCoords({
+      top: Math.round(rect.bottom + 8),
+      right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePopoverPosition();
+    window.addEventListener("resize", updatePopoverPosition);
+    window.addEventListener("scroll", updatePopoverPosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePopoverPosition);
+      window.removeEventListener("scroll", updatePopoverPosition, true);
+    };
+  }, [open, updatePopoverPosition]);
 
   const resolvedApps = useMemo(
     () => apps ?? getRegisteredApps(features),
@@ -197,7 +223,13 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     if (!open) return;
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        popoverRef.current &&
+        !popoverRef.current.contains(target)
+      ) {
         setOpen(false);
       }
     };
@@ -241,12 +273,19 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
         <IconGridDots size={18} stroke={1.8} />
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Aplicativos do Sistema"
-          className="absolute right-0 top-[calc(100%+8px)] z-50 w-[330px] sm:w-[372px] rounded-xl border border-border bg-card text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
-        >
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Aplicativos do Sistema"
+            style={{
+              top: `${popoverCoords.top}px`,
+              right: `${popoverCoords.right}px`,
+            }}
+            className="fixed z-[9999] m-0 w-[330px] sm:w-[372px] rounded-xl border border-border bg-card text-card-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
+          >
           {/* Cabeçalho + Caixa de Pesquisa (Ctrl+K) */}
           <div className="p-3 border-b border-border bg-muted/20 space-y-2">
             <div className="flex items-center justify-between px-0.5">
@@ -361,7 +400,8 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
