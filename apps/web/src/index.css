@@ -86,3 +86,26 @@
   margin-top: 0 !important;
   margin-bottom: 0 !important;
 }
+
+/* Tabela Canônica (<DataTableCard /> / .sf-canonical-table): Zebrado suave e destaque da linha ativa ao clicar no Kebab */
+.sf-canonical-table > tbody > tr:nth-child(odd):not([data-row-active="true"]):not(.row-active) {
+  background-color: hsl(var(--card));
+}
+.sf-canonical-table > tbody > tr:nth-child(even):not([data-row-active="true"]):not(.row-active) {
+  background-color: hsl(var(--muted) / 0.35);
+}
+.sf-canonical-table > tbody > tr:hover:not([data-row-active="true"]):not(.row-active) {
+  background-color: hsl(var(--muted) / 0.65);
+}
+.sf-canonical-table > tbody > tr[data-row-active="true"],
+.sf-canonical-table > tbody > tr.row-active,
+tr[data-row-active="true"],
+tr.row-active {
+  background-color: rgba(254, 243, 199, 0.85) !important;
+}
+.dark .sf-canonical-table > tbody > tr[data-row-active="true"],
+.dark .sf-canonical-table > tbody > tr.row-active,
+.dark tr[data-row-active="true"],
+.dark tr.row-active {
+  background-color: rgba(120, 53, 15, 0.4) !important;
+}

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { IconChevronLeft, IconChevronRight, IconInbox } from "@tabler/icons-react";
+import { IconBolt, IconChevronLeft, IconChevronRight, IconInbox } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import {
@@ -212,14 +212,33 @@ function inspectAndTransformNode(
       activeIndices.length === totalOriginalCols &&
       activeIndices.every((val, i) => val === i);
 
-    if (isIdentityOrder) {
-      return node;
-    }
+    const renderThCell = (origIdx: number) => {
+      const th = thNodes[origIdx];
+      const meta = discovered[origIdx];
+      if (!meta?.locked) {
+        return th;
+      }
+      return React.cloneElement(
+        th,
+        {
+          ...th.props,
+          title: th.props.title || "Ações",
+          "aria-label": th.props["aria-label"] || "Ações",
+        },
+        <span
+          className="inline-flex h-3.5 items-center justify-center leading-none align-middle"
+          title="Ações"
+        >
+          <IconBolt size={13} stroke={2} className="text-muted-foreground" />
+          <span className="sr-only">Ações</span>
+        </span>
+      );
+    };
 
     const newHeaderTr = React.cloneElement(
       headerTr,
       headerTr.props,
-      activeIndices.map((origIdx) => thNodes[origIdx])
+      activeIndices.map((origIdx) => renderThCell(origIdx))
     );
     const newTheadRows = [...theadRows];
     newTheadRows[headerTrIdx] = newHeaderTr;
@@ -228,6 +247,9 @@ function inspectAndTransformNode(
     const newTableChildren = tableChildren.map((section, sIdx) => {
       if (sIdx === theadIdx) {
         return newThead;
+      }
+      if (isIdentityOrder) {
+        return section;
       }
       if (
         React.isValidElement(section) &&
@@ -274,7 +296,15 @@ function inspectAndTransformNode(
       return section;
     });
 
-    return React.cloneElement(node, tableProps, newTableChildren);
+    const tableClassName = cn(
+      (tableProps as { className?: string }).className,
+      "sf-canonical-table"
+    );
+    return React.cloneElement(
+      node,
+      { ...tableProps, className: tableClassName },
+      newTableChildren
+    );
   }
 
   const elProps = node.props as { children?: React.ReactNode };

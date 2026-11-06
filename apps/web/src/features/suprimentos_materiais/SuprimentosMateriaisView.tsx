@@ -50,6 +50,8 @@ export function SuprimentosMateriaisView() {
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [tabFilter, setTabFilter] = useState<"all" | "serial" | "no_serial" | "blocked">("all");
+  const [selectedRequesterId, setSelectedRequesterId] = useState<string>("");
+  const autoSelectedRequesterRef = React.useRef(false);
 
   // Modal de cadastro/edição
   const [modalOpen, setModalOpen] = useState(false);
@@ -88,7 +90,46 @@ export function SuprimentosMateriaisView() {
   const materials = data?.materials || [];
   const units = data?.units || [];
   const departments = data?.departments || [];
+  const depots = data?.depots || [];
   const persons = data?.persons || [];
+
+  // Solicitantes que possuem ao menos um depósito ativo vinculado
+  const requestersWithDepots = useMemo(() => {
+    const requesterIdsWithDepot = new Set(
+      depots
+        .filter((d) => d.is_active !== false && d.requester_person_id)
+        .map((d) => String(d.requester_person_id))
+    );
+    return persons.filter((p) => requesterIdsWithDepot.has(String(p.id)));
+  }, [persons, depots]);
+
+  // Caso haja apenas 1 solicitante com depósito, ele já vem pré-selecionado automaticamente
+  useEffect(() => {
+    if (requestersWithDepots.length === 1 && !autoSelectedRequesterRef.current) {
+      autoSelectedRequesterRef.current = true;
+      setSelectedRequesterId(requestersWithDepots[0].id);
+    }
+  }, [requestersWithDepots]);
+
+  const selectedRequester = useMemo(
+    () => requestersWithDepots.find((r) => r.id === selectedRequesterId) || null,
+    [requestersWithDepots, selectedRequesterId]
+  );
+
+  const getMaterialRequesterCodes = useCallback(
+    (mat: SuprimentosMaterial): SuprimentosRequesterCode[] => {
+      if (!selectedRequester) return [];
+      const reqNameLower = selectedRequester.name.trim().toLowerCase();
+      return (mat.requester_codes || []).filter((rc) => {
+        if (!rc.code || !rc.code.trim()) return false;
+        if (rc.requester_person_id && rc.requester_person_id === selectedRequester.id) {
+          return true;
+        }
+        return (rc.requester_name || "").trim().toLowerCase() === reqNameLower;
+      });
+    },
+    [selectedRequester]
+  );
 
   const filteredMaterials = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -97,7 +138,10 @@ export function SuprimentosMateriaisView() {
       if (tabFilter === "no_serial" && m.has_serial_number) return false;
       if (tabFilter === "blocked" && !m.is_blocked) return false;
       if (!q) return true;
-      const reqMatch = (m.requester_codes || []).some(
+      const relevantCodes = selectedRequester
+        ? getMaterialRequesterCodes(m)
+        : m.requester_codes || [];
+      const reqMatch = relevantCodes.some(
         (rc) =>
           (rc.code || "").toLowerCase().includes(q) ||
           (rc.requester_name || "").toLowerCase().includes(q)
@@ -112,7 +156,7 @@ export function SuprimentosMateriaisView() {
         reqMatch
       );
     });
-  }, [materials, tabFilter, search]);
+  }, [materials, tabFilter, search, selectedRequester, getMaterialRequesterCodes]);
 
   const openModal = (mat?: SuprimentosMaterial) => {
     if (mat) {
@@ -259,30 +303,53 @@ export function SuprimentosMateriaisView() {
         onReset={() => {
           setSearch("");
           setTabFilter("all");
+          if (requestersWithDepots.length === 1) {
+            setSelectedRequesterId(requestersWithDepots[0].id);
+          } else {
+            setSelectedRequesterId("");
+          }
         }}
       >
-        <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
-          {[
-            { id: "all", label: "Todos" },
-            { id: "serial", label: "Serializados" },
-            { id: "no_serial", label: "Não Serializados" },
-            { id: "blocked", label: "Bloqueados" },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() =>
-                setTabFilter(t.id as "all" | "serial" | "no_serial" | "blocked")
-              }
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                tabFilter === t.id
-                  ? "bg-background text-primary shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+            {[
+              { id: "all", label: "Todos" },
+              { id: "serial", label: "Serializados" },
+              { id: "no_serial", label: "Não Serializados" },
+              { id: "blocked", label: "Bloqueados" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() =>
+                  setTabFilter(t.id as "all" | "serial" | "no_serial" | "blocked")
+                }
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                  tabFilter === t.id
+                    ? "bg-background text-primary shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {requestersWithDepots.length > 0 && (
+            <select
+              value={selectedRequesterId}
+              onChange={(e) => setSelectedRequesterId(e.target.value)}
+              aria-label="Filtrar por Solicitante"
+              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
             >
-              {t.label}
-            </button>
-          ))}
+              <option value="">-- Sem solicitante --</option>
+              {requestersWithDepots.map((req) => (
+                <option key={req.id} value={req.id}>
+                  Solicitante: {req.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </ListingFilters>
 
@@ -306,7 +373,9 @@ export function SuprimentosMateriaisView() {
                 <tr>
                   <th className="py-2.5 px-3 w-12 text-center">Ações</th>
                   <th className="py-2.5 px-3 w-32">Código SKU</th>
-                  <th className="py-2.5 px-3 w-40">Cód. Solicitante</th>
+                  {selectedRequester && (
+                    <th className="py-2.5 px-3 w-40">Cód. Solicitante</th>
+                  )}
                   <th className="py-2.5 px-3">Descrição do Material</th>
                   <th className="py-2.5 px-3 w-44">Departamento</th>
                   <th className="py-2.5 px-3 w-16 text-center">UN</th>
@@ -316,51 +385,55 @@ export function SuprimentosMateriaisView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filteredMaterials.map((mat) => (
-                  <tr key={mat.id} className="hover:bg-muted/30 transition-colors">
-                    <td className="py-2 px-3 text-center">
-                      <ActionMenu align="left">
-                        <ActionMenuItem
-                          icon={<IconEdit size={14} />}
-                          onClick={() => openModal(mat)}
-                        >
-                          Editar Material
-                        </ActionMenuItem>
-                        <ActionMenuDivider />
-                        <ActionMenuItem
-                          icon={<IconTrash size={14} />}
-                          variant="danger"
-                          onClick={() => handleDelete(mat)}
-                        >
-                          Excluir Material
-                        </ActionMenuItem>
-                      </ActionMenu>
-                    </td>
-                    <td className="py-2 px-3 font-mono font-semibold">
-                      <div>{mat.code}</div>
-                      {mat.code_own && mat.code_own !== mat.code && (
-                        <div className="text-[10px] text-muted-foreground">
-                          Próprio: {mat.code_own}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2 px-3 font-mono text-xs">
-                      {mat.requester_codes && mat.requester_codes.length > 0 ? (
-                        <div>
-                          <div className="font-semibold text-foreground">
-                            {mat.requester_codes[0].code}
+                {filteredMaterials.map((mat) => {
+                  const reqCodes = getMaterialRequesterCodes(mat);
+                  return (
+                    <tr key={mat.id} className="transition-colors">
+                      <td className="py-2 px-3 text-center">
+                        <ActionMenu align="left">
+                          <ActionMenuItem
+                            icon={<IconEdit size={14} />}
+                            onClick={() => openModal(mat)}
+                          >
+                            Editar Material
+                          </ActionMenuItem>
+                          <ActionMenuDivider />
+                          <ActionMenuItem
+                            icon={<IconTrash size={14} />}
+                            variant="danger"
+                            onClick={() => handleDelete(mat)}
+                          >
+                            Excluir Material
+                          </ActionMenuItem>
+                        </ActionMenu>
+                      </td>
+                      <td className="py-2 px-3 font-mono font-semibold">
+                        <div>{mat.code}</div>
+                        {mat.code_own && mat.code_own !== mat.code && (
+                          <div className="text-[10px] text-muted-foreground">
+                            Próprio: {mat.code_own}
                           </div>
-                          <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
-                            {mat.requester_codes[0].requester_name || "Solicitante"}
-                            {mat.requester_codes.length > 1
-                              ? ` (+${mat.requester_codes.length - 1})`
-                              : ""}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      {selectedRequester && (
+                        <td className="py-2 px-3 font-mono text-xs">
+                          {reqCodes.length > 0 ? (
+                            <div>
+                              <div className="font-semibold text-foreground">
+                                {reqCodes[0].code}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                                {selectedRequester.name}
+                                {reqCodes.length > 1
+                                  ? ` (+${reqCodes.length - 1})`
+                                  : ""}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
                       )}
-                    </td>
                     <td className="py-2 px-3">
                       <div className="font-medium text-foreground">{mat.name}</div>
                       {mat.short_name && (
@@ -396,7 +469,8 @@ export function SuprimentosMateriaisView() {
                       {formatQty(mat.total_balance)}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

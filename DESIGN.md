@@ -131,11 +131,11 @@
 
 ## 6. Tabelas e Grids Canônicas (`<DataTableCard />`)
 
-1. **Coluna de Ações Fixa na Extremidade Esquerda (`w-12` / `50px`):**
-   - A primeira coluna à esquerda (`<th>Ações</th>`) é reservada exclusivamente ao `<ActionMenu />` (Kebab `32x32px`), garantindo posição previsível mesmo em tabelas largas.
-2. **Zebra Striping Suave e Destaque em Amarelo da Linha Ativa (`.row-active`):**
-   - Linhas alternam sutilmente entre `bg-card` e `bg-muted/25`, com hover em `bg-muted/50`.
-   - Quando o operador abre o menu Kebab de uma linha ou seleciona o registro, a linha inteira recebe destaque em **amarelo suave** (`bg-amber-50/90 dark:bg-amber-950/30`), identificando sem ambiguidade qual linha está sendo manipulada.
+1. **Coluna de Ações Fixa na Extremidade Esquerda (`w-12` / `50px`) com Ícone de Raio (`<IconBolt />`):**
+   - A primeira coluna à esquerda (`<th>Ações</th>`) é reservada exclusivamente ao `<ActionMenu />` (Kebab `32x32px`), e seu cabeçalho é representado automaticamente por um ícone de raio pequeno (`<IconBolt size={13} />` com `<span className="sr-only">Ações</span>`) sem distorcer a altura padrão da linha de título.
+2. **Zebra Striping Suave e Destaque em Cor Suave da Linha Ativa (`[data-row-active="true"]` / `.row-active`):**
+   - Linhas de todas as tabelas canônicas (`.sf-canonical-table`) alternam sutilmente entre `bg-card` (ímpares) e `bg-muted/35` (pares), com hover em `bg-muted/65`.
+   - Ao clicar no botão Kebab (`<ActionMenu />`) de qualquer linha, o `<ActionMenu />` marca automaticamente a `<tr>` com `data-row-active="true"`, destacando toda a linha em **amarelo suave** (`rgba(254, 243, 199, 0.85)` no modo claro / `rgba(120, 53, 15, 0.4)` no modo escuro) para posicionar o operador na leitura simples da tela.
 3. **Rodapé de Paginação Externo ao Card da Tabela:**
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
 4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`):**
