@@ -695,7 +695,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     appId: "suprimentos",
     slug: "inventario",
     aliases: ["stock_inventory", "balanco", "inventario-depositos"],
-    label: "Inventário de Depósitos",
+    label: "Inventários",
     icon: IconClipboardList,
     exportName: "SuprimentosInventarioView",
     category: "addon",
