@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { AppLauncher } from "@/components/ui/app-launcher";
@@ -9,12 +9,15 @@ import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import {
-  getAppWindowName,
+  closeSessionAppTab,
   openOrFocusAppTab,
+  type SessionAppTab,
   updateDocumentFavicon,
   updateDocumentTitle,
   useRegisterActiveAppTab,
   useRouter,
+  useSessionAppTabs,
+  writeSessionAppTabs,
 } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -41,6 +44,7 @@ import {
   IconPlus,
   IconSun,
   IconUserEdit,
+  IconX,
 } from "@tabler/icons-react";
 
 const STORAGE_PRIMARY_COLLAPSED_KEY = "softforge_primary_sidebar_collapsed";
@@ -222,9 +226,96 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     navigate,
   ]);
 
-  // Registra a aba ativa (window.name = "softforge-app-<appId>" + BroadcastChannel/localStorage)
-  // para evitar abertura duplicada pelo AppLauncher
+  // Registra a aba ativa na barra de abas internas da sessão (memorizando a última tela visitada por App)
   useRegisterActiveAppTab(activeAppId, pathname, navigate);
+
+  const sessionTabs = useSessionAppTabs();
+  const loadedWorkspaceTabsRef = useRef<string | null>(null);
+  const lastSavedTabsJsonRef = useRef<string>("");
+
+  // Carrega as abas abertas persistidas no banco de dados (workspace_members.open_tabs) para reproduzir em qualquer navegador
+  useEffect(() => {
+    if (!activeWorkspace) {
+      loadedWorkspaceTabsRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const wsId = activeWorkspace.id;
+
+    (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{ tabs?: SessionAppTab[] }>(
+          `/api/v1/workspaces/${wsId}/session-tabs`
+        );
+        if (cancelled) return;
+        const dbTabs = Array.isArray(res.data?.tabs) ? res.data.tabs : [];
+
+        // Se o usuário abriu diretamente uma rota de módulo (activeAppId !== "home"), garante que ela esteja presente
+        let merged = [...dbTabs];
+        if (activeAppId !== "home" && pathname && pathname !== "/") {
+          const idx = merged.findIndex((t) => t.app_id === activeAppId);
+          if (idx >= 0) {
+            merged[idx] = { app_id: activeAppId, last_path: pathname };
+          } else {
+            merged.push({ app_id: activeAppId, last_path: pathname });
+          }
+        }
+
+        const written = writeSessionAppTabs(merged);
+        lastSavedTabsJsonRef.current = JSON.stringify(written);
+        loadedWorkspaceTabsRef.current = wsId;
+      } catch {
+        if (!cancelled) {
+          loadedWorkspaceTabsRef.current = wsId;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace?.id]);
+
+  // Persiste no banco de dados sempre que a lista de abas abertas ou a última rota de um App mudar
+  useEffect(() => {
+    if (!activeWorkspace || loadedWorkspaceTabsRef.current !== activeWorkspace.id) {
+      return;
+    }
+    const serialized = JSON.stringify(sessionTabs);
+    if (serialized === lastSavedTabsJsonRef.current) {
+      return;
+    }
+    lastSavedTabsJsonRef.current = serialized;
+
+    const timer = window.setTimeout(() => {
+      AXIOS_INSTANCE.put(`/api/v1/workspaces/${activeWorkspace.id}/session-tabs`, {
+        tabs: sessionTabs,
+      }).catch(() => {
+        // Fallback silencioso
+      });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [sessionTabs, activeWorkspace]);
+
+  const handleCloseAppTab = useCallback(
+    (appIdToClose: string, e?: React.MouseEvent) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      const remaining = closeSessionAppTab(appIdToClose);
+      if (activeAppId === appIdToClose) {
+        const nextTab = remaining[remaining.length - 1];
+        if (nextTab?.last_path) {
+          navigate(nextTab.last_path);
+        } else {
+          navigate("/app/home/inicio");
+        }
+      }
+    },
+    [activeAppId, navigate]
+  );
 
   // Atualiza título e favicon da aba do navegador dinamicamente com o módulo (App/Slice) ativo
   useEffect(() => {
@@ -698,7 +789,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           <div className="flex items-center gap-2">
             <a
               href="/app/home/inicio"
-              target={activeAppId !== "home" ? getAppWindowName("home") : undefined}
               onClick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                   e.preventDefault();
@@ -744,6 +834,60 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             <NotificationBell onOpenFullView={() => navigate("/notificacoes")} />
           </div>
         </header>
+
+        {/* Barra de Abas Internas por Aplicativo (visível quando há ao menos 1 App aberto além da Home) */}
+        {sessionTabs.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="Aplicativos abertos na sessão"
+            className="h-10 border-b border-border bg-muted/30 px-6 flex items-center gap-1.5 overflow-x-auto shrink-0"
+          >
+            {sessionTabs.map((tab) => {
+              const appMeta = getAppMetadata(tab.app_id);
+              const TabIcon = appMeta.icon;
+              const isTabActive = activeAppId === tab.app_id;
+
+              return (
+                <div
+                  key={tab.app_id}
+                  role="tab"
+                  aria-selected={isTabActive}
+                  onClick={() => navigate(tab.last_path)}
+                  title={`${appMeta.label} (${tab.last_path})`}
+                  className={`group inline-flex h-7 items-center gap-2 rounded-md border pl-2.5 pr-1.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
+                    isTabActive
+                      ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
+                      : "border-border bg-background/70 text-muted-foreground hover:bg-card hover:text-foreground"
+                  }`}
+                >
+                  <TabIcon
+                    size={14}
+                    stroke={isTabActive ? 2.1 : 1.75}
+                    className={
+                      isTabActive
+                        ? "text-primary shrink-0"
+                        : "text-muted-foreground group-hover:text-foreground shrink-0"
+                    }
+                  />
+                  <span className="truncate max-w-[140px]">{appMeta.label}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => handleCloseAppTab(tab.app_id, e)}
+                    title={`Fechar aba ${appMeta.label}`}
+                    aria-label={`Fechar aba ${appMeta.label}`}
+                    className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
+                      isTabActive
+                        ? "text-primary/70 hover:bg-primary/15 hover:text-primary"
+                        : "text-muted-foreground/70 hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <IconX size={12} stroke={2} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Área abaixo da Topbar: Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo) + Dynamic Body */}
         <div className="flex-1 flex min-w-0">

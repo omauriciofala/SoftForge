@@ -110,237 +110,175 @@ export function updateDocumentTitle(sectionTitle?: string, workspaceName?: strin
   document.title = sectionTitle ? `${sectionTitle} — ${brand}` : brand;
 }
 
-const APP_TABS_STORAGE_KEY = "softforge_open_app_tabs_v1";
-const APP_TABS_CHANNEL_NAME = "softforge_app_tabs_v1";
-const APP_TAB_TTL_MS = 15000;
+const SESSION_TABS_STORAGE_KEY = "softforge_session_app_tabs_v2";
+const SESSION_TABS_EVENT = "softforge:in-app-tabs-changed";
 
-interface OpenAppTabEntry {
-  tabId: string;
-  appId: string;
-  pathname: string;
-  updatedAt: number;
+export interface SessionAppTab {
+  app_id: string;
+  last_path: string;
 }
 
-let currentSessionTabId: string | null = null;
-function getSessionTabId(): string {
-  if (!currentSessionTabId) {
-    currentSessionTabId = `tab_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
-  }
-  return currentSessionTabId;
-}
+let inMemorySessionTabs: SessionAppTab[] | null = null;
 
 export function getAppWindowName(appId: string): string {
   const normalized = (appId || "core").trim().toLowerCase();
   return `softforge-app-${normalized}`;
 }
 
-function readOpenAppTabsMap(): Record<string, OpenAppTabEntry> {
-  if (typeof window === "undefined") return {};
+export function readSessionAppTabs(): SessionAppTab[] {
+  if (typeof window === "undefined") return [];
+  if (inMemorySessionTabs) return inMemorySessionTabs;
   try {
-    const raw = window.localStorage.getItem(APP_TABS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, OpenAppTabEntry>;
-    const now = Date.now();
-    const valid: Record<string, OpenAppTabEntry> = {};
-    for (const [k, entry] of Object.entries(parsed)) {
-      if (entry && typeof entry.updatedAt === "number" && now - entry.updatedAt < APP_TAB_TTL_MS) {
-        valid[k] = entry;
+    const raw = window.localStorage.getItem(SESSION_TABS_STORAGE_KEY);
+    if (!raw) {
+      inMemorySessionTabs = [];
+      return [];
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      inMemorySessionTabs = [];
+      return [];
+    }
+    const seen = new Set<string>();
+    const valid: SessionAppTab[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const appId = String(item.app_id || "").trim().toLowerCase();
+      const lastPath = String(item.last_path || "").trim();
+      if (appId && lastPath && appId !== "home" && !seen.has(appId)) {
+        seen.add(appId);
+        valid.push({ app_id: appId, last_path: lastPath });
       }
     }
+    inMemorySessionTabs = valid;
     return valid;
   } catch {
-    return {};
+    inMemorySessionTabs = [];
+    return [];
   }
 }
 
-function writeOpenAppTabEntry(appId: string, pathname: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    const tabId = getSessionTabId();
-    const map = readOpenAppTabsMap();
-    map[tabId] = {
-      tabId,
-      appId: (appId || "core").toLowerCase(),
-      pathname,
-      updatedAt: Date.now(),
-    };
-    window.localStorage.setItem(APP_TABS_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Fallback silencioso
-  }
-}
-
-function removeOpenAppTabEntry(): void {
-  if (typeof window === "undefined") return;
-  try {
-    const tabId = getSessionTabId();
-    const map = readOpenAppTabsMap();
-    if (map[tabId]) {
-      delete map[tabId];
-      window.localStorage.setItem(APP_TABS_STORAGE_KEY, JSON.stringify(map));
+export function writeSessionAppTabs(
+  tabs: SessionAppTab[],
+  emitEvent = true
+): SessionAppTab[] {
+  if (typeof window === "undefined") return [];
+  const seen = new Set<string>();
+  const deduped: SessionAppTab[] = [];
+  for (const item of tabs) {
+    const appId = String(item.app_id || "").trim().toLowerCase();
+    const lastPath = String(item.last_path || "").trim();
+    if (appId && lastPath && appId !== "home" && !seen.has(appId)) {
+      seen.add(appId);
+      deduped.push({ app_id: appId, last_path: lastPath });
     }
+  }
+  inMemorySessionTabs = deduped;
+  try {
+    window.localStorage.setItem(SESSION_TABS_STORAGE_KEY, JSON.stringify(deduped));
   } catch {
     // Fallback silencioso
   }
+  if (emitEvent) {
+    window.dispatchEvent(new CustomEvent(SESSION_TABS_EVENT, { detail: deduped }));
+  }
+  return deduped;
+}
+
+export function upsertSessionAppTab(
+  appId: string,
+  lastPath: string
+): SessionAppTab[] {
+  const normalizedAppId = (appId || "").trim().toLowerCase();
+  if (!normalizedAppId || normalizedAppId === "home" || !lastPath) {
+    return readSessionAppTabs();
+  }
+  const current = readSessionAppTabs();
+  const idx = current.findIndex((t) => t.app_id === normalizedAppId);
+  if (idx >= 0) {
+    if (current[idx].last_path === lastPath) {
+      return current;
+    }
+    const next = [...current];
+    next[idx] = { app_id: normalizedAppId, last_path: lastPath };
+    return writeSessionAppTabs(next);
+  }
+  return writeSessionAppTabs([
+    ...current,
+    { app_id: normalizedAppId, last_path: lastPath },
+  ]);
+}
+
+export function closeSessionAppTab(appId: string): SessionAppTab[] {
+  const normalizedAppId = (appId || "").trim().toLowerCase();
+  const current = readSessionAppTabs();
+  const next = current.filter((t) => t.app_id !== normalizedAppId);
+  return writeSessionAppTabs(next);
 }
 
 export function getOpenAppIds(): Set<string> {
-  const map = readOpenAppTabsMap();
-  const ids = new Set<string>();
-  for (const entry of Object.values(map)) {
-    if (entry.appId) {
-      ids.add(entry.appId);
-    }
-  }
-  return ids;
+  return new Set(readSessionAppTabs().map((t) => t.app_id));
+}
+
+export function useSessionAppTabs(): SessionAppTab[] {
+  const [tabs, setTabs] = useState<SessionAppTab[]>(() => readSessionAppTabs());
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setTabs(readSessionAppTabs());
+
+    const handleCustom = () => {
+      setTabs([...readSessionAppTabs()]);
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_TABS_STORAGE_KEY) {
+        inMemorySessionTabs = null;
+        setTabs([...readSessionAppTabs()]);
+      }
+    };
+
+    window.addEventListener(SESSION_TABS_EVENT, handleCustom);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener(SESSION_TABS_EVENT, handleCustom);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
+
+  return tabs;
 }
 
 export function useRegisterActiveAppTab(
   activeAppId: string,
   pathname: string,
-  navigate: (to: string, options?: NavigateOptions) => void
+  _navigate: (to: string, options?: NavigateOptions) => void
 ): void {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const normalizedAppId = (activeAppId || "core").toLowerCase();
-
-    // Nomeia a aba atual para que `window.open("", "softforge-app-<appId>")` possa focá-la sem recarregar
-    window.name = getAppWindowName(normalizedAppId);
-    writeOpenAppTabEntry(normalizedAppId, pathname);
-
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      try {
-        channel = new BroadcastChannel(APP_TABS_CHANNEL_NAME);
-        channel.postMessage({
-          type: "TAB_HEARTBEAT",
-          tabId: getSessionTabId(),
-          appId: normalizedAppId,
-          pathname,
-        });
-
-        channel.onmessage = (event) => {
-          const msg = event.data;
-          if (!msg || typeof msg !== "object") return;
-          if (msg.type === "NAVIGATE_APP" && msg.appId === normalizedAppId && msg.targetHref) {
-            navigate(msg.targetHref);
-            window.focus();
-          } else if (msg.type === "QUERY_TABS") {
-            writeOpenAppTabEntry(normalizedAppId, pathname);
-            channel?.postMessage({
-              type: "TAB_HEARTBEAT",
-              tabId: getSessionTabId(),
-              appId: normalizedAppId,
-              pathname,
-            });
-          }
-        };
-      } catch {
-        channel = null;
-      }
+    if (normalizedAppId !== "home" && pathname && pathname !== "/") {
+      upsertSessionAppTab(normalizedAppId, pathname);
     }
-
-    const heartbeatTimer = window.setInterval(() => {
-      writeOpenAppTabEntry(normalizedAppId, pathname);
-    }, 4000);
-
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible") {
-        window.name = getAppWindowName(normalizedAppId);
-        writeOpenAppTabEntry(normalizedAppId, pathname);
-      }
-    };
-
-    const handleUnload = () => {
-      removeOpenAppTabEntry();
-      try {
-        channel?.postMessage({
-          type: "TAB_CLOSED",
-          tabId: getSessionTabId(),
-          appId: normalizedAppId,
-        });
-      } catch {
-        // Ignora
-      }
-    };
-
-    window.addEventListener("focus", handleVisibilityOrFocus);
-    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-    window.addEventListener("beforeunload", handleUnload);
-    window.addEventListener("pagehide", handleUnload);
-
-    return () => {
-      window.clearInterval(heartbeatTimer);
-      window.removeEventListener("focus", handleVisibilityOrFocus);
-      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-      window.removeEventListener("beforeunload", handleUnload);
-      window.removeEventListener("pagehide", handleUnload);
-      try {
-        channel?.close();
-      } catch {
-        // Ignora
-      }
-    };
-  }, [activeAppId, pathname, navigate]);
+  }, [activeAppId, pathname]);
 }
 
-export function useOpenAppTabs(trigger?: boolean): Set<string> {
-  const [openApps, setOpenApps] = useState<Set<string>>(() => getOpenAppIds());
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setOpenApps(getOpenAppIds());
-
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      try {
-        channel = new BroadcastChannel(APP_TABS_CHANNEL_NAME);
-        if (trigger) {
-          channel.postMessage({ type: "QUERY_TABS" });
-        }
-        channel.onmessage = () => {
-          setOpenApps(getOpenAppIds());
-        };
-      } catch {
-        channel = null;
-      }
-    }
-
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === APP_TABS_STORAGE_KEY) {
-        setOpenApps(getOpenAppIds());
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-
-    return () => {
-      window.removeEventListener("storage", handleStorage);
-      try {
-        channel?.close();
-      } catch {
-        // Ignora
-      }
-    };
-  }, [trigger]);
-
-  return openApps;
+export function useOpenAppTabs(_trigger?: boolean): Set<string> {
+  const tabs = useSessionAppTabs();
+  return useMemo(() => new Set(tabs.map((t) => t.app_id)), [tabs]);
 }
 
 export interface OpenOrFocusAppTabOptions {
   currentAppId?: string;
-  /** Quando o operador seleciona uma sub-tela específica via busca Ctrl+K */
+  /** Quando o operador seleciona uma sub-tela específica via busca Ctrl+K ou Startpage */
   navigateToSliceHref?: string;
   onSameTabNavigate?: (href: string) => void;
 }
 
 /**
- * Abre um App do Sistema ou leva o operador diretamente para a aba onde esse App já está aberto:
- * 1. Se o App clicado já é o App ativo da aba atual (`appId === currentAppId`), não abre nova aba:
- *    mantém a tela atual (ou navega via SPA caso tenha selecionado uma fatia específica via Ctrl+K).
- * 2. Se o App clicado está aberto em outra aba nomeada (`softforge-app-<appId>`), reutiliza e foca
- *    a aba existente preservando seu estado/rota atual (e caso `navigateToSliceHref` seja informado,
- *    envia comando via `BroadcastChannel` para navegar via SPA dentro daquela aba sem reload).
- * 3. Caso ainda não exista uma aba aberta para esse App, abre e nomeia a aba (`softforge-app-<appId>`).
+ * Abre ou alterna para a aba interna do Aplicativo dentro do próprio sistema (SPA):
+ * - Memoriza a última rota interna visitada em cada App (`last_path`).
+ * - Se o App já estiver aberto na barra de abas internas e nenhuma sub-rota explícita
+ *   tiver sido solicitada (`navigateToSliceHref`), restaura a última tela visitada (`last_path`).
  */
 export function openOrFocusAppTab(
   appId: string,
@@ -349,54 +287,24 @@ export function openOrFocusAppTab(
 ): void {
   if (typeof window === "undefined") return;
   const normalizedTargetAppId = (appId || "core").toLowerCase();
-  const normalizedCurrentAppId = (options?.currentAppId || "").toLowerCase();
+  const existingTab = readSessionAppTabs().find(
+    (t) => t.app_id === normalizedTargetAppId
+  );
 
-  // Caso 1: O App já está aberto na própria aba atual
-  if (normalizedCurrentAppId && normalizedTargetAppId === normalizedCurrentAppId) {
-    if (options?.navigateToSliceHref && options?.onSameTabNavigate) {
-      options.onSameTabNavigate(options.navigateToSliceHref);
-    }
+  const targetUrl =
+    options?.navigateToSliceHref || existingTab?.last_path || defaultHref;
+
+  if (normalizedTargetAppId !== "home") {
+    upsertSessionAppTab(normalizedTargetAppId, targetUrl);
+  }
+
+  if (options?.onSameTabNavigate) {
+    options.onSameTabNavigate(targetUrl);
     return;
   }
 
-  const targetWindowName = getAppWindowName(normalizedTargetAppId);
-  const targetUrl = options?.navigateToSliceHref || defaultHref;
-
-  // Se o operador escolheu uma sub-tela específica via Ctrl+K e a aba já existe, avisa via BroadcastChannel
-  if (options?.navigateToSliceHref && typeof BroadcastChannel !== "undefined") {
-    try {
-      const ch = new BroadcastChannel(APP_TABS_CHANNEL_NAME);
-      ch.postMessage({
-        type: "NAVIGATE_APP",
-        appId: normalizedTargetAppId,
-        targetHref: options.navigateToSliceHref,
-      });
-      ch.close();
-    } catch {
-      // Ignora
-    }
-  }
-
-  // Tenta localizar/focar a aba nomeada existente sem recarregá-la (`url = ""`)
-  const win = window.open("", targetWindowName);
-  if (win) {
-    try {
-      const existingHref = win.location.href;
-      const isBlankOrNew = !existingHref || existingHref === "about:blank";
-      if (isBlankOrNew) {
-        // Aba acabou de ser criada porque ainda não estava aberta -> carrega a rota inicial do App
-        win.location.replace(targetUrl);
-      }
-    } catch {
-      // Caso o navegador restrinja leitura de location, garante carregamento da URL
-      win.location.href = targetUrl;
-    }
-    win.focus();
-    return;
-  }
-
-  // Fallback caso `window.open("", targetWindowName)` retorne null
-  window.open(targetUrl, targetWindowName);
+  window.history.pushState(null, "", targetUrl);
+  window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
 const RouterContext = createContext<RouterContextValue | undefined>(undefined);
