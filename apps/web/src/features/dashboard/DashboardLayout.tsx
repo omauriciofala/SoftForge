@@ -938,7 +938,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                 />
               )}
 
-              <main className="flex-1 p-6 bg-background min-w-0">
+              <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
                 <div className="max-w-6xl mx-auto space-y-6">
                   {!activeWorkspace ? (
                     <Card className="text-center py-16 border-border shadow-sm">

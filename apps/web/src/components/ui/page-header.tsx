@@ -29,10 +29,9 @@ export interface PageHeaderProps {
 }
 
 /**
- * Topo de Página Canônico no Padrão Tabler (com divisor inferior 'border-b border-border pb-4').
- * Renderizado diretamente sobre o fundo da página (sem caixa de Card), com
- * h1 de alto contraste (sem ícone duplicado) e subtítulo em 1 linha à esquerda,
- * ações contextuais à direita e botão de engrenagem exclusivo para Owner abrindo o Drawer Central do Slice.
+ * Topo de Página Compacto no Padrão Tabler:
+ * - O título e subtítulo permanecem apenas para leitores de tela (`sr-only`), pois o Breadcrumb na Topbar já identifica a tela.
+ * - Exibe no canto superior direito apenas as ações da página (quando houver) e o botão de engrenagem (`h-8 w-8`) no mesmo estilo de `/app/home/inicio`.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
@@ -71,48 +70,40 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       : routeSliceSegment || "");
   const isOwner = activeWorkspace?.role === "owner";
   const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
+  const hasActions = Boolean(actions);
 
   return (
     <>
-      <div
-        className={cn(
-          "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4",
-          className
-        )}
-      >
-        <div className="min-w-0 space-y-0.5">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
-            {title}
-          </h1>
-          {subtitle && (
-            <p
-              className="text-xs sm:text-sm text-muted-foreground truncate"
-              title={subtitle}
-            >
-              {subtitle}
-            </p>
-          )}
-        </div>
-
-        {(actions || showOwnerGear) && (
-          <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
-            {actions}
-            {showOwnerGear && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setIsSliceDrawerOpen(true)}
-                title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
-                aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
-                className="h-8 w-8 p-0 text-muted-foreground hover:text-primary hover:border-primary/50 shadow-2xs"
-              >
-                <IconSettings size={16} stroke={1.9} />
-              </Button>
-            )}
-          </div>
+      <div className="sr-only">
+        <h1>{title}</h1>
+        {subtitle && (
+          <p className="text-muted-foreground truncate" title={subtitle}>
+            {subtitle}
+          </p>
         )}
       </div>
+
+      {(hasActions || showOwnerGear) && (
+        <div
+          className={cn(
+            "flex flex-wrap items-center justify-end gap-2 -mb-2",
+            className
+          )}
+        >
+          {actions}
+          {showOwnerGear && (
+            <button
+              type="button"
+              onClick={() => setIsSliceDrawerOpen(true)}
+              title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
+              aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+            >
+              <IconSettings size={16} stroke={1.8} />
+            </button>
+          )}
+        </div>
+      )}
 
       {showOwnerGear && (
         <SliceSettingsDrawer
@@ -143,22 +134,20 @@ export const ListingHeader: React.FC<ListingHeaderProps> = ({
   actions,
   ...props
 }) => {
-  return (
-    <PageHeader
-      {...props}
-      actions={
-        <>
-          {actions}
-          {primaryActionLabel && (
-            <Button size="sm" onClick={onPrimaryAction} className="gap-1.5 h-8 text-xs shadow-2xs">
-              {primaryActionIcon ?? <IconPlus size={15} stroke={2} />}
-              <span>{primaryActionLabel}</span>
-            </Button>
-          )}
-        </>
-      }
-    />
-  );
+  const combinedActions =
+    actions || primaryActionLabel ? (
+      <>
+        {actions}
+        {primaryActionLabel && (
+          <Button size="sm" onClick={onPrimaryAction} className="gap-1.5 h-8 text-xs shadow-2xs">
+            {primaryActionIcon ?? <IconPlus size={15} stroke={2} />}
+            <span>{primaryActionLabel}</span>
+          </Button>
+        )}
+      </>
+    ) : undefined;
+
+  return <PageHeader {...props} actions={combinedActions} />;
 };
 
 export interface FilterShortcutTab {
