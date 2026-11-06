@@ -509,7 +509,10 @@ class SuprimentosService:
                 if d.responsible_person_id in person_map
                 else None,
                 requester_person_id=d.requester_person_id,
-                requester_person_name=person_map[d.requester_person_id].name
+                requester_person_name=(
+                    person_map[d.requester_person_id].profile_name
+                    or person_map[d.requester_person_id].name
+                )
                 if d.requester_person_id in person_map
                 else None,
                 owner_type=d.owner_type,
