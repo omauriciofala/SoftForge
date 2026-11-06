@@ -10,7 +10,6 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import {
   closeSessionAppTab,
-  openOrFocusAppTab,
   type SessionAppTab,
   updateDocumentFavicon,
   updateDocumentTitle,
@@ -785,31 +784,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </div>
           </div>
 
-          {/* Acesso Rápido à Home, Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
+          {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
           <div className="flex items-center gap-2">
-            <a
-              href="/app/home/inicio"
-              onClick={(e) => {
-                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                  e.preventDefault();
-                  openOrFocusAppTab("home", "/app/home/inicio", {
-                    currentAppId: activeAppId,
-                    navigateToSliceHref: "/app/home/inicio",
-                    onSameTabNavigate: navigate,
-                  });
-                }
-              }}
-              title="Ir para a Home (/app/home/inicio)"
-              aria-label="Ir para a Home"
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${
-                activeAppId === "home" && activeTab === "startpage"
-                  ? "bg-primary/15 text-primary shadow-2xs"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <IconHome size={18} stroke={1.8} />
-            </a>
-
             <AppLauncher
               apps={registeredApps}
               features={accessibleFeatures}
@@ -835,13 +811,37 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </div>
         </header>
 
-        {/* Barra de Abas Internas por Aplicativo (visível quando há ao menos 1 App aberto além da Home) */}
+        {/* ZONA 2.1: Barra de Abas Internas (44px / h-11, fixa abaixo da Topbar quando há outras abas abertas) */}
         {sessionTabs.length > 0 && (
           <div
             role="tablist"
             aria-label="Aplicativos abertos na sessão"
-            className="h-10 border-b border-border bg-muted/30 px-6 flex items-center gap-1.5 overflow-x-auto shrink-0"
+            className="h-11 sticky top-14 z-20 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center gap-1.5 overflow-x-auto shrink-0 shadow-2xs"
           >
+            {/* Aba fixa Home (exibida sempre que outras abas existirem abertas) */}
+            <div
+              role="tab"
+              aria-selected={activeAppId === "home"}
+              onClick={() => navigate("/app/home/inicio")}
+              title="Home (/app/home/inicio)"
+              className={`group inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
+                activeAppId === "home"
+                  ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
+                  : "border-border bg-background/70 text-muted-foreground hover:bg-card hover:text-foreground"
+              }`}
+            >
+              <IconHome
+                size={14}
+                stroke={activeAppId === "home" ? 2.1 : 1.75}
+                className={
+                  activeAppId === "home"
+                    ? "text-primary shrink-0"
+                    : "text-muted-foreground group-hover:text-foreground shrink-0"
+                }
+              />
+              <span>Home</span>
+            </div>
+
             {sessionTabs.map((tab) => {
               const appMeta = getAppMetadata(tab.app_id);
               const TabIcon = appMeta.icon;
@@ -889,7 +889,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           </div>
         )}
 
-        {/* Área abaixo da Topbar: Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo) + Dynamic Body */}
+        {/* Área abaixo da Topbar e Barra de Abas: Sub-Sidebar Contextual + Dynamic Body */}
         <div className="flex-1 flex min-w-0">
           {activeFeature?.customShellLayout && activeWorkspace ? (
             <ErrorBoundary fallbackTitle="Falha ao carregar visão">
@@ -907,6 +907,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   onNavigate={(to) => navigate(to)}
                   searchPlaceholder={
                     activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
+                  }
+                  className={
+                    sessionTabs.length > 0
+                      ? "top-[100px] h-[calc(100vh-100px)]"
+                      : undefined
                   }
                 />
               )}

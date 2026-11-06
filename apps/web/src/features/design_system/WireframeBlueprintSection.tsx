@@ -28,6 +28,7 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
   onOpenDedicated,
 }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [showTabBar, setShowTabBar] = useState(true);
   const [showSubSidebar, setShowSubSidebar] = useState(false);
   const [showSliceDrawer, setShowSliceDrawer] = useState(false);
 
@@ -106,11 +107,31 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
               </div>
             </div>
 
-            {/* Controles de Painéis Contextuais (Zona 3 e Zona 5) */}
+            {/* Controles de Painéis Contextuais (Zona 2.1, Zona 3 e Zona 5) */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground px-1">
                 Painéis Opcionais:
               </span>
+              <button
+                type="button"
+                onClick={() => setShowTabBar((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-2 h-8 px-3 rounded-lg border text-xs font-medium transition-all",
+                  showTabBar
+                    ? "border-primary bg-primary/10 text-primary shadow-2xs"
+                    : "border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                )}
+              >
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full",
+                    showTabBar ? "bg-primary" : "bg-muted-foreground/40"
+                  )}
+                />
+                <IconLayout size={14} />
+                <span>Zona 2.1 • Barra de Abas (44px)</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowSubSidebar((v) => !v)}
@@ -289,9 +310,6 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 text-[10px] text-muted-foreground">
                     <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
-                      [🏠 Home 32×32]
-                    </span>
-                    <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
                       [⠿ Apps Ctrl+K]
                     </span>
                     <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
@@ -302,6 +320,37 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                     </span>
                   </div>
                 </div>
+
+                {/* ZONA 2.1: BARRA DE ABAS DE APLICATIVOS (sticky top-14 z-20 • h-11 / 44px) */}
+                {showTabBar && (
+                  <div className="min-h-11 w-full border-b-2 border-dashed border-foreground/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-card/95">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded border border-primary bg-primary/10 font-bold text-[10px] text-primary shrink-0">
+                        ZONA 2.1 • BARRA DE ABAS (sticky top-14 z-20)
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        H: <strong className="text-foreground">44px (h-11)</strong> • Padding H:{" "}
+                        <strong className="text-foreground">24px (px-6)</strong> • 1ª aba fixa{" "}
+                        <strong className="text-foreground">[🏠 Home]</strong> + abas da sessão (
+                        <code>workspace_members.open_tabs</code>)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
+                      <span className="rounded border border-dashed border-border bg-background text-muted-foreground px-2 py-0.5">
+                        [🏠 Home]
+                      </span>
+                      <span className="rounded border border-primary/50 bg-primary/10 text-primary font-semibold px-2 py-0.5">
+                        [👥 Pessoas ×]
+                      </span>
+                      <span className="rounded border border-dashed border-border bg-background text-muted-foreground px-2 py-0.5">
+                        [💰 Finanças ×]
+                      </span>
+                      <span className="rounded border border-dashed border-border bg-background text-muted-foreground px-2 py-0.5">
+                        [🎫 Tickets ×]
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 {/* ÁREA ABAIXO DA TOPBAR: [ZONA 3 SUB-SIDEBAR CONTEXTUAL | ZONA 4 MAIN] */}
                 <div className="flex-1 flex min-w-0 relative">
@@ -662,6 +711,18 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   <td className="py-2 px-3 font-mono">Padding H: 24px (px-6) • Botões: 32×32px (h-8 w-8)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                     h-14 sticky top-0 z-20 border-b bg-card/95 px-6
+                  </td>
+                </tr>
+                <tr className="hover:bg-muted/30">
+                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2.1</td>
+                  <td className="py-2 px-3 font-semibold">
+                    Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)
+                  </td>
+                  <td className="py-2 px-3 font-mono">44px (h-11) ou 0px</td>
+                  <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
+                  <td className="py-2 px-3 font-mono">Padding H: 24px (px-6) • Abas: h-7 (28px) gap-1.5</td>
+                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                    h-11 sticky top-14 z-20 border-b bg-card/95 backdrop-blur px-6
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
