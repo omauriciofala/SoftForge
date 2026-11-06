@@ -2,6 +2,11 @@ import * as React from "react";
 import { IconChevronLeft, IconChevronRight, IconInbox } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
+import {
+  TableColumnConfig,
+  registerTableBaseColumns,
+  useTableColumns,
+} from "./column-selector";
 
 export interface EmptyStateProps {
   title: string;
@@ -60,14 +65,254 @@ export interface DataTablePaginationProps {
 export interface DataTableCardProps {
   children: React.ReactNode;
   pagination?: DataTablePaginationProps;
+  tableKey?: string;
   className?: string;
+}
+
+function extractNodeText(node: React.ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return "";
+  }
+  if (typeof node === "string" || typeof node === "number") {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractNodeText).join(" ");
+  }
+  if (React.isValidElement(node)) {
+    const props = node.props as { children?: React.ReactNode };
+    return extractNodeText(props.children);
+  }
+  return "";
+}
+
+function slugifyColumnLabel(raw: string, fallbackIndex: number): string {
+  const normalized = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return normalized || `col-${fallbackIndex}`;
+}
+
+interface DiscoveredColumn extends TableColumnConfig {
+  originalIndex: number;
+}
+
+function inspectAndTransformNode(
+  node: React.ReactNode,
+  resolvedColumns: TableColumnConfig[],
+  onDiscover: (cols: TableColumnConfig[]) => void
+): React.ReactNode {
+  if (!React.isValidElement(node)) {
+    return node;
+  }
+
+  if (node.type === "table") {
+    const tableProps = node.props as { children?: React.ReactNode };
+    const tableChildren = React.Children.toArray(tableProps.children);
+
+    const theadIdx = tableChildren.findIndex(
+      (child) => React.isValidElement(child) && child.type === "thead"
+    );
+    if (theadIdx === -1) {
+      return node;
+    }
+
+    const theadEl = tableChildren[theadIdx] as React.ReactElement<{
+      children?: React.ReactNode;
+    }>;
+    const theadRows = React.Children.toArray(theadEl.props.children);
+    const headerTrIdx = theadRows.findIndex(
+      (r) => React.isValidElement(r) && r.type === "tr"
+    );
+    if (headerTrIdx === -1) {
+      return node;
+    }
+
+    const headerTr = theadRows[headerTrIdx] as React.ReactElement<{
+      children?: React.ReactNode;
+    }>;
+    const thNodes = React.Children.toArray(headerTr.props.children).filter(
+      (c): c is React.ReactElement<Record<string, any>> =>
+        React.isValidElement(c) && (c.type === "th" || c.type === "td")
+    );
+
+    if (
+      thNodes.length < 2 ||
+      thNodes.some((th) => Number(th.props.colSpan || 1) > 1)
+    ) {
+      return node;
+    }
+
+    const usedIds = new Set<string>();
+    const discovered: DiscoveredColumn[] = thNodes.map((th, idx) => {
+      const explicitLabel = th.props["data-col-label"];
+      const rawText = extractNodeText(th.props.children).replace(/\s+/g, " ").trim();
+      const label = explicitLabel || rawText || `Coluna ${idx + 1}`;
+      let baseId =
+        th.props["data-col-id"] || slugifyColumnLabel(label, idx);
+      if (usedIds.has(baseId)) {
+        baseId = `${baseId}-${idx}`;
+      }
+      usedIds.add(baseId);
+
+      const isActionCol =
+        Boolean(th.props["data-col-locked"]) ||
+        baseId === "acoes" ||
+        label.toLowerCase() === "ações" ||
+        label.toLowerCase() === "acoes";
+      const defaultVisible = th.props["data-col-default-visible"] !== false;
+
+      return {
+        id: baseId,
+        label,
+        visible: isActionCol ? true : defaultVisible,
+        locked: isActionCol,
+        defaultVisible,
+        originalIndex: idx,
+      };
+    });
+
+    onDiscover(
+      discovered.map(({ originalIndex: _, ...rest }) => rest)
+    );
+
+    // Determine active ordered indices
+    const discoveredById = new Map(discovered.map((d) => [d.id, d]));
+    let activeIndices: number[] = [];
+
+    if (resolvedColumns.length > 0) {
+      const seen = new Set<string>();
+      for (const rc of resolvedColumns) {
+        const d = discoveredById.get(rc.id);
+        if (d) {
+          seen.add(d.id);
+          if (rc.visible || d.locked) {
+            activeIndices.push(d.originalIndex);
+          }
+        }
+      }
+      for (const d of discovered) {
+        if (!seen.has(d.id) && d.visible) {
+          activeIndices.push(d.originalIndex);
+        }
+      }
+    }
+
+    if (activeIndices.length === 0) {
+      activeIndices = discovered
+        .filter((d) => d.visible)
+        .map((d) => d.originalIndex);
+    }
+
+    const totalOriginalCols = thNodes.length;
+    const isIdentityOrder =
+      activeIndices.length === totalOriginalCols &&
+      activeIndices.every((val, i) => val === i);
+
+    if (isIdentityOrder) {
+      return node;
+    }
+
+    const newHeaderTr = React.cloneElement(
+      headerTr,
+      headerTr.props,
+      activeIndices.map((origIdx) => thNodes[origIdx])
+    );
+    const newTheadRows = [...theadRows];
+    newTheadRows[headerTrIdx] = newHeaderTr;
+    const newThead = React.cloneElement(theadEl, theadEl.props, newTheadRows);
+
+    const newTableChildren = tableChildren.map((section, sIdx) => {
+      if (sIdx === theadIdx) {
+        return newThead;
+      }
+      if (
+        React.isValidElement(section) &&
+        (section.type === "tbody" || section.type === "tfoot")
+      ) {
+        const secEl = section as React.ReactElement<{
+          children?: React.ReactNode;
+        }>;
+        const rows = React.Children.toArray(secEl.props.children).map((row) => {
+          if (!React.isValidElement(row) || row.type !== "tr") {
+            return row;
+          }
+          const trEl = row as React.ReactElement<{
+            children?: React.ReactNode;
+          }>;
+          const cells = React.Children.toArray(trEl.props.children).filter(
+            (c): c is React.ReactElement<Record<string, any>> =>
+              React.isValidElement(c)
+          );
+          if (cells.length === totalOriginalCols) {
+            return React.cloneElement(
+              trEl,
+              trEl.props,
+              activeIndices.map((origIdx) => cells[origIdx])
+            );
+          }
+          if (
+            cells.length === 1 &&
+            Number(cells[0].props?.colSpan || 1) >= totalOriginalCols
+          ) {
+            return React.cloneElement(
+              trEl,
+              trEl.props,
+              React.cloneElement(cells[0], {
+                ...cells[0].props,
+                colSpan: Math.max(1, activeIndices.length),
+              })
+            );
+          }
+          return row;
+        });
+        return React.cloneElement(secEl, secEl.props, rows);
+      }
+      return section;
+    });
+
+    return React.cloneElement(node, tableProps, newTableChildren);
+  }
+
+  const elProps = node.props as { children?: React.ReactNode };
+  if (elProps && elProps.children) {
+    const mappedChildren = React.Children.map(elProps.children, (child) =>
+      inspectAndTransformNode(child, resolvedColumns, onDiscover)
+    );
+    return React.cloneElement(node, elProps, mappedChildren);
+  }
+
+  return node;
 }
 
 export const DataTableCard: React.FC<DataTableCardProps> = ({
   children,
   pagination,
+  tableKey,
   className,
 }) => {
+  const { tableKey: resolvedKey, columns } = useTableColumns(tableKey);
+  const discoveredRef = React.useRef<TableColumnConfig[] | null>(null);
+
+  const handleDiscover = React.useCallback((cols: TableColumnConfig[]) => {
+    discoveredRef.current = cols;
+  }, []);
+
+  const transformedChildren = inspectAndTransformNode(
+    children,
+    columns,
+    handleDiscover
+  );
+
+  React.useEffect(() => {
+    if (discoveredRef.current && discoveredRef.current.length > 0) {
+      registerTableBaseColumns(resolvedKey, discoveredRef.current);
+    }
+  });
+
   const totalPages = pagination
     ? Math.max(1, Math.ceil(pagination.totalItems / pagination.pageSize))
     : 1;
@@ -88,7 +333,7 @@ export const DataTableCard: React.FC<DataTableCardProps> = ({
           className
         )}
       >
-        {children}
+        {transformedChildren}
       </div>
 
       {/* Rodapé de Paginação Fora da Moldura da Grid */}

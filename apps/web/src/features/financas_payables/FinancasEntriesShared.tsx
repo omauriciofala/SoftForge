@@ -20,6 +20,7 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingHeader } from "@/components/ui/page-header";
@@ -1412,6 +1413,10 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="lg:ml-auto lg:self-end">
+            <ColumnSelector className="h-9 w-9 rounded-lg" />
           </div>
         </div>
 

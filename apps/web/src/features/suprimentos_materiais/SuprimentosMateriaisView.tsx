@@ -97,12 +97,19 @@ export function SuprimentosMateriaisView() {
       if (tabFilter === "no_serial" && m.has_serial_number) return false;
       if (tabFilter === "blocked" && !m.is_blocked) return false;
       if (!q) return true;
+      const reqMatch = (m.requester_codes || []).some(
+        (rc) =>
+          (rc.code || "").toLowerCase().includes(q) ||
+          (rc.requester_name || "").toLowerCase().includes(q)
+      );
       return (
         m.name.toLowerCase().includes(q) ||
         m.code.toLowerCase().includes(q) ||
         (m.code_own || "").toLowerCase().includes(q) ||
         (m.short_name || "").toLowerCase().includes(q) ||
-        (m.department_name || "").toLowerCase().includes(q)
+        (m.legacy_name || "").toLowerCase().includes(q) ||
+        (m.department_name || "").toLowerCase().includes(q) ||
+        reqMatch
       );
     });
   }, [materials, tabFilter, search]);
@@ -298,7 +305,8 @@ export function SuprimentosMateriaisView() {
               <thead className="bg-muted/40 text-muted-foreground font-semibold border-b border-border">
                 <tr>
                   <th className="py-2.5 px-3 w-12 text-center">Ações</th>
-                  <th className="py-2.5 px-3 w-36">Código SKU</th>
+                  <th className="py-2.5 px-3 w-32">Código SKU</th>
+                  <th className="py-2.5 px-3 w-40">Cód. Solicitante</th>
                   <th className="py-2.5 px-3">Descrição do Material</th>
                   <th className="py-2.5 px-3 w-44">Departamento</th>
                   <th className="py-2.5 px-3 w-16 text-center">UN</th>
@@ -330,10 +338,27 @@ export function SuprimentosMateriaisView() {
                     </td>
                     <td className="py-2 px-3 font-mono font-semibold">
                       <div>{mat.code}</div>
-                      {mat.code_own && (
+                      {mat.code_own && mat.code_own !== mat.code && (
                         <div className="text-[10px] text-muted-foreground">
                           Próprio: {mat.code_own}
                         </div>
+                      )}
+                    </td>
+                    <td className="py-2 px-3 font-mono text-xs">
+                      {mat.requester_codes && mat.requester_codes.length > 0 ? (
+                        <div>
+                          <div className="font-semibold text-foreground">
+                            {mat.requester_codes[0].code}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                            {mat.requester_codes[0].requester_name || "Solicitante"}
+                            {mat.requester_codes.length > 1
+                              ? ` (+${mat.requester_codes.length - 1})`
+                              : ""}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
                       )}
                     </td>
                     <td className="py-2 px-3">

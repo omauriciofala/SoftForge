@@ -138,7 +138,10 @@
    - Quando o operador abre o menu Kebab de uma linha ou seleciona o registro, a linha inteira recebe destaque em **amarelo suave** (`bg-amber-50/90 dark:bg-amber-950/30`), identificando sem ambiguidade qual linha está sendo manipulada.
 3. **Rodapé de Paginação Externo ao Card da Tabela:**
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
-4. **Estado Vazio (`<EmptyState />`):**
+4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`):**
+   - Na extremidade direita da barra de filtros (`<ListingFilters />`), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
+   - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo a coluna `Ações` travada, e restaurar o padrão com persistência automática em `localStorage`.
+5. **Estado Vazio (`<EmptyState />`):**
    - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
 
 ---

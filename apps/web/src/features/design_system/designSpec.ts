@@ -86,7 +86,7 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     title: "Tabelas & Grids Canônicas",
     groupId: "componentes",
     summary:
-      "Tabelas padronizadas com ações fixas, zebra e paginação.",
+      "Tabelas padronizadas com seletor/reordenador de colunas (IconColumns), ações fixas, zebra e paginação.",
   },
   {
     id: "modais-feedback",
