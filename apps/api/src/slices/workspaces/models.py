@@ -66,6 +66,11 @@ class WorkspaceMember(Base):
         nullable=False,
     )
     custom_role_key: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    open_tabs: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=list,
+        nullable=False,
+    )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="members")
     user: Mapped["User"] = relationship("User", lazy="joined")

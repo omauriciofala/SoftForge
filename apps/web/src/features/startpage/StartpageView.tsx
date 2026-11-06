@@ -2,14 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconArrowRight,
   IconBook,
-  IconExternalLink,
   IconHome,
   IconSearch,
   IconSparkles,
   IconX,
 } from "@tabler/icons-react";
 import {
-  getAppWindowName,
   openOrFocusAppTab,
   useOpenAppTabs,
   useRouter,
@@ -532,7 +530,6 @@ export const StartpageView: React.FC = () => {
                   <a
                     key={tile.id}
                     href={tile.href}
-                    target={tile.openInNewTab ? getAppWindowName(tile.appId) : undefined}
                     onClick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                         e.preventDefault();
@@ -546,23 +543,13 @@ export const StartpageView: React.FC = () => {
                         : "border-border hover:border-primary/40 hover:shadow-md"
                     )}
                   >
-                    {tile.openInNewTab && (
+                    {isOpenInOtherTab && (
                       <span
-                        title={
-                          isOpenInOtherTab
-                            ? "Já aberto em outra aba — clique para alternar"
-                            : "Abre em aba dedicada do módulo"
-                        }
-                        className="absolute top-3 right-3 text-muted-foreground/60 group-hover:text-foreground transition-colors"
+                        title="Aba aberta na barra superior — clique para alternar"
+                        className="absolute top-3 right-3 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
                       >
-                        {isOpenInOtherTab ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                            Aberta
-                          </span>
-                        ) : (
-                          <IconExternalLink size={13} stroke={1.7} />
-                        )}
+                        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                        Aberta
                       </span>
                     )}
 

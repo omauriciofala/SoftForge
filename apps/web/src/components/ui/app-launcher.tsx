@@ -1,13 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconBook,
-  IconExternalLink,
   IconGridDots,
   IconSearch,
 } from "@tabler/icons-react";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import {
-  getAppWindowName,
   openOrFocusAppTab,
   useOpenAppTabs,
 } from "@/core/router";
@@ -293,7 +291,6 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                     <a
                       key={item.id}
                       href={item.href}
-                      target={item.openInNewTab ? getAppWindowName(item.appId) : undefined}
                       onClick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                           e.preventDefault();
@@ -304,12 +301,10 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                       }}
                       title={
                         isActive
-                          ? `${item.label} (${item.subtitle}) — Aberto nesta aba`
+                          ? `${item.label} (${item.subtitle}) — Ativo`
                           : isOpenInOtherTab
-                            ? `${item.label} (${item.subtitle}) — Já aberto em outra aba (clique para alternar)`
-                            : item.openInNewTab
-                              ? `${item.label} (${item.subtitle}) — Abre em nova página`
-                              : `${item.label} (${item.subtitle})`
+                            ? `${item.label} (${item.subtitle}) — Aba aberta (clique para alternar)`
+                            : `${item.label} (${item.subtitle})`
                       }
                       className={cn(
                         "relative group flex flex-col items-center justify-start gap-1.5 rounded-lg p-2.5 text-center transition-all",
@@ -318,19 +313,11 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
                           : "hover:bg-muted/70"
                       )}
                     >
-                      {isOpenInOtherTab ? (
+                      {isOpenInOtherTab && (
                         <span
                           title="Aba aberta"
                           className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-card"
                         />
-                      ) : (
-                        item.openInNewTab && (
-                          <IconExternalLink
-                            size={11}
-                            stroke={1.8}
-                            className="absolute right-1.5 top-1.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity"
-                          />
-                        )
                       )}
                       <div
                         className={cn(

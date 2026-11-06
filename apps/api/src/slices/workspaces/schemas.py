@@ -244,3 +244,25 @@ class WorkspaceSliceSettingsUpdate(BaseModel):
     emit_webhooks: bool | None = None
     custom_params: dict[str, Any] | None = None
     role_permissions: dict[str, SlicePermissionFlags] | None = None
+
+
+class WorkspaceSessionTabItem(BaseModel):
+    """Aba aberta de um Aplicativo na sessão persistida do usuário no workspace."""
+
+    app_id: str = Field(min_length=1, max_length=60, description="Identificador do App (ex.: pessoas, financas)")
+    last_path: str = Field(min_length=1, max_length=300, description="Última rota interna visitada neste App")
+
+
+class WorkspaceSessionTabsResponse(BaseModel):
+    """Lista de abas abertas na sessão do usuário para este workspace."""
+
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID
+    tabs: list[WorkspaceSessionTabItem] = Field(default_factory=list)
+
+
+class WorkspaceSessionTabsUpdate(BaseModel):
+    """Payload para atualizar a lista de abas abertas do usuário neste workspace."""
+
+    tabs: list[WorkspaceSessionTabItem] = Field(default_factory=list)
+
