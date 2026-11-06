@@ -2,8 +2,11 @@ import hashlib
 import uuid
 from datetime import UTC, datetime
 
+from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from src.core.errors import AppException, UnauthorizedException
 from src.core.security import (
@@ -21,6 +24,7 @@ from src.slices.auth.schemas import (
     UserPasswordChangeRequest,
     UserProfileUpdateRequest,
     UserRegisterRequest,
+    UserTableColumnSingleUpdateRequest,
 )
 
 
@@ -245,9 +249,49 @@ async def update_user_profile(
         cleaned_scale = (req.preferred_font_scale or "").strip()
         user.preferred_font_scale = cleaned_scale if cleaned_scale else None
 
+    if "table_columns_config" in req.model_fields_set and req.table_columns_config is not None:
+        normalized_map: dict[str, dict[str, list[str]]] = {}
+        for k, v in req.table_columns_config.items():
+            key = str(k).strip()
+            if not key or not v:
+                continue
+            order = [str(item).strip() for item in (v.order or []) if str(item).strip()]
+            hidden = [str(item).strip() for item in (v.hidden or []) if str(item).strip()]
+            if order or hidden:
+                normalized_map[key] = {"order": order, "hidden": hidden}
+        user.table_columns_config = normalized_map
+        flag_modified(user, "table_columns_config")
+
     await session.commit()
     await session.refresh(user)
     return user
+
+
+async def update_user_table_column_config(
+    session: AsyncSession,
+    user: User,
+    req: UserTableColumnSingleUpdateRequest,
+) -> dict[str, Any]:
+    """Atualiza ou restaura a customização de colunas de uma única grid para o usuário autenticado."""
+    table_key = req.table_key.strip()
+    raw_current = user.table_columns_config if isinstance(user.table_columns_config, dict) else {}
+    next_map: dict[str, Any] = dict(raw_current)
+
+    if req.state is None:
+        next_map.pop(table_key, None)
+    else:
+        order = [str(item).strip() for item in (req.state.order or []) if str(item).strip()]
+        hidden = [str(item).strip() for item in (req.state.hidden or []) if str(item).strip()]
+        if not order and not hidden:
+            next_map.pop(table_key, None)
+        else:
+            next_map[table_key] = {"order": order, "hidden": hidden}
+
+    user.table_columns_config = next_map
+    flag_modified(user, "table_columns_config")
+    await session.commit()
+    await session.refresh(user)
+    return user.table_columns_config or {}
 
 
 async def change_user_password(

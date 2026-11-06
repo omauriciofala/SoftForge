@@ -16,12 +16,14 @@ from src.slices.auth.schemas import (
     OAuthAuthorizeResponse,
     OAuthCallbackResponse,
     RefreshTokenRequest,
+    TableColumnSavedState,
     TokenResponse,
     UserLoginRequest,
     UserPasswordChangeRequest,
     UserProfileUpdateRequest,
     UserRegisterRequest,
     UserResponse,
+    UserTableColumnSingleUpdateRequest,
 )
 from src.slices.auth.service import (
     authenticate_or_link_oauth_user,
@@ -32,6 +34,7 @@ from src.slices.auth.service import (
     refresh_tokens,
     revoke_refresh_token,
     update_user_profile,
+    update_user_table_column_config,
 )
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
@@ -182,6 +185,28 @@ async def update_me(
         request=request,
     )
     return UserResponse.model_validate(updated_user)
+
+
+@router.put(
+    "/me/table-columns",
+    response_model=dict[str, TableColumnSavedState],
+    summary="Salvar ou restaurar colunas customizadas de uma grid por usuário",
+    description="Persiste no banco de dados (users.table_columns_config) a seleção e ordenação de colunas de uma grid canônica para o usuário autenticado.",
+)
+async def update_my_table_columns(
+    req: UserTableColumnSingleUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, TableColumnSavedState]:
+    updated_map = await update_user_table_column_config(session, current_user, req)
+    return {
+        k: TableColumnSavedState(
+            order=v.get("order", []) if isinstance(v, dict) else [],
+            hidden=v.get("hidden", []) if isinstance(v, dict) else [],
+        )
+        for k, v in updated_map.items()
+        if isinstance(v, dict)
+    }
 
 
 @router.post(
