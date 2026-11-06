@@ -62,6 +62,9 @@ Write the minimum amount of code needed to solve the problem reliably, cleanly, 
    - Frontend code must strictly follow `/DESIGN.md` (Tabler visual design standard): canonical `<PageHeader />` / `<ListingHeader />` (`border-b pb-4`), `<ListingFilters />`, `<DataTableCard />`, `@tabler/icons-react` icons, and zero decorative Badges.
 4. **Resist Premature Generalization:**
    - Write code for the specific use case today. Refactor when you have three concrete instances, not zero.
+5. **Concise Copy & Zero Verbosity (UI Labels, Descriptions, and Responses):**
+   - Never use prolix, repetitive phrasing or stacked synonyms separated by slashes (e.g., ❌ `"P1 — Central / Matriz"`, ❌ `"P2 — Regional / Base"`, ❌ `"Departamentos / Setores"`).
+   - Always prefer short, direct, single-term labels and descriptions (e.g., ✅ `"P1 - Solicitante"`, ✅ `"P2 - Regional"`, ✅ `"P3 - Local Físico"`, ✅ `"Departamentos"`). Keep buttons, table headers, KPI titles, and explanations brief and to the point.
 
 ### Anti-Patterns to Avoid:
 - ❌ Creating a 500-line "Enterprise Strategy Pattern" for a simple 3-branch `if/elif/else`.

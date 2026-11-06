@@ -45,9 +45,9 @@ export const FEATURE_META = {
 };
 
 const LEVEL_LABELS: Record<number, { label: string; dot: string }> = {
-  1: { label: "P1 — Central / Matriz", dot: "bg-sky-500" },
-  2: { label: "P2 — Regional / Base", dot: "bg-amber-500" },
-  3: { label: "P3 — Depósito Físico / Viatura", dot: "bg-emerald-500" },
+  1: { label: "P1 - Solicitante", dot: "bg-sky-500" },
+  2: { label: "P2 - Regional", dot: "bg-amber-500" },
+  3: { label: "P3 - Local Físico", dot: "bg-emerald-500" },
 };
 
 export function SuprimentosDepositosView() {
@@ -229,7 +229,7 @@ export function SuprimentosDepositosView() {
     <div className="space-y-6">
       <ListingHeader
         title="Depósitos Físicos"
-        subtitle="Árvore P1 Central, P2 Regional e P3 Depósito Físico / Técnico."
+        subtitle="P1 - Solicitante, P2 - Regional e P3 - Local Físico."
         count={filteredDepots.length}
         countLabel="depósitos"
         actions={
@@ -251,7 +251,7 @@ export function SuprimentosDepositosView() {
               onClick={() => openModal(undefined, 1)}
             >
               <IconBuilding size={15} />
-              <span>+ P1 Central</span>
+              <span>+ P1 - Solicitante</span>
             </Button>
             <Button
               type="button"
@@ -260,11 +260,11 @@ export function SuprimentosDepositosView() {
               onClick={() => openModal(undefined, 2)}
             >
               <IconSitemap size={15} />
-              <span>+ P2 Regional</span>
+              <span>+ P2 - Regional</span>
             </Button>
             <Button type="button" size="sm" onClick={() => openModal(undefined, 3)}>
               <IconPlus size={15} />
-              <span>+ P3 Depósito Físico</span>
+              <span>+ P3 - Local Físico</span>
             </Button>
           </div>
         }
@@ -272,25 +272,25 @@ export function SuprimentosDepositosView() {
 
       <KpiGrid cols={4}>
         <KpiCard
-          label="Total na Estrutura"
+          label="Total"
           value={depots.length}
           icon={<IconBuildingWarehouse size={18} />}
           variant="default"
         />
         <KpiCard
-          label="Nível P1 (Central / Matriz)"
+          label="P1 - Solicitante"
           value={depots.filter((d) => d.position_level === 1).length}
           icon={<IconBuilding size={18} />}
           variant="info"
         />
         <KpiCard
-          label="Nível P2 (Regionais / Bases)"
+          label="P2 - Regional"
           value={depots.filter((d) => d.position_level === 2).length}
           icon={<IconSitemap size={18} />}
           variant="default"
         />
         <KpiCard
-          label="Nível P3 (Depósitos Físicos)"
+          label="P3 - Local Físico"
           value={depots.filter((d) => d.position_level === 3).length}
           icon={<IconBuildingStore size={18} />}
           variant="success"
@@ -300,7 +300,7 @@ export function SuprimentosDepositosView() {
       <ListingFilters
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Buscar por código, nome do depósito, regional, responsável ou cidade..."
+        searchPlaceholder="Buscar por código, nome, regional ou cidade..."
         onReset={() => {
           setSearch("");
           setLevelFilter(0);
@@ -308,10 +308,10 @@ export function SuprimentosDepositosView() {
       >
         <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
           {[
-            { id: 0, label: "Todos os Níveis" },
-            { id: 1, label: "P1 Central" },
-            { id: 2, label: "P2 Regional" },
-            { id: 3, label: "P3 Físico / Viatura" },
+            { id: 0, label: "Todos" },
+            { id: 1, label: "P1 - Solicitante" },
+            { id: 2, label: "P2 - Regional" },
+            { id: 3, label: "P3 - Local Físico" },
           ].map((t) => (
             <button
               key={t.id}
@@ -334,11 +334,11 @@ export function SuprimentosDepositosView() {
           <EmptyState
             icon={<IconBuildingWarehouse size={28} />}
             title="Nenhum depósito cadastrado"
-            description="Estruture sua árvore P1 Central → P2 Regional → P3 Depósito Físico ou Viatura Técnica vinculada ao App Pessoas."
+            description="Cadastre depósitos nos níveis P1 - Solicitante, P2 - Regional e P3 - Local Físico."
             action={
               <Button type="button" size="sm" onClick={() => openModal(undefined, 3)}>
                 <IconPlus size={15} />
-                <span>Cadastrar Primeiro Depósito</span>
+                <span>Novo Depósito</span>
               </Button>
             }
           />
@@ -349,11 +349,11 @@ export function SuprimentosDepositosView() {
                 <tr>
                   <th className="py-2.5 px-3 w-12 text-center">Ações</th>
                   <th className="py-2.5 px-3 w-28">Código</th>
-                  <th className="py-2.5 px-3">Nome / Hierarquia</th>
-                  <th className="py-2.5 px-3 w-48">Nível</th>
-                  <th className="py-2.5 px-3">Responsável / Solicitante (Pessoas)</th>
-                  <th className="py-2.5 px-3">Localidade</th>
-                  <th className="py-2.5 px-3 w-28 text-right">Saldo Físico</th>
+                  <th className="py-2.5 px-3">Nome</th>
+                  <th className="py-2.5 px-3 w-44">Nível</th>
+                  <th className="py-2.5 px-3">Solicitante / Responsável</th>
+                  <th className="py-2.5 px-3">Cidade</th>
+                  <th className="py-2.5 px-3 w-28 text-right">Saldo</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -435,7 +435,7 @@ export function SuprimentosDepositosView() {
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">
               <h3 className="text-sm font-bold">
-                {editingDepot ? "Editar Depósito" : "Novo Depósito na Árvore WMS"}
+                {editingDepot ? "Editar Depósito" : "Novo Depósito"}
               </h3>
               <Button
                 type="button"
@@ -451,14 +451,14 @@ export function SuprimentosDepositosView() {
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nível Hierárquico</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nível</label>
                   <SearchableSelect
                     value={String(positionLevel)}
                     onChange={(v) => setPositionLevel(Number(v || 3))}
                     options={[
-                      { value: "1", label: "P1 — Central / Matriz" },
-                      { value: "2", label: "P2 — Regional / Base" },
-                      { value: "3", label: "P3 — Depósito Físico / Técnico" },
+                      { value: "1", label: "P1 - Solicitante" },
+                      { value: "2", label: "P2 - Regional" },
+                      { value: "3", label: "P3 - Local Físico" },
                     ]}
                   />
                 </div>
@@ -468,16 +468,16 @@ export function SuprimentosDepositosView() {
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                     onClear={() => setCode("")}
-                    placeholder="Auto (ex.: DEP-01)"
+                    placeholder="Ex.: DEP-01"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Superior (Pai)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Superior</label>
                   <SearchableSelect
                     value={parentId}
                     onChange={setParentId}
                     options={[
-                      { value: "", label: "— Raiz / Nenhum —" },
+                      { value: "", label: "— Nenhum —" },
                       ...depots
                         .filter((d) => d.id !== editingDepot?.id)
                         .map((d) => ({
@@ -490,12 +490,12 @@ export function SuprimentosDepositosView() {
               </div>
 
               <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Nome do Depósito / Almoxarifado *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Nome *</label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onClear={() => setName("")}
-                  placeholder="Ex.: Almoxarifado Central Contagem ou Viatura Equipe 01"
+                  placeholder="Ex.: Belém - B2B"
                 />
               </div>
 
