@@ -701,16 +701,16 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     costCenterFilter !== "all";
 
   const headerActions = (
-    <div className="flex items-center gap-2 flex-wrap">
-      <Button variant="outline" size="sm" onClick={handleSyncFromConversa}>
+    <div className="flex items-center gap-2 flex-wrap lg:ml-auto lg:self-end">
+      <Button variant="outline" size="sm" onClick={handleSyncFromConversa} className="h-9">
         <IconUsers className="mr-1.5 h-4 w-4" />
         Sincronizar Contatos do Conversa
       </Button>
-      <Button variant="outline" size="sm" onClick={fetchEntries} disabled={loading}>
+      <Button variant="outline" size="sm" onClick={fetchEntries} disabled={loading} className="h-9">
         <IconRefresh className="mr-1.5 h-4 w-4" />
         Atualizar
       </Button>
-      <Button size="sm" onClick={handleOpenCreateEntry}>
+      <Button size="sm" onClick={handleOpenCreateEntry} className="h-9">
         <IconPlus className="mr-1.5 h-4 w-4" />
         {isPayable ? "Nova Conta a Pagar" : "Nova Conta a Receber"}
       </Button>
@@ -720,7 +720,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   return (
     <div className="space-y-6">
       {renderHeader ? (
-        renderHeader(headerActions)
+        renderHeader(undefined)
       ) : (
         <ListingHeader
           title={isPayable ? "Contas a Pagar" : "Contas a Receber"}
@@ -729,7 +729,6 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               ? "Gestão de compromissos, fornecedores, recorrências e baixas."
               : "Gestão de recebíveis, clientes, parcelamentos e liquidações."
           }
-          actions={headerActions}
         />
       )}
 
@@ -1413,6 +1412,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
             )}
           </div>
+
+          {/* 5. Ações da Página (integradas na barra de filtros) */}
+          {headerActions}
         </div>
 
         {/* Linha 2: "Mais filtros selecionados" (Chips ativos + Limpar filtros) */}
