@@ -17,6 +17,7 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingHeader } from "@/components/ui/page-header";
 import type { FeatureMetadata } from "@/features/registry";
@@ -779,6 +780,10 @@ export const FinancasCashFlowView: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+
+          <div className="lg:ml-auto lg:self-end">
+            <ColumnSelector className="h-9 w-9 rounded-lg" />
           </div>
         </div>
 
