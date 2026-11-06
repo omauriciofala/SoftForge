@@ -5,7 +5,6 @@ import {
   IconCalendarEvent,
   IconMapPin,
   IconPhone,
-  IconRefresh,
   IconSearch,
   IconUsers,
 } from "@tabler/icons-react";
@@ -134,22 +133,33 @@ interface IbgeMunicipioItem {
 }
 
 const UF_OPTIONS: SearchableOption[] = [
-  { value: "SP", label: "SP — São Paulo" },
-  { value: "RJ", label: "RJ — Rio de Janeiro" },
+  { value: "AC", label: "AC — Acre" },
+  { value: "AL", label: "AL — Alagoas" },
+  { value: "AM", label: "AM — Amazonas" },
+  { value: "AP", label: "AP — Amapá" },
+  { value: "BA", label: "BA — Bahia" },
+  { value: "CE", label: "CE — Ceará" },
+  { value: "DF", label: "DF — Distrito Federal" },
+  { value: "ES", label: "ES — Espírito Santo" },
+  { value: "GO", label: "GO — Goiás" },
+  { value: "MA", label: "MA — Maranhão" },
   { value: "MG", label: "MG — Minas Gerais" },
+  { value: "MS", label: "MS — Mato Grosso do Sul" },
+  { value: "MT", label: "MT — Mato Grosso" },
+  { value: "PA", label: "PA — Pará" },
+  { value: "PB", label: "PB — Paraíba" },
+  { value: "PE", label: "PE — Pernambuco" },
+  { value: "PI", label: "PI — Piauí" },
   { value: "PR", label: "PR — Paraná" },
+  { value: "RJ", label: "RJ — Rio de Janeiro" },
+  { value: "RN", label: "RN — Rio Grande do Norte" },
+  { value: "RO", label: "RO — Rondônia" },
+  { value: "RR", label: "RR — Roraima" },
   { value: "RS", label: "RS — Rio Grande do Sul" },
   { value: "SC", label: "SC — Santa Catarina" },
-  { value: "BA", label: "BA — Bahia" },
-  { value: "GO", label: "GO — Goiás" },
-  { value: "DF", label: "DF — Distrito Federal" },
-  { value: "PE", label: "PE — Pernambuco" },
-  { value: "CE", label: "CE — Ceará" },
-  { value: "ES", label: "ES — Espírito Santo" },
-  { value: "MT", label: "MT — Mato Grosso" },
-  { value: "MS", label: "MS — Mato Grosso do Sul" },
-  { value: "PA", label: "PA — Pará" },
-  { value: "AM", label: "AM — Amazonas" },
+  { value: "SE", label: "SE — Sergipe" },
+  { value: "SP", label: "SP — São Paulo" },
+  { value: "TO", label: "TO — Tocantins" },
 ];
 
 export const BrasilApiView: React.FC = () => {
@@ -163,31 +173,31 @@ export const BrasilApiView: React.FC = () => {
   const [activeSubTab, setActiveSubTab] = useState<BrasilApiSubTab>(resolvedSub);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  // CNPJ state
-  const [cnpjQuery, setCnpjQuery] = useState("19131243000197");
+  // CNPJ state (sem dados pré-preenchidos)
+  const [cnpjQuery, setCnpjQuery] = useState("");
   const [cnpjResult, setCnpjResult] = useState<CnpjData | null>(null);
   const [loadingCnpj, setLoadingCnpj] = useState(false);
 
-  // CEP & DDD state
-  const [cepQuery, setCepQuery] = useState("01310930");
+  // CEP & DDD state (sem dados pré-preenchidos)
+  const [cepQuery, setCepQuery] = useState("");
   const [cepResult, setCepResult] = useState<CepData | null>(null);
   const [loadingCep, setLoadingCep] = useState(false);
 
-  const [dddQuery, setDddQuery] = useState("11");
+  const [dddQuery, setDddQuery] = useState("");
   const [dddResult, setDddResult] = useState<DddData | null>(null);
   const [loadingDdd, setLoadingDdd] = useState(false);
 
-  // Feriados state
-  const [feriadoYear, setFeriadoYear] = useState(String(new Date().getFullYear()));
+  // Feriados state (sem dados pré-preenchidos nem carga automática)
+  const [feriadoYear, setFeriadoYear] = useState("");
   const [feriados, setFeriados] = useState<FeriadoItem[]>([]);
   const [loadingFeriados, setLoadingFeriados] = useState(false);
 
-  // Bancos & IBGE state
+  // Bancos & IBGE state (sem dados pré-preenchidos nem carga automática)
   const [bankQuery, setBankQuery] = useState("");
   const [banks, setBanks] = useState<BankItem[]>([]);
   const [loadingBanks, setLoadingBanks] = useState(false);
 
-  const [selectedUf, setSelectedUf] = useState("SP");
+  const [selectedUf, setSelectedUf] = useState("");
   const [municipios, setMunicipios] = useState<IbgeMunicipioItem[]>([]);
   const [loadingMunicipios, setLoadingMunicipios] = useState(false);
 
@@ -240,7 +250,7 @@ export const BrasilApiView: React.FC = () => {
     e.preventDefault();
     const digits = dddQuery.replace(/\D/g, "");
     if (digits.length !== 2) {
-      setErrorBanner("Informe um DDD brasileiro de 2 dígitos (ex: 11, 21, 31).");
+      setErrorBanner("Informe um DDD brasileiro de 2 dígitos.");
       return;
     }
     setLoadingDdd(true);
@@ -256,7 +266,12 @@ export const BrasilApiView: React.FC = () => {
   };
 
   const fetchFeriados = useCallback(async (yearStr: string) => {
-    const yearNum = Number(yearStr) || new Date().getFullYear();
+    const trimmed = yearStr.replace(/\D/g, "");
+    if (trimmed.length !== 4) {
+      setErrorBanner("Informe um ano válido com 4 dígitos para consultar os feriados.");
+      return;
+    }
+    const yearNum = Number(trimmed);
     setLoadingFeriados(true);
     setErrorBanner(null);
     try {
@@ -271,55 +286,58 @@ export const BrasilApiView: React.FC = () => {
     }
   }, []);
 
-  const fetchBanksAndIbge = useCallback(async () => {
-    setLoadingBanks(true);
-    setLoadingMunicipios(true);
-    try {
-      const [bRes, mRes] = await Promise.all([
-        AXIOS_INSTANCE.get<BankItem[]>(
-          `/api/v1/brasilapi/banks${bankQuery ? `?q=${encodeURIComponent(bankQuery)}` : ""}`
-        ),
-        AXIOS_INSTANCE.get<IbgeMunicipioItem[]>(
-          `/api/v1/brasilapi/ibge/municipios/${selectedUf}`
-        ),
-      ]);
-      setBanks(bRes.data);
-      setMunicipios(mRes.data);
-    } catch {
-      // Silencioso em carga inicial
-    } finally {
-      setLoadingBanks(false);
-      setLoadingMunicipios(false);
-    }
-  }, [bankQuery, selectedUf]);
+  const handleSearchBanks = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      const q = bankQuery.trim();
+      if (!q) {
+        setErrorBanner("Digite o nome, código COMPE ou ISPB do banco para pesquisar.");
+        return;
+      }
+      setLoadingBanks(true);
+      setErrorBanner(null);
+      try {
+        const res = await AXIOS_INSTANCE.get<BankItem[]>(
+          `/api/v1/brasilapi/banks?q=${encodeURIComponent(q)}`
+        );
+        setBanks(res.data);
+      } catch (err: any) {
+        setErrorBanner(err?.response?.data?.message || "Erro ao pesquisar bancos.");
+      } finally {
+        setLoadingBanks(false);
+      }
+    },
+    [bankQuery]
+  );
 
-  useEffect(() => {
-    if (activeSubTab === "feriados" && feriados.length === 0) {
-      fetchFeriados(feriadoYear);
-    }
-    if (activeSubTab === "bancos-ibge") {
-      fetchBanksAndIbge();
-    }
-  }, [activeSubTab, feriadoYear, feriados.length, fetchFeriados, fetchBanksAndIbge]);
+  const handleSearchMunicipios = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      if (!selectedUf) {
+        setErrorBanner("Selecione uma Unidade Federativa (UF) para pesquisar os municípios.");
+        return;
+      }
+      setLoadingMunicipios(true);
+      setErrorBanner(null);
+      try {
+        const res = await AXIOS_INSTANCE.get<IbgeMunicipioItem[]>(
+          `/api/v1/brasilapi/ibge/municipios/${selectedUf}`
+        );
+        setMunicipios(res.data);
+      } catch (err: any) {
+        setErrorBanner(err?.response?.data?.message || "Erro ao consultar municípios do IBGE.");
+      } finally {
+        setLoadingMunicipios(false);
+      }
+    },
+    [selectedUf]
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="BrasilAPI"
         subtitle="Consultas de CNPJ, CEP v2, DDD, Feriados, Bancos e IBGE."
-        actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (activeSubTab === "feriados") fetchFeriados(feriadoYear);
-              if (activeSubTab === "bancos-ibge") fetchBanksAndIbge();
-            }}
-          >
-            <IconRefresh className="mr-1.5 h-4 w-4" />
-            Atualizar
-          </Button>
-        }
       />
 
       {errorBanner && (
@@ -349,10 +367,13 @@ export const BrasilApiView: React.FC = () => {
               >
                 <div className="flex-1">
                   <ClearableInput
-                    placeholder="Digite o CNPJ (ex: 19.131.243/0001-97)"
+                    placeholder="Digite o CNPJ (14 dígitos)"
                     value={cnpjQuery}
                     onChange={(e) => setCnpjQuery(e.target.value)}
-                    onClear={() => setCnpjQuery("")}
+                    onClear={() => {
+                      setCnpjQuery("");
+                      setCnpjResult(null);
+                    }}
                     leftIcon={<IconSearch size={14} />}
                   />
                 </div>
@@ -501,10 +522,13 @@ export const BrasilApiView: React.FC = () => {
               <form onSubmit={handleLookupCep} className="flex items-center gap-2">
                 <div className="flex-1">
                   <ClearableInput
-                    placeholder="Digite o CEP (ex: 01310-930)"
+                    placeholder="Digite o CEP (8 dígitos)"
                     value={cepQuery}
                     onChange={(e) => setCepQuery(e.target.value)}
-                    onClear={() => setCepQuery("")}
+                    onClear={() => {
+                      setCepQuery("");
+                      setCepResult(null);
+                    }}
                   />
                 </div>
                 <Button type="submit" size="sm" disabled={loadingCep}>
@@ -513,7 +537,15 @@ export const BrasilApiView: React.FC = () => {
                 </Button>
               </form>
 
-              {cepResult && (
+              {!cepResult ? (
+                <DataTableCard>
+                  <EmptyState
+                    icon={<IconMapPin className="h-5 w-5" />}
+                    title="Nenhum CEP consultado"
+                    description="Informe o CEP acima e clique em Buscar CEP para visualizar o endereço e coordenadas."
+                  />
+                </DataTableCard>
+              ) : (
                 <div className="rounded-lg bg-muted/40 p-3.5 border border-border/60 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-mono font-bold text-foreground text-sm">
@@ -550,10 +582,13 @@ export const BrasilApiView: React.FC = () => {
               <form onSubmit={handleLookupDdd} className="flex items-center gap-2">
                 <div className="flex-1">
                   <ClearableInput
-                    placeholder="DDD de 2 dígitos (ex: 11, 21, 31)"
+                    placeholder="Digite o DDD (2 dígitos)"
                     value={dddQuery}
                     onChange={(e) => setDddQuery(e.target.value)}
-                    onClear={() => setDddQuery("")}
+                    onClear={() => {
+                      setDddQuery("");
+                      setDddResult(null);
+                    }}
                   />
                 </div>
                 <Button type="submit" size="sm" disabled={loadingDdd}>
@@ -562,7 +597,15 @@ export const BrasilApiView: React.FC = () => {
                 </Button>
               </form>
 
-              {dddResult && (
+              {!dddResult ? (
+                <DataTableCard>
+                  <EmptyState
+                    icon={<IconPhone className="h-5 w-5" />}
+                    title="Nenhum DDD consultado"
+                    description="Informe o DDD acima e clique em Consultar DDD para listar a UF e os municípios atendidos."
+                  />
+                </DataTableCard>
+              ) : (
                 <div className="rounded-lg bg-muted/40 p-3.5 border border-border/60 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-foreground text-sm">
@@ -573,7 +616,7 @@ export const BrasilApiView: React.FC = () => {
                     </span>
                   </div>
                   {dddResult.cities.length > 0 && (
-                    <div className="max-h-40 overflow-y-auto text-[11px] text-muted-foreground leading-relaxed pt-1 border-t border-border/50">
+                    <div className="text-[11px] text-muted-foreground leading-relaxed pt-1 border-t border-border/50">
                       {dddResult.cities.join(" • ")}
                     </div>
                   )}
@@ -607,14 +650,17 @@ export const BrasilApiView: React.FC = () => {
                 className="flex items-center gap-3 max-w-md"
               >
                 <ClearableInput
-                  placeholder="Ano (ex: 2026)"
+                  placeholder="Digite o ano (4 dígitos)"
                   value={feriadoYear}
                   onChange={(e) => setFeriadoYear(e.target.value)}
-                  onClear={() => setFeriadoYear("")}
+                  onClear={() => {
+                    setFeriadoYear("");
+                    setFeriados([]);
+                  }}
                 />
                 <Button type="submit" size="sm" disabled={loadingFeriados}>
                   <IconCalendarEvent className="mr-1.5 h-4 w-4" />
-                  Consultar Ano
+                  {loadingFeriados ? "Consultando..." : "Consultar Ano"}
                 </Button>
               </form>
             </CardContent>
@@ -674,70 +720,107 @@ export const BrasilApiView: React.FC = () => {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="flex items-center gap-2">
+              <form onSubmit={handleSearchBanks} className="flex items-center gap-2">
                 <div className="flex-1">
                   <ClearableInput
-                    placeholder="Filtrar por nome, código COMPE ou ISPB..."
+                    placeholder="Digite o nome, código COMPE ou ISPB..."
                     value={bankQuery}
                     onChange={(e) => setBankQuery(e.target.value)}
-                    onClear={() => setBankQuery("")}
+                    onClear={() => {
+                      setBankQuery("");
+                      setBanks([]);
+                    }}
                   />
                 </div>
                 <Button
+                  type="submit"
                   size="sm"
-                  variant="outline"
-                  onClick={fetchBanksAndIbge}
                   disabled={loadingBanks}
                 >
-                  Buscar
+                  <IconSearch className="mr-1.5 h-4 w-4" />
+                  {loadingBanks ? "Buscando..." : "Buscar"}
                 </Button>
-              </div>
-              <div className="max-h-80 overflow-y-auto divide-y divide-border/60 rounded-lg border border-border/60">
-                {banks.slice(0, 40).map((b, idx) => (
-                  <div
-                    key={`${b.ispb}-${idx}`}
-                    className="flex items-center justify-between px-3 py-2 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium text-foreground truncate">
-                        {b.fullName || b.name}
-                      </p>
-                      <p className="text-[11px] font-mono text-muted-foreground">
-                        ISPB: {b.ispb || "—"}
-                      </p>
+              </form>
+
+              {banks.length === 0 ? (
+                <DataTableCard>
+                  <EmptyState
+                    icon={<IconBuildingBank className="h-5 w-5" />}
+                    title="Nenhum banco pesquisado"
+                    description="Informe o nome, código COMPE ou ISPB acima e clique em Buscar."
+                  />
+                </DataTableCard>
+              ) : (
+                <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                  {banks.slice(0, 40).map((b, idx) => (
+                    <div
+                      key={`${b.ispb}-${idx}`}
+                      className="flex items-center justify-between px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground truncate">
+                          {b.fullName || b.name}
+                        </p>
+                        <p className="text-[11px] font-mono text-muted-foreground">
+                          ISPB: {b.ispb || "—"}
+                        </p>
+                      </div>
+                      <span className="font-mono font-semibold text-foreground shrink-0 ml-2">
+                        {b.code != null ? `Cód. ${String(b.code).padStart(3, "0")}` : "PIX"}
+                      </span>
                     </div>
-                    <span className="font-mono font-semibold text-foreground shrink-0 ml-2">
-                      {b.code != null ? `Cód. ${String(b.code).padStart(3, "0")}` : "PIX"}
-                    </span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-sm">
-                Municípios do IBGE por Unidade Federativa ({municipios.length})
+                Municípios do IBGE por Unidade Federativa
+                {municipios.length > 0 ? ` (${municipios.length})` : ""}
               </CardTitle>
               <CardDescription className="text-xs">
                 Lista oficial de municípios e códigos IBGE de 7 dígitos por estado.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <SearchableSelect
-                options={UF_OPTIONS}
-                value={selectedUf}
-                onChange={setSelectedUf}
-                placeholder="Selecione a UF"
-              />
-              <div className="max-h-80 overflow-y-auto divide-y divide-border/60 rounded-lg border border-border/60">
-                {loadingMunicipios ? (
-                  <p className="p-4 text-center text-xs text-muted-foreground">
-                    Carregando municípios de {selectedUf}...
-                  </p>
-                ) : (
-                  municipios.slice(0, 100).map((m) => (
+              <form onSubmit={handleSearchMunicipios} className="flex items-center gap-2">
+                <div className="flex-1">
+                  <SearchableSelect
+                    options={UF_OPTIONS}
+                    value={selectedUf}
+                    onChange={(nextUf) => {
+                      setSelectedUf(nextUf);
+                      if (!nextUf) {
+                        setMunicipios([]);
+                      }
+                    }}
+                    placeholder="Selecione a UF..."
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={loadingMunicipios}
+                >
+                  <IconSearch className="mr-1.5 h-4 w-4" />
+                  {loadingMunicipios ? "Buscando..." : "Buscar"}
+                </Button>
+              </form>
+
+              {municipios.length === 0 ? (
+                <DataTableCard>
+                  <EmptyState
+                    icon={<IconMapPin className="h-5 w-5" />}
+                    title="Nenhuma UF pesquisada"
+                    description="Selecione uma Unidade Federativa acima e clique em Buscar para listar os municípios do IBGE."
+                  />
+                </DataTableCard>
+              ) : (
+                <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                  {municipios.slice(0, 100).map((m) => (
                     <div
                       key={m.codigo_ibge || m.nome}
                       className="flex items-center justify-between px-3 py-2 text-xs"
@@ -747,9 +830,9 @@ export const BrasilApiView: React.FC = () => {
                         IBGE: {m.codigo_ibge}
                       </span>
                     </div>
-                  ))
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
