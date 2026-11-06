@@ -735,9 +735,9 @@ export const AiChatView: React.FC = () => {
       </aside>
 
       {/* Canvas Principal 100% Limpo (Sem PageHeader redundante — estilo ChatGPT / Claude) */}
-      <main className="relative flex-1 px-6 pt-14 pb-6 bg-background min-w-0">
+      <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
         {activeWorkspace?.role === "owner" && (
-          <div className="absolute top-4 right-6 z-20 flex items-center gap-2">
+          <div className="flex items-center justify-end mb-3">
             <button
               type="button"
               onClick={() => setIsSliceDrawerOpen(true)}

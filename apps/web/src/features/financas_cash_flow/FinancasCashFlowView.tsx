@@ -418,6 +418,34 @@ export const FinancasCashFlowView: React.FC = () => {
             </div>
           </div>
         }
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate("/app/financas/contas-a-receber")}
+            >
+              <IconArrowDownLeft className="mr-1.5 h-4 w-4 text-emerald-600" />
+              Contas a Receber
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => navigate("/app/financas/contas-a-pagar")}
+            >
+              <IconArrowUpRight className="mr-1.5 h-4 w-4" />
+              Contas a Pagar
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={fetchCashFlow}
+              disabled={loading}
+            >
+              <IconRefresh className="mr-1.5 h-4 w-4" />
+              Atualizar
+            </Button>
+          </div>
+        }
       />
 
       {/* BARRA DE FILTROS + CHIPS SELECIONADOS + 5 TOTALIZADORES CONECTADOS (PADRÃO /fi/cash_flow) */}
@@ -751,37 +779,6 @@ export const FinancasCashFlowView: React.FC = () => {
                 </div>
               </div>
             )}
-          </div>
-
-          {/* 5. Ações da Página (integradas na barra de filtros) */}
-          <div className="flex items-center gap-2 flex-wrap lg:ml-auto lg:self-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => navigate("/app/financas/contas-a-receber")}
-              className="h-9"
-            >
-              <IconArrowDownLeft className="mr-1.5 h-4 w-4 text-emerald-600" />
-              Contas a Receber
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => navigate("/app/financas/contas-a-pagar")}
-              className="h-9"
-            >
-              <IconArrowUpRight className="mr-1.5 h-4 w-4" />
-              Contas a Pagar
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchCashFlow}
-              disabled={loading}
-              className="h-9"
-            >
-              <IconRefresh className="mr-1.5 h-4 w-4" />
-              Atualizar
-            </Button>
           </div>
         </div>
 
