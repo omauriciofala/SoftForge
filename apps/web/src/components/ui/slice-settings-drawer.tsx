@@ -260,7 +260,7 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
   ],
   financas_cash_flow: [
     {
-      title: "Extrato de Movimentações",
+      title: "Extrato",
       description: "Razão linha a linha e transferências entre contas.",
       href: "/app/financas/extrato",
     },
@@ -299,7 +299,7 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/app/financas/fluxo-de-caixa",
     },
     {
-      title: "Extrato de Movimentações",
+      title: "Extrato",
       description: "Conferir baixas efetivadas e saldo acumulado.",
       href: "/app/financas/extrato",
     },
@@ -311,7 +311,7 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/app/financas/fluxo-de-caixa",
     },
     {
-      title: "Extrato de Movimentações",
+      title: "Extrato",
       description: "Conferir recebimentos efetivados e saldo acumulado.",
       href: "/app/financas/extrato",
     },
@@ -323,7 +323,7 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/app/financas/fluxo-de-caixa",
     },
     {
-      title: "Extrato de Movimentações",
+      title: "Extrato",
       description: "Ver movimentações e transferências por carteira.",
       href: "/app/financas/extrato",
     },
