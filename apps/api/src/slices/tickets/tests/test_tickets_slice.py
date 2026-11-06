@@ -32,7 +32,7 @@ async def _setup_workspace(client: AsyncClient) -> tuple[str, dict[str, str]]:
 async def test_tickets_bootstrap_seed_and_360_dispatch_flow(client: AsyncClient) -> None:
     workspace_id, headers = await _setup_workspace(client)
 
-    # 1. Bootstrap seeds auxiliary cadastros AND demo Chamados, Tarefas & Acionamentos
+    # 1. Bootstrap seeds only auxiliary cadastros (no fictitious operational records)
     boot_resp = await client.get(
         f"/api/v1/workspaces/{workspace_id}/tickets/bootstrap",
         headers=headers,
@@ -43,9 +43,9 @@ async def test_tickets_bootstrap_seed_and_360_dispatch_flow(client: AsyncClient)
     assert len(boot["channels"]) >= 5
     assert len(boot["status_configs"]) >= 10
     assert len(boot["task_templates"]) >= 4
-    assert len(boot["tickets"]) >= 4
-    assert len(boot["tasks"]) >= 4
-    assert len(boot["field_occurs"]) >= 4
+    assert len(boot["tickets"]) == 0
+    assert len(boot["tasks"]) == 0
+    assert len(boot["field_occurs"]) == 0
 
     # 2. Create a Chamado with automatic Field Occur dispatch + BackOffice Task creation
     seg_id = boot["segments"][0]["id"]

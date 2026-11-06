@@ -177,69 +177,7 @@ class PessoasService:
                     by_doc[doc_digits] = new_person
                 changed = True
 
-        # 3. Seed sample employees/collaborators if no employee exists yet
-        has_employee = any(p.is_employee for p in existing_persons)
-        if not has_employee:
-            max_code += 1
-            emp1 = PessoasPerson(
-                workspace_id=workspace_id,
-                code=max_code,
-                name="Carlos Eduardo Mendes",
-                profile_name="Carlos Mendes (Coord. Operações)",
-                doc_num="34892104822",
-                person_type="PF",
-                status="active",
-                register_date=date.today(),
-                pf_rg="428192019",
-                pf_birth_date=date(1989, 5, 14),
-                pf_gender="Masculino",
-                education_level="Ensino Superior Completo",
-                marital_status="Casado(a)",
-                ct_main_email="carlos.mendes@redepronta.com",
-                ct_mobile_phone="(31) 99812-4410",
-                ct_whatsapp_phone="(31) 99812-4410",
-                addr_postcode="30140-071",
-                addr_street="Av. Brasil",
-                addr_number="1450",
-                addr_neighborhood="Funcionários",
-                addr_city="Belo Horizonte",
-                addr_state="MG",
-                is_employee=True,
-                is_requester=True,
-                is_user=True,
-            )
-            max_code += 1
-            emp2 = PessoasPerson(
-                workspace_id=workspace_id,
-                code=max_code,
-                name="Fernanda Oliveira Costa",
-                profile_name="Fernanda Costa (Eng. Telecom)",
-                doc_num="71940283615",
-                person_type="PF",
-                status="active",
-                register_date=date.today(),
-                pf_rg="192837465",
-                pf_birth_date=date(1993, 9, 22),
-                pf_gender="Feminino",
-                education_level="Pós-Graduação / MBA",
-                marital_status="Solteiro(a)",
-                ct_main_email="fernanda.costa@redepronta.com",
-                ct_mobile_phone="(31) 99741-8820",
-                ct_whatsapp_phone="(31) 99741-8820",
-                addr_postcode="30130-008",
-                addr_street="Av. Afonso Pena",
-                addr_number="2100",
-                addr_neighborhood="Centro",
-                addr_city="Belo Horizonte",
-                addr_state="MG",
-                is_employee=True,
-                is_driver=True,
-            )
-            db.add_all([emp1, emp2])
-            existing_persons.extend([emp1, emp2])
-            changed = True
-
-        # 4. Link with ConversaContact by phone digits when matching
+        # 3. Link with ConversaContact by phone digits when matching
         contacts = (
             await db.scalars(
                 select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
