@@ -156,4 +156,5 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
+- [ ] Rótulos, botões, abas, colunas, KPIs e descrições são **curtos e diretos**, sem prolixidade e sem empilhar sinônimos com barra (ex.: usar `"P1 - Solicitante"`, `"P2 - Regional"`, `"P3 - Local Físico"`, nunca `"Central / Matriz"` ou `"Depósito Físico / Viatura"`)?
 - [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?
