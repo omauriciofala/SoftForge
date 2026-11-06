@@ -295,3 +295,60 @@ class PessoasInviteRead(BaseModel):
     default_role: str
     expires_at: datetime
     registration_path: str
+
+
+class PessoasPublicInviteInfo(BaseModel):
+    token: str
+    workspace_name: str
+    default_role: str
+    expires_at: datetime
+    education_levels: list[str]
+    marital_statuses: list[str]
+
+
+class PessoasPublicRegistrationPayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    profile_name: str | None = Field(default=None, max_length=255)
+    doc_num: str = Field(..., min_length=11, max_length=32)
+    person_type: str | None = Field(default=None, max_length=8)
+
+    # PF
+    pf_rg: str | None = Field(default=None, max_length=40)
+    pf_birth_date: date | None = None
+    pf_gender: str | None = Field(default=None, max_length=32)
+    mother_name: str | None = Field(default=None, max_length=255)
+    father_name: str | None = Field(default=None, max_length=255)
+    place_of_birth: str | None = Field(default=None, max_length=120)
+    education_level: str | None = Field(default=None, max_length=80)
+    marital_status: str | None = Field(default=None, max_length=60)
+
+    # PJ
+    pj_state_number: str | None = Field(default=None, max_length=40)
+    pj_city_number: str | None = Field(default=None, max_length=40)
+    pj_foundation_date: date | None = None
+    pj_cnae: str | None = Field(default=None, max_length=160)
+
+    # Contato
+    ct_main_email: str | None = Field(default=None, max_length=255)
+    ct_website_url: str | None = Field(default=None, max_length=255)
+    ct_mobile_phone: str | None = Field(default=None, max_length=40)
+    ct_whatsapp_phone: str | None = Field(default=None, max_length=40)
+    ct_landline_phone: str | None = Field(default=None, max_length=40)
+
+    # Endereço
+    addr_postcode: str | None = Field(default=None, max_length=20)
+    addr_street: str | None = Field(default=None, max_length=255)
+    addr_number: str | None = Field(default=None, max_length=40)
+    addr_complement: str | None = Field(default=None, max_length=160)
+    addr_neighborhood: str | None = Field(default=None, max_length=120)
+    addr_city: str | None = Field(default=None, max_length=120)
+    addr_state: str | None = Field(default=None, max_length=8)
+    addr_ibge_code: str | None = Field(default=None, max_length=20)
+
+
+class PessoasPublicRegistrationResponse(BaseModel):
+    status: str = "registered"
+    person_id: uuid.UUID
+    name: str
+    person_type: str
+    doc_num: str

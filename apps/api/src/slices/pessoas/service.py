@@ -33,7 +33,11 @@ from src.slices.pessoas.schemas import (
     PessoasPersonCreate,
     PessoasPersonRead,
     PessoasPersonUpdate,
+    PessoasPublicInviteInfo,
+    PessoasPublicRegistrationPayload,
+    PessoasPublicRegistrationResponse,
 )
+from src.slices.workspaces.models import Workspace
 
 EDUCATION_LEVELS: list[str] = [
     "Ensino Fundamental Incompleto",
@@ -1118,6 +1122,156 @@ class PessoasService:
             default_role=invite.default_role,
             expires_at=invite.expires_at,
             registration_path=f"/app/pessoas/todas?auto_cadastro={invite.token}",
+        )
+
+    async def get_valid_registration_invite(
+        self,
+        db: AsyncSession,
+        token: str,
+    ) -> PessoasRegistrationInvite:
+        clean_token = (token or "").strip()
+        if not clean_token:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Código de acesso inválido.",
+            )
+
+        invite = await db.scalar(
+            select(PessoasRegistrationInvite).where(
+                PessoasRegistrationInvite.token == clean_token
+            )
+        )
+        if not invite:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Código de acesso inválido ou link inexistente.",
+            )
+
+        if invite.used_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Este link de auto-cadastro é de uso único e já foi utilizado.",
+            )
+
+        now_utc = datetime.now(UTC)
+        exp = invite.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        if exp < now_utc:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Este link de auto-cadastro expirou (validade de 24 horas).",
+            )
+
+        return invite
+
+    async def get_public_invite_info(
+        self,
+        db: AsyncSession,
+        token: str,
+    ) -> PessoasPublicInviteInfo:
+        invite = await self.get_valid_registration_invite(db, token)
+        ws = await db.scalar(
+            select(Workspace).where(Workspace.id == invite.workspace_id)
+        )
+        ws_name = ws.name if ws else "Workspace"
+        return PessoasPublicInviteInfo(
+            token=invite.token,
+            workspace_name=ws_name,
+            default_role=invite.default_role or "customer",
+            expires_at=invite.expires_at,
+            education_levels=EDUCATION_LEVELS,
+            marital_statuses=MARITAL_STATUSES,
+        )
+
+    async def submit_public_registration(
+        self,
+        db: AsyncSession,
+        token: str,
+        payload: PessoasPublicRegistrationPayload,
+    ) -> PessoasPublicRegistrationResponse:
+        invite = await self.get_valid_registration_invite(db, token)
+        doc_digits = normalize_digits(payload.doc_num)
+        if len(doc_digits) not in (11, 14):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.",
+            )
+
+        existing = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == invite.workspace_id,
+                PessoasPerson.doc_num == doc_digits,
+            )
+        )
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"O CPF/CNPJ {payload.doc_num.strip()} já está no cadastro.",
+            )
+
+        role = (invite.default_role or "customer").lower()
+        is_customer = role == "customer"
+        is_supplier = role == "supplier"
+        is_employee = role == "employee"
+        if not (is_customer or is_supplier or is_employee):
+            is_customer = True
+
+        create_dto = PessoasPersonCreate(
+            name=payload.name.strip(),
+            profile_name=payload.profile_name,
+            doc_num=doc_digits,
+            person_type=infer_person_type(doc_digits, payload.person_type),
+            status="active",
+            register_date=date.today(),
+            pf_rg=payload.pf_rg,
+            pf_birth_date=payload.pf_birth_date,
+            pf_gender=payload.pf_gender,
+            mother_name=payload.mother_name,
+            father_name=payload.father_name,
+            place_of_birth=payload.place_of_birth,
+            education_level=payload.education_level,
+            marital_status=payload.marital_status,
+            pj_state_number=payload.pj_state_number,
+            pj_city_number=payload.pj_city_number,
+            pj_foundation_date=payload.pj_foundation_date,
+            pj_cnae=payload.pj_cnae,
+            ct_main_email=payload.ct_main_email,
+            ct_website_url=payload.ct_website_url,
+            ct_mobile_phone=payload.ct_mobile_phone,
+            ct_whatsapp_phone=payload.ct_whatsapp_phone or payload.ct_mobile_phone,
+            ct_landline_phone=payload.ct_landline_phone,
+            addr_postcode=payload.addr_postcode,
+            addr_street=payload.addr_street,
+            addr_number=payload.addr_number,
+            addr_complement=payload.addr_complement,
+            addr_neighborhood=payload.addr_neighborhood,
+            addr_city=payload.addr_city,
+            addr_state=payload.addr_state,
+            addr_ibge_code=payload.addr_ibge_code,
+            is_customer=is_customer,
+            is_supplier=is_supplier,
+            is_employee=is_employee,
+        )
+
+        created = await self.create_person(db, invite.workspace_id, create_dto)
+
+        invite_row = await db.scalar(
+            select(PessoasRegistrationInvite).where(
+                PessoasRegistrationInvite.id == invite.id
+            )
+        )
+        if invite_row:
+            invite_row.used_at = datetime.now(UTC)
+            invite_row.person_id = created.id
+            await db.commit()
+
+        return PessoasPublicRegistrationResponse(
+            status="registered",
+            person_id=created.id,
+            name=created.name,
+            person_type=created.person_type,
+            doc_num=created.doc_num or doc_digits,
         )
 
 

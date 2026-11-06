@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import get_db
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.brasilapi.schemas import BrasilApiCepResponse, BrasilApiCnpjResponse
+from src.slices.brasilapi.service import lookup_cep, lookup_cnpj
 from src.slices.pessoas.schemas import (
     PessoasBootstrapResponse,
     PessoasDependenciesResponse,
@@ -22,18 +24,28 @@ from src.slices.pessoas.schemas import (
     PessoasPersonCreate,
     PessoasPersonRead,
     PessoasPersonUpdate,
+    PessoasPublicInviteInfo,
+    PessoasPublicRegistrationPayload,
+    PessoasPublicRegistrationResponse,
 )
 from src.slices.pessoas.service import pessoas_service
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(
-    prefix="/workspaces/{workspace_id}/pessoas",
     tags=["Pessoas (Cadastro Único PF/PJ, Clientes, Fornecedores, Colaboradores, Grupos)"],
 )
 
+ws_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/pessoas",
+)
 
-@router.get("/bootstrap", response_model=PessoasBootstrapResponse)
+public_router = APIRouter(
+    prefix="/pessoas/auto-cadastro",
+)
+
+
+@ws_router.get("/bootstrap", response_model=PessoasBootstrapResponse)
 async def get_pessoas_bootstrap(
     workspace_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -46,7 +58,7 @@ async def get_pessoas_bootstrap(
     return await pessoas_service.get_bootstrap(db, workspace_id, trashed=trashed)
 
 
-@router.get("/list", response_model=list[PessoasPersonRead])
+@ws_router.get("/list", response_model=list[PessoasPersonRead])
 async def list_pessoas(
     workspace_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -73,7 +85,7 @@ async def list_pessoas(
     )
 
 
-@router.post("/items", response_model=PessoasPersonRead)
+@ws_router.post("/items", response_model=PessoasPersonRead)
 async def create_pessoa(
     workspace_id: uuid.UUID,
     payload: PessoasPersonCreate,
@@ -86,7 +98,7 @@ async def create_pessoa(
     return await pessoas_service.create_person(db, workspace_id, payload)
 
 
-@router.put("/items/{person_id}", response_model=PessoasPersonRead)
+@ws_router.put("/items/{person_id}", response_model=PessoasPersonRead)
 async def update_pessoa(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
@@ -100,7 +112,7 @@ async def update_pessoa(
     return await pessoas_service.update_person(db, workspace_id, person_id, payload)
 
 
-@router.get("/items/{person_id}/dependencies", response_model=PessoasDependenciesResponse)
+@ws_router.get("/items/{person_id}/dependencies", response_model=PessoasDependenciesResponse)
 async def get_pessoa_dependencies(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
@@ -113,7 +125,7 @@ async def get_pessoa_dependencies(
     return await pessoas_service.get_person_dependencies(db, workspace_id, person_id)
 
 
-@router.delete("/items/{person_id}")
+@ws_router.delete("/items/{person_id}")
 async def delete_pessoa(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
@@ -134,7 +146,7 @@ async def delete_pessoa(
     )
 
 
-@router.post("/items/{person_id}/restore", response_model=PessoasPersonRead)
+@ws_router.post("/items/{person_id}/restore", response_model=PessoasPersonRead)
 async def restore_pessoa(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
@@ -147,7 +159,7 @@ async def restore_pessoa(
     return await pessoas_service.restore_person(db, workspace_id, person_id)
 
 
-@router.post("/items/{person_id}/move", response_model=PessoasMoveResponse)
+@ws_router.post("/items/{person_id}/move", response_model=PessoasMoveResponse)
 async def move_pessoa_resources(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
@@ -171,7 +183,7 @@ async def move_pessoa_resources(
 # ====== GRUPOS DE PESSOAS (CADASTRO AUXILIAR NO MENU DRAWER) ======
 
 
-@router.get("/groups", response_model=list[PessoasGroupRead])
+@ws_router.get("/groups", response_model=list[PessoasGroupRead])
 async def list_grupos_pessoas(
     workspace_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -185,7 +197,7 @@ async def list_grupos_pessoas(
     return await pessoas_service.list_groups(db, workspace_id, q=q, trashed=trashed)
 
 
-@router.post("/groups", response_model=PessoasGroupRead)
+@ws_router.post("/groups", response_model=PessoasGroupRead)
 async def create_grupo_pessoas(
     workspace_id: uuid.UUID,
     payload: PessoasGroupCreate,
@@ -198,7 +210,7 @@ async def create_grupo_pessoas(
     return await pessoas_service.create_group(db, workspace_id, payload)
 
 
-@router.put("/groups/{group_id}", response_model=PessoasGroupRead)
+@ws_router.put("/groups/{group_id}", response_model=PessoasGroupRead)
 async def update_grupo_pessoas(
     workspace_id: uuid.UUID,
     group_id: uuid.UUID,
@@ -212,7 +224,7 @@ async def update_grupo_pessoas(
     return await pessoas_service.update_group(db, workspace_id, group_id, payload)
 
 
-@router.delete("/groups/{group_id}")
+@ws_router.delete("/groups/{group_id}")
 async def delete_grupo_pessoas(
     workspace_id: uuid.UUID,
     group_id: uuid.UUID,
@@ -233,7 +245,7 @@ async def delete_grupo_pessoas(
     )
 
 
-@router.post("/groups/{group_id}/restore", response_model=PessoasGroupRead)
+@ws_router.post("/groups/{group_id}/restore", response_model=PessoasGroupRead)
 async def restore_grupo_pessoas(
     workspace_id: uuid.UUID,
     group_id: uuid.UUID,
@@ -246,7 +258,7 @@ async def restore_grupo_pessoas(
     return await pessoas_service.restore_group(db, workspace_id, group_id)
 
 
-@router.post("/invites", response_model=PessoasInviteRead)
+@ws_router.post("/invites", response_model=PessoasInviteRead)
 async def create_auto_cadastro_invite(
     workspace_id: uuid.UUID,
     payload: PessoasInviteCreate,
@@ -263,3 +275,47 @@ async def create_auto_cadastro_invite(
         payload,
         created_by_name=current_user.full_name or current_user.email,
     )
+
+
+# ====== ROTAS PÚBLICAS DE AUTO-CADASTRO EXTERNO (USO ÚNICO / 24H) ======
+
+
+@public_router.get("/{token}", response_model=PessoasPublicInviteInfo)
+async def get_public_auto_cadastro_info(
+    token: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PessoasPublicInviteInfo:
+    return await pessoas_service.get_public_invite_info(db, token)
+
+
+@public_router.post("/{token}", response_model=PessoasPublicRegistrationResponse)
+async def submit_public_auto_cadastro(
+    token: str,
+    payload: PessoasPublicRegistrationPayload,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PessoasPublicRegistrationResponse:
+    return await pessoas_service.submit_public_registration(db, token, payload)
+
+
+@public_router.get("/{token}/cnpj/{cnpj}", response_model=BrasilApiCnpjResponse)
+async def public_auto_cadastro_lookup_cnpj(
+    token: str,
+    cnpj: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BrasilApiCnpjResponse:
+    await pessoas_service.get_valid_registration_invite(db, token)
+    return await lookup_cnpj(cnpj)
+
+
+@public_router.get("/{token}/cep/{cep}", response_model=BrasilApiCepResponse)
+async def public_auto_cadastro_lookup_cep(
+    token: str,
+    cep: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> BrasilApiCepResponse:
+    await pessoas_service.get_valid_registration_invite(db, token)
+    return await lookup_cep(cep)
+
+
+router.include_router(ws_router)
+router.include_router(public_router)
