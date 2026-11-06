@@ -463,6 +463,48 @@ export const FinancasStatementView: React.FC = () => {
       <ListingHeader
         title="Extrato"
         subtitle="Razão bancário e de caixa das baixas e transferências."
+        actions={
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setDirectDirection("in");
+                setShowTransferForm(false);
+                setShowDirectForm(true);
+              }}
+            >
+              <IconArrowDownLeft className="mr-1.5 h-4 w-4 text-emerald-600" />
+              Entrada Avulsa
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setDirectDirection("out");
+                setShowTransferForm(false);
+                setShowDirectForm(true);
+              }}
+            >
+              <IconArrowUpRight className="mr-1.5 h-4 w-4" />
+              Saída Avulsa
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowDirectForm(false);
+                setShowTransferForm((v) => !v);
+              }}
+            >
+              <IconArrowsLeftRight className="mr-1.5 h-4 w-4" />
+              Transferência
+            </Button>
+            <Button variant="outline" size="sm" onClick={fetchStatement} disabled={loading}>
+              <IconRefresh className="mr-1.5 h-4 w-4" />
+              Atualizar
+            </Button>
+          </div>
+        }
       />
 
       {feedback && (
@@ -932,57 +974,6 @@ export const FinancasStatementView: React.FC = () => {
                 </div>
               </div>
             )}
-          </div>
-
-          {/* 5. Ações da Página (integradas na barra de filtros) */}
-          <div className="flex items-center gap-2 flex-wrap lg:ml-auto lg:self-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setDirectDirection("in");
-                setShowTransferForm(false);
-                setShowDirectForm(true);
-              }}
-              className="h-9"
-            >
-              <IconArrowDownLeft className="mr-1.5 h-4 w-4 text-emerald-600" />
-              Entrada Avulsa
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                setDirectDirection("out");
-                setShowTransferForm(false);
-                setShowDirectForm(true);
-              }}
-              className="h-9"
-            >
-              <IconArrowUpRight className="mr-1.5 h-4 w-4" />
-              Saída Avulsa
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setShowDirectForm(false);
-                setShowTransferForm((v) => !v);
-              }}
-              className="h-9"
-            >
-              <IconArrowsLeftRight className="mr-1.5 h-4 w-4" />
-              Transferência
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchStatement}
-              disabled={loading}
-              className="h-9"
-            >
-              <IconRefresh className="mr-1.5 h-4 w-4" />
-              Atualizar
-            </Button>
           </div>
         </div>
 

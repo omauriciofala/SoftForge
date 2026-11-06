@@ -1,5 +1,4 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
 import { IconPlus, IconSearch, IconSettings } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
 import { getFeatureBasePath, resolveFeatureBySlug } from "@/features/registry";
@@ -9,44 +8,12 @@ import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 import { SliceSettingsDrawer } from "./slice-settings-drawer";
 
-/**
- * Store reativo leve para encaminhar os botões de ação de `<PageHeader />` / `<ListingHeader />`
- * diretamente para dentro da barra `<ListingFilters />` da página ativa, mantendo apenas o
- * botão de engrenagem fixo no canto superior direito real da tela (`top-4 right-6`).
- */
-type HeaderBridgeState = {
-  actions: React.ReactNode;
-  filtersCount: number;
-};
-
-const headerBridge: HeaderBridgeState = {
-  actions: null,
-  filtersCount: 0,
-};
-
-const headerBridgeListeners = new Set<() => void>();
-
-function notifyHeaderBridge() {
-  headerBridgeListeners.forEach((fn) => fn());
-}
-
-function useHeaderBridge(): HeaderBridgeState {
-  const [, forceRender] = React.useReducer((x: number) => x + 1, 0);
-  React.useEffect(() => {
-    headerBridgeListeners.add(forceRender);
-    return () => {
-      headerBridgeListeners.delete(forceRender);
-    };
-  }, []);
-  return headerBridge;
-}
-
 export interface PageHeaderProps {
   /** Título principal da página em h1 (page-title) */
   title: string;
   /** Subtítulo descritivo abaixo do título principal */
   subtitle?: string;
-  /** Slot de botões e ações (movido automaticamente para ListingFilters quando presente) */
+  /** Slot de botões e ações alinhado à direita */
   actions?: React.ReactNode;
   /** ID explícito do slice para o Drawer de engrenagem do Owner (detectado da URL se omitido) */
   sliceId?: string;
@@ -64,8 +31,7 @@ export interface PageHeaderProps {
 /**
  * Topo de Página Compacto no Padrão Tabler:
  * - O título e subtítulo permanecem apenas para leitores de tela (`sr-only`), pois o Breadcrumb na Topbar já identifica a tela.
- * - O botão de engrenagem (`h-8 w-8`) fica posicionado isoladamente no canto superior direito real do canvas (`absolute top-4 right-6 z-20`), fora do limite centralizado `max-w-6xl`, exatamente igual em `/app/home/inicio`.
- * - Botões de ação (`actions` / `primaryActionLabel`) são automaticamente absorvidos pela barra `<ListingFilters />` da página (ou exibidos na barra da página quando não houver `<ListingFilters />`).
+ * - Exibe no canto superior direito apenas as ações da página (quando houver) e o botão de engrenagem (`h-8 w-8`) no mesmo estilo de `/app/home/inicio`.
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
@@ -82,7 +48,6 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const activeWorkspace = wsCtx?.activeWorkspace ?? null;
   const { segments } = useRouter();
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
-  const bridge = useHeaderBridge();
 
   const isAppPrefixed =
     (segments[0]?.toLowerCase() === "app" || segments[0]?.toLowerCase() === "apps") &&
@@ -105,31 +70,10 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       : routeSliceSegment || "");
   const isOwner = activeWorkspace?.role === "owner";
   const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
+  const hasActions = Boolean(actions);
 
-  React.useLayoutEffect(() => {
-    if (hideSliceSettings) return;
-    headerBridge.actions = actions ?? null;
-    notifyHeaderBridge();
-    return () => {
-      headerBridge.actions = null;
-      notifyHeaderBridge();
-    };
-  }, [actions, hideSliceSettings]);
-
-  const shouldRenderFallbackActions =
-    Boolean(actions) && (hideSliceSettings || bridge.filtersCount === 0);
-
-  const [portalTarget, setPortalTarget] = React.useState<HTMLElement | null>(() =>
-    typeof document !== "undefined" ? document.getElementById("sf-main-canvas") : null
-  );
-
-  React.useLayoutEffect(() => {
-    if (hideSliceSettings || typeof document === "undefined") return;
-    setPortalTarget(document.getElementById("sf-main-canvas"));
-  }, [hideSliceSettings]);
-
-  const gearNode = !hideSliceSettings ? (
-    <div className="absolute top-4 right-6 z-20 flex items-center gap-2">
+  return (
+    <>
       <div className="sr-only">
         <h1>{title}</h1>
         {subtitle && (
@@ -139,45 +83,25 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         )}
       </div>
 
-      {showOwnerGear && (
-        <button
-          type="button"
-          onClick={() => setIsSliceDrawerOpen(true)}
-          title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
-          aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-        >
-          <IconSettings size={16} stroke={1.8} />
-        </button>
-      )}
-    </div>
-  ) : (
-    <div className="sr-only">
-      <h1>{title}</h1>
-      {subtitle && (
-        <p className="text-muted-foreground truncate" title={subtitle}>
-          {subtitle}
-        </p>
-      )}
-    </div>
-  );
-
-  return (
-    <>
-      {!hideSliceSettings && portalTarget
-        ? createPortal(gearNode, portalTarget)
-        : gearNode}
-
-      {shouldRenderFallbackActions && (
+      {(hasActions || showOwnerGear) && (
         <div
           className={cn(
-            hideSliceSettings
-              ? "flex flex-wrap items-center justify-end gap-2"
-              : "flex flex-wrap items-center justify-end gap-2 rounded-lg border border-border bg-card px-3.5 py-2 shadow-2xs",
+            "flex flex-wrap items-center justify-end gap-2 -mb-2",
             className
           )}
         >
           {actions}
+          {showOwnerGear && (
+            <button
+              type="button"
+              onClick={() => setIsSliceDrawerOpen(true)}
+              title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
+              aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+            >
+              <IconSettings size={16} stroke={1.8} />
+            </button>
+          )}
         </div>
       )}
 
@@ -263,17 +187,6 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   kebabMenu,
   className,
 }) => {
-  const bridge = useHeaderBridge();
-
-  React.useLayoutEffect(() => {
-    headerBridge.filtersCount += 1;
-    notifyHeaderBridge();
-    return () => {
-      headerBridge.filtersCount = Math.max(0, headerBridge.filtersCount - 1);
-      notifyHeaderBridge();
-    };
-  }, []);
-
   const effectiveSearch = search !== undefined ? search : searchValue ?? "";
   const effectiveRightSlot = rightSlot ?? children;
   return (
@@ -315,7 +228,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
         leftSlot ?? <div className="hidden lg:block" />
       )}
 
-      {/* Lado Direito: Busca com Lupa + Filtros Extras + Ações da Página + Menu Kebab Global */}
+      {/* Lado Direito: Busca com Lupa + Filtros Extras + Menu Kebab Global */}
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
         {onSearchChange && (
           <ClearableInput
@@ -329,7 +242,6 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
           />
         )}
         {effectiveRightSlot}
-        {bridge.actions}
         {kebabMenu}
       </div>
     </div>
