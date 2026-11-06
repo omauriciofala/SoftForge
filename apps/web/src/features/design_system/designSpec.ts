@@ -86,7 +86,7 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     title: "Tabelas & Grids Canônicas",
     groupId: "componentes",
     summary:
-      "Tabelas padronizadas com ações fixas, zebra e paginação.",
+      "Tabelas padronizadas com seletor/reordenador de colunas (IconColumns), ações fixas, zebra e paginação.",
   },
   {
     id: "modais-feedback",
@@ -182,11 +182,12 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Topo de Página Padrão Tabler (\`<PageHeader />\` / \`<ListingHeader />\` com \`border-b pb-4\`):**
   - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** Todas as \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\` (exceto views de canvas imersivo \`customShellLayout: true\` como \`/inicio\`, onde o canvas de chat abre 100% limpo sem \`<PageHeader />\`).
   - **Anatomia Canônica Minimalista (Sem \`pretitle\` e Sem \`icon\` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight truncate\`) **sem repetir o ícone da Sidebar**, **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
-- **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global à direita.
+- **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global + \`<ColumnSelector />\` (\`IconColumns\`, \`32x32px\`) à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
-  1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`.
-  2. Zebra Striping suave e destaque em **amarelo suave** (\`.row-active\`) quando o menu Kebab da linha está aberto.
+  1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`, representada no cabeçalho por um ícone de raio pequeno (\`<IconBolt size={13} />\`) sem alterar a altura da linha de título.
+  2. Zebra Striping suave automático (\`.sf-canonical-table\`) e destaque em **cor suave** (\`tr[data-row-active="true"]\`) aplicado automaticamente em toda a linha quando o menu Kebab da linha está aberto.
   3. Rodapé de paginação posicionado **do lado de fora** da moldura da tabela.
+  4. Seleção de colunas visíveis e reordenação de sequência via \`<ColumnSelector />\` na extremidade direita da barra de filtros, persistida automaticamente no banco de dados por usuário (\`users.table_columns_config\`).
 
 ---
 

@@ -250,7 +250,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         const dbTabs = Array.isArray(res.data?.tabs) ? res.data.tabs : [];
 
         // Se o usuário abriu diretamente uma rota de módulo (activeAppId !== "home"), garante que ela esteja presente
-        let merged = [...dbTabs];
+        const merged = [...dbTabs];
         if (activeAppId !== "home" && pathname && pathname !== "/") {
           const idx = merged.findIndex((t) => t.app_id === activeAppId);
           if (idx >= 0) {

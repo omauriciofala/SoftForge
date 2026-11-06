@@ -33,6 +33,32 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(description="Token de refresh válido")
 
 
+class TableColumnSavedState(BaseModel):
+    """Estado persistido de ordenação e colunas ocultas de uma grade canônica."""
+
+    order: list[str] = Field(
+        default_factory=list, description="Sequência ordenada dos IDs de coluna"
+    )
+    hidden: list[str] = Field(
+        default_factory=list, description="IDs das colunas ocultas pelo usuário"
+    )
+
+
+class UserTableColumnSingleUpdateRequest(BaseModel):
+    """Atualização ou restauração da customização de colunas de uma única grid."""
+
+    table_key: str = Field(
+        ...,
+        min_length=1,
+        max_length=200,
+        description="Chave/rota da grid canônica (ex: '/app/pessoas/todas')",
+    )
+    state: TableColumnSavedState | None = Field(
+        default=None,
+        description="Estado customizado (order + hidden), ou null para restaurar o padrão da grid",
+    )
+
+
 class UserResponse(BaseModel):
     """Schema com dados públicos do usuário."""
 
@@ -43,6 +69,10 @@ class UserResponse(BaseModel):
     full_name: str
     avatar_url: str | None = None
     preferred_font_scale: str | None = None
+    table_columns_config: dict[str, TableColumnSavedState] = Field(
+        default_factory=dict,
+        description="Configurações personalizadas de colunas das grids por rota/tabela do usuário",
+    )
     is_active: bool
     is_superuser: bool
     created_at: datetime
@@ -62,6 +92,10 @@ class UserProfileUpdateRequest(BaseModel):
         default=None,
         max_length=20,
         description="Escala de fonte individual do usuário (ex: '110%'), ou vazio/null para seguir o tema global (/temas)",
+    )
+    table_columns_config: dict[str, TableColumnSavedState] | None = Field(
+        default=None,
+        description="Mapa completo de configurações de colunas das grids por rota/tabela",
     )
 
 

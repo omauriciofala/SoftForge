@@ -84,6 +84,19 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   }, [open, updatePosition]);
 
   React.useEffect(() => {
+    const tr = triggerRef.current?.closest("tr");
+    if (!tr) return;
+    if (open) {
+      tr.setAttribute("data-row-active", "true");
+    } else {
+      tr.removeAttribute("data-row-active");
+    }
+    return () => {
+      tr.removeAttribute("data-row-active");
+    };
+  }, [open]);
+
+  React.useEffect(() => {
     if (!open) return;
 
     const handleOutside = (e: MouseEvent) => {

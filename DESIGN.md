@@ -131,14 +131,17 @@
 
 ## 6. Tabelas e Grids Canônicas (`<DataTableCard />`)
 
-1. **Coluna de Ações Fixa na Extremidade Esquerda (`w-12` / `50px`):**
-   - A primeira coluna à esquerda (`<th>Ações</th>`) é reservada exclusivamente ao `<ActionMenu />` (Kebab `32x32px`), garantindo posição previsível mesmo em tabelas largas.
-2. **Zebra Striping Suave e Destaque em Amarelo da Linha Ativa (`.row-active`):**
-   - Linhas alternam sutilmente entre `bg-card` e `bg-muted/25`, com hover em `bg-muted/50`.
-   - Quando o operador abre o menu Kebab de uma linha ou seleciona o registro, a linha inteira recebe destaque em **amarelo suave** (`bg-amber-50/90 dark:bg-amber-950/30`), identificando sem ambiguidade qual linha está sendo manipulada.
+1. **Coluna de Ações Fixa na Extremidade Esquerda (`w-12` / `50px`) com Ícone de Raio (`<IconBolt />`):**
+   - A primeira coluna à esquerda (`<th>Ações</th>`) é reservada exclusivamente ao `<ActionMenu />` (Kebab `32x32px`), e seu cabeçalho é representado automaticamente por um ícone de raio pequeno (`<IconBolt size={13} />` com `<span className="sr-only">Ações</span>`) sem distorcer a altura padrão da linha de título.
+2. **Zebra Striping Suave e Destaque em Cor Suave da Linha Ativa (`[data-row-active="true"]` / `.row-active`):**
+   - Linhas de todas as tabelas canônicas (`.sf-canonical-table`) alternam sutilmente entre `bg-card` (ímpares) e `bg-muted/35` (pares), com hover em `bg-muted/65`.
+   - Ao clicar no botão Kebab (`<ActionMenu />`) de qualquer linha, o `<ActionMenu />` marca automaticamente a `<tr>` com `data-row-active="true"`, destacando toda a linha em **amarelo suave** (`rgba(254, 243, 199, 0.85)` no modo claro / `rgba(120, 53, 15, 0.4)` no modo escuro) para posicionar o operador na leitura simples da tela.
 3. **Rodapé de Paginação Externo ao Card da Tabela:**
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
-4. **Estado Vazio (`<EmptyState />`):**
+4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`):**
+   - Na extremidade direita da barra de filtros (`<ListingFilters />`), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
+   - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo a coluna `Ações` travada, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
+5. **Estado Vazio (`<EmptyState />`):**
    - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
 
 ---
@@ -153,4 +156,5 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
+- [ ] Rótulos, botões, abas, colunas, KPIs e descrições são **curtos e diretos**, sem prolixidade e sem empilhar sinônimos com barra (ex.: usar `"P1 - Solicitante"`, `"P2 - Regional"`, `"P3 - Local Físico"`, nunca `"Central / Matriz"` ou `"Depósito Físico / Viatura"`)?
 - [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?

@@ -1,0 +1,889 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import {
+  IconBolt,
+  IconCheck,
+  IconCopy,
+  IconFolder,
+  IconPlayerPlay,
+  IconPlus,
+  IconRefresh,
+  IconRobot,
+  IconServer,
+  IconSparkles,
+  IconTerminal2,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import type { FeatureMetadata } from "@/features/registry";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { cn } from "@/lib/utils";
+
+export const FEATURE_META: Partial<FeatureMetadata> = {
+  id: "terminal",
+  appId: "core",
+  slug: "terminal",
+  aliases: ["pty", "shell", "console", "hermes-terminal"],
+  label: "Terminal",
+  icon: IconTerminal2,
+  category: "addon",
+  order: 5,
+  showInSidebar: true,
+  customShellLayout: true,
+};
+
+type TerminalProfileType = "hermes" | "agy" | "host_bash" | "container_shell";
+
+interface TerminalProfileInfo {
+  id: TerminalProfileType;
+  label: string;
+  description: string;
+  default_cwd: string;
+  badge: string;
+  available: boolean;
+}
+
+interface TerminalAllowedCwd {
+  path: string;
+  label: string;
+}
+
+interface TerminalCatalogResponse {
+  host_bridge_connected: boolean;
+  profiles: TerminalProfileInfo[];
+  allowed_cwds: TerminalAllowedCwd[];
+}
+
+interface TerminalSessionItem {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  user_email: string;
+  profile: TerminalProfileType;
+  title: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+  pid: number;
+  is_alive: boolean;
+  exit_code?: number | null;
+  created_at: number;
+  last_activity_at: number;
+  attached_clients: number;
+  execution_target: "host" | "container";
+}
+
+function decodeBase64Utf8(b64: string): Uint8Array {
+  const binary = window.atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
+function getProfileIcon(profile: TerminalProfileType) {
+  switch (profile) {
+    case "hermes":
+      return IconRobot;
+    case "agy":
+      return IconSparkles;
+    case "host_bash":
+      return IconServer;
+    default:
+      return IconTerminal2;
+  }
+}
+
+export const TerminalView: React.FC = () => {
+  const { activeWorkspace } = useWorkspaces();
+  const workspaceId = activeWorkspace?.id;
+
+  const [catalog, setCatalog] = useState<TerminalCatalogResponse | null>(null);
+  const [sessions, setSessions] = useState<TerminalSessionItem[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [isSpawning, setIsSpawning] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [wsStatus, setWsStatus] = useState<"disconnected" | "connecting" | "connected">(
+    "disconnected"
+  );
+  const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+
+  // Modal / Drawer de Nova Sessão
+  const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
+  const [selectedProfile, setSelectedProfile] = useState<TerminalProfileType>("hermes");
+  const [selectedCwd, setSelectedCwd] = useState<string>("/home/mol");
+  const [customTitle, setCustomTitle] = useState<string>("");
+
+  // Refs do xterm.js e WebSocket
+  const terminalHostRef = useRef<HTMLDivElement | null>(null);
+  const xtermRef = useRef<Terminal | null>(null);
+  const fitAddonRef = useRef<FitAddon | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectCounterRef = useRef<number>(0);
+  const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? null,
+    [sessions, activeSessionId]
+  );
+
+  const fetchCatalogAndSessions = useCallback(async () => {
+    if (!workspaceId) return;
+    setIsLoading(true);
+    setErrorMessage(null);
+    try {
+      const [catRes, sessRes] = await Promise.all([
+        AXIOS_INSTANCE.get<TerminalCatalogResponse>(
+          `/api/v1/workspaces/${workspaceId}/terminal/catalog`
+        ),
+        AXIOS_INSTANCE.get<{ items: TerminalSessionItem[] }>(
+          `/api/v1/workspaces/${workspaceId}/terminal/sessions`
+        ),
+      ]);
+      setCatalog(catRes.data);
+      const list = sessRes.data.items || [];
+      setSessions(list);
+      setActiveSessionId((prev) => {
+        if (prev && list.some((s) => s.id === prev)) {
+          return prev;
+        }
+        return list.length > 0 ? list[list.length - 1].id : null;
+      });
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível carregar o Terminal PTY (verifique se seu perfil é Admin/Owner).";
+      setErrorMessage(detail);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void fetchCatalogAndSessions();
+  }, [fetchCatalogAndSessions]);
+
+  const handleSpawnSession = useCallback(
+    async (
+      profileOverride?: TerminalProfileType,
+      cwdOverride?: string,
+      titleOverride?: string
+    ) => {
+      if (!workspaceId) return;
+      const prof = profileOverride ?? selectedProfile;
+      const profileMeta = catalog?.profiles.find((p) => p.id === prof);
+      const cwd = cwdOverride ?? (selectedCwd || profileMeta?.default_cwd || "/home/mol");
+      const title = (titleOverride ?? customTitle).trim() || undefined;
+
+      const cols = xtermRef.current?.cols || 120;
+      const rows = xtermRef.current?.rows || 34;
+
+      setIsSpawning(true);
+      setErrorMessage(null);
+      try {
+        const res = await AXIOS_INSTANCE.post<TerminalSessionItem>(
+          `/api/v1/workspaces/${workspaceId}/terminal/sessions`,
+          {
+            profile: prof,
+            cwd,
+            title,
+            cols,
+            rows,
+          }
+        );
+        const created = res.data;
+        setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
+        setActiveSessionId(created.id);
+        setIsNewModalOpen(false);
+        setCustomTitle("");
+      } catch (err: unknown) {
+        const detail =
+          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+          "Falha ao iniciar sessão de terminal.";
+        setErrorMessage(detail);
+      } finally {
+        setIsSpawning(false);
+      }
+    },
+    [workspaceId, selectedProfile, selectedCwd, customTitle, catalog]
+  );
+
+  const handleCloseSession = useCallback(
+    async (sessionId: string, e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      if (!workspaceId) return;
+      try {
+        await AXIOS_INSTANCE.delete(
+          `/api/v1/workspaces/${workspaceId}/terminal/sessions/${sessionId}`
+        );
+      } catch {
+        // Ignora erro caso já encerrada
+      }
+      setSessions((prev) => {
+        const remaining = prev.filter((s) => s.id !== sessionId);
+        if (activeSessionId === sessionId) {
+          setActiveSessionId(
+            remaining.length > 0 ? remaining[remaining.length - 1].id : null
+          );
+        }
+        return remaining;
+      });
+    },
+    [workspaceId, activeSessionId]
+  );
+
+  // Inicializa instância do @xterm/xterm e conecta o WebSocket da aba ativa
+  useEffect(() => {
+    const container = terminalHostRef.current;
+    if (!container || !workspaceId || !activeSessionId) {
+      setWsStatus("disconnected");
+      return;
+    }
+
+    const term = new Terminal({
+      cursorBlink: true,
+      cursorStyle: "block",
+      fontFamily:
+        "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Menlo', 'Consolas', monospace",
+      fontSize: 13.5,
+      lineHeight: 1.22,
+      scrollback: 10000,
+      allowProposedApi: true,
+      macOptionIsMeta: true,
+      theme: {
+        background: "#0b0f17",
+        foreground: "#e2e8f0",
+        cursor: "#38bdf8",
+        cursorAccent: "#0b0f17",
+        selectionBackground: "rgba(56, 189, 248, 0.28)",
+        black: "#1e293b",
+        red: "#f87171",
+        green: "#4ade80",
+        yellow: "#facc15",
+        blue: "#60a5fa",
+        magenta: "#c084fc",
+        cyan: "#22d3ee",
+        white: "#f1f5f9",
+        brightBlack: "#64748b",
+        brightRed: "#fca5a5",
+        brightGreen: "#86efac",
+        brightYellow: "#fde047",
+        brightBlue: "#93c5fd",
+        brightMagenta: "#d8b4fe",
+        brightCyan: "#67e8f9",
+        brightWhite: "#ffffff",
+      },
+    });
+
+    const fitAddon = new FitAddon();
+    const webLinksAddon = new WebLinksAddon();
+    term.loadAddon(fitAddon);
+    term.loadAddon(webLinksAddon);
+    term.open(container);
+
+    try {
+      const webglAddon = new WebglAddon();
+      webglAddon.onContextLoss(() => {
+        webglAddon.dispose();
+      });
+      term.loadAddon(webglAddon);
+    } catch {
+      // Fallback automático para renderer Canvas/DOM
+    }
+
+    try {
+      fitAddon.fit();
+    } catch {
+      // Ignora caso container ainda com dimensão 0
+    }
+
+    xtermRef.current = term;
+    fitAddonRef.current = fitAddon;
+
+    const token = localStorage.getItem("softforge_access_token") || "";
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const host = window.location.host;
+    const query = new URLSearchParams({
+      cols: String(term.cols || 120),
+      rows: String(term.rows || 34),
+    });
+    if (token) {
+      query.set("token", token);
+    }
+
+    const wsUrl = `${protocol}//${host}/api/v1/workspaces/${workspaceId}/terminal/sessions/${activeSessionId}/ws?${query.toString()}`;
+    setWsStatus("connecting");
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      reconnectCounterRef.current = 0;
+      setWsStatus("connected");
+      try {
+        fitAddon.fit();
+        ws.send(
+          JSON.stringify({
+            type: "resize",
+            cols: term.cols || 120,
+            rows: term.rows || 34,
+          })
+        );
+      } catch {
+        // Ignora
+      }
+      term.focus();
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data as string) as {
+          type: string;
+          data?: string;
+          data_b64?: string;
+          exit_code?: number;
+          message?: string;
+          session?: TerminalSessionItem;
+        };
+        if (msg.type === "replay") {
+          term.clear();
+          if (msg.data_b64) {
+            term.write(decodeBase64Utf8(msg.data_b64));
+          } else if (msg.data) {
+            term.write(msg.data);
+          }
+          if (msg.session) {
+            const updatedSession = msg.session;
+            setSessions((prev) =>
+              prev.map((s) => (s.id === updatedSession.id ? updatedSession : s))
+            );
+          }
+        } else if (msg.type === "output") {
+          if (msg.data_b64) {
+            term.write(decodeBase64Utf8(msg.data_b64));
+          } else if (msg.data) {
+            term.write(msg.data);
+          }
+        } else if (msg.type === "exit") {
+          term.writeln(
+            `\r\n\x1b[33m[Processo encerrado com código ${msg.exit_code ?? 0}]\x1b[0m`
+          );
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === activeSessionId
+                ? { ...s, is_alive: false, exit_code: msg.exit_code ?? 0 }
+                : s
+            )
+          );
+        } else if (msg.type === "error") {
+          term.writeln(`\r\n\x1b[31m[Erro: ${msg.message || "Falha no canal PTY"}]\x1b[0m`);
+        }
+      } catch {
+        // Ignora frames malformados
+      }
+    };
+
+    ws.onclose = () => {
+      setWsStatus("disconnected");
+    };
+
+    ws.onerror = () => {
+      setWsStatus("disconnected");
+    };
+
+    const dataDisposable = term.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: "input",
+            data_b64: encodeUtf8Base64(data),
+          })
+        );
+      }
+    });
+
+    const resizeDisposable = term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "resize", cols, rows }));
+      }
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      try {
+        fitAddon.fit();
+      } catch {
+        // Ignora
+      }
+    });
+    resizeObserver.observe(container);
+
+    const pingTimer = window.setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "ping" }));
+      }
+    }, 20000);
+
+    return () => {
+      window.clearInterval(pingTimer);
+      resizeObserver.disconnect();
+      dataDisposable.dispose();
+      resizeDisposable.dispose();
+      try {
+        ws.close();
+      } catch {
+        // Ignora
+      }
+      term.dispose();
+      xtermRef.current = null;
+      fitAddonRef.current = null;
+      wsRef.current = null;
+    };
+  }, [workspaceId, activeSessionId, reconnectTrigger]);
+
+  const sendRawInput = useCallback((raw: string) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: "input",
+          data_b64: encodeUtf8Base64(raw),
+        })
+      );
+      xtermRef.current?.focus();
+    }
+  }, []);
+
+  const handleRedraw = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "redraw" }));
+      try {
+        fitAddonRef.current?.fit();
+      } catch {
+        // Ignora
+      }
+      xtermRef.current?.focus();
+    }
+  }, []);
+
+  const handleCopySelection = useCallback(async () => {
+    const sel = xtermRef.current?.getSelection() || "";
+    if (!sel) return;
+    try {
+      await navigator.clipboard.writeText(sel);
+      setCopiedFeedback(true);
+      window.setTimeout(() => setCopiedFeedback(false), 1800);
+    } catch {
+      // Ignora
+    }
+  }, []);
+
+  return (
+    <div className="flex h-full min-h-[calc(100vh-3.5rem)] w-full flex-col bg-slate-950 text-slate-100">
+      {/* Barra Superior de Abas de Sessão PTY e Controles */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <div className="mr-2 flex items-center gap-2 border-r border-slate-800 pr-3">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-sky-500/15 text-sky-400">
+              <IconTerminal2 className="h-4 w-4" />
+            </div>
+            <div className="hidden sm:block">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
+                <span>Terminal PTY</span>
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium",
+                    catalog?.host_bridge_connected
+                      ? "bg-emerald-500/15 text-emerald-400"
+                      : "bg-amber-500/15 text-amber-300"
+                  )}
+                >
+                  {catalog?.host_bridge_connected ? "Host agy1 Online" : "Modo Container"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {sessions.map((sess) => {
+            const IconComp = getProfileIcon(sess.profile);
+            const isSelected = sess.id === activeSessionId;
+            return (
+              <div
+                key={sess.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setActiveSessionId(sess.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    setActiveSessionId(sess.id);
+                  }
+                }}
+                className={cn(
+                  "group flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
+                  isSelected
+                    ? "border-sky-500/50 bg-sky-500/15 text-sky-100 shadow-sm"
+                    : "border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:bg-slate-800/70 hover:text-slate-200"
+                )}
+              >
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full",
+                    sess.is_alive ? "bg-emerald-400" : "bg-slate-500"
+                  )}
+                  title={sess.is_alive ? `Ativo (PID ${sess.pid})` : "Processo encerrado"}
+                />
+                <IconComp className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <span className="max-w-[150px] truncate font-medium">{sess.title}</span>
+                <button
+                  type="button"
+                  onClick={(e) => void handleCloseSession(sess.id, e)}
+                  className="ml-1 rounded p-0.5 text-slate-400 opacity-70 hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                  title="Encerrar e fechar aba"
+                >
+                  <IconX className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setIsNewModalOpen(true)}
+            className="h-7 border-slate-700 bg-slate-800/80 px-2.5 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            <IconPlus className="mr-1 h-3.5 w-3.5" />
+            Nova Aba
+          </Button>
+        </div>
+
+        {/* Barra de Atalhos Rápidos do Terminal Ativo */}
+        {activeSession && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={cn(
+                "mr-1 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] md:inline-flex",
+                wsStatus === "connected"
+                  ? "bg-emerald-500/10 text-emerald-300"
+                  : wsStatus === "connecting"
+                  ? "bg-amber-500/10 text-amber-300"
+                  : "bg-rose-500/10 text-rose-300"
+              )}
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  wsStatus === "connected"
+                    ? "bg-emerald-400"
+                    : wsStatus === "connecting"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-rose-400"
+                )}
+              />
+              {wsStatus === "connected"
+                ? `PID ${activeSession.pid} • ${activeSession.cwd}`
+                : wsStatus === "connecting"
+                ? "Conectando..."
+                : "Desconectado"}
+            </span>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => sendRawInput("\x03")}
+              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Enviar Ctrl+C (SIGINT)"
+            >
+              Ctrl+C
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={handleRedraw}
+              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Forçar Redesenho da TUI (Ctrl+L + Fit)"
+            >
+              Ctrl+L
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleCopySelection()}
+              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Copiar texto selecionado no terminal"
+            >
+              {copiedFeedback ? (
+                <>
+                  <IconCheck className="mr-1 h-3.5 w-3.5 text-emerald-400" />
+                  Copiado
+                </>
+              ) : (
+                <>
+                  <IconCopy className="mr-1 h-3.5 w-3.5" />
+                  Copiar
+                </>
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setReconnectTrigger((n) => n + 1)}
+              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
+              title="Reconectar WebSocket e reproduzir RingBuffer"
+            >
+              <IconRefresh className="mr-1 h-3.5 w-3.5" />
+              Reconectar
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleCloseSession(activeSession.id)}
+              className="h-7 px-2 text-xs text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
+              title="Encerrar processo PTY desta aba"
+            >
+              <IconTrash className="mr-1 h-3.5 w-3.5" />
+              Encerrar
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Mensagem de erro se houver */}
+      {errorMessage && (
+        <div className="flex items-center justify-between border-b border-rose-500/30 bg-rose-950/60 px-4 py-2 text-xs text-rose-200">
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            className="rounded p-1 hover:bg-rose-900/50"
+          >
+            <IconX className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Área Principal: Emulador @xterm/xterm ou Launchpad de Perfis */}
+      {activeSessionId ? (
+        <div className="relative flex-1 overflow-hidden bg-[#0b0f17] p-2">
+          <div
+            ref={terminalHostRef}
+            className="h-full w-full overflow-hidden rounded-lg border border-slate-800/80 bg-[#0b0f17] p-1.5 shadow-inner"
+          />
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center p-6">
+          <div className="w-full max-w-3xl rounded-xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
+            <div className="mb-5 flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                <IconTerminal2 className="h-6 w-6" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  Central de Terminais PTY & Agentes (`agy1`)
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Sessões POSIX PTY persistentes com RingBuffer de 1 MiB, aceleração WebGL
+                  (`@xterm/xterm`) e reconexão automática sem perda de estado.
+                </p>
+              </div>
+            </div>
+
+            {isLoading ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                Carregando catálogo de terminais...
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {(catalog?.profiles || []).map((prof) => {
+                  const IconComp = getProfileIcon(prof.id);
+                  return (
+                    <div
+                      key={prof.id}
+                      className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/50"
+                    >
+                      <div>
+                        <div className="mb-2 flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <IconComp className="h-4 w-4 text-sky-400" />
+                            <span className="text-sm font-semibold text-slate-100">
+                              {prof.label}
+                            </span>
+                          </div>
+                          <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                            {prof.badge}
+                          </span>
+                        </div>
+                        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+                          {prof.description}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between border-t border-slate-800/80 pt-3">
+                        <span className="truncate font-mono text-[11px] text-slate-500">
+                          {prof.default_cwd}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isSpawning}
+                          onClick={() =>
+                            void handleSpawnSession(prof.id, prof.default_cwd, prof.label)
+                          }
+                          className="h-7 bg-sky-600 px-3 text-xs text-white hover:bg-sky-500"
+                        >
+                          <IconPlayerPlay className="mr-1 h-3.5 w-3.5" />
+                          Iniciar
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Criação de Nova Aba com Escolha de Perfil e Diretório */}
+      {isNewModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-xl border border-slate-800 bg-slate-900 p-5 text-slate-100 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <IconBolt className="h-4 w-4 text-sky-400" />
+                <h3 className="text-sm font-semibold">Nova Sessão de Terminal PTY</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsNewModalOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <IconX className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Perfil de Execução
+                </label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(catalog?.profiles || []).map((prof) => {
+                    const IconComp = getProfileIcon(prof.id);
+                    const active = selectedProfile === prof.id;
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedProfile(prof.id);
+                          setSelectedCwd(prof.default_cwd);
+                        }}
+                        className={cn(
+                          "flex flex-col items-start rounded-lg border p-2.5 text-left transition",
+                          active
+                            ? "border-sky-500 bg-sky-500/15 text-white"
+                            : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
+                        )}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <span className="flex items-center gap-1.5 text-xs font-semibold">
+                            <IconComp className="h-3.5 w-3.5 text-sky-400" />
+                            {prof.label}
+                          </span>
+                        </div>
+                        <span className="mt-1 line-clamp-2 text-[11px] text-slate-400">
+                          {prof.description}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                  <IconFolder className="h-3.5 w-3.5 text-sky-400" />
+                  Diretório de Trabalho Inicial (`cwd`)
+                </label>
+                <select
+                  value={selectedCwd}
+                  onChange={(e) => setSelectedCwd(e.target.value)}
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-hidden"
+                >
+                  {(catalog?.allowed_cwds || []).map((c) => (
+                    <option key={c.path} value={c.path}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                  Título da Aba (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="Ex.: Hermes Principal, Deploy CoreDebian..."
+                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-hidden"
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setIsNewModalOpen(false)}
+                className="text-xs text-slate-300 hover:bg-slate-800"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isSpawning}
+                onClick={() => void handleSpawnSession()}
+                className="bg-sky-600 text-xs text-white hover:bg-sky-500"
+              >
+                <IconPlayerPlay className="mr-1.5 h-3.5 w-3.5" />
+                {isSpawning ? "Iniciando..." : "Abrir Terminal"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default TerminalView;

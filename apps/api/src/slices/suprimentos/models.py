@@ -98,7 +98,7 @@ class SuprimentosOperationType(Base):
 
 
 class SuprimentosDepot(Base):
-    """Árvore de Depósitos de 3 Níveis: P1 Central -> P2 Regional -> P3 Depósito Físico / Técnico."""
+    """Árvore de Depósitos: P1 - Solicitante -> P2 - Regional -> P3 - Local Físico."""
 
     __tablename__ = "suprimentos_depots"
     __table_args__ = (

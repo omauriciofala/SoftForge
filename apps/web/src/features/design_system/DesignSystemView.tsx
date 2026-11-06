@@ -1438,7 +1438,7 @@ export const DesignSystemView: React.FC = () => {
             <div className="space-y-5">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="text-xs text-muted-foreground">
-                  Abra o menu Kebab (<code>⋮</code>) de qualquer linha abaixo para ver o <strong>destaque automático em amarelo suave (<code>.row-active</code>)</strong>.
+                  Abra o menu Kebab (<code>⋮</code>) de qualquer linha para ver o <strong>destaque automático em amarelo suave (<code>.row-active</code>)</strong>, ou clique no botão de colunas (<code>IconColumns</code>) à direita da busca para <strong>exibir/ocultar e reordenar as colunas da grade</strong>.
                 </div>
                 <Button
                   size="sm"
@@ -1581,6 +1581,7 @@ export const DesignSystemView: React.FC = () => {
               <DoDontGrid
                 dos={[
                   "Posicione a coluna Ações obrigatoriamente na 1ª coluna à esquerda (w-12 min-w-12 max-w-12) com <ActionMenu />.",
+                  "Exiba o botão seletor de colunas (<ColumnSelector />, h-8 w-8 apenas com ícone IconColumns) na extremidade direita da barra de filtros (<ListingFilters />) para marcar/desmarcar e reordenar colunas.",
                   "Destaque a linha ativa em amarelo suave quando o menu Kebab daquela linha estiver aberto.",
                   "Mantenha o rodapé de paginação do lado de fora da moldura do card da tabela (<DataTableCard />).",
                   "Nomeie colunas de código LPU estritamente como 'LPU' com largura w-20 e alinhamento à direita (text-right pr-3 font-mono).",

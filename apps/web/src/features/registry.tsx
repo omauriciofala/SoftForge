@@ -40,6 +40,7 @@ import {
   IconScale,
   IconShieldCheck,
   IconSparkles,
+  IconTerminal2,
   IconTicket,
   IconTools,
   IconTruckDelivery,
@@ -218,6 +219,19 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
   // APP: SoftForge Core (`appId: "core"`)
   // =========================================================================
+  terminal: {
+    id: "terminal",
+    appId: "core",
+    slug: "terminal",
+    aliases: ["pty", "shell", "console", "hermes-terminal"],
+    label: "Terminal",
+    icon: IconTerminal2,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 5,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
   projects: {
     id: "projects",
     appId: "core",

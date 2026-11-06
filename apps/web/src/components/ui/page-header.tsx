@@ -6,6 +6,7 @@ import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
+import { ColumnSelector } from "./column-selector";
 import { SliceSettingsDrawer } from "./slice-settings-drawer";
 
 export interface PageHeaderProps {
@@ -170,6 +171,8 @@ export interface ListingFiltersProps {
   children?: React.ReactNode;
   onReset?: () => void;
   kebabMenu?: React.ReactNode;
+  showColumnSelector?: boolean;
+  tableKey?: string;
   className?: string;
 }
 
@@ -185,10 +188,14 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   rightSlot,
   children,
   kebabMenu,
+  showColumnSelector = true,
+  tableKey,
   className,
 }) => {
   const effectiveSearch = search !== undefined ? search : searchValue ?? "";
-  const effectiveRightSlot = rightSlot ?? children;
+  const isCustomFullWidthChildren =
+    tabs.length === 0 && !leftSlot && !onSearchChange && !rightSlot && Boolean(children);
+  const effectiveRightSlot = isCustomFullWidthChildren ? null : (rightSlot ?? children);
   return (
     <div
       className={cn(
@@ -224,11 +231,13 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
             );
           })}
         </div>
+      ) : isCustomFullWidthChildren ? (
+        <div className="flex-1 min-w-0">{children}</div>
       ) : (
         leftSlot ?? <div className="hidden lg:block" />
       )}
 
-      {/* Lado Direito: Busca com Lupa + Filtros Extras + Menu Kebab Global */}
+      {/* Lado Direito: Busca com Lupa + Filtros Extras + Menu Kebab Global + Seletor de Colunas */}
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
         {onSearchChange && (
           <ClearableInput
@@ -243,6 +252,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
         )}
         {effectiveRightSlot}
         {kebabMenu}
+        {showColumnSelector && <ColumnSelector tableKey={tableKey} />}
       </div>
     </div>
   );
