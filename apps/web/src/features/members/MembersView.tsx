@@ -151,7 +151,7 @@ const SLICE_LABELS_FALLBACK: Record<string, string> = {
   ai_chat: "Início (Chat IA)",
   projects: "Projetos",
   dev_tasks: "Tarefas",
-  knowledge: "Base & pgvector",
+  knowledge: "Conhecimento",
   whatsapp: "WhatsApp",
   billing: "Billing & Pix",
   notifications: "Notificações",
