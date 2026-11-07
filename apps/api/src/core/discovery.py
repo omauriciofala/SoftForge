@@ -52,3 +52,15 @@ def discover_routers(
             raise RuntimeError(f"{module.__name__} precisa expor `router: APIRouter`.")
         routers.append(router)
     return routers
+
+
+def discover_mcp_modules(
+    packages: tuple[str, ...] = SLICE_PACKAGES,
+    base_dir: Path = BASE_DIR,
+) -> list[ModuleType]:
+    """Retorna os módulos `mcp.py` de todas as fatias que expõem TOOLS_DEFINITIONS e execute_slice_tool."""
+    modules: list[ModuleType] = []
+    for module in iter_slice_modules("mcp", packages, base_dir):
+        if hasattr(module, "TOOLS_DEFINITIONS") and hasattr(module, "execute_slice_tool"):
+            modules.append(module)
+    return modules

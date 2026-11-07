@@ -10,6 +10,8 @@ from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.themes.schemas import (
+    PublicBrandingRead,
+    TenantProfileConfig,
     ThemeManifest,
     WorkspaceThemeRead,
     WorkspaceThemeUpdate,
@@ -34,6 +36,19 @@ router = APIRouter(tags=["Temas & White-labeling"])
 )
 async def list_system_themes() -> list[ThemeManifest]:
     return ThemeService.discover_installed_themes()
+
+
+@router.get(
+    "/system/public-branding",
+    response_model=PublicBrandingRead,
+    summary="Obter branding público do Tenant para a tela de Login",
+    description="Retorna logo, nome institucional, slogan e cores do Tenant principal sem exigir autenticação.",
+)
+async def get_public_branding(
+    session: Annotated[AsyncSession, Depends(get_db)],
+    workspace_slug: str | None = None,
+) -> PublicBrandingRead:
+    return await ThemeService.get_public_branding(session, workspace_slug=workspace_slug)
 
 
 @router.get(
@@ -103,3 +118,46 @@ async def update_workspace_theme(
     )
 
     return updated_theme
+
+
+@router.get(
+    "/workspaces/{workspace_id}/tenant-profile",
+    response_model=TenantProfileConfig,
+    summary="Obter dados institucionais e personalização de login do Tenant",
+)
+async def get_workspace_tenant_profile(
+    workspace_id: Annotated[uuid.UUID, Path(description="ID do Workspace")],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TenantProfileConfig:
+    _ = membership
+    return await ThemeService.get_tenant_profile(session, workspace_id)
+
+
+@router.put(
+    "/workspaces/{workspace_id}/tenant-profile",
+    response_model=TenantProfileConfig,
+    summary="Atualizar dados institucionais, logo e personalização de login do Tenant",
+)
+async def update_workspace_tenant_profile(
+    workspace_id: Annotated[uuid.UUID, Path(description="ID do Workspace")],
+    data: TenantProfileConfig,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    request: Request,
+) -> TenantProfileConfig:
+    _ = membership
+    updated = await ThemeService.update_tenant_profile(session, workspace_id, data)
+
+    await log_audit_event(
+        action="tenant_profile.updated",
+        resource_type="workspace_theme",
+        resource_id=str(workspace_id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+    return updated

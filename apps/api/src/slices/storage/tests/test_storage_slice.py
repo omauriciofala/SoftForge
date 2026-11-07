@@ -325,3 +325,160 @@ async def test_image_dimensions_thumbnail_and_crop_content_replacement(client: A
     assert cropped["height"] == 16
     assert cropped["checksum_sha256"] != original_checksum
     assert f"?v={cropped['checksum_sha256'][:8]}" in cropped["download_url"]
+
+
+@pytest.mark.asyncio
+async def test_filebrowser_quantum_folders_acls_text_editor_zip_and_shares(
+    client: AsyncClient,
+) -> None:
+    """Valida pastas hierárquicas, ACLs, editor de texto integrado, download .ZIP, lixeira e links externos."""
+    email = f"fb_user_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "FileBrowser Admin"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "FB Workspace", "slug": f"fb-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Cria pasta compartilhada e subpasta
+    folder_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/folders",
+        json={
+            "name": "Engenharia",
+            "scope": "shared",
+            "color": "emerald",
+            "description": "Documentos de engenharia",
+        },
+        headers=headers,
+    )
+    assert folder_resp.status_code == 201
+    folder_id = folder_resp.json()["id"]
+
+    # 2. Atualiza ACL da pasta
+    acl_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/storage/folders/{folder_id}",
+        json={
+            "acl_rules": {
+                "inherit": True,
+                "roles": {
+                    "viewer": {"can_view": True, "can_upload": False, "can_delete": False},
+                },
+            }
+        },
+        headers=headers,
+    )
+    assert acl_resp.status_code == 200
+    assert acl_resp.json()["acl_rules"]["roles"]["viewer"]["can_view"] is True
+
+    # 3. Cria arquivo Markdown dentro da pasta via Editor Integrado
+    txt_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/files/text",
+        json={
+            "filename": "manual-operacional.md",
+            "content": "# Manual Operacional\nVersão 1",
+            "folder_id": folder_id,
+            "scope": "shared",
+        },
+        headers=headers,
+    )
+    assert txt_create.status_code == 201
+    file_id = txt_create.json()["id"]
+    assert txt_create.json()["is_text_editable"] is True
+
+    # 4. Lê e edita o arquivo pelo Editor Integrado
+    txt_read = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/text",
+        headers=headers,
+    )
+    assert txt_read.status_code == 200
+    assert "Versão 1" in txt_read.json()["content"]
+
+    txt_upd = await client.put(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/text",
+        json={"filename": "manual-operacional.md", "content": "# Manual Operacional\nVersão 2 Atualizada"},
+        headers=headers,
+    )
+    assert txt_upd.status_code == 200
+
+    # 5. Navega no Explorer dentro da pasta Engenharia
+    exp_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "shared", "folder_id": folder_id},
+        headers=headers,
+    )
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["current_folder"]["id"] == folder_id
+    assert len(exp_data["files"]) == 1
+    assert exp_data["files"][0]["id"] == file_id
+
+    # 6. Baixa a pasta inteira como pacote .ZIP
+    zip_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/zip",
+        json={"file_ids": [], "folder_ids": [folder_id], "archive_name": "engenharia.zip"},
+        headers=headers,
+    )
+    assert zip_resp.status_code == 200
+    assert zip_resp.headers["content-type"] == "application/zip"
+    assert len(zip_resp.content) > 20
+
+    # 7. Cria Link Público de Compartilhamento protegido por senha
+    share_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/shares",
+        json={
+            "file_id": file_id,
+            "title": "Manual Público",
+            "password": "segredo123",
+            "expires_in_hours": 24,
+            "max_downloads": 3,
+        },
+        headers=headers,
+    )
+    assert share_resp.status_code == 201
+    share_token = share_resp.json()["token"]
+    assert share_resp.json()["has_password"] is True
+
+    # Metadados públicos do link
+    pub_info = await client.get(f"/api/v1/storage/share/{share_token}")
+    assert pub_info.status_code == 200
+    assert pub_info.json()["has_password"] is True
+
+    # Tentativa sem senha deve retornar 403
+    bad_dl = await client.get(f"/api/v1/storage/share/{share_token}/download")
+    assert bad_dl.status_code == 403
+
+    # Download com a senha correta deve retornar 200 e o conteúdo atualizado
+    ok_dl = await client.get(
+        f"/api/v1/storage/share/{share_token}/download",
+        params={"password": "segredo123"},
+    )
+    assert ok_dl.status_code == 200
+    assert "Versão 2 Atualizada" in ok_dl.text
+
+    # 8. Move arquivo para a Lixeira e restaura em lote
+    trash_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/batch",
+        json={"action": "trash", "file_ids": [file_id], "folder_ids": []},
+        headers=headers,
+    )
+    assert trash_resp.status_code == 200
+    assert trash_resp.json()["affected_files"] == 1
+
+    restore_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/batch",
+        json={"action": "restore", "file_ids": [file_id], "folder_ids": []},
+        headers=headers,
+    )
+    assert restore_resp.status_code == 200
+    assert restore_resp.json()["affected_files"] == 1
+

@@ -3,6 +3,8 @@ import {
   IconBuilding,
   IconBuildingStore,
   IconBuildingWarehouse,
+  IconChevronDown,
+  IconChevronRight,
   IconEdit,
   IconMapPin,
   IconPlus,
@@ -57,6 +59,7 @@ export function SuprimentosDepositosView() {
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [levelFilter, setLevelFilter] = useState<number>(0);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingDepot, setEditingDepot] = useState<SuprimentosDepot | null>(null);
@@ -99,20 +102,154 @@ export function SuprimentosDepositosView() {
   const departments = data?.departments || [];
   const persons = data?.persons || [];
 
-  const filteredDepots = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return depots.filter((d) => {
-      if (levelFilter > 0 && d.position_level !== levelFilter) return false;
-      if (!q) return true;
-      return (
-        d.name.toLowerCase().includes(q) ||
-        d.code.toLowerCase().includes(q) ||
-        (d.parent_name || "").toLowerCase().includes(q) ||
-        (d.responsible_person_name || "").toLowerCase().includes(q) ||
-        (d.city || "").toLowerCase().includes(q)
-      );
+  const toggleCollapse = useCallback((depotId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(depotId)) next.delete(depotId);
+      else next.add(depotId);
+      return next;
     });
-  }, [depots, levelFilter, search]);
+  }, []);
+
+  const parentDepotIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const d of depots) {
+      if (d.parent_id) ids.add(d.parent_id);
+    }
+    return ids;
+  }, [depots]);
+
+  const expandAll = useCallback(() => setCollapsedIds(new Set()), []);
+  const collapseAll = useCallback(() => setCollapsedIds(new Set(parentDepotIds)), [parentDepotIds]);
+
+  const treeRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matchesSearch = (d: SuprimentosDepot) =>
+      !q ||
+      d.name.toLowerCase().includes(q) ||
+      d.code.toLowerCase().includes(q) ||
+      (d.parent_name || "").toLowerCase().includes(q) ||
+      (d.responsible_person_name || "").toLowerCase().includes(q) ||
+      (d.city || "").toLowerCase().includes(q);
+
+    const byId = new Map<string, SuprimentosDepot>();
+    const childrenByParent = new Map<string, SuprimentosDepot[]>();
+    for (const d of depots) {
+      byId.set(d.id, d);
+    }
+    for (const d of depots) {
+      const pid = d.parent_id && byId.has(d.parent_id) ? d.parent_id : "";
+      const list = childrenByParent.get(pid) || [];
+      list.push(d);
+      childrenByParent.set(pid, list);
+    }
+    for (const list of childrenByParent.values()) {
+      list.sort(
+        (a, b) =>
+          a.position_level - b.position_level ||
+          a.code.localeCompare(b.code) ||
+          a.name.localeCompare(b.name)
+      );
+    }
+
+    const totalBalanceById = new Map<string, number>();
+    const computeTotalBalance = (id: string): number => {
+      if (totalBalanceById.has(id)) return totalBalanceById.get(id)!;
+      const node = byId.get(id);
+      let sum = Number(node?.total_balance_qty || 0);
+      for (const child of childrenByParent.get(id) || []) {
+        sum += computeTotalBalance(child.id);
+      }
+      totalBalanceById.set(id, sum);
+      return sum;
+    };
+    for (const d of depots) computeTotalBalance(d.id);
+
+    if (levelFilter > 0) {
+      return depots
+        .filter((d) => d.position_level === levelFilter && matchesSearch(d))
+        .map((depot) => ({
+          depot,
+          depth: 0,
+          hasChildren: (childrenByParent.get(depot.id) || []).length > 0,
+          childrenCount: (childrenByParent.get(depot.id) || []).length,
+          isExpanded: true,
+          isLastChild: false,
+          ancestorContinuations: [] as boolean[],
+          totalBalanceQty: totalBalanceById.get(depot.id) ?? depot.total_balance_qty,
+          showParentHint: Boolean(depot.parent_name),
+        }));
+    }
+
+    const visibleIds = new Set<string>();
+    if (q) {
+      for (const d of depots) {
+        if (matchesSearch(d)) {
+          let curr: SuprimentosDepot | undefined = d;
+          while (curr) {
+            visibleIds.add(curr.id);
+            curr = curr.parent_id ? byId.get(curr.parent_id) : undefined;
+          }
+        }
+      }
+    }
+
+    const rows: {
+      depot: SuprimentosDepot;
+      depth: number;
+      hasChildren: boolean;
+      childrenCount: number;
+      isExpanded: boolean;
+      isLastChild: boolean;
+      ancestorContinuations: boolean[];
+      totalBalanceQty: number;
+      showParentHint: boolean;
+    }[] = [];
+
+    const roots = (childrenByParent.get("") || []).filter((d) => !q || visibleIds.has(d.id));
+
+    const visit = (
+      node: SuprimentosDepot,
+      depth: number,
+      isLastChild: boolean,
+      ancestorContinuations: boolean[]
+    ) => {
+      const allChildren = childrenByParent.get(node.id) || [];
+      const visibleChildren = allChildren.filter((c) => !q || visibleIds.has(c.id));
+      const hasChildren = allChildren.length > 0;
+      const isExpanded = q ? true : !collapsedIds.has(node.id);
+
+      rows.push({
+        depot: node,
+        depth,
+        hasChildren,
+        childrenCount: allChildren.length,
+        isExpanded,
+        isLastChild,
+        ancestorContinuations,
+        totalBalanceQty: totalBalanceById.get(node.id) ?? node.total_balance_qty,
+        showParentHint: false,
+      });
+
+      if (hasChildren && isExpanded) {
+        visibleChildren.forEach((child, idx) => {
+          const childIsLast = idx === visibleChildren.length - 1;
+          visit(
+            child,
+            depth + 1,
+            childIsLast,
+            depth === 0 ? [] : [...ancestorContinuations, !isLastChild]
+          );
+        });
+      }
+    };
+
+    roots.forEach((root, idx) => {
+      visit(root, 0, idx === roots.length - 1, []);
+    });
+
+    return rows;
+  }, [depots, levelFilter, search, collapsedIds]);
 
   const openModal = (depot?: SuprimentosDepot, presetLevel = 3, presetParentId = "") => {
     if (depot) {
@@ -230,7 +367,7 @@ export function SuprimentosDepositosView() {
       <ListingHeader
         title="Depósitos Físicos"
         subtitle="P1 - Solicitante, P2 - Regional e P3 - Local Físico."
-        count={filteredDepots.length}
+        count={treeRows.length}
         countLabel="depósitos"
         actions={
           <div className="flex items-center gap-2">
@@ -327,10 +464,30 @@ export function SuprimentosDepositosView() {
             </button>
           ))}
         </div>
+        {levelFilter === 0 && parentDepotIds.size > 0 && (
+          <div className="inline-flex items-center gap-1 text-xs">
+            <button
+              type="button"
+              onClick={expandAll}
+              disabled={collapsedIds.size === 0}
+              className="px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40 transition-colors"
+            >
+              Expandir
+            </button>
+            <button
+              type="button"
+              onClick={collapseAll}
+              disabled={collapsedIds.size >= parentDepotIds.size}
+              className="px-2 py-1 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-40 transition-colors"
+            >
+              Recolher
+            </button>
+          </div>
+        )}
       </ListingFilters>
 
       <DataTableCard>
-        {filteredDepots.length === 0 ? (
+        {treeRows.length === 0 ? (
           <EmptyState
             icon={<IconBuildingWarehouse size={28} />}
             title="Nenhum depósito cadastrado"
@@ -348,8 +505,8 @@ export function SuprimentosDepositosView() {
               <thead className="bg-muted/40 text-muted-foreground font-semibold border-b border-border">
                 <tr>
                   <th className="py-2.5 px-3 w-12 text-center">Ações</th>
-                  <th className="py-2.5 px-3 w-28">Código</th>
                   <th className="py-2.5 px-3">Nome</th>
+                  <th className="py-2.5 px-3 w-36">Código</th>
                   <th className="py-2.5 px-3 w-44">Nível</th>
                   <th className="py-2.5 px-3">Solicitante / Responsável</th>
                   <th className="py-2.5 px-3">Cidade</th>
@@ -357,8 +514,28 @@ export function SuprimentosDepositosView() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {filteredDepots.map((d) => {
+                {treeRows.map((row) => {
+                  const d = row.depot;
                   const lvl = LEVEL_LABELS[d.position_level] || LEVEL_LABELS[3];
+                  const LevelIcon =
+                    d.position_level === 1
+                      ? IconBuilding
+                      : d.position_level === 2
+                        ? IconSitemap
+                        : IconBuildingStore;
+                  const iconColor =
+                    d.position_level === 1
+                      ? "text-sky-600"
+                      : d.position_level === 2
+                        ? "text-amber-600"
+                        : "text-emerald-600";
+                  const nameWeight =
+                    d.position_level === 1
+                      ? "font-semibold text-foreground"
+                      : d.position_level === 2
+                        ? "font-medium text-foreground"
+                        : "font-normal text-foreground";
+
                   return (
                     <tr key={d.id} className="hover:bg-muted/30 transition-colors">
                       <td className="py-2 px-3 text-center">
@@ -387,14 +564,53 @@ export function SuprimentosDepositosView() {
                           </ActionMenuItem>
                         </ActionMenu>
                       </td>
-                      <td className="py-2 px-3 font-mono font-semibold">{d.code}</td>
                       <td className="py-2 px-3">
-                        <div className="font-medium text-foreground">{d.name}</div>
-                        {d.parent_name && (
-                          <div className="text-[11px] text-muted-foreground">
+                        <div className="flex items-center gap-1">
+                          {row.ancestorContinuations.map((hasLine, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex w-5 justify-center font-mono text-muted-foreground/60 select-none shrink-0"
+                            >
+                              {hasLine ? "│" : " "}
+                            </span>
+                          ))}
+                          {row.depth > 0 && (
+                            <span className="inline-flex w-5 justify-center font-mono text-muted-foreground/70 select-none shrink-0">
+                              {row.isLastChild ? "└─" : "├─"}
+                            </span>
+                          )}
+                          {row.hasChildren && levelFilter === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => toggleCollapse(d.id)}
+                              aria-label={row.isExpanded ? "Recolher" : "Expandir"}
+                              className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                            >
+                              {row.isExpanded ? (
+                                <IconChevronDown size={14} />
+                              ) : (
+                                <IconChevronRight size={14} />
+                              )}
+                            </button>
+                          ) : row.depth === 0 && levelFilter === 0 ? (
+                            <span className="inline-block w-5 shrink-0" />
+                          ) : null}
+                          <LevelIcon size={14} className={`${iconColor} shrink-0`} />
+                          <span className={nameWeight}>{d.name}</span>
+                          {row.hasChildren && (
+                            <span className="ml-1 text-[11px] text-muted-foreground">
+                              ({row.childrenCount})
+                            </span>
+                          )}
+                        </div>
+                        {row.showParentHint && d.parent_name && (
+                          <div className="text-[11px] text-muted-foreground pl-5">
                             Vinculado a: {d.parent_name}
                           </div>
                         )}
+                      </td>
+                      <td className="py-2 px-3 font-mono font-semibold text-muted-foreground">
+                        {d.code}
                       </td>
                       <td className="py-2 px-3">
                         <span className="inline-flex items-center gap-1.5 font-medium">
@@ -412,7 +628,7 @@ export function SuprimentosDepositosView() {
                         {d.city ? `${d.city}/${d.state || ""}` : "—"}
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-bold">
-                        {formatQty(d.total_balance_qty)}
+                        {formatQty(row.totalBalanceQty)}
                       </td>
                     </tr>
                   );

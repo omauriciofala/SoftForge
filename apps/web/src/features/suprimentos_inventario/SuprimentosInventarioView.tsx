@@ -37,7 +37,7 @@ export const FEATURE_META = {
   appId: "suprimentos",
   slug: "inventario",
   aliases: ["stock_inventory", "balanco", "inventario-depositos"],
-  label: "Inventário de Depósitos",
+  label: "Inventários",
   icon: IconClipboardList,
   category: "addon" as const,
   order: 30,
@@ -174,7 +174,7 @@ export function SuprimentosInventarioView() {
   return (
     <div className="space-y-6">
       <ListingHeader
-        title="Inventário de Depósitos"
+        title="Inventários"
         subtitle="Balanço físico, contagem cega e ajuste de divergências."
         count={filteredInventories.length}
         countLabel="inventários"

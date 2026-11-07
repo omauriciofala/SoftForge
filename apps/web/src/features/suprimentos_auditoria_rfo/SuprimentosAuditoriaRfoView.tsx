@@ -33,9 +33,9 @@ import {
 export const FEATURE_META = {
   id: "suprimentos_auditoria_rfo",
   appId: "suprimentos",
-  slug: "auditoria-rfo",
-  aliases: ["stock_check_rfo", "rfo", "auditoria-baixas"],
-  label: "Auditoria de Baixas RFO",
+  slug: "auditoria-ram",
+  aliases: ["auditoria-rfo", "stock_check_rfo", "ram", "rfo", "auditoria-baixas"],
+  label: "Auditoria de RAM",
   icon: IconFileCheck,
   category: "addon" as const,
   order: 70,
@@ -44,7 +44,7 @@ export const FEATURE_META = {
 
 const RFO_SITUATIONS: Record<string, { label: string; dot: string }> = {
   RECEIVED: { label: "Recebido pelo Técnico", dot: "bg-sky-500" },
-  APPLIED: { label: "Baixado em Campo (RFO)", dot: "bg-amber-500" },
+  APPLIED: { label: "Baixado em Campo (RAM)", dot: "bg-amber-500" },
   RECONCILED: { label: "Conciliado no Estoque", dot: "bg-indigo-500" },
   VERIFIED: { label: "Conferido & Auditado", dot: "bg-emerald-500" },
   PENDING: { label: "Pendente de Baixa", dot: "bg-destructive" },
@@ -195,7 +195,7 @@ export function SuprimentosAuditoriaRfoView() {
   return (
     <div className="space-y-6">
       <ListingHeader
-        title="Auditoria de Baixas RFO"
+        title="Auditoria de RAM"
         subtitle="Conferência e conciliação de materiais aplicados em campo."
         count={filteredRfo.length}
         countLabel="registros"
@@ -213,7 +213,7 @@ export function SuprimentosAuditoriaRfoView() {
             </Button>
             <Button type="button" size="sm" onClick={() => openModal()}>
               <IconPlus size={15} />
-              <span>Registrar Baixa RFO</span>
+              <span>Registrar Baixa RAM</span>
             </Button>
           </div>
         }
@@ -221,7 +221,7 @@ export function SuprimentosAuditoriaRfoView() {
 
       <KpiGrid cols={4}>
         <KpiCard
-          label="Total de Baixas RFO"
+          label="Total de Baixas RAM"
           value={rfoChecks.length}
           icon={<IconFileCheck size={18} />}
           variant="default"
@@ -249,7 +249,7 @@ export function SuprimentosAuditoriaRfoView() {
       <ListingFilters
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Buscar por protocolo RFO, Ordem de Serviço (OS), material, serial ou técnico..."
+        searchPlaceholder="Buscar por protocolo RAM, Ordem de Serviço (OS), material, serial ou técnico..."
         onReset={() => {
           setSearch("");
           setSituationFilter("ALL");
@@ -283,12 +283,12 @@ export function SuprimentosAuditoriaRfoView() {
         {filteredRfo.length === 0 ? (
           <EmptyState
             icon={<IconFileCheck size={28} />}
-            title="Nenhum registro de auditoria RFO"
+            title="Nenhum registro de auditoria de RAM"
             description="Registre ou audite as baixas de materiais aplicadas pelos técnicos em Ordens de Serviço."
             action={
               <Button type="button" size="sm" onClick={() => openModal()}>
                 <IconPlus size={15} />
-                <span>Registrar Baixa RFO</span>
+                <span>Registrar Baixa RAM</span>
               </Button>
             }
           />
@@ -382,7 +382,7 @@ export function SuprimentosAuditoriaRfoView() {
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">
               <h3 className="text-sm font-bold">
-                {editingRfo ? "Auditar Baixa RFO" : "Registrar Baixa em Campo (RFO)"}
+                {editingRfo ? "Auditar Baixa RAM" : "Registrar Baixa em Campo (RAM)"}
               </h3>
               <Button
                 type="button"
@@ -397,7 +397,7 @@ export function SuprimentosAuditoriaRfoView() {
             <div className="p-5 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Ordem de Serviço / RFO *</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Ordem de Serviço / RAM *</label>
                   <ClearableInput
                     value={workOrderRef}
                     onChange={(e) => setWorkOrderRef(e.target.value)}

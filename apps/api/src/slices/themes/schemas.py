@@ -87,3 +87,59 @@ class WorkspaceThemeUpdate(BaseModel):
         default=None,
         description="Dicionário de overrides granulares para tokens de cores, geometria ou tipografia",
     )
+
+
+class TenantProfileConfig(BaseModel):
+    """Configuração institucional e de personalização de login do Tenant (Empresa)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    trade_name: str = Field(default="", max_length=120, description="Nome Fantasia / Exibição da Empresa")
+    legal_name: str = Field(default="", max_length=200, description="Razão Social / Nome Institucional")
+    cnpj: str | None = Field(default=None, max_length=30, description="CNPJ da Empresa")
+    logo_url: str | None = Field(default=None, description="URL ou Data-URI da logo institucional")
+    login_headline: str = Field(
+        default="Gestão Integrada de Operações, Suprimentos e Finanças",
+        max_length=200,
+        description="Slogan ou chamada principal do painel esquerdo no Login",
+    )
+    login_subtitle: str = Field(
+        default="Acesse sua conta corporativa para gerenciar processos, equipes e indicadores.",
+        max_length=400,
+        description="Subtítulo ou mensagem de apoio no Login",
+    )
+    login_bg_url: str | None = Field(
+        default=None,
+        description="URL ou Data-URI de imagem de capa opcional para o painel esquerdo do Login",
+    )
+    support_email: str | None = Field(default=None, max_length=150, description="E-mail de suporte no rodapé")
+    support_phone: str | None = Field(default=None, max_length=50, description="Telefone/WhatsApp de suporte")
+    website_url: str | None = Field(default=None, max_length=255, description="Site institucional")
+    allow_public_register: bool = Field(
+        default=False,
+        description="Se verdadeiro, exibe o link de auto-registro na tela de login",
+    )
+    show_docs_link: bool = Field(
+        default=False,
+        description="Se verdadeiro, exibe o atalho para o manual técnico na tela de login",
+    )
+
+
+class PublicBrandingRead(BaseModel):
+    """Dados públicos de branding do Tenant para renderização da tela de Login antes da autenticação."""
+
+    workspace_id: uuid.UUID | None = None
+    trade_name: str = "Rede Pronta"
+    legal_name: str = "Rede Pronta"
+    cnpj: str | None = None
+    logo_url: str | None = None
+    primary_color: str = "#2563eb"
+    border_radius: str = "8px"
+    login_headline: str = "Gestão Integrada de Operações, Suprimentos e Finanças"
+    login_subtitle: str = "Acesse sua conta corporativa para gerenciar processos, equipes e indicadores."
+    login_bg_url: str | None = None
+    support_email: str | None = None
+    support_phone: str | None = None
+    website_url: str | None = None
+    allow_public_register: bool = False
+    show_docs_link: bool = False

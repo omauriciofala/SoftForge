@@ -85,7 +85,7 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Bem-vindo ao SoftForge")).toBeInTheDocument();
+      expect(screen.getByText(/Acessar Rede Pronta/i)).toBeInTheDocument();
     });
     expect(localStorage.getItem("softforge_access_token")).toBeNull();
   });
@@ -122,7 +122,7 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Bem-vindo ao SoftForge")).toBeInTheDocument();
+      expect(screen.getByText(/Acessar Rede Pronta/i)).toBeInTheDocument();
     });
 
     await user.type(screen.getByPlaceholderText("dev@softforge.com"), "dev@softforge.com");
@@ -142,7 +142,7 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     // Faz logout e verifica retorno ao guard de autenticação
     await user.click(screen.getByRole("button", { name: "Sair" }));
     await waitFor(() => {
-      expect(screen.getByText("Bem-vindo ao SoftForge")).toBeInTheDocument();
+      expect(screen.getByText(/Acessar Rede Pronta/i)).toBeInTheDocument();
     });
     expect(localStorage.getItem("softforge_access_token")).toBeNull();
   });
@@ -162,7 +162,7 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Bem-vindo ao SoftForge")).toBeInTheDocument();
+      expect(screen.getByText(/Acessar Rede Pronta/i)).toBeInTheDocument();
     });
 
     await user.type(screen.getByPlaceholderText("dev@softforge.com"), "dev@softforge.com");

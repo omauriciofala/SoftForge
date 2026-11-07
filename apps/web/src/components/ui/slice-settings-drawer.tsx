@@ -13,6 +13,7 @@ import {
   IconCheck,
   IconChevronRight,
   IconClipboardList,
+  IconCopy,
   IconExternalLink,
   IconFolders,
   IconLayoutKanban,
@@ -22,6 +23,7 @@ import {
   IconPlus,
   IconRefresh,
   IconScale,
+  IconServer,
   IconSettings,
   IconShieldCheck,
   IconTrash,
@@ -538,6 +540,34 @@ interface SliceParamPresetField {
   defaultValue: boolean | string | number;
 }
 
+function getDefaultServerRepositoryPath(): string {
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    const host = window.location.hostname.trim().toLowerCase();
+    if (host && host !== "localhost" && host !== "127.0.0.1") {
+      return `/var/repo/${host}/uploads`;
+    }
+  }
+  return "/var/repo/dev-softforge.redepronta.com/uploads";
+}
+
+const STORAGE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
+  {
+    key: "server_repository_path",
+    label: "Caminho Absoluto do Repositório no Servidor",
+    description:
+      "Diretório físico no host (agy1) onde os arquivos e anexos deste módulo são persistidos.",
+    type: "text",
+    defaultValue: getDefaultServerRepositoryPath(),
+  },
+  {
+    key: "max_upload_size_mb",
+    label: "Limite Máximo por Arquivo (MB)",
+    description: "Tamanho máximo permitido para upload de anexos neste Workspace.",
+    type: "number",
+    defaultValue: 50,
+  },
+];
+
 const SLICE_PARAM_PRESETS: Record<string, SliceParamPresetField[]> = {
   ai_chat: [
     {
@@ -650,15 +680,11 @@ const SLICE_PARAM_PRESETS: Record<string, SliceParamPresetField[]> = {
       defaultValue: "member",
     },
   ],
-  storage: [
-    {
-      key: "max_upload_size_mb",
-      label: "Limite Máximo por Arquivo (MB)",
-      description: "Tamanho máximo permitido para upload de anexos neste Workspace.",
-      type: "number",
-      defaultValue: 50,
-    },
-  ],
+  storage: STORAGE_SLICE_PRESET_FIELDS,
+  arquivos_pessoais: STORAGE_SLICE_PRESET_FIELDS,
+  arquivos_modulos: STORAGE_SLICE_PRESET_FIELDS,
+  arquivos_links: STORAGE_SLICE_PRESET_FIELDS,
+  arquivos_lixeira: STORAGE_SLICE_PRESET_FIELDS,
 };
 
 function slugifyIdentifier(raw: string): string {
@@ -983,6 +1009,29 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const isPessoasSlice = sliceId.startsWith("pessoas_");
   const isSuprimentosSlice = sliceId.startsWith("suprimentos_");
   const isTicketsSlice = sliceId.startsWith("tickets_");
+  const isArquivosSlice = sliceId === "storage" || sliceId.startsWith("arquivos_");
+  const resolvedServerRepoPath = String(
+    customParams.server_repository_path || getDefaultServerRepositoryPath()
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const resolvedWorkspaceRepoPath = `${resolvedServerRepoPath}/workspaces/${activeWorkspace.id}`;
+
+  const handleCopyServerPath = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFeedback({
+        type: "success",
+        text: `${label} copiado para a área de transferência.`,
+      });
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "Não foi possível copiar automaticamente.",
+      });
+    }
+  };
+
   const hasAuxSection =
     isFinancasSlice ||
     isPessoasSlice ||
@@ -1077,6 +1126,79 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 >
                   <IconX size={13} />
                 </button>
+              </div>
+            )}
+
+            {/* BLOCO 0: REPOSITÓRIO FÍSICO NO SERVIDOR (MÓDULOS DE ARQUIVOS) */}
+            {isArquivosSlice && (
+              <div className="space-y-2">
+                <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                  <IconServer size={13} className="text-primary" />
+                  <span>Repositório no Servidor (agy1)</span>
+                </div>
+
+                <div className="rounded-lg border border-border bg-background p-3 space-y-2.5 shadow-2xs">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground">
+                        Caminho Absoluto do Repositório (Host)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyServerPath(resolvedServerRepoPath, "Caminho do repositório")
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
+                        title="Copiar caminho absoluto no servidor"
+                      >
+                        <IconCopy size={12} />
+                        <span>Copiar</span>
+                      </button>
+                    </div>
+                    <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-foreground break-all select-all">
+                      {resolvedServerRepoPath}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 pt-1 border-t border-border/60">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground">
+                        Diretório Físico deste Workspace
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyServerPath(
+                            resolvedWorkspaceRepoPath,
+                            "Diretório do Workspace"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
+                        title="Copiar diretório físico do Workspace"
+                      >
+                        <IconCopy size={12} />
+                        <span>Copiar</span>
+                      </button>
+                    </div>
+                    <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-muted-foreground break-all select-all">
+                      {resolvedWorkspaceRepoPath}
+                    </div>
+                  </div>
+
+                  <div className="pt-1 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-muted-foreground">
+                      Sincronizado em /var/repo/
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal({ kind: "parameters" })}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+                    >
+                      <span>Alterar nos Parâmetros</span>
+                      <IconChevronRight size={12} />
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 

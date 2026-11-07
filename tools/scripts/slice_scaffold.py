@@ -216,6 +216,93 @@ async def delete(
     _ = membership
     await delete_{singular}(session, workspace_id, item_id)
 ''',
+    "mcp.py": '''"""Ferramentas MCP (Model Context Protocol) da fatia {name}."""
+
+import json
+import uuid
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.{package}.{name}.schemas import {cap_singular}Create, {cap_singular}Response
+from src.{package}.{name}.service import create_{singular}, get_{singular}, list_{name}
+
+SLICE_MCP_META = {{
+    "slice_id": "{name}",
+    "slice_label": "{cap_name}",
+    "category": "addon",
+    "description": "Ferramentas MCP da fatia {cap_name}.",
+}}
+
+TOOLS_DEFINITIONS: list[dict[str, Any]] = [
+    {{
+        "name": "list_{name}",
+        "description": "Lista registros da fatia {cap_name} no workspace ativo.",
+        "required_scope": "read",
+        "inputSchema": {{
+            "type": "object",
+            "properties": {{}},
+        }},
+    }},
+    {{
+        "name": "get_{singular}",
+        "description": "Obtém um registro da fatia {cap_name} pelo ID.",
+        "required_scope": "read",
+        "inputSchema": {{
+            "type": "object",
+            "properties": {{
+                "item_id": {{"type": "string", "description": "UUID do registro"}},
+            }},
+            "required": ["item_id"],
+        }},
+    }},
+    {{
+        "name": "create_{singular}",
+        "description": "Cria um novo registro na fatia {cap_name}.",
+        "required_scope": "write",
+        "inputSchema": {{
+            "type": "object",
+            "properties": {{
+                "title": {{"type": "string", "description": "Título do registro"}},
+                "description": {{"type": "string", "description": "Descrição opcional"}},
+            }},
+            "required": ["title"],
+        }},
+    }},
+]
+
+
+async def execute_slice_tool(
+    tool_name: str,
+    arguments: dict[str, Any],
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user: Any = None,
+) -> dict[str, Any]:
+    _ = user
+    if tool_name == "list_{name}":
+        items = await list_{name}(session, workspace_id)
+        payload = [{cap_singular}Response.model_validate(i).model_dump(mode="json") for i in items]
+        return {{"content": [{{"type": "text", "text": json.dumps({{"items": payload, "total": len(payload)}}, indent=2)}}]}}
+
+    if tool_name == "get_{singular}":
+        item_id = uuid.UUID(str(arguments["item_id"]))
+        item = await get_{singular}(session, workspace_id, item_id)
+        payload = {cap_singular}Response.model_validate(item).model_dump(mode="json")
+        return {{"content": [{{"type": "text", "text": json.dumps(payload, indent=2)}}]}}
+
+    if tool_name == "create_{singular}":
+        req = {cap_singular}Create(
+            title=str(arguments["title"]),
+            description=arguments.get("description"),
+        )
+        item = await create_{singular}(session, workspace_id, req)
+        await session.commit()
+        payload = {cap_singular}Response.model_validate(item).model_dump(mode="json")
+        return {{"content": [{{"type": "text", "text": json.dumps(payload, indent=2)}}]}}
+
+    return {{"content": [{{"type": "text", "text": f"Tool desconhecida: {{tool_name}}"}}], "isError": True}}
+''',
 }
 
 
