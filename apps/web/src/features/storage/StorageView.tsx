@@ -111,21 +111,17 @@ export const StorageView: React.FC = () => {
 
   // Determina a seção ativa pela URL (/app/arquivos/<secao>)
   const routeSliceSlug = useMemo<ExplorerSection>(() => {
-    const seg = (segments[0] === "app" ? segments[2] : segments[0])?.toLowerCase() || "explorador";
+    const seg = (segments[0] === "app" ? segments[2] : segments[0])?.toLowerCase() || "compartilhados";
+    if (seg === "meus-arquivos" || seg === "pessoais" || seg === "personal" || seg === "arquivos_pessoais") {
+      return "meus-arquivos";
+    }
     if (seg === "modulos" || seg === "arquivos_modulos") return "modulos";
     if (seg === "links" || seg === "arquivos_links") return "links";
     if (seg === "lixeira" || seg === "arquivos_lixeira") return "lixeira";
-    return "explorador";
-  }, [segments]);
-
-  const initialRootScope = useMemo<"shared" | "personal">(() => {
-    const seg = (segments[0] === "app" ? segments[2] : segments[0])?.toLowerCase() || "explorador";
-    if (seg === "meus-arquivos" || seg === "pessoais" || seg === "personal") return "personal";
-    return "shared";
+    return "compartilhados";
   }, [segments]);
 
   const [activeSection, setActiveSection] = useState<ExplorerSection>(routeSliceSlug);
-  const [activeRootScope, setActiveRootScope] = useState<"shared" | "personal">(initialRootScope);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
 
@@ -138,19 +134,18 @@ export const StorageView: React.FC = () => {
   // sincroniza quando o usuário clica na sidebar principal do App `Arquivos`
   useEffect(() => {
     setActiveSection(routeSliceSlug);
-    setActiveRootScope(initialRootScope);
     setCurrentFolderId(null);
     setSelectedModuleKey(null);
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
-  }, [routeSliceSlug, initialRootScope]);
+  }, [routeSliceSlug]);
 
   const effectiveScope = useMemo(() => {
     if (activeSection === "modulos") return "module";
     if (activeSection === "lixeira") return "trash";
-    if (activeSection === "explorador") return activeRootScope;
-    return activeRootScope;
-  }, [activeSection, activeRootScope]);
+    if (activeSection === "meus-arquivos") return "personal";
+    return "shared";
+  }, [activeSection]);
 
   // Estado principal do Explorer
   const [explorer, setExplorer] = useState<StorageExplorerResponse | null>(null);
@@ -336,11 +331,6 @@ export const StorageView: React.FC = () => {
   });
 
   const openFolder = (folder: StorageFolderItem | StorageFolderTreeNode) => {
-    if (folder.scope === "personal") {
-      setActiveRootScope("personal");
-    } else if (folder.scope === "shared") {
-      setActiveRootScope("shared");
-    }
     setCurrentFolderId(folder.id);
     setExpandedFolderIds((prev) => {
       const next = new Set(prev);
@@ -445,10 +435,8 @@ export const StorageView: React.FC = () => {
         }
         if (folderScopeInput === "personal") {
           setPersonalRootExpanded(true);
-          setActiveRootScope("personal");
         } else {
           setSharedRootExpanded(true);
-          setActiveRootScope("shared");
         }
         if (res.data?.id) {
           setCurrentFolderId(res.data.id);
@@ -981,8 +969,8 @@ export const StorageView: React.FC = () => {
         }
       }}
     >
-      {/* SUB-SIDEBAR CANÔNICA DE PASTAS EM ÁRVORE (Estilo Obsidian — ativa em /app/arquivos/explorador) */}
-      {activeSection === "explorador" && (
+      {/* SUB-SIDEBAR CANÔNICA DE PASTAS EM ÁRVORE (Estilo Obsidian — ativa em Compartilhados e Meus Arquivos) */}
+      {(activeSection === "compartilhados" || activeSection === "meus-arquivos") && (
         <aside className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10">
           {/* Topo da Sub-Sidebar: Filtro rápido de pastas + Botão Nova Pasta */}
           <div className="h-11 px-2.5 flex items-center gap-1.5 border-b border-border bg-card/40 shrink-0">
@@ -1000,7 +988,12 @@ export const StorageView: React.FC = () => {
               variant="outline"
               size="sm"
               className="h-7 px-2 text-xs shrink-0"
-              onClick={() => openCreateFolderModal(currentFolderId, activeRootScope)}
+              onClick={() =>
+                openCreateFolderModal(
+                  currentFolderId,
+                  activeSection === "meus-arquivos" ? "personal" : "shared"
+                )
+              }
               title={
                 currentFolderId
                   ? "Criar Subpasta na pasta selecionada"
@@ -1012,121 +1005,122 @@ export const StorageView: React.FC = () => {
             </Button>
           </div>
 
-          {/* Árvore Hierárquica de Pastas e Subpastas */}
-          <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-3">
-            {/* RAIZ 1: PASTAS COMPARTILHADAS NO WORKSPACE */}
-            <div className="space-y-1">
-              <div
-                className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
-                  activeRootScope === "shared" && !currentFolderId
-                    ? "bg-primary/15 text-primary font-semibold"
-                    : "text-foreground/85 hover:bg-muted/70 font-medium"
-                }`}
-              >
-                <div className="flex items-center gap-1 min-w-0 flex-1">
+          {/* Árvore Hierárquica de Pastas e Subpastas do Menu Selecionado */}
+          <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-2">
+            {activeSection === "compartilhados" ? (
+              <div className="space-y-1">
+                <div
+                  className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
+                    !currentFolderId
+                      ? "bg-primary/15 text-primary font-semibold"
+                      : "text-foreground/85 hover:bg-muted/70 font-medium"
+                  }`}
+                >
+                  <div className="flex items-center gap-1 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => setSharedRootExpanded((p) => !p)}
+                      className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                    >
+                      {sharedRootExpanded ? (
+                        <IconChevronDown size={12} />
+                      ) : (
+                        <IconChevronRight size={12} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentFolderId(null);
+                        setSelectedFileIds(new Set());
+                      }}
+                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                    >
+                      <IconUsersGroup size={14} className="text-sky-500 shrink-0" />
+                      <span className="truncate">Compartilhados (Raiz)</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setSharedRootExpanded((p) => !p)}
-                    className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                    onClick={() => openCreateFolderModal(null, "shared")}
+                    className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
+                    title="Nova pasta compartilhada na raiz"
                   >
-                    {sharedRootExpanded ? (
-                      <IconChevronDown size={12} />
-                    ) : (
-                      <IconChevronRight size={12} />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveRootScope("shared");
-                      setCurrentFolderId(null);
-                      setSelectedFileIds(new Set());
-                    }}
-                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
-                  >
-                    <IconUsersGroup size={14} className="text-sky-500 shrink-0" />
-                    <span className="truncate">Compartilhados</span>
+                    <IconPlus size={13} />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openCreateFolderModal(null, "shared")}
-                  className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
-                  title="Nova pasta compartilhada na raiz"
-                >
-                  <IconPlus size={13} />
-                </button>
+
+                {sharedRootExpanded && renderFolderTreeNodes(null, "shared", 0)}
               </div>
-
-              {sharedRootExpanded && renderFolderTreeNodes(null, "shared", 0)}
-            </div>
-
-            {/* RAIZ 2: MEUS ARQUIVOS (DIRETÓRIO PESSOAL DO USUÁRIO) */}
-            <div className="space-y-1 pt-1 border-t border-border/50">
-              <div
-                className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
-                  activeRootScope === "personal" && !currentFolderId
-                    ? "bg-primary/15 text-primary font-semibold"
-                    : "text-foreground/85 hover:bg-muted/70 font-medium"
-                }`}
-              >
-                <div className="flex items-center gap-1 min-w-0 flex-1">
+            ) : (
+              <div className="space-y-1">
+                <div
+                  className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
+                    !currentFolderId
+                      ? "bg-primary/15 text-primary font-semibold"
+                      : "text-foreground/85 hover:bg-muted/70 font-medium"
+                  }`}
+                >
+                  <div className="flex items-center gap-1 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => setPersonalRootExpanded((p) => !p)}
+                      className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                    >
+                      {personalRootExpanded ? (
+                        <IconChevronDown size={12} />
+                      ) : (
+                        <IconChevronRight size={12} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentFolderId(null);
+                        setSelectedFileIds(new Set());
+                      }}
+                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                    >
+                      <IconUser size={14} className="text-emerald-500 shrink-0" />
+                      <span className="truncate">Meus Arquivos (Raiz)</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setPersonalRootExpanded((p) => !p)}
-                    className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                    onClick={() => openCreateFolderModal(null, "personal")}
+                    className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
+                    title="Nova pasta pessoal na raiz"
                   >
-                    {personalRootExpanded ? (
-                      <IconChevronDown size={12} />
-                    ) : (
-                      <IconChevronRight size={12} />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveRootScope("personal");
-                      setCurrentFolderId(null);
-                      setSelectedFileIds(new Set());
-                    }}
-                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
-                  >
-                    <IconUser size={14} className="text-emerald-500 shrink-0" />
-                    <span className="truncate">Meus Arquivos</span>
+                    <IconPlus size={13} />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openCreateFolderModal(null, "personal")}
-                  className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
-                  title="Nova pasta pessoal na raiz"
-                >
-                  <IconPlus size={13} />
-                </button>
-              </div>
 
-              {personalRootExpanded && renderFolderTreeNodes(null, "personal", 0)}
-            </div>
+                {personalRootExpanded && renderFolderTreeNodes(null, "personal", 0)}
+              </div>
+            )}
           </nav>
 
           {/* Rodapé da Sub-Sidebar: Resumo de Uso de Armazenamento */}
           {explorer?.stats && (
             <div className="border-t border-border p-2.5 bg-card/30 text-[11px] text-muted-foreground space-y-1 shrink-0">
-              <div className="flex items-center justify-between">
-                <span>Compartilhados</span>
-                <span className="font-medium text-foreground">
-                  {formatFileSize(explorer.stats.shared_bytes)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Meus Arquivos</span>
-                <span className="font-medium text-foreground">
-                  {formatFileSize(explorer.stats.personal_bytes)}
-                </span>
-              </div>
+              {activeSection === "compartilhados" ? (
+                <div className="flex items-center justify-between">
+                  <span>Compartilhados</span>
+                  <span className="font-semibold text-primary">
+                    {formatFileSize(explorer.stats.shared_bytes)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between">
+                  <span>Meus Arquivos</span>
+                  <span className="font-semibold text-primary">
+                    {formatFileSize(explorer.stats.personal_bytes)}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between pt-1 border-t border-border/50">
-                <span>Total ({explorer.stats.total_files} arq)</span>
-                <span className="font-semibold text-primary">
+                <span>Total no Workspace</span>
+                <span className="font-medium text-foreground">
                   {formatFileSize(
                     explorer.stats.shared_bytes +
                       explorer.stats.personal_bytes +
@@ -1158,9 +1152,9 @@ export const StorageView: React.FC = () => {
 
           <ListingHeader
             title={
-              activeSection === "explorador"
+              activeSection === "compartilhados" || activeSection === "meus-arquivos"
                 ? explorer?.current_folder?.name ||
-                  (activeRootScope === "personal" ? "Meus Arquivos" : "Compartilhados")
+                  (activeSection === "meus-arquivos" ? "Meus Arquivos" : "Compartilhados")
                 : activeSection === "modulos"
                   ? "Anexos de Módulos"
                   : activeSection === "links"
@@ -1264,15 +1258,15 @@ export const StorageView: React.FC = () => {
                       className="font-semibold text-primary hover:underline flex items-center gap-1"
                     >
                       <IconFolders size={15} />
-                      {activeSection === "explorador"
-                        ? activeRootScope === "personal"
-                          ? "Meus Arquivos"
-                          : "Compartilhados"
-                        : activeSection === "modulos"
-                          ? "Anexos de Módulos"
-                          : activeSection === "links"
-                            ? "Links Externos"
-                            : "Lixeira"}
+                      {activeSection === "meus-arquivos"
+                        ? "Meus Arquivos"
+                        : activeSection === "compartilhados"
+                          ? "Compartilhados"
+                          : activeSection === "modulos"
+                            ? "Anexos de Módulos"
+                            : activeSection === "links"
+                              ? "Links Externos"
+                              : "Lixeira"}
                     </button>
 
                     {selectedModuleKey && activeSection === "modulos" && (
