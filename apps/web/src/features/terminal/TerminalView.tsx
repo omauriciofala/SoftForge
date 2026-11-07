@@ -7,16 +7,19 @@ import "@xterm/xterm/css/xterm.css";
 import {
   IconBolt,
   IconCheck,
+  IconClipboard,
   IconCopy,
   IconFolder,
+  IconMaximize,
+  IconMinimize,
   IconPlayerPlay,
+  IconPlugConnected,
   IconPlus,
-  IconRefresh,
+  IconPower,
   IconRobot,
   IconServer,
   IconSparkles,
   IconTerminal2,
-  IconTrash,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -124,6 +127,8 @@ export const TerminalView: React.FC = () => {
     "disconnected"
   );
   const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+  const [pastedFeedback, setPastedFeedback] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   // Modal / Drawer de Nova Sessão
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
@@ -601,19 +606,6 @@ export const TerminalView: React.FC = () => {
     }
   }, []);
 
-  const handleRedraw = useCallback(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "redraw" }));
-      try {
-        fitAddonRef.current?.fit();
-      } catch {
-        // Ignora
-      }
-      xtermRef.current?.focus();
-    }
-  }, []);
-
   const handleCopySelection = useCallback(async () => {
     const sel = xtermRef.current?.getSelection() || "";
     if (!sel) return;
@@ -621,13 +613,50 @@ export const TerminalView: React.FC = () => {
       await navigator.clipboard.writeText(sel);
       setCopiedFeedback(true);
       window.setTimeout(() => setCopiedFeedback(false), 1800);
+      xtermRef.current?.focus();
     } catch {
       // Ignora
     }
   }, []);
 
+  const handlePasteClipboard = useCallback(async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        sendRawInput(text);
+        setPastedFeedback(true);
+        window.setTimeout(() => setPastedFeedback(false), 1800);
+      }
+      xtermRef.current?.focus();
+    } catch {
+      // Ignora caso permissão de clipboard negada pelo navegador
+    }
+  }, [sendRawInput]);
+
+  const toggleFullscreen = useCallback(() => {
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      window.requestAnimationFrame(() => {
+        try {
+          fitAddonRef.current?.fit();
+        } catch {
+          // Ignora
+        }
+        xtermRef.current?.focus();
+      });
+      return next;
+    });
+  }, []);
+
   return (
-    <div className="flex h-full min-h-0 flex-1 w-full flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div
+      className={cn(
+        "flex flex-col overflow-hidden bg-slate-950 text-slate-100",
+        isFullscreen
+          ? "fixed inset-0 z-50 h-screen w-screen"
+          : "h-full min-h-0 flex-1 w-full"
+      )}
+    >
       {/* Barra Superior de Abas de Sessão PTY e Controles */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
         <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -636,19 +665,7 @@ export const TerminalView: React.FC = () => {
               <IconTerminal2 className="h-4 w-4" />
             </div>
             <div className="hidden sm:block">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-                <span>Terminal PTY</span>
-                <span
-                  className={cn(
-                    "inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium",
-                    catalog?.host_bridge_connected
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : "bg-amber-500/15 text-amber-300"
-                  )}
-                >
-                  {catalog?.host_bridge_connected ? "Host agy1 Online" : "Modo Container"}
-                </span>
-              </div>
+              <span className="text-xs font-semibold text-slate-100">Terminal</span>
             </div>
           </div>
 
@@ -715,104 +732,113 @@ export const TerminalView: React.FC = () => {
           </Button>
         </div>
 
-        {/* Barra de Atalhos Rápidos do Terminal Ativo */}
-        {activeSession && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={cn(
-                "mr-1 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] md:inline-flex",
-                wsStatus === "connected"
-                  ? "bg-emerald-500/10 text-emerald-300"
-                  : wsStatus === "connecting"
-                  ? "bg-amber-500/10 text-amber-300"
-                  : "bg-rose-500/10 text-rose-300"
-              )}
-            >
+        {/* Barra de Ações do Terminal (Ícones) */}
+        <div className="flex flex-wrap items-center gap-1">
+          {activeSession && (
+            <>
               <span
                 className={cn(
-                  "h-1.5 w-1.5 rounded-full",
+                  "mr-1.5 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] md:inline-flex",
                   wsStatus === "connected"
-                    ? "bg-emerald-400"
+                    ? "bg-emerald-500/10 text-emerald-300"
                     : wsStatus === "connecting"
-                    ? "bg-amber-400 animate-pulse"
-                    : "bg-rose-400"
+                    ? "bg-amber-500/10 text-amber-300"
+                    : "bg-rose-500/10 text-rose-300"
                 )}
-              />
-              {wsStatus === "connected"
-                ? `PID ${activeSession.pid} • ${activeSession.cwd}`
-                : wsStatus === "connecting"
-                ? "Conectando..."
-                : "Desconectado"}
-            </span>
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    wsStatus === "connected"
+                      ? "bg-emerald-400"
+                      : wsStatus === "connecting"
+                      ? "bg-amber-400 animate-pulse"
+                      : "bg-rose-400"
+                  )}
+                />
+                {wsStatus === "connected"
+                  ? `PID ${activeSession.pid} • ${activeSession.cwd}`
+                  : wsStatus === "connecting"
+                  ? "Conectando..."
+                  : "Desconectado"}
+              </span>
 
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => sendRawInput("\x03")}
-              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
-              title="Enviar Ctrl+C (SIGINT)"
-            >
-              Ctrl+C
-            </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => void handleCopySelection()}
+                className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+                title="Copiar texto selecionado"
+                aria-label="Copiar texto selecionado"
+              >
+                {copiedFeedback ? (
+                  <IconCheck className="h-4 w-4 text-emerald-400" />
+                ) : (
+                  <IconCopy className="h-4 w-4" />
+                )}
+              </Button>
 
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={handleRedraw}
-              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
-              title="Forçar Redesenho da TUI (Ctrl+L + Fit)"
-            >
-              Ctrl+L
-            </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => void handlePasteClipboard()}
+                className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+                title="Colar da área de transferência"
+                aria-label="Colar da área de transferência"
+              >
+                {pastedFeedback ? (
+                  <IconCheck className="h-4 w-4 text-emerald-400" />
+                ) : (
+                  <IconClipboard className="h-4 w-4" />
+                )}
+              </Button>
 
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => void handleCopySelection()}
-              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
-              title="Copiar texto selecionado no terminal"
-            >
-              {copiedFeedback ? (
-                <>
-                  <IconCheck className="mr-1 h-3.5 w-3.5 text-emerald-400" />
-                  Copiado
-                </>
-              ) : (
-                <>
-                  <IconCopy className="mr-1 h-3.5 w-3.5" />
-                  Copiar
-                </>
-              )}
-            </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setReconnectTrigger((n) => n + 1)}
+                className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+                title="Reconectar sessão"
+                aria-label="Reconectar sessão"
+              >
+                <IconPlugConnected className="h-4 w-4" />
+              </Button>
+            </>
+          )}
 
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => setReconnectTrigger((n) => n + 1)}
-              className="h-7 px-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
-              title="Reconectar WebSocket e reproduzir RingBuffer"
-            >
-              <IconRefresh className="mr-1 h-3.5 w-3.5" />
-              Reconectar
-            </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={toggleFullscreen}
+            className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+            title={isFullscreen ? "Restaurar tamanho padrão" : "Tela cheia"}
+            aria-label={isFullscreen ? "Restaurar tamanho padrão" : "Tela cheia"}
+          >
+            {isFullscreen ? (
+              <IconMinimize className="h-4 w-4 text-sky-400" />
+            ) : (
+              <IconMaximize className="h-4 w-4" />
+            )}
+          </Button>
 
+          {activeSession && (
             <Button
               type="button"
               size="sm"
               variant="ghost"
               onClick={() => void handleCloseSession(activeSession.id)}
-              className="h-7 px-2 text-xs text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
-              title="Encerrar processo PTY desta aba"
+              className="h-7 w-7 p-0 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
+              title="Encerrar sessão"
+              aria-label="Encerrar sessão"
             >
-              <IconTrash className="mr-1 h-3.5 w-3.5" />
-              Encerrar
+              <IconPower className="h-4 w-4" />
             </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Mensagem de erro se houver */}
