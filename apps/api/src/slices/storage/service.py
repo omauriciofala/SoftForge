@@ -221,6 +221,55 @@ def process_image_and_thumbnail(
         return None, None, None
 
 
+def resolve_host_repository_path() -> str:
+    """Retorna o caminho físico base no servidor host (/var/repo/...) para os arquivos de storage."""
+    default_host_repo = (
+        "/var/repo/dev-softforge.redepronta.com/uploads"
+        if "dev-" in (settings.FRONTEND_URL or "")
+        else "/var/repo/softforge.redepronta.com/uploads"
+    )
+    return (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")
+
+
+def build_host_file_path(storage_path: str | None) -> str | None:
+    """Retorna o caminho físico absoluto do arquivo no servidor (/var/repo/...) para uso direto por agentes."""
+    if not storage_path:
+        return None
+    return f"{resolve_host_repository_path()}/{storage_path.lstrip('/')}"
+
+
+def format_file_code(f: StoredFile) -> str:
+    """Retorna o código curto do arquivo no formato ARQ-XXXX."""
+    if getattr(f, "code", None) and str(f.code).strip():
+        return str(f.code).strip().upper()
+    return f"ARQ-{str(f.id).replace('-', '')[:4].upper()}"
+
+
+async def generate_unique_file_code(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | None = None,
+    file_id: uuid.UUID | None = None,
+) -> str:
+    """Gera um código curto único no formato ARQ-XXXX (4 caracteres hexadecimais/alfanuméricos)."""
+    alphabet = "0123456789ABCDEF"
+    candidates: list[str] = []
+    if file_id:
+        candidates.append(f"ARQ-{file_id.hex[:4].upper()}")
+    for _ in range(12):
+        suffix = "".join(secrets.choice(alphabet) for _ in range(4))
+        candidates.append(f"ARQ-{suffix}")
+
+    for candidate in candidates:
+        stmt = select(StoredFile.id).where(StoredFile.code == candidate)
+        if workspace_id:
+            stmt = stmt.where(StoredFile.workspace_id == workspace_id)
+        res = await session.execute(stmt.limit(1))
+        if res.scalar_one_or_none() is None:
+            return candidate
+
+    return f"ARQ-{secrets.token_hex(3).upper()}"
+
+
 def build_download_url(file_id: uuid.UUID, checksum_sha256: str | None = None) -> str:
     """Gera a URL pública/autenticada para download ou streaming do arquivo."""
     base = f"{settings.API_V1_STR}/storage/files/{file_id}/download"
@@ -240,7 +289,7 @@ def build_thumbnail_url(file: StoredFile) -> str | None:
 
 
 def map_file_to_response(f: StoredFile) -> StoredFileResponse:
-    """Converte a entidade StoredFile para o schema público incluindo download_url, thumbnail_url e is_text_editable."""
+    """Converte a entidade StoredFile para o schema público incluindo code, host_file_path, download_url, thumbnail_url e is_text_editable."""
     uploader_name = None
     try:
         if f.user:
@@ -250,6 +299,7 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
 
     return StoredFileResponse(
         id=f.id,
+        code=format_file_code(f),
         workspace_id=f.workspace_id,
         uploaded_by_user_id=f.uploaded_by_user_id,
         uploaded_by_name=uploader_name,
@@ -272,6 +322,7 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
         is_trashed=bool(f.is_trashed),
         trashed_at=f.trashed_at,
         is_text_editable=is_text_editable_file(f.filename, f.content_type),
+        host_file_path=build_host_file_path(f.storage_path),
         download_url=build_download_url(f.id, f.checksum_sha256),
         thumbnail_url=build_thumbnail_url(f),
         created_at=f.created_at,
@@ -428,6 +479,7 @@ async def upload_workspace_file(
         effective_scope = folder.scope
 
     file_id = uuid.uuid4()
+    file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
     clean_name = sanitize_filename(filename)
     folder_segment = sanitize_filename(entity_type) if entity_type else effective_scope
     storage_path = f"workspaces/{workspace_id}/{folder_segment}/{file_id}_{clean_name}"
@@ -442,6 +494,7 @@ async def upload_workspace_file(
 
     stored_file = StoredFile(
         id=file_id,
+        code=file_code,
         workspace_id=workspace_id,
         uploaded_by_user_id=user_id,
         folder_id=folder_id,
@@ -487,6 +540,7 @@ async def upload_user_avatar(
         )
 
     file_id = uuid.uuid4()
+    file_code = await generate_unique_file_code(session, workspace_id=None, file_id=file_id)
     clean_name = sanitize_filename(filename)
     storage_path = f"avatars/{user.id}/{file_id}_{clean_name}"
 
@@ -500,6 +554,7 @@ async def upload_user_avatar(
 
     stored_file = StoredFile(
         id=file_id,
+        code=file_code,
         workspace_id=None,
         uploaded_by_user_id=user.id,
         scope="personal",
@@ -544,6 +599,58 @@ async def get_stored_file(
     return file
 
 
+async def get_workspace_file_by_code(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    code_or_id: str,
+) -> StoredFile:
+    """Resolve um arquivo do workspace pelo seu código curto (ex: ARQ-7F3A ou 7F3A) ou UUID."""
+    raw = (code_or_id or "").strip()
+    if not raw:
+        raise NotFoundException(message="Código do arquivo não informado.")
+
+    try:
+        as_uuid = uuid.UUID(raw)
+        stmt_uuid = select(StoredFile).where(
+            StoredFile.id == as_uuid,
+            StoredFile.workspace_id == workspace_id,
+        )
+        res_uuid = await session.execute(stmt_uuid)
+        found = res_uuid.scalar_one_or_none()
+        if found:
+            return found
+    except ValueError:
+        pass
+
+    norm = raw.upper()
+    with_prefix = norm if norm.startswith("ARQ-") else f"ARQ-{norm}"
+    short_hex = norm[4:] if norm.startswith("ARQ-") else norm
+
+    stmt = select(StoredFile).where(
+        StoredFile.workspace_id == workspace_id,
+        or_(
+            func.upper(StoredFile.code) == with_prefix,
+            func.upper(StoredFile.code) == norm,
+        ),
+    )
+    res = await session.execute(stmt.order_by(StoredFile.created_at.desc()).limit(1))
+    found_by_code = res.scalar_one_or_none()
+    if found_by_code:
+        return found_by_code
+
+    # Fallback determinístico pelos primeiros caracteres do UUID caso code seja nulo
+    all_res = await session.execute(
+        select(StoredFile)
+        .where(StoredFile.workspace_id == workspace_id)
+        .order_by(StoredFile.created_at.desc())
+    )
+    for fi in all_res.scalars().all():
+        if format_file_code(fi).upper() in (with_prefix, norm) or fi.id.hex.upper().startswith(short_hex):
+            return fi
+
+    raise NotFoundException(message=f"Arquivo com código '{raw}' não encontrado neste workspace.")
+
+
 def _apply_workspace_file_filters(
     stmt: Any,
     workspace_id: uuid.UUID,
@@ -585,6 +692,7 @@ def _apply_workspace_file_filters(
         term = f"%{search.strip()}%"
         stmt = stmt.where(
             or_(
+                StoredFile.code.ilike(term),
                 StoredFile.filename.ilike(term),
                 StoredFile.description.ilike(term),
                 StoredFile.category.ilike(term),
@@ -659,6 +767,9 @@ async def update_workspace_file_metadata(
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
 
     update_data = req.model_dump(exclude_unset=True)
+    if "code" in update_data and update_data["code"]:
+        raw_c = str(update_data["code"]).strip().upper()
+        file.code = raw_c if raw_c.startswith("ARQ-") else f"ARQ-{raw_c}"
     if "filename" in update_data and update_data["filename"]:
         file.filename = sanitize_filename(update_data["filename"])
     if "folder_id" in update_data:
@@ -1119,6 +1230,7 @@ async def get_storage_explorer(
                 filter(
                     None,
                     [
+                        format_file_code(fi),
                         fi.filename,
                         fi.description,
                         fi.category,
@@ -1342,10 +1454,12 @@ async def read_text_file_content(
 
     return StorageTextFileContentResponse(
         file_id=file.id,
+        code=format_file_code(file),
         filename=file.filename,
         content_type=file.content_type,
         file_size_bytes=file.file_size_bytes,
         content=text,
+        host_file_path=build_host_file_path(file.storage_path),
         updated_at=file.updated_at,
     )
 

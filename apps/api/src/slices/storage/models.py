@@ -82,6 +82,11 @@ class StoredFile(Base):
         nullable=False,
         index=True,
     )
+    code: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+        index=True,
+    )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(100), default="application/octet-stream", nullable=False)
     file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)

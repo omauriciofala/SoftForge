@@ -20,6 +20,7 @@ class StoredFileResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    code: str = Field(default="", description="Código curto alfanumérico do arquivo para uso por agentes (ex: ARQ-7F3A)")
     workspace_id: uuid.UUID | None = None
     uploaded_by_user_id: uuid.UUID
     uploaded_by_name: str | None = None
@@ -45,6 +46,7 @@ class StoredFileResponse(BaseModel):
     is_trashed: bool = False
     trashed_at: datetime | None = None
     is_text_editable: bool = False
+    host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
 
     download_url: str = Field(description="URL para download ou streaming do arquivo")
     thumbnail_url: str | None = Field(default=None, description="URL da miniatura WebP quando imagem")
@@ -55,6 +57,7 @@ class StoredFileResponse(BaseModel):
 class StoredFileUpdateRequest(BaseModel):
     """Schema para atualização de metadados, pasta, classificação e vínculo de um arquivo."""
 
+    code: str | None = Field(default=None, max_length=32)
     filename: str | None = Field(default=None, max_length=255)
     folder_id: uuid.UUID | None = None
     scope: str | None = Field(default=None, max_length=30)
@@ -191,10 +194,12 @@ class StorageTextFileUpdateRequest(BaseModel):
 
 class StorageTextFileContentResponse(BaseModel):
     file_id: uuid.UUID
+    code: str = Field(default="", description="Código curto do arquivo (ex: ARQ-7F3A)")
     filename: str
     content_type: str
     file_size_bytes: int
     content: str
+    host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
     updated_at: datetime | None = None
 
 

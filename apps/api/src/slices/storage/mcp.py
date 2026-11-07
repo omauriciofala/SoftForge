@@ -18,6 +18,9 @@ from src.slices.storage.service import (
     create_storage_folder,
     create_text_file,
     get_storage_explorer,
+    get_workspace_file_by_code,
+    is_text_editable_file,
+    map_file_to_response,
     read_text_file_content,
     update_text_file_content,
 )
@@ -27,10 +30,25 @@ SLICE_MCP_META = {
     "slice_id": "storage",
     "slice_label": "Arquivos & Pastas (FileBrowser Quantum)",
     "category": "core",
-    "description": "Navegação hierárquica de pastas e arquivos por escopo/ACL, leitura e criação de arquivos de texto/Markdown/JSON e geração de links de compartilhamento.",
+    "description": "Navegação hierárquica de pastas e arquivos por escopo/ACL, resolução direta por código curto (ARQ-XXXX), leitura e criação de arquivos de texto/Markdown/JSON e geração de links de compartilhamento.",
 }
 
 TOOLS_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "name": "get_storage_file_by_code",
+        "description": "Localiza um arquivo no Gerenciador de Arquivos pelo seu Código Curto (ex: ARQ-7F3A ou 7F3A), retornando metadados, caminho físico absoluto no servidor (/var/repo/...) e conteúdo textual caso seja texto/Markdown/JSON/código.",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto do arquivo (ex: ARQ-7F3A ou 7F3A) ou UUID",
+                },
+            },
+            "required": ["code"],
+        },
+    },
     {
         "name": "list_storage_explorer",
         "description": "Navega nas pastas e arquivos do Gerenciador de Arquivos por escopo (shared, personal, module, trash).",
@@ -49,7 +67,7 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
                 },
                 "search": {
                     "type": "string",
-                    "description": "Busca textual opcional por nome de arquivo ou pasta",
+                    "description": "Busca textual opcional por código (ARQ-XXXX), nome de arquivo ou pasta",
                 },
             },
         },
@@ -84,26 +102,33 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "read_storage_text_file",
-        "description": "Lê o conteúdo UTF-8 de um arquivo de texto, Markdown, JSON, YAML, CSV ou código armazenado no workspace.",
+        "description": "Lê o conteúdo UTF-8 de um arquivo de texto, Markdown, JSON, YAML, CSV ou código armazenado no workspace (aceita file_id UUID ou código ARQ-XXXX).",
         "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto do arquivo (ex: ARQ-7F3A) ou UUID",
+                },
                 "file_id": {
                     "type": "string",
-                    "description": "UUID do arquivo a ser lido",
+                    "description": "UUID ou código ARQ-XXXX do arquivo a ser lido",
                 },
             },
-            "required": ["file_id"],
         },
     },
     {
         "name": "write_storage_text_file",
-        "description": "Cria um novo arquivo de texto/Markdown/JSON/código ou sobrescreve um existente se file_id for informado.",
+        "description": "Cria um novo arquivo de texto/Markdown/JSON/código ou sobrescreve um existente se code (ARQ-XXXX) ou file_id for informado.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto opcional (ex: ARQ-7F3A) de arquivo existente para sobrescrever",
+                },
                 "file_id": {
                     "type": "string",
                     "description": "UUID opcional de um arquivo existente para sobrescrever",
@@ -126,19 +151,23 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
                     "description": "Escopo (shared ou personal)",
                 },
             },
-            "required": ["filename", "content"],
+            "required": ["content"],
         },
     },
     {
         "name": "create_storage_share_link",
-        "description": "Gera um link público de compartilhamento para um arquivo ou pasta com expiração e senha opcionais.",
+        "description": "Gera um link público de compartilhamento para um arquivo (por código ARQ-XXXX ou file_id) ou pasta com expiração e senha opcionais.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto do arquivo a compartilhar (ex: ARQ-7F3A)",
+                },
                 "file_id": {
                     "type": "string",
-                    "description": "UUID do arquivo a compartilhar",
+                    "description": "UUID ou código ARQ-XXXX do arquivo a compartilhar",
                 },
                 "folder_id": {
                     "type": "string",
@@ -186,6 +215,32 @@ async def execute_slice_tool(
     """Executa uma tool MCP da fatia storage."""
     membership = await _get_membership(session, workspace_id, user)
 
+    if tool_name == "get_storage_file_by_code":
+        raw_code = str(arguments.get("code") or arguments.get("file_id") or "")
+        stored = await get_workspace_file_by_code(
+            session=session,
+            workspace_id=workspace_id,
+            code_or_id=raw_code,
+        )
+        dto = map_file_to_response(stored).model_dump(mode="json")
+        if is_text_editable_file(stored.filename, stored.content_type):
+            try:
+                text_resp = await read_text_file_content(
+                    session=session,
+                    workspace_id=workspace_id,
+                    file_id=stored.id,
+                    user=user,
+                    membership=membership,
+                )
+                dto["text_content"] = text_resp.content
+            except Exception:
+                dto["text_content"] = None
+        return {
+            "content": [
+                {"type": "text", "text": json.dumps(dto, indent=2)}
+            ]
+        }
+
     if tool_name == "list_storage_explorer":
         fid = uuid.UUID(str(arguments["folder_id"])) if arguments.get("folder_id") else None
         resp = await get_storage_explorer(
@@ -225,11 +280,16 @@ async def execute_slice_tool(
         }
 
     if tool_name == "read_storage_text_file":
-        fid = uuid.UUID(str(arguments["file_id"]))
+        raw_ref = str(arguments.get("code") or arguments.get("file_id") or "")
+        stored = await get_workspace_file_by_code(
+            session=session,
+            workspace_id=workspace_id,
+            code_or_id=raw_ref,
+        )
         resp = await read_text_file_content(
             session=session,
             workspace_id=workspace_id,
-            file_id=fid,
+            file_id=stored.id,
             user=user,
             membership=membership,
         )
@@ -240,8 +300,13 @@ async def execute_slice_tool(
         }
 
     if tool_name == "write_storage_text_file":
-        if arguments.get("file_id"):
-            fid = uuid.UUID(str(arguments["file_id"]))
+        raw_ref = str(arguments.get("code") or arguments.get("file_id") or "").strip()
+        if raw_ref:
+            stored = await get_workspace_file_by_code(
+                session=session,
+                workspace_id=workspace_id,
+                code_or_id=raw_ref,
+            )
             upd_req = StorageTextFileUpdateRequest(
                 content=str(arguments["content"]),
                 filename=arguments.get("filename"),
@@ -249,7 +314,7 @@ async def execute_slice_tool(
             saved = await update_text_file_content(
                 session=session,
                 workspace_id=workspace_id,
-                file_id=fid,
+                file_id=stored.id,
                 user=user,
                 membership=membership,
                 req=upd_req,
@@ -259,7 +324,7 @@ async def execute_slice_tool(
                 uuid.UUID(str(arguments["folder_id"])) if arguments.get("folder_id") else None
             )
             create_req = StorageTextFileCreateRequest(
-                filename=str(arguments["filename"]),
+                filename=str(arguments.get("filename") or "nota.md"),
                 content=str(arguments["content"]),
                 folder_id=folder_id,
                 scope=str(arguments.get("scope") or "shared"),
@@ -278,8 +343,18 @@ async def execute_slice_tool(
         }
 
     if tool_name == "create_storage_share_link":
+        resolved_file_id: uuid.UUID | None = None
+        raw_ref = str(arguments.get("code") or arguments.get("file_id") or "").strip()
+        if raw_ref:
+            stored = await get_workspace_file_by_code(
+                session=session,
+                workspace_id=workspace_id,
+                code_or_id=raw_ref,
+            )
+            resolved_file_id = stored.id
+
         req = StorageShareLinkCreateRequest(
-            file_id=uuid.UUID(str(arguments["file_id"])) if arguments.get("file_id") else None,
+            file_id=resolved_file_id,
             folder_id=uuid.UUID(str(arguments["folder_id"])) if arguments.get("folder_id") else None,
             title=arguments.get("title"),
             expires_in_hours=int(arguments["expires_in_hours"])
