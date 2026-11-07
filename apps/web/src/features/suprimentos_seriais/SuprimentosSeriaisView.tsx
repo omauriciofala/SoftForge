@@ -24,6 +24,7 @@ import {
   SuprimentosBootstrapResponse,
   SuprimentosSerial,
   fetchSuprimentosBootstrap,
+  formatPhysicalDepotLabel,
 } from "../suprimentos_saldos/suprimentosApi";
 
 export const FEATURE_META = {
@@ -87,6 +88,10 @@ export function SuprimentosSeriaisView() {
   const serials = data?.serials || [];
   const materials = data?.materials || [];
   const depots = data?.depots || [];
+  const physicalDepots = useMemo(
+    () => depots.filter((d) => d.position_level === 3),
+    [depots]
+  );
   const persons = data?.persons || [];
 
   const filteredSerials = useMemo(() => {
@@ -121,7 +126,7 @@ export function SuprimentosSeriaisView() {
     } else {
       setEditingSerial(null);
       setMaterialId(materials[0]?.id || "");
-      setDepotId(depots[0]?.id || "");
+      setDepotId(physicalDepots[0]?.id || "");
       setSerialNumber("");
       setMacAddress("");
       setBatchNumber("");
@@ -413,15 +418,15 @@ export function SuprimentosSeriaisView() {
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Atual</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico Atual</label>
                   <SearchableSelect
                     value={depotId}
                     onChange={setDepotId}
                     options={[
                       { value: "", label: "— Nenhum —" },
-                      ...depots.map((d) => ({
+                      ...physicalDepots.map((d) => ({
                         value: d.id,
-                        label: `${d.code} — ${d.name}`,
+                        label: formatPhysicalDepotLabel(d),
                       })),
                     ]}
                   />

@@ -26,6 +26,7 @@ import {
   SuprimentosRfoCheck,
   brDateToIso,
   fetchSuprimentosBootstrap,
+  formatPhysicalDepotLabel,
   formatQty,
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
@@ -94,6 +95,10 @@ export function SuprimentosAuditoriaRfoView() {
   const rfoChecks = data?.rfo_checks || [];
   const materials = data?.materials || [];
   const depots = data?.depots || [];
+  const physicalDepots = useMemo(
+    () => depots.filter((d) => d.position_level === 3),
+    [depots]
+  );
   const persons = data?.persons || [];
   const departments = data?.departments || [];
 
@@ -132,7 +137,7 @@ export function SuprimentosAuditoriaRfoView() {
       setEditingRfo(null);
       setWorkOrderRef("");
       setMaterialId(materials[0]?.id || "");
-      setDepotId(depots[0]?.id || "");
+      setDepotId(physicalDepots[0]?.id || "");
       setTechnicianId("");
       setDepartmentId(departments[0]?.id || "");
       setSerialNumber("");
@@ -442,15 +447,15 @@ export function SuprimentosAuditoriaRfoView() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito / Viatura</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico / Viatura</label>
                   <SearchableSelect
                     value={depotId}
                     onChange={setDepotId}
                     options={[
                       { value: "", label: "— Nenhum —" },
-                      ...depots.map((d) => ({
+                      ...physicalDepots.map((d) => ({
                         value: d.id,
-                        label: `${d.code} — ${d.name}`,
+                        label: formatPhysicalDepotLabel(d),
                       })),
                     ]}
                   />

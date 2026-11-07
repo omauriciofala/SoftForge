@@ -205,6 +205,23 @@ class SuprimentosService:
         if changed:
             await db.commit()
 
+        # Garante que P1 (Solicitante) e P2 (Regional) nunca tenham código (apenas nome)
+        non_physical_with_code = list(
+            (
+                await db.execute(
+                    select(SuprimentosDepot).where(
+                        SuprimentosDepot.workspace_id == workspace_id,
+                        SuprimentosDepot.position_level.in_([1, 2]),
+                        SuprimentosDepot.code != "",
+                    )
+                )
+            ).scalars()
+        )
+        if non_physical_with_code:
+            for d_item in non_physical_with_code:
+                d_item.code = ""
+            await db.commit()
+
     # =====================================================================
     # Helpers internos de saldo por depósito
     # =====================================================================
@@ -1120,18 +1137,22 @@ class SuprimentosService:
     async def create_depot(
         self, db: AsyncSession, workspace_id: uuid.UUID, payload: SuprimentosDepotCreate
     ) -> SuprimentosDepotRead:
-        count = (
-            await db.execute(
-                select(func.count(SuprimentosDepot.id)).where(
-                    SuprimentosDepot.workspace_id == workspace_id
+        if payload.position_level in (1, 2):
+            code = ""
+        else:
+            count_p3 = (
+                await db.execute(
+                    select(func.count(SuprimentosDepot.id)).where(
+                        SuprimentosDepot.workspace_id == workspace_id,
+                        SuprimentosDepot.position_level == 3,
+                    )
                 )
+            ).scalar_one()
+            code = (
+                payload.code.strip().upper()
+                if payload.code and payload.code.strip()
+                else f"DEP-{int(count_p3) + 1:02d}"
             )
-        ).scalar_one()
-        code = (
-            payload.code.strip().upper()
-            if payload.code and payload.code.strip()
-            else f"DEP-{int(count) + 1:02d}"
-        )
         depot = SuprimentosDepot(
             workspace_id=workspace_id,
             code=code,
@@ -1179,6 +1200,10 @@ class SuprimentosService:
             )
         for field, val in payload.model_dump(exclude_unset=True).items():
             setattr(depot, field, val)
+        if depot.position_level in (1, 2):
+            depot.code = ""
+        elif depot.code is None:
+            depot.code = ""
         depot.updated_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(depot)
@@ -1421,6 +1446,22 @@ class SuprimentosService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Informe o depósito do ajuste.",
             )
+
+        for dep_id_check in (payload.source_depot_id, payload.target_depot_id):
+            if dep_id_check:
+                dep_obj = (
+                    await db.execute(
+                        select(SuprimentosDepot).where(
+                            SuprimentosDepot.id == dep_id_check,
+                            SuprimentosDepot.workspace_id == workspace_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if not dep_obj or dep_obj.position_level != 3:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Movimentações de estoque só podem ocorrer em Depósitos Físicos (P3).",
+                    )
 
         count = (
             await db.execute(
@@ -1725,6 +1766,20 @@ class SuprimentosService:
     async def create_inventory(
         self, db: AsyncSession, workspace_id: uuid.UUID, payload: SuprimentosInventoryCreate
     ) -> SuprimentosInventoryRead:
+        target_depot = (
+            await db.execute(
+                select(SuprimentosDepot).where(
+                    SuprimentosDepot.id == payload.depot_id,
+                    SuprimentosDepot.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not target_depot or target_depot.position_level != 3:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Inventários (Contagem) só podem ser abertos para Depósitos Físicos (P3).",
+            )
+
         count = (
             await db.execute(
                 select(func.count(SuprimentosInventory.id)).where(
@@ -1794,7 +1849,7 @@ class SuprimentosService:
             responsible_person_id=payload.responsible_person_id,
             inventory_date=payload.inventory_date or date.today(),
             status="IN_PROGRESS",
-            is_unified=payload.is_unified,
+            is_unified=False,
             material_total=len(snapshot),
             material_counted=len(snapshot),
             divergent_items=0,
