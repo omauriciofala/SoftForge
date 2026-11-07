@@ -257,6 +257,14 @@ export const TerminalView: React.FC = () => {
       return;
     }
 
+    // Guard contra delegação de eventos do React 18 em composição IME / dead-keys (acentos PT-BR)
+    const imeCompositionGuard = (e: KeyboardEvent) => {
+      if (e.keyCode === 229 || e.key === "Process") {
+        e.stopPropagation();
+      }
+    };
+    container.addEventListener("keydown", imeCompositionGuard, true);
+
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: "block",
@@ -267,6 +275,8 @@ export const TerminalView: React.FC = () => {
       scrollback: 10000,
       allowProposedApi: true,
       macOptionIsMeta: true,
+      macOptionClickForcesSelection: true,
+      rightClickSelectsWord: true,
       theme: {
         background: "#0b0f17",
         foreground: "#e2e8f0",
@@ -298,6 +308,14 @@ export const TerminalView: React.FC = () => {
     term.loadAddon(webLinksAddon);
     term.open(container);
 
+    // Desativa interferências do navegador na textarea oculta do xterm
+    if (term.textarea) {
+      term.textarea.setAttribute("autocomplete", "off");
+      term.textarea.setAttribute("autocorrect", "off");
+      term.textarea.setAttribute("autocapitalize", "off");
+      term.textarea.setAttribute("spellcheck", "false");
+    }
+
     try {
       const webglAddon = new WebglAddon();
       webglAddon.onContextLoss(() => {
@@ -317,12 +335,15 @@ export const TerminalView: React.FC = () => {
     xtermRef.current = term;
     fitAddonRef.current = fitAddon;
 
+    let lastSentCols = term.cols || 120;
+    let lastSentRows = term.rows || 34;
+
     const token = localStorage.getItem("softforge_access_token") || "";
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     const host = window.location.host;
     const query = new URLSearchParams({
-      cols: String(term.cols || 120),
-      rows: String(term.rows || 34),
+      cols: String(lastSentCols),
+      rows: String(lastSentRows),
     });
     if (token) {
       query.set("token", token);
@@ -333,18 +354,54 @@ export const TerminalView: React.FC = () => {
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
+    const sendInputOverWs = (text: string) => {
+      if (!text || ws.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: "input",
+          data_b64: encodeUtf8Base64(text),
+        })
+      );
+    };
+
+    // Atalhos de teclado customizados (Ctrl+Shift+C para copiar e Ctrl+Backspace para apagar palavra)
+    term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+      if (event.type !== "keydown") return true;
+      const isCtrlOrCmd = event.ctrlKey || event.metaKey;
+      if (isCtrlOrCmd && event.shiftKey && event.code === "KeyC") {
+        const sel = term.getSelection();
+        if (sel) {
+          void navigator.clipboard.writeText(sel);
+          term.clearSelection();
+        }
+        return false;
+      }
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key === "Backspace") {
+        event.preventDefault();
+        sendInputOverWs("\x17");
+        return false;
+      }
+      return true;
+    });
+
     ws.onopen = () => {
       reconnectCounterRef.current = 0;
       setWsStatus("connected");
       try {
         fitAddon.fit();
-        ws.send(
-          JSON.stringify({
-            type: "resize",
-            cols: term.cols || 120,
-            rows: term.rows || 34,
-          })
-        );
+        const nextCols = term.cols || 120;
+        const nextRows = term.rows || 34;
+        if (nextCols !== lastSentCols || nextRows !== lastSentRows) {
+          lastSentCols = nextCols;
+          lastSentRows = nextRows;
+          ws.send(
+            JSON.stringify({
+              type: "resize",
+              cols: nextCols,
+              rows: nextRows,
+            })
+          );
+        }
       } catch {
         // Ignora
       }
@@ -407,29 +464,61 @@ export const TerminalView: React.FC = () => {
       setWsStatus("disconnected");
     };
 
+    // Filtra relatórios de mouse SGR (\x1b[<btn;col;rowM/m) que causam perda de foco/cursor na TUI do Hermes
+    const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
+    let lastOnDataText = "";
+    let lastOnDataAt = 0;
+
     const dataDisposable = term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(
-          JSON.stringify({
-            type: "input",
-            data_b64: encodeUtf8Base64(data),
-          })
-        );
+      if (SGR_MOUSE_RE.test(data)) {
+        return;
       }
+      lastOnDataText = data;
+      lastOnDataAt = performance.now();
+      sendInputOverWs(data);
     });
 
+    // Fallback de composição dead-key / IME caso o xterm.js descarte acentos (ex.: ã, é, ç, ô)
+    const textarea = term.textarea;
+    let compositionTimer: number | null = null;
+    const onCompositionEnd = (e: CompositionEvent) => {
+      const committed = e.data;
+      if (!committed) return;
+      compositionTimer = window.setTimeout(() => {
+        compositionTimer = null;
+        const recentlySent =
+          lastOnDataText === committed && performance.now() - lastOnDataAt < 80;
+        if (!recentlySent) {
+          sendInputOverWs(committed);
+          if (textarea) {
+            textarea.value = "";
+          }
+        }
+      }, 0);
+    };
+    textarea?.addEventListener("compositionend", onCompositionEnd);
+
     const resizeDisposable = term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ws.readyState === WebSocket.OPEN && (cols !== lastSentCols || rows !== lastSentRows)) {
+        lastSentCols = cols;
+        lastSentRows = rows;
         ws.send(JSON.stringify({ type: "resize", cols, rows }));
       }
     });
 
+    let resizeRaf: number | null = null;
     const resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon.fit();
-      } catch {
-        // Ignora
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf);
       }
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = null;
+        try {
+          fitAddon.fit();
+        } catch {
+          // Ignora
+        }
+      });
     });
     resizeObserver.observe(container);
 
@@ -441,6 +530,14 @@ export const TerminalView: React.FC = () => {
 
     return () => {
       window.clearInterval(pingTimer);
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf);
+      }
+      if (compositionTimer !== null) {
+        window.clearTimeout(compositionTimer);
+      }
+      textarea?.removeEventListener("compositionend", onCompositionEnd);
+      container.removeEventListener("keydown", imeCompositionGuard, true);
       resizeObserver.disconnect();
       dataDisposable.dispose();
       resizeDisposable.dispose();
@@ -690,7 +787,14 @@ export const TerminalView: React.FC = () => {
 
       {/* Área Principal: Emulador @xterm/xterm ou Launchpad de Perfis */}
       {activeSessionId ? (
-        <div className="relative flex-1 overflow-hidden bg-[#0b0f17] p-2">
+        <div
+          className="relative flex-1 overflow-hidden bg-[#0b0f17] p-2"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              xtermRef.current?.focus();
+            }
+          }}
+        >
           <div
             ref={terminalHostRef}
             className="h-full w-full overflow-hidden rounded-lg border border-slate-800/80 bg-[#0b0f17] p-1.5 shadow-inner"
