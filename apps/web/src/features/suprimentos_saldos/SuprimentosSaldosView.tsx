@@ -30,6 +30,8 @@ import {
   SuprimentosBootstrapResponse,
   fetchSuprimentosBootstrap,
   formatCurrencyBRL,
+  formatDepotFilterOptionLabel,
+  formatPhysicalDepotLabel,
   formatQty,
 } from "./suprimentosApi";
 
@@ -76,25 +78,41 @@ export function SuprimentosSaldosView() {
   const depots = data?.depots || [];
   const balances = data?.balances || [];
 
+  const matchingDepotIds = useMemo(() => {
+    if (depotFilter === "all") return null;
+    const ids = new Set<string>([depotFilter]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const d of depots) {
+        if (d.parent_id && ids.has(d.parent_id) && !ids.has(d.id)) {
+          ids.add(d.id);
+          added = true;
+        }
+      }
+    }
+    return ids;
+  }, [depotFilter, depots]);
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return balances
       .map((row) => {
-        if (depotFilter === "all") return row;
-        const depItem = row.depot_breakdown.find((d) => d.depot_id === depotFilter);
+        if (!matchingDepotIds) return row;
+        const matchingItems = row.depot_breakdown.filter((d) => matchingDepotIds.has(d.depot_id));
         return {
           ...row,
-          total_entries: depItem ? depItem.entries_qty : 0,
-          total_exits: depItem ? depItem.exits_qty : 0,
-          total_balance: depItem ? depItem.balance_qty : 0,
-          applied_ram_qty: depItem ? depItem.applied_ram_qty : 0,
+          total_entries: matchingItems.reduce((acc, d) => acc + d.entries_qty, 0),
+          total_exits: matchingItems.reduce((acc, d) => acc + d.exits_qty, 0),
+          total_balance: matchingItems.reduce((acc, d) => acc + d.balance_qty, 0),
+          applied_ram_qty: matchingItems.reduce((acc, d) => acc + d.applied_ram_qty, 0),
         };
       })
       .filter((row) => {
         if (tabFilter === "negative" && row.total_balance >= 0) return false;
         if (tabFilter === "ram" && row.applied_ram_qty <= 0) return false;
         if (
-          depotFilter !== "all" &&
+          matchingDepotIds &&
           row.total_entries === 0 &&
           row.total_exits === 0 &&
           row.total_balance === 0
@@ -109,7 +127,7 @@ export function SuprimentosSaldosView() {
           (row.department_name || "").toLowerCase().includes(q)
         );
       });
-  }, [balances, depotFilter, tabFilter, search]);
+  }, [balances, matchingDepotIds, tabFilter, search]);
 
   const handleCopyCode = (code: string) => {
     navigator.clipboard.writeText(code);
@@ -250,7 +268,7 @@ export function SuprimentosSaldosView() {
                 { value: "all", label: "Todos os Depósitos" },
                 ...depots.map((d) => ({
                   value: d.id,
-                  label: `${d.code} — ${d.name}`,
+                  label: formatDepotFilterOptionLabel(d),
                 })),
               ]}
             />
@@ -452,7 +470,10 @@ export function SuprimentosSaldosView() {
                     {selectedRow.depot_breakdown.map((dbItem) => (
                       <tr key={dbItem.depot_id}>
                         <td className="py-2 font-medium">
-                          {dbItem.depot_code} — {dbItem.depot_name}
+                          {formatPhysicalDepotLabel({
+                            code: dbItem.depot_code,
+                            name: dbItem.depot_name,
+                          })}
                         </td>
                         <td className="py-2 text-right font-mono">
                           +{formatQty(dbItem.entries_qty)}

@@ -113,6 +113,121 @@ function getProfileIcon(profile: TerminalProfileType) {
   }
 }
 
+function hslTokensToHex(rawHsl: string, fallbackHex: string): string {
+  const trimmed = (rawHsl || "").trim();
+  if (!trimmed) return fallbackHex;
+  if (trimmed.startsWith("#")) return trimmed;
+
+  const parts = trimmed.replace(/,/g, " ").split(/\s+/).filter(Boolean);
+  if (parts.length < 3) return fallbackHex;
+
+  const h = parseFloat(parts[0]);
+  const s = parseFloat(parts[1].replace("%", "")) / 100;
+  const l = parseFloat(parts[2].replace("%", "")) / 100;
+  if (Number.isNaN(h) || Number.isNaN(s) || Number.isNaN(l)) return fallbackHex;
+
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let rPrime = 0;
+  let gPrime = 0;
+  let bPrime = 0;
+
+  if (h >= 0 && h < 60) {
+    rPrime = c;
+    gPrime = x;
+  } else if (h >= 60 && h < 120) {
+    rPrime = x;
+    gPrime = c;
+  } else if (h >= 120 && h < 180) {
+    gPrime = c;
+    bPrime = x;
+  } else if (h >= 180 && h < 240) {
+    gPrime = x;
+    bPrime = c;
+  } else if (h >= 240 && h < 300) {
+    rPrime = x;
+    bPrime = c;
+  } else {
+    rPrime = c;
+    bPrime = x;
+  }
+
+  const toHex = (v: number) =>
+    Math.round(Math.max(0, Math.min(255, (v + m) * 255)))
+      .toString(16)
+      .padStart(2, "0");
+
+  return `#${toHex(rPrime)}${toHex(gPrime)}${toHex(bPrime)}`;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length !== 6) return `rgba(37, 99, 235, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function resolveXtermThemeFromDom() {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return {
+      background: "#161f2c",
+      foreground: "#f8fafc",
+      cursor: "#3b82f6",
+    };
+  }
+  const root = document.documentElement;
+  const isDark = root.classList.contains("dark");
+  const computed = window.getComputedStyle(root);
+
+  // O canvas interno do terminal (@xterm/xterm) permanece sempre escuro (#161f2c no Modo Claro
+  // ou --card no Modo Escuro) para preservar 100% da fidelidade das cores TrueColor/ANSI
+  // de TUIs como o Hermes (--tui), Antigravity e Claude Code, enquanto a moldura/abas
+  // respeita o tema Claro/Escuro e o cursor/seleção acompanha a cor primária (--primary) ativa.
+  const bgHex = isDark
+    ? hslTokensToHex(
+        computed.getPropertyValue("--card") || computed.getPropertyValue("--background"),
+        "#161f2c"
+      )
+    : "#161f2c";
+  const fgHex = isDark
+    ? hslTokensToHex(
+        computed.getPropertyValue("--card-foreground") || computed.getPropertyValue("--foreground"),
+        "#f8fafc"
+      )
+    : "#f8fafc";
+  const primaryHex = hslTokensToHex(
+    computed.getPropertyValue("--primary"),
+    isDark ? "#38bdf8" : "#3b82f6"
+  );
+
+  return {
+    background: bgHex,
+    foreground: fgHex,
+    cursor: primaryHex,
+    cursorAccent: bgHex,
+    selectionBackground: hexToRgba(primaryHex, 0.32),
+    black: "#1e293b",
+    red: "#f87171",
+    green: "#4ade80",
+    yellow: "#facc15",
+    blue: "#60a5fa",
+    magenta: "#c084fc",
+    cyan: "#22d3ee",
+    white: "#f1f5f9",
+    brightBlack: "#94a3b8",
+    brightRed: "#fca5a5",
+    brightGreen: "#86efac",
+    brightYellow: "#fde047",
+    brightBlue: "#93c5fd",
+    brightMagenta: "#d8b4fe",
+    brightCyan: "#67e8f9",
+    brightWhite: "#ffffff",
+  };
+}
+
 export const TerminalView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const workspaceId = activeWorkspace?.id;
@@ -278,6 +393,9 @@ export const TerminalView: React.FC = () => {
     };
     container.addEventListener("keydown", imeCompositionGuard, true);
 
+    const initialTheme = resolveXtermThemeFromDom();
+    container.style.backgroundColor = initialTheme.background;
+
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: "block",
@@ -286,33 +404,27 @@ export const TerminalView: React.FC = () => {
       fontSize: 13.5,
       lineHeight: 1.22,
       scrollback: 10000,
+      minimumContrastRatio: 1.2,
       allowProposedApi: true,
       macOptionIsMeta: true,
       macOptionClickForcesSelection: true,
       rightClickSelectsWord: true,
-      theme: {
-        background: "#0b0f17",
-        foreground: "#e2e8f0",
-        cursor: "#38bdf8",
-        cursorAccent: "#0b0f17",
-        selectionBackground: "rgba(56, 189, 248, 0.28)",
-        black: "#1e293b",
-        red: "#f87171",
-        green: "#4ade80",
-        yellow: "#facc15",
-        blue: "#60a5fa",
-        magenta: "#c084fc",
-        cyan: "#22d3ee",
-        white: "#f1f5f9",
-        brightBlack: "#64748b",
-        brightRed: "#fca5a5",
-        brightGreen: "#86efac",
-        brightYellow: "#fde047",
-        brightBlue: "#93c5fd",
-        brightMagenta: "#d8b4fe",
-        brightCyan: "#67e8f9",
-        brightWhite: "#ffffff",
-      },
+      theme: initialTheme,
+    });
+
+    // Sincroniza em tempo real caso o usuário alterne entre Tema Claro/Escuro ou mude as cores em /temas
+    const themeMutationObserver = new MutationObserver(() => {
+      try {
+        const nextTheme = resolveXtermThemeFromDom();
+        container.style.backgroundColor = nextTheme.background;
+        term.options.theme = nextTheme;
+      } catch {
+        // Ignora
+      }
+    });
+    themeMutationObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style"],
     });
 
     const fitAddon = new FitAddon();
@@ -423,7 +535,7 @@ export const TerminalView: React.FC = () => {
 
     let isReplaying = false;
     const REPLAY_QUERY_RE =
-      /\x1b\[>0q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\[\?1000\$p|\x1b\[0?c|\x1b\[6n/g;
+      /\x1b\[>0?q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\]7501;\?(?:\x07|\x1b\\)|\x1b\[\?\d+\$p|\x1b\[0?c|\x1b\[\?u|\x1b\[6n|\x1b\[\?2026[hl]/g;
 
     ws.onmessage = (event) => {
       try {
@@ -487,13 +599,16 @@ export const TerminalView: React.FC = () => {
       setWsStatus("disconnected");
     };
 
-    // Filtra relatórios de mouse SGR (\x1b[<btn;col;rowM/m) que causam perda de foco/cursor na TUI do Hermes
+    // Filtra relatórios de mouse SGR (\x1b[<btn;col;rowM/m) e respostas automáticas de probes
+    // geradas pelo xterm.js (DA1, DECRPM, OSC 10/11, XTVERSION) para não sujar o stdin da TUI
     const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
+    const TERM_PROBE_REPLY_RE =
+      /^(?:\x1b\[\?[\d;]+c|\x1b\[\?\d+;\d+\$y|\x1b\]1[01];rgb:[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP>\|[^\x1b]*\x1b\\)+$/;
     let lastOnDataText = "";
     let lastOnDataAt = 0;
 
     const dataDisposable = term.onData((data) => {
-      if (SGR_MOUSE_RE.test(data)) {
+      if (SGR_MOUSE_RE.test(data) || TERM_PROBE_REPLY_RE.test(data)) {
         return;
       }
       if (isReplaying && data.startsWith("\x1b")) {
@@ -578,6 +693,7 @@ export const TerminalView: React.FC = () => {
       }
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       container.removeEventListener("keydown", imeCompositionGuard, true);
+      themeMutationObserver.disconnect();
       resizeObserver.disconnect();
       dataDisposable.dispose();
       resizeDisposable.dispose();
@@ -651,21 +767,21 @@ export const TerminalView: React.FC = () => {
   return (
     <div
       className={cn(
-        "flex flex-col overflow-hidden bg-slate-950 text-slate-100",
+        "flex flex-col overflow-hidden bg-background text-foreground",
         isFullscreen
           ? "fixed inset-0 z-50 h-screen w-screen"
           : "h-full min-h-0 flex-1 w-full"
       )}
     >
       {/* Barra Superior de Abas de Sessão PTY e Controles */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
         <div className="flex items-center gap-1.5 overflow-x-auto">
-          <div className="mr-2 flex items-center gap-2 border-r border-slate-800 pr-3">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-sky-500/15 text-sky-400">
+          <div className="mr-2 flex items-center gap-2 border-r border-border pr-3">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/15 text-primary">
               <IconTerminal2 className="h-4 w-4" />
             </div>
             <div className="hidden sm:block">
-              <span className="text-xs font-semibold text-slate-100">Terminal</span>
+              <span className="text-xs font-semibold text-foreground">Terminal</span>
             </div>
           </div>
 
@@ -695,23 +811,23 @@ export const TerminalView: React.FC = () => {
                 className={cn(
                   "group flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
                   isSelected
-                    ? "border-sky-500/50 bg-sky-500/15 text-sky-100 shadow-sm"
-                    : "border-slate-800 bg-slate-900/60 text-slate-400 hover:border-slate-700 hover:bg-slate-800/70 hover:text-slate-200"
+                    ? "border-primary/50 bg-primary/12 text-primary font-semibold shadow-2xs"
+                    : "border-border bg-muted/40 text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
                 )}
               >
                 <span
                   className={cn(
                     "h-2 w-2 rounded-full",
-                    sess.is_alive ? "bg-emerald-400" : "bg-slate-500"
+                    sess.is_alive ? "bg-emerald-500" : "bg-muted-foreground/50"
                   )}
                   title={sess.is_alive ? `Ativo (PID ${sess.pid})` : "Processo encerrado"}
                 />
-                <IconComp className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                <IconComp className="h-3.5 w-3.5 shrink-0 text-primary" />
                 <span className="max-w-[150px] truncate font-medium">{sess.title}</span>
                 <button
                   type="button"
                   onClick={(e) => void handleCloseSession(sess.id, e)}
-                  className="ml-1 rounded p-0.5 text-slate-400 opacity-70 hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100"
+                  className="ml-1 rounded p-0.5 text-muted-foreground opacity-70 hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
                   title="Encerrar e fechar aba"
                 >
                   <IconX className="h-3 w-3" />
@@ -725,7 +841,7 @@ export const TerminalView: React.FC = () => {
             size="sm"
             variant="outline"
             onClick={() => setIsNewModalOpen(true)}
-            className="h-7 border-slate-700 bg-slate-800/80 px-2.5 text-xs text-slate-200 hover:bg-slate-700"
+            className="h-7 px-2.5 text-xs"
           >
             <IconPlus className="mr-1 h-3.5 w-3.5" />
             Nova Aba
@@ -738,22 +854,22 @@ export const TerminalView: React.FC = () => {
             <>
               <span
                 className={cn(
-                  "mr-1.5 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] md:inline-flex",
+                  "mr-1.5 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium md:inline-flex",
                   wsStatus === "connected"
-                    ? "bg-emerald-500/10 text-emerald-300"
+                    ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
                     : wsStatus === "connecting"
-                    ? "bg-amber-500/10 text-amber-300"
-                    : "bg-rose-500/10 text-rose-300"
+                    ? "bg-amber-500/12 text-amber-600 dark:text-amber-400"
+                    : "bg-destructive/12 text-destructive"
                 )}
               >
                 <span
                   className={cn(
                     "h-1.5 w-1.5 rounded-full",
                     wsStatus === "connected"
-                      ? "bg-emerald-400"
+                      ? "bg-emerald-500"
                       : wsStatus === "connecting"
-                      ? "bg-amber-400 animate-pulse"
-                      : "bg-rose-400"
+                      ? "bg-amber-500 animate-pulse"
+                      : "bg-destructive"
                   )}
                 />
                 {wsStatus === "connected"
@@ -768,12 +884,12 @@ export const TerminalView: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 onClick={() => void handleCopySelection()}
-                className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+                className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="Copiar texto selecionado"
                 aria-label="Copiar texto selecionado"
               >
                 {copiedFeedback ? (
-                  <IconCheck className="h-4 w-4 text-emerald-400" />
+                  <IconCheck className="h-4 w-4 text-emerald-500" />
                 ) : (
                   <IconCopy className="h-4 w-4" />
                 )}
@@ -784,12 +900,12 @@ export const TerminalView: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 onClick={() => void handlePasteClipboard()}
-                className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+                className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="Colar da área de transferência"
                 aria-label="Colar da área de transferência"
               >
                 {pastedFeedback ? (
-                  <IconCheck className="h-4 w-4 text-emerald-400" />
+                  <IconCheck className="h-4 w-4 text-emerald-500" />
                 ) : (
                   <IconClipboard className="h-4 w-4" />
                 )}
@@ -800,7 +916,7 @@ export const TerminalView: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 onClick={() => setReconnectTrigger((n) => n + 1)}
-                className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+                className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="Reconectar sessão"
                 aria-label="Reconectar sessão"
               >
@@ -814,12 +930,12 @@ export const TerminalView: React.FC = () => {
             size="sm"
             variant="ghost"
             onClick={toggleFullscreen}
-            className="h-7 w-7 p-0 text-slate-300 hover:bg-slate-800 hover:text-white"
+            className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
             title={isFullscreen ? "Restaurar tamanho padrão" : "Tela cheia"}
             aria-label={isFullscreen ? "Restaurar tamanho padrão" : "Tela cheia"}
           >
             {isFullscreen ? (
-              <IconMinimize className="h-4 w-4 text-sky-400" />
+              <IconMinimize className="h-4 w-4 text-primary" />
             ) : (
               <IconMaximize className="h-4 w-4" />
             )}
@@ -831,7 +947,7 @@ export const TerminalView: React.FC = () => {
               size="sm"
               variant="ghost"
               onClick={() => void handleCloseSession(activeSession.id)}
-              className="h-7 w-7 p-0 text-rose-400 hover:bg-rose-500/15 hover:text-rose-300"
+              className="h-7 w-7 p-0 text-destructive hover:bg-destructive/15 hover:text-destructive"
               title="Encerrar sessão"
               aria-label="Encerrar sessão"
             >
@@ -843,12 +959,12 @@ export const TerminalView: React.FC = () => {
 
       {/* Mensagem de erro se houver */}
       {errorMessage && (
-        <div className="flex items-center justify-between border-b border-rose-500/30 bg-rose-950/60 px-4 py-2 text-xs text-rose-200">
+        <div className="flex items-center justify-between border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
           <span>{errorMessage}</span>
           <button
             type="button"
             onClick={() => setErrorMessage(null)}
-            className="rounded p-1 hover:bg-rose-900/50"
+            className="rounded p-1 hover:bg-destructive/20"
           >
             <IconX className="h-3.5 w-3.5" />
           </button>
@@ -858,7 +974,7 @@ export const TerminalView: React.FC = () => {
       {/* Área Principal: Emulador @xterm/xterm ou Launchpad de Perfis */}
       {activeSessionId ? (
         <div
-          className="relative flex-1 min-h-0 overflow-hidden bg-[#0b0f17] p-2"
+          className="relative flex-1 min-h-0 overflow-hidden bg-background p-2"
           onClick={() => {
             if (!xtermRef.current?.hasSelection()) {
               xtermRef.current?.focus();
@@ -867,21 +983,21 @@ export const TerminalView: React.FC = () => {
         >
           <div
             ref={terminalHostRef}
-            className="h-full w-full overflow-hidden rounded-lg border border-slate-800/80 bg-[#0b0f17] p-1.5 shadow-inner"
+            className="h-full w-full overflow-hidden rounded-lg border border-border bg-card p-1.5 shadow-inner"
           />
         </div>
       ) : (
         <div className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto p-6">
-          <div className="w-full max-w-3xl rounded-xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
+          <div className="w-full max-w-3xl rounded-xl border border-border bg-card p-6 shadow-sm">
             <div className="mb-5 flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/15 text-primary">
                 <IconTerminal2 className="h-6 w-6" />
               </div>
               <div>
-                <h2 className="text-base font-semibold text-white">
+                <h2 className="text-base font-semibold text-foreground">
                   Central de Terminais PTY & Agentes (`agy1`)
                 </h2>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-muted-foreground">
                   Sessões POSIX PTY persistentes com RingBuffer de 1 MiB, aceleração WebGL
                   (`@xterm/xterm`) e reconexão automática sem perda de estado.
                 </p>
@@ -889,7 +1005,7 @@ export const TerminalView: React.FC = () => {
             </div>
 
             {isLoading ? (
-              <div className="py-8 text-center text-xs text-slate-400">
+              <div className="py-8 text-center text-xs text-muted-foreground">
                 Carregando catálogo de terminais...
               </div>
             ) : (
@@ -899,26 +1015,26 @@ export const TerminalView: React.FC = () => {
                   return (
                     <div
                       key={prof.id}
-                      className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/70 p-4 transition hover:border-sky-500/50"
+                      className="flex flex-col justify-between rounded-lg border border-border bg-muted/20 p-4 transition hover:border-primary/50"
                     >
                       <div>
                         <div className="mb-2 flex items-center justify-between">
                           <div className="flex items-center gap-2">
-                            <IconComp className="h-4 w-4 text-sky-400" />
-                            <span className="text-sm font-semibold text-slate-100">
+                            <IconComp className="h-4 w-4 text-primary" />
+                            <span className="text-sm font-semibold text-foreground">
                               {prof.label}
                             </span>
                           </div>
-                          <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-sky-300">
+                          <span className="rounded bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
                             {prof.badge}
                           </span>
                         </div>
-                        <p className="mb-3 text-xs leading-relaxed text-slate-400">
+                        <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
                           {prof.description}
                         </p>
                       </div>
-                      <div className="flex items-center justify-between border-t border-slate-800/80 pt-3">
-                        <span className="truncate font-mono text-[11px] text-slate-500">
+                      <div className="flex items-center justify-between border-t border-border pt-3">
+                        <span className="truncate font-mono text-[11px] text-muted-foreground">
                           {prof.default_cwd}
                         </span>
                         <Button
@@ -928,7 +1044,7 @@ export const TerminalView: React.FC = () => {
                           onClick={() =>
                             void handleSpawnSession(prof.id, prof.default_cwd, prof.label)
                           }
-                          className="h-7 bg-sky-600 px-3 text-xs text-white hover:bg-sky-500"
+                          className="h-7 px-3 text-xs"
                         >
                           <IconPlayerPlay className="mr-1 h-3.5 w-3.5" />
                           Iniciar
@@ -945,17 +1061,17 @@ export const TerminalView: React.FC = () => {
 
       {/* Modal de Criação de Nova Aba com Escolha de Perfil e Diretório */}
       {isNewModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-xl border border-slate-800 bg-slate-900 p-5 text-slate-100 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
               <div className="flex items-center gap-2">
-                <IconBolt className="h-4 w-4 text-sky-400" />
+                <IconBolt className="h-4 w-4 text-primary" />
                 <h3 className="text-sm font-semibold">Nova Sessão de Terminal PTY</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsNewModalOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <IconX className="h-4 w-4" />
               </button>
@@ -963,7 +1079,7 @@ export const TerminalView: React.FC = () => {
 
             <div className="space-y-4">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                   Perfil de Execução
                 </label>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -981,17 +1097,17 @@ export const TerminalView: React.FC = () => {
                         className={cn(
                           "flex flex-col items-start rounded-lg border p-2.5 text-left transition",
                           active
-                            ? "border-sky-500 bg-sky-500/15 text-white"
-                            : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
+                            ? "border-primary bg-primary/10 text-foreground"
+                            : "border-border bg-muted/30 text-foreground/85 hover:border-primary/40"
                         )}
                       >
                         <div className="flex w-full items-center justify-between">
                           <span className="flex items-center gap-1.5 text-xs font-semibold">
-                            <IconComp className="h-3.5 w-3.5 text-sky-400" />
+                            <IconComp className="h-3.5 w-3.5 text-primary" />
                             {prof.label}
                           </span>
                         </div>
-                        <span className="mt-1 line-clamp-2 text-[11px] text-slate-400">
+                        <span className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
                           {prof.description}
                         </span>
                       </button>
@@ -1001,14 +1117,14 @@ export const TerminalView: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-300">
-                  <IconFolder className="h-3.5 w-3.5 text-sky-400" />
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <IconFolder className="h-3.5 w-3.5 text-primary" />
                   Diretório de Trabalho Inicial (`cwd`)
                 </label>
                 <select
                   value={selectedCwd}
                   onChange={(e) => setSelectedCwd(e.target.value)}
-                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-hidden"
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-hidden"
                 >
                   {(catalog?.allowed_cwds || []).map((c) => (
                     <option key={c.path} value={c.path}>
@@ -1019,7 +1135,7 @@ export const TerminalView: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-300">
+                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
                   Título da Aba (opcional)
                 </label>
                 <input
@@ -1027,18 +1143,18 @@ export const TerminalView: React.FC = () => {
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
                   placeholder="Ex.: Hermes Principal, Deploy CoreDebian..."
-                  className="w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-hidden"
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
                 />
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+            <div className="mt-5 flex items-center justify-end gap-2 border-t border-border pt-3">
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
+                variant="outline"
                 onClick={() => setIsNewModalOpen(false)}
-                className="text-xs text-slate-300 hover:bg-slate-800"
+                className="text-xs"
               >
                 Cancelar
               </Button>
@@ -1047,7 +1163,7 @@ export const TerminalView: React.FC = () => {
                 size="sm"
                 disabled={isSpawning}
                 onClick={() => void handleSpawnSession()}
-                className="bg-sky-600 text-xs text-white hover:bg-sky-500"
+                className="text-xs"
               >
                 <IconPlayerPlay className="mr-1.5 h-3.5 w-3.5" />
                 {isSpawning ? "Iniciando..." : "Abrir Terminal"}

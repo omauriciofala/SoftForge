@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconArchive,
   IconBoxMultiple,
+  IconBrandPython,
   IconCheck,
   IconChevronDown,
   IconChevronRight,
@@ -13,24 +14,47 @@ import {
   IconEye,
   IconFile,
   IconFileCode,
-  IconFileText,
-  IconFileZip,
+  IconFileSpreadsheet,
+  IconFileTypeCss,
+  IconFileTypeCsv,
+  IconFileTypeDocx,
+  IconFileTypeHtml,
+  IconFileTypeJpg,
+  IconFileTypeJs,
+  IconFileTypeJsx,
+  IconFileTypePdf,
+  IconFileTypePhp,
+  IconFileTypePng,
+  IconFileTypePpt,
+  IconFileTypeRs,
+  IconFileTypeSql,
+  IconFileTypeSvg,
+  IconFileTypeTs,
+  IconFileTypeTsx,
+  IconFileTypeTxt,
+  IconFileTypeVue,
+  IconFileTypeXls,
+  IconFileTypeXml,
+  IconFileTypeZip,
   IconFolder,
   IconFolderOpen,
   IconFolderPlus,
   IconFolderShare,
   IconFolders,
+  IconHeadphones,
+  IconJson,
   IconLayoutGrid,
   IconLink,
   IconList,
   IconLock,
+  IconMarkdown,
   IconMovie,
-  IconMusic,
   IconPhoto,
   IconPlus,
   IconRefresh,
   IconRestore,
   IconShieldLock,
+  IconTerminal2,
   IconTrash,
   IconUpload,
   IconUser,
@@ -54,6 +78,7 @@ import {
   type FolderAclGrant,
   type FolderAclRules,
   formatFileSize,
+  getFileCode,
   isImageContentType,
   type StorageExplorerResponse,
   type StorageFolderItem,
@@ -64,7 +89,8 @@ import {
   withAuthMediaUrl,
 } from "./types";
 
-type ExplorerSection = "explorador" | "meus-arquivos" | "compartilhados" | "modulos" | "links" | "lixeira";
+type ExplorerSection = "inicio" | "explorador" | "meus-arquivos" | "compartilhados" | "modulos" | "links" | "lixeira";
+type HomeRecentTab = "all" | "personal" | "shared" | "docs" | "sheets" | "images" | "code";
 
 const FOLDER_COLORS: Array<{ value: string; label: string; dotClass: string; iconClass: string }> = [
   { value: "sky", label: "Azul (Padrão)", dotClass: "bg-sky-500", iconClass: "text-sky-500" },
@@ -80,50 +106,404 @@ function getFolderIconColor(color?: string | null): string {
   return found ? found.iconClass : "text-sky-500";
 }
 
-function getFileTypeIcon(file: StoredFileItem) {
+export interface FileMimeVisualMeta {
+  Icon: React.ComponentType<{ size?: number | string; className?: string; stroke?: number | string }>;
+  extLabel: string;
+  categoryLabel: string;
+  iconColorClass: string;
+  badgeContainerClass: string;
+}
+
+export function getFileMimeMeta(file: {
+  filename?: string | null;
+  content_type?: string | null;
+  is_text_editable?: boolean;
+}): FileMimeVisualMeta {
   const ct = (file.content_type || "").toLowerCase();
-  const name = (file.filename || "").toLowerCase();
-  if (ct.startsWith("image/")) return <IconPhoto size={18} className="text-emerald-500" />;
-  if (ct.startsWith("video/")) return <IconMovie size={18} className="text-purple-500" />;
-  if (ct.startsWith("audio/")) return <IconMusic size={18} className="text-amber-500" />;
-  if (name.endsWith(".zip") || name.endsWith(".tar") || name.endsWith(".gz")) {
-    return <IconFileZip size={18} className="text-orange-500" />;
+  const name = (file.filename || "").toLowerCase().trim();
+  const ext = name.includes(".") ? name.split(".").pop() || "" : "";
+
+  // 1. PDF
+  if (ext === "pdf" || ct.includes("application/pdf")) {
+    return {
+      Icon: IconFileTypePdf,
+      extLabel: "PDF",
+      categoryLabel: "Documento PDF",
+      iconColorClass: "text-rose-600 dark:text-rose-400",
+      badgeContainerClass: "bg-rose-500/12 border-rose-500/25 text-rose-600 dark:text-rose-400",
+    };
   }
+
+  // 2. CSV / TSV
+  if (ext === "csv" || ext === "tsv" || ct.includes("text/csv") || ct.includes("tab-separated")) {
+    return {
+      Icon: IconFileTypeCsv,
+      extLabel: ext === "tsv" ? "TSV" : "CSV",
+      categoryLabel: "Dados Tabulares",
+      iconColorClass: "text-teal-600 dark:text-teal-400",
+      badgeContainerClass: "bg-teal-500/12 border-teal-500/25 text-teal-600 dark:text-teal-400",
+    };
+  }
+
+  // 3. Excel / Planilhas (.xls, .xlsx, .ods, .numbers)
   if (
-    file.is_text_editable ||
-    name.endsWith(".md") ||
-    name.endsWith(".json") ||
-    name.endsWith(".py") ||
-    name.endsWith(".ts") ||
-    name.endsWith(".tsx")
+    ext === "xls" ||
+    ext === "xlsx" ||
+    ext === "xlsm" ||
+    ext === "ods" ||
+    ct.includes("spreadsheet") ||
+    ct.includes("ms-excel") ||
+    ct.includes("oasis.opendocument.spreadsheet")
   ) {
-    return <IconFileCode size={18} className="text-sky-500" />;
+    return {
+      Icon: ext === "ods" ? IconFileSpreadsheet : IconFileTypeXls,
+      extLabel: (ext || "XLSX").toUpperCase(),
+      categoryLabel: "Planilha",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
   }
-  if (ct.includes("pdf") || ct.startsWith("text/")) {
-    return <IconFileText size={18} className="text-blue-500" />;
+
+  // 4. Word / Documentos de Texto Rico (.doc, .docx, .odt, .rtf)
+  if (
+    ext === "doc" ||
+    ext === "docx" ||
+    ext === "odt" ||
+    ext === "rtf" ||
+    ct.includes("msword") ||
+    ct.includes("wordprocessingml") ||
+    ct.includes("opendocument.text")
+  ) {
+    return {
+      Icon: IconFileTypeDocx,
+      extLabel: (ext || "DOCX").toUpperCase(),
+      categoryLabel: "Documento Word",
+      iconColorClass: "text-blue-600 dark:text-blue-400",
+      badgeContainerClass: "bg-blue-500/12 border-blue-500/25 text-blue-600 dark:text-blue-400",
+    };
   }
-  return <IconFile size={18} className="text-muted-foreground" />;
+
+  // 5. PowerPoint / Apresentações (.ppt, .pptx, .odp)
+  if (
+    ext === "ppt" ||
+    ext === "pptx" ||
+    ext === "odp" ||
+    ct.includes("presentationml") ||
+    ct.includes("ms-powerpoint") ||
+    ct.includes("opendocument.presentation")
+  ) {
+    return {
+      Icon: IconFileTypePpt,
+      extLabel: (ext || "PPTX").toUpperCase(),
+      categoryLabel: "Apresentação",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+
+  // 6. Markdown (.md, .markdown, .mdx)
+  if (ext === "md" || ext === "markdown" || ext === "mdx" || ct.includes("markdown")) {
+    return {
+      Icon: IconMarkdown,
+      extLabel: "MD",
+      categoryLabel: "Markdown",
+      iconColorClass: "text-violet-600 dark:text-violet-400",
+      badgeContainerClass: "bg-violet-500/12 border-violet-500/25 text-violet-600 dark:text-violet-400",
+    };
+  }
+
+  // 7. JSON / YAML / TOML
+  if (ext === "json" || ext === "jsonl" || ct.includes("application/json")) {
+    return {
+      Icon: IconJson,
+      extLabel: ext === "jsonl" ? "JSONL" : "JSON",
+      categoryLabel: "Dados JSON",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+  if (ext === "yaml" || ext === "yml" || ext === "toml" || ct.includes("yaml")) {
+    return {
+      Icon: IconFileCode,
+      extLabel: ext.toUpperCase() || "YAML",
+      categoryLabel: "Configuração",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+
+  // 8. SQL / Database
+  if (ext === "sql" || ext === "db" || ext === "sqlite" || ct.includes("sql")) {
+    return {
+      Icon: IconFileTypeSql,
+      extLabel: (ext || "SQL").toUpperCase(),
+      categoryLabel: "Script SQL",
+      iconColorClass: "text-cyan-600 dark:text-cyan-400",
+      badgeContainerClass: "bg-cyan-500/12 border-cyan-500/25 text-cyan-600 dark:text-cyan-400",
+    };
+  }
+
+  // 9. Python
+  if (ext === "py" || ext === "ipynb") {
+    return {
+      Icon: IconBrandPython,
+      extLabel: ext.toUpperCase(),
+      categoryLabel: "Python",
+      iconColorClass: "text-sky-600 dark:text-sky-400",
+      badgeContainerClass: "bg-sky-500/12 border-sky-500/25 text-sky-600 dark:text-sky-400",
+    };
+  }
+
+  // 10. TypeScript / JavaScript / Web / Rust / PHP / Vue
+  if (ext === "ts" || ext === "tsx") {
+    return {
+      Icon: ext === "tsx" ? IconFileTypeTsx : IconFileTypeTs,
+      extLabel: ext.toUpperCase(),
+      categoryLabel: "TypeScript",
+      iconColorClass: "text-blue-600 dark:text-blue-400",
+      badgeContainerClass: "bg-blue-500/12 border-blue-500/25 text-blue-600 dark:text-blue-400",
+    };
+  }
+  if (ext === "js" || ext === "jsx" || ext === "mjs" || ct.includes("javascript")) {
+    return {
+      Icon: ext === "jsx" ? IconFileTypeJsx : IconFileTypeJs,
+      extLabel: ext.toUpperCase() || "JS",
+      categoryLabel: "JavaScript",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+  if (ext === "html" || ext === "htm" || ct.includes("text/html")) {
+    return {
+      Icon: IconFileTypeHtml,
+      extLabel: "HTML",
+      categoryLabel: "Página Web",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+  if (ext === "css" || ext === "scss" || ct.includes("text/css")) {
+    return {
+      Icon: IconFileTypeCss,
+      extLabel: ext.toUpperCase() || "CSS",
+      categoryLabel: "Folha de Estilo",
+      iconColorClass: "text-indigo-600 dark:text-indigo-400",
+      badgeContainerClass: "bg-indigo-500/12 border-indigo-500/25 text-indigo-600 dark:text-indigo-400",
+    };
+  }
+  if (ext === "rs") {
+    return {
+      Icon: IconFileTypeRs,
+      extLabel: "RS",
+      categoryLabel: "Rust",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+  if (ext === "php") {
+    return {
+      Icon: IconFileTypePhp,
+      extLabel: "PHP",
+      categoryLabel: "PHP",
+      iconColorClass: "text-indigo-600 dark:text-indigo-400",
+      badgeContainerClass: "bg-indigo-500/12 border-indigo-500/25 text-indigo-600 dark:text-indigo-400",
+    };
+  }
+  if (ext === "vue") {
+    return {
+      Icon: IconFileTypeVue,
+      extLabel: "VUE",
+      categoryLabel: "Vue",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+
+  // 11. XML
+  if (ext === "xml" || ct.includes("xml")) {
+    return {
+      Icon: IconFileTypeXml,
+      extLabel: "XML",
+      categoryLabel: "Documento XML",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+
+  // 12. Shell / Conf / Log / Env
+  if (
+    ext === "sh" ||
+    ext === "bash" ||
+    ext === "zsh" ||
+    ext === "env" ||
+    ext === "ini" ||
+    ext === "conf" ||
+    ext === "log"
+  ) {
+    return {
+      Icon: IconTerminal2,
+      extLabel: ext.toUpperCase(),
+      categoryLabel: "Script / Log",
+      iconColorClass: "text-slate-600 dark:text-slate-300",
+      badgeContainerClass: "bg-slate-500/12 border-slate-500/25 text-slate-700 dark:text-slate-300",
+    };
+  }
+
+  // 13. Compactados (.zip, .rar, .7z, .tar, .gz)
+  if (
+    ext === "zip" ||
+    ext === "rar" ||
+    ext === "7z" ||
+    ext === "tar" ||
+    ext === "gz" ||
+    ext === "tgz" ||
+    ct.includes("zip") ||
+    ct.includes("compressed") ||
+    ct.includes("tar")
+  ) {
+    return {
+      Icon: IconFileTypeZip,
+      extLabel: (ext || "ZIP").toUpperCase(),
+      categoryLabel: "Arquivo Compactado",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+
+  // 14. Imagens (SVG, PNG, JPG, WebP, GIF)
+  if (ext === "svg" || ct.includes("image/svg")) {
+    return {
+      Icon: IconFileTypeSvg,
+      extLabel: "SVG",
+      categoryLabel: "Vetor SVG",
+      iconColorClass: "text-fuchsia-600 dark:text-fuchsia-400",
+      badgeContainerClass: "bg-fuchsia-500/12 border-fuchsia-500/25 text-fuchsia-600 dark:text-fuchsia-400",
+    };
+  }
+  if (ext === "png" || ct.includes("image/png")) {
+    return {
+      Icon: IconFileTypePng,
+      extLabel: "PNG",
+      categoryLabel: "Imagem PNG",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+  if (ext === "jpg" || ext === "jpeg" || ct.includes("image/jpeg")) {
+    return {
+      Icon: IconFileTypeJpg,
+      extLabel: "JPG",
+      categoryLabel: "Imagem JPEG",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+  if (ct.startsWith("image/")) {
+    return {
+      Icon: IconPhoto,
+      extLabel: (ext || "IMG").toUpperCase(),
+      categoryLabel: "Imagem",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+
+  // 15. Vídeo
+  if (
+    ct.startsWith("video/") ||
+    ext === "mp4" ||
+    ext === "webm" ||
+    ext === "mov" ||
+    ext === "mkv" ||
+    ext === "avi"
+  ) {
+    return {
+      Icon: IconMovie,
+      extLabel: (ext || "MP4").toUpperCase(),
+      categoryLabel: "Vídeo",
+      iconColorClass: "text-purple-600 dark:text-purple-400",
+      badgeContainerClass: "bg-purple-500/12 border-purple-500/25 text-purple-600 dark:text-purple-400",
+    };
+  }
+
+  // 16. Áudio
+  if (
+    ct.startsWith("audio/") ||
+    ext === "mp3" ||
+    ext === "wav" ||
+    ext === "ogg" ||
+    ext === "m4a" ||
+    ext === "flac"
+  ) {
+    return {
+      Icon: IconHeadphones,
+      extLabel: (ext || "MP3").toUpperCase(),
+      categoryLabel: "Áudio",
+      iconColorClass: "text-pink-600 dark:text-pink-400",
+      badgeContainerClass: "bg-pink-500/12 border-pink-500/25 text-pink-600 dark:text-pink-400",
+    };
+  }
+
+  // 17. Texto Puro (.txt)
+  if (ext === "txt" || ct.startsWith("text/plain")) {
+    return {
+      Icon: IconFileTypeTxt,
+      extLabel: "TXT",
+      categoryLabel: "Texto",
+      iconColorClass: "text-slate-600 dark:text-slate-300",
+      badgeContainerClass: "bg-slate-500/12 border-slate-500/25 text-slate-600 dark:text-slate-300",
+    };
+  }
+
+  // 18. Outros arquivos editáveis de código
+  if (file.is_text_editable || ct.startsWith("text/")) {
+    return {
+      Icon: IconFileCode,
+      extLabel: (ext || "TXT").toUpperCase(),
+      categoryLabel: "Código / Texto",
+      iconColorClass: "text-sky-600 dark:text-sky-400",
+      badgeContainerClass: "bg-sky-500/12 border-sky-500/25 text-sky-600 dark:text-sky-400",
+    };
+  }
+
+  return {
+    Icon: IconFile,
+    extLabel: (ext || "ARQ").slice(0, 6).toUpperCase(),
+    categoryLabel: "Arquivo",
+    iconColorClass: "text-muted-foreground",
+    badgeContainerClass: "bg-muted border-border text-muted-foreground",
+  };
 }
 
 export const StorageView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { segments } = useRouter();
+  const { segments, search, navigate } = useRouter();
 
   // Determina a seção ativa pela URL (/app/arquivos/<secao>)
   const routeSliceSlug = useMemo<ExplorerSection>(() => {
-    const seg = (segments[0] === "app" ? segments[2] : segments[0])?.toLowerCase() || "compartilhados";
+    const seg = (segments[0] === "app" ? segments[2] : segments[0])?.toLowerCase() || "inicio";
+    if (seg === "inicio" || seg === "home" || seg === "painel" || seg === "recentes" || seg === "arquivos_inicio") {
+      return "inicio";
+    }
     if (seg === "meus-arquivos" || seg === "pessoais" || seg === "personal" || seg === "arquivos_pessoais") {
       return "meus-arquivos";
+    }
+    if (seg === "compartilhados" || seg === "explorador" || seg === "shared" || seg === "storage") {
+      return "compartilhados";
     }
     if (seg === "modulos" || seg === "arquivos_modulos") return "modulos";
     if (seg === "links" || seg === "arquivos_links") return "links";
     if (seg === "lixeira" || seg === "arquivos_lixeira") return "lixeira";
-    return "compartilhados";
+    return "inicio";
   }, [segments]);
 
   const [activeSection, setActiveSection] = useState<ExplorerSection>(routeSliceSlug);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
+
+  // Estado da Página Inicial (/app/arquivos/inicio)
+  const [homeTargetFolderId, setHomeTargetFolderId] = useState<string>("__personal_root__");
+  const [homeRecentTab, setHomeRecentTab] = useState<HomeRecentTab>("all");
 
   // Estado da Sub-Sidebar de Pastas em Árvore (estilo Obsidian)
   const [folderSearchQuery, setFolderSearchQuery] = useState<string>("");
@@ -131,16 +511,26 @@ export const StorageView: React.FC = () => {
   const [personalRootExpanded, setPersonalRootExpanded] = useState<boolean>(true);
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(new Set());
 
-  // sincroniza quando o usuário clica na sidebar principal do App `Arquivos`
+  // sincroniza quando o usuário clica na sidebar principal do App `Arquivos` ou navega com ?folder=<id>
   useEffect(() => {
+    const params = new URLSearchParams(search || "");
+    const folderParam = params.get("folder");
     setActiveSection(routeSliceSlug);
-    setCurrentFolderId(null);
+    setCurrentFolderId(folderParam || null);
+    if (folderParam) {
+      setExpandedFolderIds((prev) => {
+        const next = new Set(prev);
+        next.add(folderParam);
+        return next;
+      });
+    }
     setSelectedModuleKey(null);
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
-  }, [routeSliceSlug]);
+  }, [routeSliceSlug, search]);
 
   const effectiveScope = useMemo(() => {
+    if (activeSection === "inicio") return "home";
     if (activeSection === "modulos") return "module";
     if (activeSection === "lixeira") return "trash";
     if (activeSection === "meus-arquivos") return "personal";
@@ -189,10 +579,12 @@ export const StorageView: React.FC = () => {
   // Modal Editor Integrado de Texto / Markdown / Código
   const [textModalOpen, setTextModalOpen] = useState<boolean>(false);
   const [editingTextFileId, setEditingTextFileId] = useState<string | null>(null);
+  const [editingTextFileCode, setEditingTextFileCode] = useState<string>("");
   const [textFilename, setTextFilename] = useState<string>("documento.md");
   const [textContent, setTextContent] = useState<string>("");
   const [textPreviewMd, setTextPreviewMd] = useState<boolean>(false);
   const [savingTextFile, setSavingTextFile] = useState<boolean>(false);
+  const [copiedCodeFileId, setCopiedCodeFileId] = useState<string | null>(null);
 
   // Modal Criar Link de Compartilhamento
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
@@ -341,12 +733,49 @@ export const StorageView: React.FC = () => {
     setSelectedFolderIds(new Set());
   };
 
+  const navigateToFolder = (folder: { id: string; scope?: string }) => {
+    const targetSection = folder.scope === "personal" ? "meus-arquivos" : "compartilhados";
+    navigate(`/app/arquivos/${targetSection}?folder=${folder.id}`);
+  };
+
+  const resolveUploadDestination = useCallback((): {
+    folderId: string | null;
+    scope: "personal" | "shared";
+    label: string;
+  } => {
+    if (activeSection === "inicio") {
+      if (!homeTargetFolderId || homeTargetFolderId === "__personal_root__") {
+        return { folderId: null, scope: "personal", label: "Meus Arquivos (Raiz)" };
+      }
+      if (homeTargetFolderId === "__shared_root__") {
+        return { folderId: null, scope: "shared", label: "Compartilhados (Raiz)" };
+      }
+      const found = (explorer?.folder_tree || []).find((f) => f.id === homeTargetFolderId);
+      if (found) {
+        return {
+          folderId: found.id,
+          scope: found.scope === "personal" ? "personal" : "shared",
+          label: `${found.scope === "personal" ? "Meus Arquivos" : "Compartilhados"} / ${found.name}`,
+        };
+      }
+      return { folderId: null, scope: "personal", label: "Meus Arquivos (Raiz)" };
+    }
+    return {
+      folderId: currentFolderId,
+      scope: effectiveScope === "personal" ? "personal" : "shared",
+      label:
+        explorer?.current_folder?.name ||
+        (effectiveScope === "personal" ? "Meus Arquivos (Raiz)" : "Compartilhados (Raiz)"),
+    };
+  }, [activeSection, homeTargetFolderId, explorer, currentFolderId, effectiveScope]);
+
   // Upload direto (Drag & Drop ou seletor rápido de múltiplos arquivos)
   const handleDirectUploadFiles = async (fileList: FileList | globalThis.File[]) => {
     if (!activeWorkspace) return;
     const arr = Array.from(fileList);
     if (arr.length === 0) return;
 
+    const dest = resolveUploadDestination();
     setLoading(true);
     let uploadedCount = 0;
     try {
@@ -354,8 +783,8 @@ export const StorageView: React.FC = () => {
         const formData = new FormData();
         formData.append("file", f, f.name);
         formData.append("is_public", "false");
-        if (currentFolderId) formData.append("folder_id", currentFolderId);
-        formData.append("scope", effectiveScope === "personal" ? "personal" : "shared");
+        if (dest.folderId) formData.append("folder_id", dest.folderId);
+        formData.append("scope", dest.scope);
         if (effectiveScope === "module" && selectedModuleKey) {
           formData.append("entity_type", selectedModuleKey);
         }
@@ -366,7 +795,7 @@ export const StorageView: React.FC = () => {
         );
         uploadedCount += 1;
       }
-      notifyStatus("ok", `${uploadedCount} arquivo(s) enviado(s) com sucesso.`);
+      notifyStatus("ok", `${uploadedCount} arquivo(s) enviado(s) para ${dest.label}.`);
       await fetchExplorer();
     } catch (err: any) {
       const msg = err?.response?.data?.message || "Erro ao fazer upload dos arquivos.";
@@ -383,8 +812,15 @@ export const StorageView: React.FC = () => {
   ) => {
     setEditingFolder(null);
     setFolderNameInput("");
-    setFolderColorInput("sky");
-    setFolderScopeInput(scopeOverride || (effectiveScope === "personal" ? "personal" : "shared"));
+    setFolderColorInput(
+      (scopeOverride || (activeSection === "inicio" || effectiveScope === "personal" ? "personal" : "shared")) ===
+        "personal"
+        ? "emerald"
+        : "sky"
+    );
+    setFolderScopeInput(
+      scopeOverride || (activeSection === "inicio" || effectiveScope === "personal" ? "personal" : "shared")
+    );
     setFolderDescInput("");
     setFolderParentOverride(parentOverride);
     setFolderModalOpen(true);
@@ -439,7 +875,11 @@ export const StorageView: React.FC = () => {
           setSharedRootExpanded(true);
         }
         if (res.data?.id) {
-          setCurrentFolderId(res.data.id);
+          if (activeSection === "inicio") {
+            setHomeTargetFolderId(res.data.id);
+          } else {
+            setCurrentFolderId(res.data.id);
+          }
         }
         notifyStatus("ok", `Pasta "${folderNameInput.trim()}" criada com sucesso.`);
       }
@@ -521,6 +961,7 @@ export const StorageView: React.FC = () => {
   // Editor Integrado de Texto / Markdown / Código
   const openCreateTextModal = () => {
     setEditingTextFileId(null);
+    setEditingTextFileCode("");
     setTextFilename("notas.md");
     setTextContent("# Novo Documento\n\nEscreva seu conteúdo aqui...\n");
     setTextPreviewMd(false);
@@ -534,12 +975,28 @@ export const StorageView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${file.id}/text`
       );
       setEditingTextFileId(file.id);
+      setEditingTextFileCode(res.data.code || getFileCode(file));
       setTextFilename(res.data.filename);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
       setTextModalOpen(true);
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
+    }
+  };
+
+  const copyFileCode = async (file: { id: string; code?: string | null }, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const code = getFileCode(file);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeFileId(file.id);
+      notifyStatus("ok", `Código ${code} copiado! Aponte este código para o Agente.`);
+      window.setTimeout(() => {
+        setCopiedCodeFileId((prev) => (prev === file.id ? null : prev));
+      }, 2000);
+    } catch {
+      notifyStatus("err", "Não foi possível copiar o código.");
     }
   };
 
@@ -558,16 +1015,17 @@ export const StorageView: React.FC = () => {
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo.`);
       } else {
+        const dest = resolveUploadDestination();
         await AXIOS_INSTANCE.post(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/files/text`,
           {
             filename: textFilename.trim(),
             content: textContent,
-            folder_id: currentFolderId,
-            scope: effectiveScope === "personal" ? "personal" : "shared",
+            folder_id: dest.folderId,
+            scope: dest.scope,
           }
         );
-        notifyStatus("ok", `Arquivo "${textFilename.trim()}" criado.`);
+        notifyStatus("ok", `Arquivo "${textFilename.trim()}" criado em ${dest.label}.`);
       }
       setTextModalOpen(false);
       await fetchExplorer();
@@ -768,6 +1226,97 @@ export const StorageView: React.FC = () => {
     can_share: true,
     can_manage_acl: false,
   };
+
+  const folderByIdMap = useMemo(() => {
+    const map = new Map<string, StorageFolderTreeNode>();
+    for (const node of allTreeNodes) {
+      map.set(node.id, node);
+    }
+    return map;
+  }, [allTreeNodes]);
+
+  const personalFolders = useMemo(
+    () => (explorer?.folders || []).filter((f) => f.scope === "personal"),
+    [explorer]
+  );
+
+  const personalRecentFiles = useMemo(
+    () => files.filter((f) => (f.scope || "shared") === "personal").slice(0, 8),
+    [files]
+  );
+
+  const matchesHomeTabFilter = useCallback((file: StoredFileItem, tab: HomeRecentTab): boolean => {
+    if (tab === "all") return true;
+    const fScope = file.scope || (file.entity_type ? "module" : "shared");
+    if (tab === "personal") return fScope === "personal";
+    if (tab === "shared") return fScope === "shared" && !file.entity_type;
+    const ext = (file.filename || "").split(".").pop()?.toLowerCase() || "";
+    const ct = (file.content_type || "").toLowerCase();
+    if (tab === "docs") {
+      return (
+        ["pdf", "doc", "docx", "odt", "rtf", "ppt", "pptx", "odp"].includes(ext) ||
+        ct.includes("pdf") ||
+        ct.includes("word") ||
+        ct.includes("presentation")
+      );
+    }
+    if (tab === "sheets") {
+      return (
+        ["xlsx", "xls", "ods", "csv", "tsv"].includes(ext) ||
+        ct.includes("spreadsheet") ||
+        ct.includes("excel") ||
+        ct.includes("csv")
+      );
+    }
+    if (tab === "images") {
+      return ct.startsWith("image/") || ct.startsWith("video/") || ct.startsWith("audio/");
+    }
+    if (tab === "code") {
+      return (
+        Boolean(file.is_text_editable) ||
+        [
+          "md",
+          "mdx",
+          "txt",
+          "json",
+          "yaml",
+          "yml",
+          "sql",
+          "py",
+          "ts",
+          "tsx",
+          "js",
+          "jsx",
+          "html",
+          "css",
+          "xml",
+          "sh",
+        ].includes(ext)
+      );
+    }
+    return true;
+  }, []);
+
+  const displayedFiles = useMemo(() => {
+    if (activeSection !== "inicio") return files;
+    return files.filter((f) => matchesHomeTabFilter(f, homeRecentTab));
+  }, [activeSection, files, homeRecentTab, matchesHomeTabFilter]);
+
+  const homeCategoryCounts = useMemo(() => {
+    let docs = 0;
+    let sheets = 0;
+    let images = 0;
+    let code = 0;
+    for (const f of files) {
+      if (matchesHomeTabFilter(f, "docs")) docs += 1;
+      if (matchesHomeTabFilter(f, "sheets")) sheets += 1;
+      if (matchesHomeTabFilter(f, "images")) images += 1;
+      if (matchesHomeTabFilter(f, "code")) code += 1;
+    }
+    return { docs, sheets, images, code };
+  }, [files, matchesHomeTabFilter]);
+
+  const currentUploadDest = resolveUploadDestination();
 
   // Renderizador recursivo da árvore de pastas na Sub-Sidebar (estilo Obsidian)
   const renderFolderTreeNodes = (
@@ -1152,16 +1701,22 @@ export const StorageView: React.FC = () => {
 
           <ListingHeader
             title={
-              activeSection === "compartilhados" || activeSection === "meus-arquivos"
-                ? explorer?.current_folder?.name ||
-                  (activeSection === "meus-arquivos" ? "Meus Arquivos" : "Compartilhados")
-                : activeSection === "modulos"
-                  ? "Anexos de Módulos"
-                  : activeSection === "links"
-                    ? "Links Externos"
-                    : "Lixeira"
+              activeSection === "inicio"
+                ? "Gestão de Arquivos"
+                : activeSection === "compartilhados" || activeSection === "meus-arquivos"
+                  ? explorer?.current_folder?.name ||
+                    (activeSection === "meus-arquivos" ? "Meus Arquivos" : "Compartilhados")
+                  : activeSection === "modulos"
+                    ? "Anexos de Módulos"
+                    : activeSection === "links"
+                      ? "Links Externos"
+                      : "Lixeira"
             }
-            subtitle="Gerenciador de pastas, arquivos, permissões ACL e links."
+            subtitle={
+              activeSection === "inicio"
+                ? "Painel inicial do gerenciador de arquivos com protagonismo para Meus Arquivos, criação rápida e itens recentes."
+                : "Gerenciador de pastas, arquivos, permissões ACL e links."
+            }
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 {activeSection === "lixeira" ? (
@@ -1177,6 +1732,17 @@ export const StorageView: React.FC = () => {
                   </Button>
                 ) : (
                   <>
+                    {activeSection === "inicio" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openCreateFolderModal(null, "personal")}
+                      >
+                        <IconFolderPlus size={15} className="mr-1.5" />
+                        Nova Pasta Pessoal
+                      </Button>
+                    )}
                     {effectivePerms.can_upload && activeSection !== "links" && (
                       <>
                         <Button
@@ -1235,118 +1801,550 @@ export const StorageView: React.FC = () => {
           {isDraggingOver && (
             <div className="rounded-lg border-2 border-dashed border-primary bg-primary/5 p-6 text-center text-sm font-medium text-primary">
               Solte os arquivos aqui para enviar diretamente para{" "}
-              <strong>
-                {explorer?.current_folder?.name ||
-                  (effectiveScope === "personal" ? "Meus Arquivos" : "Compartilhados")}
-              </strong>
+              <strong>{currentUploadDest.label}</strong>
             </div>
           )}
 
-          {/* Barra de Breadcrumbs + Permissão Efetiva + Filtros de Arquivos */}
+          {/* BLOCOS EXCLUSIVOS DA PÁGINA INICIAL (/app/arquivos/inicio) */}
+          {activeSection === "inicio" && (
+            <div className="space-y-4">
+              {/* BLOCO 1: BARRA "NOVOS ARQUIVOS & CRIAÇÃO RÁPIDA" (FOCO EM MEUS ARQUIVOS) */}
+              <Card className="border-primary/25 bg-card">
+                <CardContent className="p-4 space-y-3">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="flex items-start sm:items-center gap-3">
+                      <div className="h-10 w-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                        <IconUpload size={20} />
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold text-foreground">
+                          Novos Arquivos & Criação Rápida
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          Arraste arquivos para qualquer lugar da tela, cole imagens com{" "}
+                          <span className="font-mono font-semibold text-foreground">Ctrl+V</span> ou crie documentos Markdown. Todo arquivo recebe um código{" "}
+                          <span className="font-mono font-semibold text-primary">ARQ-XXXX</span> para o Agente.
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="w-full sm:w-64">
+                        <SearchableSelect
+                          value={homeTargetFolderId}
+                          onChange={(val) => setHomeTargetFolderId(val || "__personal_root__")}
+                          placeholder="Destino: Meus Arquivos (Raiz)"
+                          options={[
+                            { value: "__personal_root__", label: "Destino: Meus Arquivos (Raiz)" },
+                            ...allTreeNodes
+                              .filter((fl) => fl.scope === "personal")
+                              .map((fl) => ({
+                                value: fl.id,
+                                label: `Meus Arquivos / ${fl.name}`,
+                              })),
+                            { value: "__shared_root__", label: "Destino: Compartilhados (Raiz)" },
+                            ...allTreeNodes
+                              .filter((fl) => fl.scope === "shared")
+                              .map((fl) => ({
+                                value: fl.id,
+                                label: `Compartilhados / ${fl.name}`,
+                              })),
+                          ]}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => quickUploadInputRef.current?.click()}
+                      >
+                        <IconUpload size={15} className="mr-1.5" />
+                        Enviar Arquivo
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={openCreateTextModal}
+                      >
+                        <IconMarkdown size={15} className="mr-1.5" />
+                        Novo Markdown
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* BLOCO 2: PROTAGONISMO "MEUS ARQUIVOS" (PASTAS PESSOAIS + ÚLTIMOS ARQUIVOS PESSOAIS) */}
+              <Card className="border-emerald-500/30 bg-emerald-500/[0.02]">
+                <CardHeader className="pb-3 border-b border-border/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="h-9 w-9 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <IconUser size={19} />
+                      </div>
+                      <div>
+                        <CardTitle className="text-base flex items-center gap-2">
+                          <span>Meus Arquivos</span>
+                          <span className="text-xs font-normal text-muted-foreground">
+                            · Espaço Pessoal Privado ({formatFileSize(explorer?.stats?.personal_bytes || 0)})
+                          </span>
+                        </CardTitle>
+                        <CardDescription>
+                          Suas pastas privadas e arquivos pessoais recentes visíveis apenas para você.
+                        </CardDescription>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs"
+                        onClick={() => openCreateFolderModal(null, "personal")}
+                      >
+                        <IconFolderPlus size={14} className="mr-1.5" />
+                        Nova Pasta Pessoal
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 text-xs"
+                        onClick={() => navigate("/app/arquivos/meus-arquivos")}
+                      >
+                        <IconFolders size={14} className="mr-1.5" />
+                        Abrir Meus Arquivos
+                      </Button>
+                    </div>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="p-4 space-y-4">
+                  {/* Subseção 2A: Minhas Pastas Pessoais */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                        Minhas Pastas Pessoais ({personalFolders.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/app/arquivos/meus-arquivos")}
+                        className="text-xs font-medium text-primary hover:underline"
+                      >
+                        Ver árvore completa →
+                      </button>
+                    </div>
+
+                    {personalFolders.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-border p-3.5 flex flex-wrap items-center justify-between gap-2 bg-background/60">
+                        <div className="text-xs text-muted-foreground">
+                          Você ainda não criou pastas em <strong>Meus Arquivos</strong>. Organize seus documentos privados em pastas e subpastas.
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          onClick={() => openCreateFolderModal(null, "personal")}
+                        >
+                          <IconFolderPlus size={14} className="mr-1" />
+                          Criar Primeira Pasta Pessoal
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
+                        {personalFolders.slice(0, 8).map((folder) => (
+                          <div
+                            key={folder.id}
+                            onClick={() => navigateToFolder(folder)}
+                            className="group rounded-lg border border-border bg-card hover:border-primary/60 p-2.5 flex items-center justify-between gap-2 cursor-pointer transition-all"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <IconFolder
+                                size={22}
+                                className={`shrink-0 ${getFolderIconColor(folder.color)}`}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+                                  {folder.name}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground truncate">
+                                  {folder.files_count} arq · {formatFileSize(folder.total_bytes)}
+                                </div>
+                              </div>
+                            </div>
+                            <IconChevronRight
+                              size={15}
+                              className="text-muted-foreground group-hover:text-primary shrink-0"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Subseção 2B: Últimos Arquivos em Meus Arquivos */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                        Recentes em Meus Arquivos ({personalRecentFiles.length})
+                      </span>
+                      {personalRecentFiles.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => navigate("/app/arquivos/meus-arquivos")}
+                          className="text-xs font-medium text-primary hover:underline"
+                        >
+                          Gerenciar todos os meus arquivos →
+                        </button>
+                      )}
+                    </div>
+
+                    {personalRecentFiles.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-border p-4 text-center space-y-2 bg-background/60">
+                        <div className="text-xs text-muted-foreground">
+                          Nenhum arquivo pessoal enviado ainda. Selecione arquivos ou arraste para cá para guardar direto em <strong>Meus Arquivos</strong>.
+                        </div>
+                        <div className="flex items-center justify-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setHomeTargetFolderId("__personal_root__");
+                              quickUploadInputRef.current?.click();
+                            }}
+                          >
+                            <IconUpload size={13} className="mr-1" />
+                            Enviar para Meus Arquivos
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => {
+                              setHomeTargetFolderId("__personal_root__");
+                              openCreateTextModal();
+                            }}
+                          >
+                            <IconFileCode size={13} className="mr-1" />
+                            Criar Nota / MD Pessoal
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        {personalRecentFiles.slice(0, 4).map((file) => {
+                          const mimeMeta = getFileMimeMeta(file);
+                          const MimeIcon = mimeMeta.Icon;
+                          const folderNode = file.folder_id ? folderByIdMap.get(file.folder_id) : null;
+                          return (
+                            <div
+                              key={`pers-${file.id}`}
+                              onClick={() => {
+                                if (file.is_text_editable) {
+                                  void openEditTextModal(file);
+                                } else {
+                                  setActiveFileForModal(file);
+                                  setPastedFileForModal(null);
+                                  setAttachmentModalOpen(true);
+                                }
+                              }}
+                              className="rounded-lg border border-border bg-card hover:border-primary/60 p-2.5 flex items-center justify-between gap-2.5 cursor-pointer transition-all"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div
+                                  className={`h-9 w-9 rounded-lg border flex items-center justify-center shrink-0 ${mimeMeta.badgeContainerClass}`}
+                                >
+                                  <MimeIcon size={20} stroke={1.7} />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    className="text-xs font-semibold text-foreground truncate"
+                                    title={file.filename}
+                                  >
+                                    {file.filename}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground truncate">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => void copyFileCode(file, e)}
+                                      className="font-mono font-semibold text-primary hover:underline shrink-0"
+                                      title="Copiar código para o Agente"
+                                    >
+                                      {getFileCode(file)}
+                                    </button>
+                                    <span>·</span>
+                                    <span className="truncate">
+                                      {folderNode ? folderNode.name : "Raiz"}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={(e) => void copyFileCode(file, e)}
+                                className="h-7 w-7 rounded border border-border/80 bg-muted/40 hover:bg-primary hover:text-primary-foreground flex items-center justify-center shrink-0 transition-colors"
+                                title={`Copiar ${getFileCode(file)}`}
+                              >
+                                {copiedCodeFileId === file.id ? (
+                                  <IconCheck size={13} className="text-emerald-500" />
+                                ) : (
+                                  <IconCopy size={13} />
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* BLOCO 3: PAINEL DE USO & NAVEGAÇÃO RÁPIDA POR ESCOPO */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <Card
+                  onClick={() => navigate("/app/arquivos/meus-arquivos")}
+                  className="cursor-pointer hover:border-primary/60 transition-colors"
+                >
+                  <CardContent className="p-3.5 flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-muted-foreground">Meus Arquivos</div>
+                      <div className="text-base font-bold text-foreground">
+                        {formatFileSize(explorer?.stats?.personal_bytes || 0)}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {explorer?.stats?.personal_files_count ?? personalRecentFiles.length} arq ·{" "}
+                        {explorer?.stats?.personal_folders_count ?? personalFolders.length} pasta(s)
+                      </div>
+                    </div>
+                    <div className="h-9 w-9 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                      <IconUser size={20} />
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card
+                  onClick={() => navigate("/app/arquivos/compartilhados")}
+                  className="cursor-pointer hover:border-primary/60 transition-colors"
+                >
+                  <CardContent className="p-3.5 flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-muted-foreground">Compartilhados</div>
+                      <div className="text-base font-bold text-foreground">
+                        {formatFileSize(explorer?.stats?.shared_bytes || 0)}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {explorer?.stats?.shared_files_count ?? 0} arq ·{" "}
+                        {explorer?.stats?.shared_folders_count ?? 0} pasta(s) da equipe
+                      </div>
+                    </div>
+                    <div className="h-9 w-9 rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+                      <IconUsersGroup size={20} />
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card
+                  onClick={() => navigate("/app/arquivos/modulos")}
+                  className="cursor-pointer hover:border-primary/60 transition-colors"
+                >
+                  <CardContent className="p-3.5 flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-muted-foreground">Anexos de Módulos</div>
+                      <div className="text-base font-bold text-foreground">
+                        {formatFileSize(explorer?.stats?.module_bytes || 0)}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {explorer?.stats?.module_files_count ?? 0} arq em{" "}
+                        {explorer?.module_buckets?.length || 0} módulo(s)
+                      </div>
+                    </div>
+                    <div className="h-9 w-9 rounded-lg bg-violet-500/12 text-violet-600 dark:text-violet-400 flex items-center justify-center">
+                      <IconBoxMultiple size={20} />
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card
+                  onClick={() => navigate("/app/arquivos/links")}
+                  className="cursor-pointer hover:border-primary/60 transition-colors"
+                >
+                  <CardContent className="p-3.5 flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-muted-foreground">
+                        Links Externos & Lixeira
+                      </div>
+                      <div className="text-base font-bold text-foreground">
+                        {explorer?.stats?.active_shares || 0} link(s) ativo(s)
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Lixeira: {formatFileSize(explorer?.stats?.trash_bytes || 0)} (
+                        {explorer?.stats?.trash_files_count ?? 0} arq)
+                      </div>
+                    </div>
+                    <div className="h-9 w-9 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                      <IconLink size={20} />
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+          )}
+
+          {/* Barra de Breadcrumbs / Abas de Recentes + Filtros de Arquivos */}
           <div className="space-y-3">
             <Card className="border-border/80">
               <CardContent className="p-3 space-y-3">
-                {/* Linha 1: Breadcrumbs + Indicador de ACL da Pasta Atual */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-                  <div className="flex flex-wrap items-center gap-1 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCurrentFolderId(null);
-                        setSelectedModuleKey(null);
-                      }}
-                      className="font-semibold text-primary hover:underline flex items-center gap-1"
-                    >
-                      <IconFolders size={15} />
-                      {activeSection === "meus-arquivos"
-                        ? "Meus Arquivos"
-                        : activeSection === "compartilhados"
-                          ? "Compartilhados"
-                          : activeSection === "modulos"
-                            ? "Anexos de Módulos"
-                            : activeSection === "links"
-                              ? "Links Externos"
-                              : "Lixeira"}
-                    </button>
-
-                    {selectedModuleKey && activeSection === "modulos" && (
-                      <>
-                        <IconChevronRight size={13} className="text-muted-foreground" />
-                        <span className="font-semibold text-foreground">{selectedModuleKey}</span>
-                      </>
-                    )}
-
-                    {explorer?.breadcrumbs?.map((bc) => (
-                      <React.Fragment key={bc.id}>
-                        <IconChevronRight size={13} className="text-muted-foreground" />
+                {activeSection === "inicio" ? (
+                  /* Linha 1 no Início: Abas de Filtro Rápido para "Arquivos Recentes & Novos" */
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: "all", label: `Todos Recentes (${files.length})` },
+                          {
+                            id: "personal",
+                            label: `Meus Arquivos (${
+                              files.filter((f) => (f.scope || "shared") === "personal").length
+                            })`,
+                          },
+                          {
+                            id: "shared",
+                            label: `Compartilhados (${
+                              files.filter((f) => (f.scope || "shared") === "shared" && !f.entity_type).length
+                            })`,
+                          },
+                          { id: "docs", label: `Documentos & PDF (${homeCategoryCounts.docs})` },
+                          { id: "sheets", label: `Planilhas & CSV (${homeCategoryCounts.sheets})` },
+                          { id: "images", label: `Imagens & Mídia (${homeCategoryCounts.images})` },
+                          { id: "code", label: `Código & MD (${homeCategoryCounts.code})` },
+                        ] as Array<{ id: HomeRecentTab; label: string }>
+                      ).map((tab) => (
                         <button
+                          key={tab.id}
                           type="button"
-                          onClick={() => setCurrentFolderId(bc.id)}
-                          className={`hover:underline ${
-                            bc.id === currentFolderId
-                              ? "font-semibold text-foreground"
-                              : "text-muted-foreground"
+                          onClick={() => setHomeRecentTab(tab.id)}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                            homeRecentTab === tab.id
+                              ? "bg-primary text-primary-foreground font-semibold"
+                              : "bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground"
                           }`}
                         >
-                          {bc.name}
+                          {tab.label}
                         </button>
-                      </React.Fragment>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
 
-                  {/* Ações rápidas da pasta selecionada + Resumo de Permissões Efetivas */}
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                    {explorer?.current_folder && (
-                      <>
-                        {effectivePerms.can_manage_acl && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs"
-                            onClick={() => openAclModal(explorer.current_folder!)}
-                          >
-                            <IconShieldLock size={14} className="mr-1" />
-                            Permissões (ACL)
-                          </Button>
-                        )}
-                        {effectivePerms.can_share && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-7 text-xs"
-                            onClick={() => openCreateShareModal({ folder: explorer.current_folder! })}
-                          >
-                            <IconFolderShare size={14} className="mr-1" />
-                            Compartilhar Pasta
-                          </Button>
-                        )}
-                      </>
-                    )}
-                    <span className="hidden md:inline-flex items-center gap-1.5 text-muted-foreground">
-                      <span>{files.length} arquivo(s)</span>
-                    </span>
-                    <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 bg-muted/40">
-                      <IconLock size={12} />
-                      {[
-                        effectivePerms.can_view ? "Ler" : null,
-                        effectivePerms.can_upload ? "Criar/Upload" : null,
-                        effectivePerms.can_edit ? "Editar" : null,
-                        effectivePerms.can_delete ? "Excluir" : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                    <span className="text-[11px] text-muted-foreground">
+                      Exibindo <strong>{displayedFiles.length}</strong> arquivo(s)
                     </span>
                   </div>
-                </div>
+                ) : (
+                  /* Linha 1 nas demais seções: Breadcrumbs + Indicador de ACL da Pasta Atual */
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+                    <div className="flex flex-wrap items-center gap-1 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCurrentFolderId(null);
+                          setSelectedModuleKey(null);
+                        }}
+                        className="font-semibold text-primary hover:underline flex items-center gap-1"
+                      >
+                        <IconFolders size={15} />
+                        {activeSection === "meus-arquivos"
+                          ? "Meus Arquivos"
+                          : activeSection === "compartilhados"
+                            ? "Compartilhados"
+                            : activeSection === "modulos"
+                              ? "Anexos de Módulos"
+                              : activeSection === "links"
+                                ? "Links Externos"
+                                : "Lixeira"}
+                      </button>
+
+                      {selectedModuleKey && activeSection === "modulos" && (
+                        <>
+                          <IconChevronRight size={13} className="text-muted-foreground" />
+                          <span className="font-semibold text-foreground">{selectedModuleKey}</span>
+                        </>
+                      )}
+
+                      {explorer?.breadcrumbs?.map((bc) => (
+                        <React.Fragment key={bc.id}>
+                          <IconChevronRight size={13} className="text-muted-foreground" />
+                          <button
+                            type="button"
+                            onClick={() => setCurrentFolderId(bc.id)}
+                            className={`hover:underline ${
+                              bc.id === currentFolderId
+                                ? "font-semibold text-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {bc.name}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </div>
+
+                    {/* Ações rápidas da pasta selecionada + Resumo de Permissões Efetivas */}
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      {explorer?.current_folder && (
+                        <>
+                          {effectivePerms.can_manage_acl && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => openAclModal(explorer.current_folder!)}
+                            >
+                              <IconShieldLock size={14} className="mr-1" />
+                              Permissões (ACL)
+                            </Button>
+                          )}
+                          {effectivePerms.can_share && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => openCreateShareModal({ folder: explorer.current_folder! })}
+                            >
+                              <IconFolderShare size={14} className="mr-1" />
+                              Compartilhar Pasta
+                            </Button>
+                          )}
+                        </>
+                      )}
+                      <span className="hidden md:inline-flex items-center gap-1.5 text-muted-foreground">
+                        <span>{displayedFiles.length} arquivo(s)</span>
+                      </span>
+                      <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 bg-muted/40">
+                        <IconLock size={12} />
+                        {[
+                          effectivePerms.can_view ? "Ler" : null,
+                          effectivePerms.can_upload ? "Criar/Upload" : null,
+                          effectivePerms.can_edit ? "Editar" : null,
+                          effectivePerms.can_delete ? "Excluir" : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 {/* Linha 2: Busca de Arquivos, Filtro de Tipo de Mídia, Seleção em Lote e Alternador Grade/Lista */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
                     <div className="w-full sm:w-64">
                       <ClearableInput
-                        placeholder="Filtrar arquivos nesta pasta..."
+                        placeholder="Filtrar por código (ARQ-...) ou nome..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         onClear={() => setSearchQuery("")}
@@ -1639,7 +2637,7 @@ export const StorageView: React.FC = () => {
 
                 {/* VISÃO 3: LISTA DE ARQUIVOS NA ÁREA DE CONTEÚDO (GRADE OU TABELA) */}
                 {folders.length === 0 &&
-                files.length === 0 &&
+                displayedFiles.length === 0 &&
                 !(activeSection === "modulos" && !selectedModuleKey && (explorer?.module_buckets?.length || 0) > 0) ? (
                   <Card className="border-dashed">
                     <CardContent className="py-12 text-center space-y-3">
@@ -1648,10 +2646,12 @@ export const StorageView: React.FC = () => {
                       </div>
                       <div className="space-y-1">
                         <p className="text-sm font-semibold text-foreground">
-                          Nenhum arquivo nesta pasta
+                          {activeSection === "inicio"
+                            ? "Nenhum arquivo encontrado para o filtro selecionado"
+                            : "Nenhum arquivo nesta pasta"}
                         </p>
                         <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                          Arraste e solte arquivos aqui, cole prints com <strong>Ctrl + V</strong> ou crie um documento Markdown/Texto. Use a sub-sidebar à esquerda para navegar ou criar pastas em árvore.
+                          Arraste e solte arquivos aqui, cole prints com <strong>Ctrl + V</strong> ou crie um documento Markdown/Texto.
                         </p>
                       </div>
                       {effectivePerms.can_upload && activeSection !== "lixeira" && (
@@ -1743,14 +2743,16 @@ export const StorageView: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Grade de Arquivos da Pasta Selecionada */}
-                    {files.length > 0 && (
+                    {/* Grade de Arquivos */}
+                    {displayedFiles.length > 0 && (
                       <div className="space-y-2">
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3">
-                          {files.map((file) => {
+                          {displayedFiles.map((file) => {
                             const isSelected = selectedFileIds.has(file.id);
                             const isImg = isImageContentType(file.content_type);
                             const thumbSrc = withAuthMediaUrl(file.thumbnail_url || file.download_url);
+                            const folderNode = file.folder_id ? folderByIdMap.get(file.folder_id) : null;
+                            const isPersonalFile = (file.scope || "shared") === "personal";
 
                             return (
                               <Card
@@ -1783,6 +2785,25 @@ export const StorageView: React.FC = () => {
                                     />
                                   </div>
 
+                                  <button
+                                    type="button"
+                                    onClick={(e) => void copyFileCode(file, e)}
+                                    title="Clique para copiar o código deste arquivo e usar com o Agente"
+                                    className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded border border-border/80 bg-background/90 hover:bg-primary hover:text-primary-foreground px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground shadow-2xs transition-colors"
+                                  >
+                                    {copiedCodeFileId === file.id ? (
+                                      <>
+                                        <IconCheck size={11} className="text-emerald-500" />
+                                        <span>Copiado</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span>{getFileCode(file)}</span>
+                                        <IconCopy size={11} className="opacity-75" />
+                                      </>
+                                    )}
+                                  </button>
+
                                   {isImg ? (
                                     <img
                                       src={thumbSrc}
@@ -1791,32 +2812,86 @@ export const StorageView: React.FC = () => {
                                       loading="lazy"
                                     />
                                   ) : (
-                                    <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
-                                      {getFileTypeIcon(file)}
-                                      <span className="text-[10px] uppercase font-semibold tracking-wider">
-                                        {file.filename.split(".").pop() || "ARQ"}
-                                      </span>
-                                    </div>
+                                    (() => {
+                                      const mimeMeta = getFileMimeMeta(file);
+                                      const MimeIcon = mimeMeta.Icon;
+                                      return (
+                                        <div className="flex flex-col items-center gap-1.5">
+                                          <div
+                                            className={`h-14 w-14 rounded-xl border flex items-center justify-center shadow-2xs ${mimeMeta.badgeContainerClass}`}
+                                          >
+                                            <MimeIcon size={32} stroke={1.6} />
+                                          </div>
+                                          <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-muted-foreground">
+                                            {mimeMeta.extLabel} · {mimeMeta.categoryLabel}
+                                          </span>
+                                        </div>
+                                      );
+                                    })()
                                   )}
                                 </div>
 
                                 <CardContent className="p-2.5 flex items-center justify-between gap-2">
-                                  <div className="min-w-0 flex-1">
+                                  <div className="min-w-0 flex-1 space-y-0.5">
                                     <div
                                       className="text-xs font-semibold text-foreground truncate"
                                       title={file.filename}
                                     >
                                       {file.filename}
                                     </div>
-                                    <div className="text-[11px] text-muted-foreground truncate">
-                                      {formatFileSize(file.file_size_bytes)}
-                                      {file.entity_type ? ` · ${file.entity_type}` : ""}
+                                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground truncate">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => void copyFileCode(file, e)}
+                                        className="font-mono font-semibold text-primary hover:underline shrink-0"
+                                        title="Copiar código para usar com o Agente"
+                                      >
+                                        {getFileCode(file)}
+                                      </button>
+                                      <span>·</span>
+                                      <span>{formatFileSize(file.file_size_bytes)}</span>
+                                      {activeSection === "inicio" && (
+                                        <>
+                                          <span>·</span>
+                                          {folderNode ? (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                navigateToFolder(folderNode);
+                                              }}
+                                              className="hover:underline text-foreground/85 truncate"
+                                              title={`Abrir pasta ${folderNode.name}`}
+                                            >
+                                              {folderNode.name}
+                                            </button>
+                                          ) : (
+                                            <span
+                                              className={
+                                                isPersonalFile
+                                                  ? "text-emerald-600 dark:text-emerald-400 font-medium"
+                                                  : "text-muted-foreground"
+                                              }
+                                            >
+                                              {isPersonalFile
+                                                ? "Meus Arquivos"
+                                                : file.entity_type || "Compartilhados"}
+                                            </span>
+                                          )}
+                                        </>
+                                      )}
                                     </div>
                                   </div>
 
                                   <ActionMenu>
                                     {!file.is_trashed ? (
                                       <>
+                                        <ActionMenuItem
+                                          icon={<IconCopy size={14} />}
+                                          onClick={() => void copyFileCode(file)}
+                                        >
+                                          Copiar Código ({getFileCode(file)})
+                                        </ActionMenuItem>
                                         {file.is_text_editable && (
                                           <ActionMenuItem
                                             icon={<IconCode size={14} />}
@@ -1917,14 +2992,14 @@ export const StorageView: React.FC = () => {
                                 type="checkbox"
                                 checked={
                                   totalSelectedCount > 0 &&
-                                  totalSelectedCount === folders.length + files.length
+                                  totalSelectedCount === folders.length + displayedFiles.length
                                 }
                                 onChange={(e) => {
                                   if (e.target.checked) {
                                     if (activeSection === "lixeira") {
                                       setSelectedFolderIds(new Set(folders.map((f) => f.id)));
                                     }
-                                    setSelectedFileIds(new Set(files.map((f) => f.id)));
+                                    setSelectedFileIds(new Set(displayedFiles.map((f) => f.id)));
                                   } else {
                                     setSelectedFolderIds(new Set());
                                     setSelectedFileIds(new Set());
@@ -1933,8 +3008,9 @@ export const StorageView: React.FC = () => {
                                 className="h-3.5 w-3.5 rounded border-border"
                               />
                             </th>
+                            <th className="py-2.5 px-3 font-semibold w-28">Código</th>
                             <th className="py-2.5 px-3 font-semibold">Arquivo</th>
-                            <th className="py-2.5 px-3 font-semibold">Escopo / Módulo</th>
+                            <th className="py-2.5 px-3 font-semibold">Pasta / Escopo</th>
                             <th className="py-2.5 px-3 font-semibold">Tamanho</th>
                             <th className="py-2.5 px-3 font-semibold">Atualizado em</th>
                             <th className="py-2.5 px-3 font-semibold text-right">Ações</th>
@@ -1953,6 +3029,9 @@ export const StorageView: React.FC = () => {
                                   onChange={() => toggleFolderSelect(folder.id)}
                                   className="h-3.5 w-3.5 rounded border-border"
                                 />
+                              </td>
+                              <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                                —
                               </td>
                               <td className="py-2 px-3 font-semibold text-foreground">
                                 <div className="flex items-center gap-2">
@@ -1989,44 +3068,115 @@ export const StorageView: React.FC = () => {
                             </tr>
                           ))}
 
-                          {files.map((file) => (
-                            <tr key={`fi-${file.id}`} className="hover:bg-muted/40">
-                              <td className="py-2 px-3">
-                                <input
-                                  type="checkbox"
-                                  checked={selectedFileIds.has(file.id)}
-                                  onChange={() => toggleFileSelect(file.id)}
-                                  className="h-3.5 w-3.5 rounded border-border"
-                                />
-                              </td>
-                              <td
-                                className="py-2 px-3 font-medium text-foreground cursor-pointer"
-                                onClick={() => {
-                                  if (file.is_text_editable) {
-                                    void openEditTextModal(file);
-                                  } else {
-                                    setActiveFileForModal(file);
-                                    setPastedFileForModal(null);
-                                    setAttachmentModalOpen(true);
-                                  }
-                                }}
-                              >
-                                <div className="flex items-center gap-2">
-                                  {getFileTypeIcon(file)}
-                                  <span className="truncate max-w-xs">{file.filename}</span>
-                                </div>
-                              </td>
-                              <td className="py-2 px-3 text-muted-foreground">
-                                {file.entity_type || (file.scope === "personal" ? "Pessoal" : "Compartilhado")}
-                              </td>
-                              <td className="py-2 px-3 text-muted-foreground">
-                                {formatFileSize(file.file_size_bytes)}
-                              </td>
-                              <td className="py-2 px-3 text-muted-foreground">
-                                {new Date(file.created_at).toLocaleDateString("pt-BR")}
-                              </td>
+                          {displayedFiles.map((file) => {
+                            const folderNode = file.folder_id ? folderByIdMap.get(file.folder_id) : null;
+                            const isPersonalFile = (file.scope || "shared") === "personal";
+                            return (
+                              <tr key={`fi-${file.id}`} className="hover:bg-muted/40">
+                                <td className="py-2 px-3">
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedFileIds.has(file.id)}
+                                    onChange={() => toggleFileSelect(file.id)}
+                                    className="h-3.5 w-3.5 rounded border-border"
+                                  />
+                                </td>
+                                <td className="py-2 px-3">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => void copyFileCode(file, e)}
+                                    title="Clique para copiar o código deste arquivo e usar com o Agente"
+                                    className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary transition-colors"
+                                  >
+                                    {copiedCodeFileId === file.id ? (
+                                      <>
+                                        <IconCheck size={12} className="text-emerald-500" />
+                                        <span>Copiado</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span>{getFileCode(file)}</span>
+                                        <IconCopy size={11} className="opacity-70" />
+                                      </>
+                                    )}
+                                  </button>
+                                </td>
+                                <td
+                                  className="py-2 px-3 font-medium text-foreground cursor-pointer"
+                                  onClick={() => {
+                                    if (file.is_text_editable) {
+                                      void openEditTextModal(file);
+                                    } else {
+                                      setActiveFileForModal(file);
+                                      setPastedFileForModal(null);
+                                      setAttachmentModalOpen(true);
+                                    }
+                                  }}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    {(() => {
+                                      const mimeMeta = getFileMimeMeta(file);
+                                      const MimeIcon = mimeMeta.Icon;
+                                      return (
+                                        <span
+                                          className={`h-7 w-7 rounded-md border flex items-center justify-center shrink-0 ${mimeMeta.badgeContainerClass}`}
+                                          title={mimeMeta.categoryLabel}
+                                        >
+                                          <MimeIcon size={16} stroke={1.75} />
+                                        </span>
+                                      );
+                                    })()}
+                                    <div className="min-w-0">
+                                      <div className="truncate max-w-xs font-semibold text-foreground">
+                                        {file.filename}
+                                      </div>
+                                      <div className="text-[10px] text-muted-foreground">
+                                        {getFileMimeMeta(file).categoryLabel}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-2 px-3 text-muted-foreground">
+                                  {folderNode ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => navigateToFolder(folderNode)}
+                                      className="inline-flex items-center gap-1 hover:underline text-foreground/90 font-medium"
+                                    >
+                                      <IconFolder
+                                        size={13}
+                                        className={getFolderIconColor(folderNode.color)}
+                                      />
+                                      <span>{folderNode.name}</span>
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className={
+                                        isPersonalFile
+                                          ? "text-emerald-600 dark:text-emerald-400 font-medium"
+                                          : "text-muted-foreground"
+                                      }
+                                    >
+                                      {isPersonalFile
+                                        ? "Meus Arquivos (Raiz)"
+                                        : file.entity_type || "Compartilhados (Raiz)"}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-2 px-3 text-muted-foreground">
+                                  {formatFileSize(file.file_size_bytes)}
+                                </td>
+                                <td className="py-2 px-3 text-muted-foreground">
+                                  {new Date(file.updated_at || file.created_at).toLocaleDateString("pt-BR")}
+                                </td>
                               <td className="py-2 px-3 text-right">
                                 <ActionMenu>
+                                  <ActionMenuItem
+                                    icon={<IconCopy size={14} />}
+                                    onClick={() => void copyFileCode(file)}
+                                  >
+                                    Copiar Código ({getFileCode(file)})
+                                  </ActionMenuItem>
                                   {file.is_text_editable && (
                                     <ActionMenuItem
                                       icon={<IconCode size={14} />}
@@ -2087,7 +3237,8 @@ export const StorageView: React.FC = () => {
                                 </ActionMenu>
                               </td>
                             </tr>
-                          ))}
+                          );
+                          })}
                         </tbody>
                       </table>
                     </CardContent>
@@ -2284,9 +3435,33 @@ export const StorageView: React.FC = () => {
           <Card className="w-full max-w-4xl shadow-xl">
             <CardHeader className="pb-3 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base flex items-center gap-2">
+                <CardTitle className="text-base flex flex-wrap items-center gap-2">
                   <IconFileCode size={18} className="text-primary" />
-                  {editingTextFileId ? `Editor Integrado: ${textFilename}` : "Novo Arquivo de Texto / Markdown / Código"}
+                  <span>
+                    {editingTextFileId ? `Editor Integrado: ${textFilename}` : "Novo Arquivo de Texto / Markdown / Código"}
+                  </span>
+                  {editingTextFileId && editingTextFileCode && (
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        void copyFileCode({ id: editingTextFileId, code: editingTextFileCode }, e)
+                      }
+                      title="Copiar código para usar com o Agente"
+                      className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 hover:bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary"
+                    >
+                      {copiedCodeFileId === editingTextFileId ? (
+                        <>
+                          <IconCheck size={12} className="text-emerald-500" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{editingTextFileCode}</span>
+                          <IconCopy size={12} />
+                        </>
+                      )}
+                    </button>
+                  )}
                 </CardTitle>
                 <CardDescription>
                   Edite arquivos `.md`, `.txt`, `.json`, `.yaml`, `.csv`, `.py`, `.ts` ou `.sql` diretamente no navegador.
@@ -2517,8 +3692,8 @@ export const StorageView: React.FC = () => {
         initialFile={activeFileForModal}
         initialPastedFile={pastedFileForModal}
         defaultEntityType={selectedModuleKey || ""}
-        defaultFolderId={currentFolderId}
-        defaultScope={effectiveScope === "personal" ? "personal" : "shared"}
+        defaultFolderId={currentUploadDest.folderId}
+        defaultScope={currentUploadDest.scope}
         onSaved={() => {
           void fetchExplorer();
         }}

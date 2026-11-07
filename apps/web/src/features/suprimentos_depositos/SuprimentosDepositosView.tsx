@@ -318,10 +318,10 @@ export function SuprimentosDepositosView() {
     setSaving(true);
     try {
       const payload = {
-        code: code.trim() || null,
+        code: positionLevel === 3 ? code.trim() || null : null,
         name: name.trim(),
         position_level: positionLevel,
-        parent_id: parentId || null,
+        parent_id: positionLevel === 1 ? null : parentId || null,
         department_id: departmentId || null,
         responsible_person_id: responsiblePersonId || null,
         requester_person_id: requesterPersonId || null,
@@ -610,7 +610,7 @@ export function SuprimentosDepositosView() {
                         )}
                       </td>
                       <td className="py-2 px-3 font-mono font-semibold text-muted-foreground">
-                        {d.code}
+                        {d.position_level === 3 && d.code ? d.code : "—"}
                       </td>
                       <td className="py-2 px-3">
                         <span className="inline-flex items-center gap-1.5 font-medium">
@@ -665,12 +665,25 @@ export function SuprimentosDepositosView() {
             </div>
 
             <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div
+                className={`grid grid-cols-1 ${
+                  positionLevel === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                } gap-3`}
+              >
                 <div>
                   <label className="text-xs font-normal text-muted-foreground block mb-1">Nível</label>
                   <SearchableSelect
                     value={String(positionLevel)}
-                    onChange={(v) => setPositionLevel(Number(v || 3))}
+                    onChange={(v) => {
+                      const nextLvl = Number(v || 3);
+                      setPositionLevel(nextLvl);
+                      if (nextLvl < 3) {
+                        setCode("");
+                      }
+                      if (nextLvl === 1) {
+                        setParentId("");
+                      }
+                    }}
                     options={[
                       { value: "1", label: "P1 - Solicitante" },
                       { value: "2", label: "P2 - Regional" },
@@ -678,29 +691,41 @@ export function SuprimentosDepositosView() {
                     ]}
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código</label>
-                  <ClearableInput
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    onClear={() => setCode("")}
-                    placeholder="Ex.: DEP-01"
-                  />
-                </div>
+                {positionLevel === 3 && (
+                  <div>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Código</label>
+                    <ClearableInput
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      onClear={() => setCode("")}
+                      placeholder="Ex.: DEP-01"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Superior</label>
                   <SearchableSelect
-                    value={parentId}
+                    value={positionLevel === 1 ? "" : parentId}
                     onChange={setParentId}
-                    options={[
-                      { value: "", label: "— Nenhum —" },
-                      ...depots
-                        .filter((d) => d.id !== editingDepot?.id)
-                        .map((d) => ({
-                          value: d.id,
-                          label: `[P${d.position_level}] ${d.code} — ${d.name}`,
-                        })),
-                    ]}
+                    options={
+                      positionLevel === 1
+                        ? [{ value: "", label: "— Raiz (P1 - Solicitante) —" }]
+                        : [
+                            { value: "", label: "— Nenhum —" },
+                            ...depots
+                              .filter(
+                                (d) =>
+                                  d.id !== editingDepot?.id &&
+                                  (positionLevel === 2
+                                    ? d.position_level === 1
+                                    : d.position_level < 3)
+                              )
+                              .map((d) => ({
+                                value: d.id,
+                                label: `[P${d.position_level}] ${d.name}`,
+                              })),
+                          ]
+                    }
                   />
                 </div>
               </div>

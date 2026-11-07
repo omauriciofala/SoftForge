@@ -397,3 +397,21 @@ export function formatQty(value: number): string {
     maximumFractionDigits: 2,
   }).format(Number(value || 0));
 }
+
+export function formatPhysicalDepotLabel(d: {
+  code?: string | null;
+  name: string;
+}): string {
+  const cleanCode = (d.code || "").trim();
+  return cleanCode ? `${cleanCode} — ${d.name}` : d.name;
+}
+
+export function formatDepotFilterOptionLabel(d: SuprimentosDepot): string {
+  if (d.position_level === 1) {
+    return `[P1 - Solicitante] ${d.name}`;
+  }
+  if (d.position_level === 2) {
+    return `[P2 - Regional] ${d.name}`;
+  }
+  return formatPhysicalDepotLabel(d);
+}

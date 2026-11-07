@@ -1,5 +1,6 @@
 export interface StoredFileItem {
   id: string;
+  code?: string;
   workspace_id?: string | null;
   uploaded_by_user_id: string;
   uploaded_by_name?: string | null;
@@ -22,6 +23,7 @@ export interface StoredFileItem {
   is_trashed?: boolean;
   trashed_at?: string | null;
   is_text_editable?: boolean;
+  host_file_path?: string | null;
   download_url: string;
   thumbnail_url?: string | null;
   created_at: string;
@@ -109,6 +111,12 @@ export interface StorageExplorerStats {
   shared_bytes: number;
   module_bytes: number;
   trash_bytes: number;
+  personal_files_count?: number;
+  shared_files_count?: number;
+  module_files_count?: number;
+  trash_files_count?: number;
+  personal_folders_count?: number;
+  shared_folders_count?: number;
   total_files: number;
   total_folders: number;
   active_shares: number;
@@ -150,11 +158,20 @@ export interface StorageShareLinkItem {
 
 export interface StorageTextFileContentResponse {
   file_id: string;
+  code?: string;
   filename: string;
   content_type: string;
   file_size_bytes: number;
   content: string;
+  host_file_path?: string | null;
   updated_at?: string | null;
+}
+
+export function getFileCode(file: { id: string; code?: string | null }): string {
+  if (file.code && file.code.trim()) {
+    return file.code.trim().toUpperCase();
+  }
+  return `ARQ-${file.id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
 }
 
 export function withAuthMediaUrl(url?: string | null): string {
