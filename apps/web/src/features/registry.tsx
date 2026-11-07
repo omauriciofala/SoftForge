@@ -257,6 +257,18 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 20,
     showInSidebar: true,
   },
+  mcp: {
+    id: "mcp",
+    appId: "core",
+    slug: "mcp",
+    aliases: ["mcp-server", "servidor-mcp", "model-context-protocol"],
+    label: "Servidor MCP",
+    icon: IconPlugConnected,
+    exportName: "McpServerView",
+    category: "addon",
+    order: 25,
+    showInSidebar: true,
+  },
   knowledge: {
     id: "knowledge",
     appId: "core",

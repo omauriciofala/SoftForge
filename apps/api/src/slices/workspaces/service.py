@@ -40,6 +40,7 @@ KNOWN_SLICES: list[str] = [
     "ai_chat",
     "projects",
     "dev_tasks",
+    "mcp",
     "knowledge",
     "whatsapp",
     "conversa_inbox",

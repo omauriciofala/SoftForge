@@ -43,6 +43,13 @@ SERVER_NAME = "softforge-dev-tasks"
 SERVER_VERSION = "1.0.0"
 PROTOCOL_VERSION = "2024-11-05"
 
+SLICE_MCP_META = {
+    "slice_id": "dev_tasks",
+    "slice_label": "Tarefas Autônomas (DevTasks)",
+    "category": "addon",
+    "description": "Orquestração de tarefas autônomas de desenvolvimento para agentes de IA (#001, claim, notas de progresso e verificação determinística).",
+}
+
 
 async def init_local_database_if_needed() -> None:
     """Garante modelos descobertos e tabelas criadas localmente no SQLite caso necessário."""
@@ -70,6 +77,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "list_dev_tasks",
         "description": "Lista tarefas autônomas registradas pelo agente no SoftForge com filtros opcionais.",
+        "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -107,6 +115,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "get_dev_task",
         "description": "Obtém todos os detalhes técnicos, instrução de execução e notas de progresso de uma tarefa pelo número (#001 / 1) ou UUID.",
+        "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -125,6 +134,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "create_dev_task",
         "description": "Cria uma nova tarefa autônoma para o próprio agente executar (gera número sequencial automático #001, #002...).",
+        "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -170,6 +180,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "claim_dev_task",
         "description": "Assume a execução de uma tarefa por um agente de IA pelo número (#001 / 1) ou UUID, alterando seu status para 'in_progress'.",
+        "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -183,6 +194,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "log_dev_task_progress",
         "description": "Registra notas de progresso, decisões arquiteturais ou bloqueios encontrados durante o desenvolvimento.",
+        "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -202,6 +214,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "complete_dev_task",
         "description": "Conclui a tarefa de desenvolvimento pelo número (#001 / 1) ou UUID. Executa estritamente o comando de verificação configurado e exige retorno código 0.",
+        "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -220,6 +233,7 @@ TOOLS_DEFINITIONS = [
     {
         "name": "fail_dev_task",
         "description": "Reporta falha técnica ou impedimento irrecuperável na tarefa pelo número (#001 / 1) ou UUID, alterando status para 'blocked' ou 'failed'.",
+        "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -239,140 +253,158 @@ TOOLS_DEFINITIONS = [
 ]
 
 
+async def execute_slice_tool(
+    tool_name: str,
+    arguments: dict[str, Any],
+    session: Any,
+    workspace_id: uuid.UUID,
+    user: Any = None,
+) -> dict[str, Any]:
+    """Executa uma tool da fatia dev_tasks em uma sessão de banco ativa."""
+    _ = user
+    ws_id = workspace_id
+
+    if tool_name == "list_dev_tasks":
+        tasks, total = await list_dev_tasks(
+            session=session,
+            workspace_id=ws_id,
+            status=arguments.get("status"),
+            priority=arguments.get("priority"),
+            slice_name=arguments.get("slice_name"),
+            task_type=arguments.get("task_type"),
+            limit=arguments.get("limit", 20),
+        )
+        payload = [
+            {
+                "id": str(t.id),
+                "task_number": t.task_number,
+                "formatted_number": t.formatted_number,
+                "slice_name": t.slice_name,
+                "title": t.title,
+                "instruction": t.instruction,
+                "status": t.status,
+                "priority": t.priority,
+                "task_type": t.task_type,
+                "assigned_agent": t.assigned_agent,
+                "verification_command": t.verification_command,
+            }
+            for t in tasks
+        ]
+        await session.commit()
+        return {"content": [{"type": "text", "text": json.dumps({"tasks": payload, "total": total}, indent=2)}]}
+
+    elif tool_name == "get_dev_task":
+        task_ref = str(arguments["task_id"])
+        task = await resolve_dev_task_by_ref(session, ws_id, task_ref)
+        task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        await session.commit()
+        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "create_dev_task":
+        instruction_text = arguments.get("instruction") or arguments.get("description")
+        req = DevTaskCreate(
+            title=arguments["title"],
+            instruction=instruction_text,
+            description=instruction_text,
+            slice_name=arguments.get("slice_name") or "core",
+            task_type=DevTaskType(arguments.get("task_type", "feature")),
+            priority=DevTaskPriority(arguments.get("priority", "medium")),
+            target_files=arguments.get("target_files") or [],
+            acceptance_criteria=arguments.get("acceptance_criteria") or [],
+            verification_command=arguments.get("verification_command"),
+            git_branch=arguments.get("git_branch"),
+            assigned_agent=arguments.get("assigned_agent") or "antigravity",
+        )
+        task = await create_dev_task(session, ws_id, req)
+        task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        await session.commit()
+        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "claim_dev_task":
+        task_ref = str(arguments["task_id"])
+        agent_name = arguments["agent_name"]
+        task = await claim_dev_task(session, ws_id, task_ref, agent_name)
+        task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        await session.commit()
+        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "log_dev_task_progress":
+        task_ref = str(arguments["task_id"])
+        req = DevTaskNoteCreate(
+            author=arguments.get("author", "agent"),
+            note_type=DevTaskNoteType(arguments.get("note_type", "progress")),
+            content=arguments["content"],
+        )
+        note = await add_dev_task_note(session, ws_id, task_ref, req)
+        await session.commit()
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"Nota registrada com sucesso (ID: {note.id}) para a tarefa {task_ref}.",
+                }
+            ]
+        }
+
+    elif tool_name == "complete_dev_task":
+        task_ref = str(arguments["task_id"])
+        summary = arguments["summary"]
+        execute_verification = arguments.get("execute_verification", True)
+
+        try:
+            task = await complete_dev_task(
+                session=session,
+                workspace_id=ws_id,
+                task_id=task_ref,
+                summary=summary,
+                execute_verification=execute_verification,
+            )
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.commit()  # Salva anotações de falha se houver
+            return {
+                "content": [{"type": "text", "text": f"Erro de verificação ou conclusão: {exc}"}],
+                "isError": True,
+            }
+
+    elif tool_name == "fail_dev_task":
+        task_ref = str(arguments["task_id"])
+        reason = arguments["reason"]
+        is_blocked = arguments.get("is_blocked", False)
+        blocker_details = arguments.get("blocker_details")
+        task = await fail_dev_task(
+            session=session,
+            workspace_id=ws_id,
+            task_id=task_ref,
+            reason=reason,
+            is_blocked=is_blocked,
+            blocker_details=blocker_details,
+        )
+        await session.commit()
+        task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    else:
+        return {
+            "content": [{"type": "text", "text": f"Ferramenta desconhecida: '{tool_name}'"}],
+            "isError": True,
+        }
+
+
 async def handle_tool_call(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Executa a ferramenta MCP chamada pelo agente interagindo diretamente com o serviço."""
     await init_local_database_if_needed()
 
     async with AsyncSessionLocal() as session:
         ws_id = await resolve_target_workspace_id(session, arguments.get("workspace_id"))
-
-        if tool_name == "list_dev_tasks":
-            tasks, total = await list_dev_tasks(
-                session=session,
-                workspace_id=ws_id,
-                status=arguments.get("status"),
-                priority=arguments.get("priority"),
-                slice_name=arguments.get("slice_name"),
-                task_type=arguments.get("task_type"),
-                limit=arguments.get("limit", 20),
-            )
-            payload = [
-                {
-                    "id": str(t.id),
-                    "task_number": t.task_number,
-                    "formatted_number": t.formatted_number,
-                    "slice_name": t.slice_name,
-                    "title": t.title,
-                    "instruction": t.instruction,
-                    "status": t.status,
-                    "priority": t.priority,
-                    "task_type": t.task_type,
-                    "assigned_agent": t.assigned_agent,
-                    "verification_command": t.verification_command,
-                }
-                for t in tasks
-            ]
-            await session.commit()
-            return {"content": [{"type": "text", "text": json.dumps({"tasks": payload, "total": total}, indent=2)}]}
-
-        elif tool_name == "get_dev_task":
-            task_ref = str(arguments["task_id"])
-            task = await resolve_dev_task_by_ref(session, ws_id, task_ref)
-            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-            await session.commit()
-            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
-
-        elif tool_name == "create_dev_task":
-            instruction_text = arguments.get("instruction") or arguments.get("description")
-            req = DevTaskCreate(
-                title=arguments["title"],
-                instruction=instruction_text,
-                description=instruction_text,
-                slice_name=arguments.get("slice_name") or "core",
-                task_type=DevTaskType(arguments.get("task_type", "feature")),
-                priority=DevTaskPriority(arguments.get("priority", "medium")),
-                target_files=arguments.get("target_files") or [],
-                acceptance_criteria=arguments.get("acceptance_criteria") or [],
-                verification_command=arguments.get("verification_command"),
-                git_branch=arguments.get("git_branch"),
-                assigned_agent=arguments.get("assigned_agent") or "antigravity",
-            )
-            task = await create_dev_task(session, ws_id, req)
-            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-            await session.commit()
-            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
-
-        elif tool_name == "claim_dev_task":
-            task_ref = str(arguments["task_id"])
-            agent_name = arguments["agent_name"]
-            task = await claim_dev_task(session, ws_id, task_ref, agent_name)
-            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-            await session.commit()
-            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
-
-        elif tool_name == "log_dev_task_progress":
-            task_ref = str(arguments["task_id"])
-            req = DevTaskNoteCreate(
-                author=arguments.get("author", "agent"),
-                note_type=DevTaskNoteType(arguments.get("note_type", "progress")),
-                content=arguments["content"],
-            )
-            note = await add_dev_task_note(session, ws_id, task_ref, req)
-            await session.commit()
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": f"Nota registrada com sucesso (ID: {note.id}) para a tarefa {task_ref}.",
-                    }
-                ]
-            }
-
-        elif tool_name == "complete_dev_task":
-            task_ref = str(arguments["task_id"])
-            summary = arguments["summary"]
-            execute_verification = arguments.get("execute_verification", True)
-
-            try:
-                task = await complete_dev_task(
-                    session=session,
-                    workspace_id=ws_id,
-                    task_id=task_ref,
-                    summary=summary,
-                    execute_verification=execute_verification,
-                )
-                await session.commit()
-                task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-                return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
-            except Exception as exc:
-                await session.commit()  # Salva anotações de falha se houver
-                return {
-                    "content": [{"type": "text", "text": f"Erro de verificação ou conclusão: {exc}"}],
-                    "isError": True,
-                }
-
-        elif tool_name == "fail_dev_task":
-            task_ref = str(arguments["task_id"])
-            reason = arguments["reason"]
-            is_blocked = arguments.get("is_blocked", False)
-            blocker_details = arguments.get("blocker_details")
-            task = await fail_dev_task(
-                session=session,
-                workspace_id=ws_id,
-                task_id=task_ref,
-                reason=reason,
-                is_blocked=is_blocked,
-                blocker_details=blocker_details,
-            )
-            await session.commit()
-            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
-
-        else:
-            return {
-                "content": [{"type": "text", "text": f"Ferramenta desconhecida: '{tool_name}'"}],
-                "isError": True,
-            }
+        return await execute_slice_tool(
+            tool_name=tool_name,
+            arguments=arguments,
+            session=session,
+            workspace_id=ws_id,
+        )
 
 
 async def run_mcp_server() -> None:

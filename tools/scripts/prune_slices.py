@@ -29,6 +29,7 @@ CORE_SLICES: tuple[str, ...] = (
     "webhooks",
     "themes",
     "feature_flags",
+    "mcp",
 )
 
 OPTIONAL_SLICES: tuple[str, ...] = (
