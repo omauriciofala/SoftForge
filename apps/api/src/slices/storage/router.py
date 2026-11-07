@@ -17,6 +17,8 @@ from src.slices.storage.schemas import (
     StorageBatchActionRequest,
     StorageBatchActionResponse,
     StorageExplorerResponse,
+    StorageFilePersonLinkInput,
+    StorageFilePersonsReplaceRequest,
     StorageFolderCreateRequest,
     StorageFolderResponse,
     StorageFolderUpdateRequest,
@@ -46,19 +48,23 @@ from src.slices.storage.service import (
     get_storage_explorer,
     get_stored_file,
     get_workspace_file_by_code,
+    list_person_linked_files,
     list_share_links,
     list_workspace_files,
     map_file_to_response,
     read_bytes,
     read_text_file_content,
+    remove_workspace_file_person_link,
     replace_workspace_file_content,
     resolve_public_share_download,
     revoke_share_link,
+    set_workspace_file_persons,
     update_storage_folder,
     update_text_file_content,
     update_workspace_file_metadata,
     upload_user_avatar,
     upload_workspace_file,
+    upsert_workspace_file_person_link,
 )
 from src.slices.webhooks.service import trigger_webhook_event
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -91,6 +97,24 @@ def _parse_metadata_form(raw_meta: str | None) -> dict[str, Any]:
         return parsed if isinstance(parsed, dict) else {}
     except Exception:
         return {}
+
+
+def _parse_person_links_form(raw_links: str | None) -> list[StorageFilePersonLinkInput] | None:
+    if not raw_links or not raw_links.strip():
+        return None
+    try:
+        parsed = json.loads(raw_links)
+        if not isinstance(parsed, list):
+            return None
+        out: list[StorageFilePersonLinkInput] = []
+        for item in parsed:
+            if isinstance(item, dict) and item.get("person_id"):
+                out.append(StorageFilePersonLinkInput(**item))
+            elif isinstance(item, str):
+                out.append(StorageFilePersonLinkInput(person_id=uuid.UUID(item)))
+        return out
+    except Exception:
+        return None
 
 
 async def _authorize_file_read(
@@ -145,6 +169,7 @@ async def upload_file(
     metadata_json: str | None = Form(default=None),
     folder_id: uuid.UUID | None = Form(default=None),
     scope: str | None = Form(default=None),
+    person_links_json: str | None = Form(default=None),
     current_user: Annotated[User, Depends(get_current_user)] = None,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
     session: Annotated[AsyncSession, Depends(get_db)] = None,
@@ -168,6 +193,7 @@ async def upload_file(
         metadata_json=_parse_metadata_form(metadata_json),
         folder_id=folder_id,
         scope=scope,
+        person_links=_parse_person_links_form(person_links_json),
     )
 
     await log_audit_event(
@@ -218,6 +244,7 @@ async def get_explorer_view(
     module_key: str | None = Query(default=None, description="Chave do módulo quando scope=module"),
     search: str | None = Query(default=None, description="Busca textual em arquivos e pastas"),
     media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
+    person_id: uuid.UUID | None = Query(default=None, description="Filtrar arquivos vinculados a uma Pessoa específica"),
     current_user: Annotated[User, Depends(get_current_user)] = None,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
     session: Annotated[AsyncSession, Depends(get_db)] = None,
@@ -232,6 +259,7 @@ async def get_explorer_view(
         module_key=module_key,
         search=search,
         media_group=media_group,
+        person_id=person_id,
     )
 
 
@@ -689,6 +717,7 @@ async def list_files(
     category: str | None = Query(default=None, description="Filtrar por categoria funcional"),
     media_group: str | None = Query(default=None, description="Filtrar por grupo de mídia (image, document, audio, video)"),
     search: str | None = Query(default=None, description="Busca textual em nome, descrição ou categoria"),
+    person_id: uuid.UUID | None = Query(default=None, description="Filtrar arquivos vinculados a uma Pessoa"),
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
     session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> StoredFileListResponse:
@@ -701,6 +730,7 @@ async def list_files(
         category=category,
         media_group=media_group,
         search=search,
+        person_id=person_id,
     )
     total, total_bytes = await count_workspace_files(
         session=session,
@@ -710,11 +740,144 @@ async def list_files(
         category=category,
         media_group=media_group,
         search=search,
+        person_id=person_id,
     )
     return StoredFileListResponse(
         items=[map_file_to_response(f) for f in files],
         total=total,
         total_bytes=total_bytes,
+    )
+
+
+@router.put(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/persons",
+    response_model=StoredFileResponse,
+    summary="Definir lista de Pessoas vinculadas a um Documento/Arquivo (N:N)",
+    description=(
+        "Substitui declarativamente a lista de Pessoas vinculadas ao arquivo (com papel no documento e "
+        "data de validade opcionais), preservando o escopo (`personal` / `shared`) e a pasta do arquivo."
+    ),
+)
+async def set_file_persons_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    req: StorageFilePersonsReplaceRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StoredFileResponse:
+    _ = membership
+    updated = await set_workspace_file_persons(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        links=req.links,
+        user=current_user,
+    )
+    await log_audit_event(
+        action="file.persons_linked",
+        resource_type="stored_file",
+        resource_id=str(updated.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return map_file_to_response(updated)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/persons",
+    response_model=StoredFileResponse,
+    summary="Vincular ou atualizar uma Pessoa em um Documento/Arquivo",
+    description="Adiciona ou atualiza o vínculo de uma Pessoa (`person_id`, `role_label`, `expires_at`, `notes`) em um arquivo.",
+)
+async def upsert_file_person_link_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    req: StorageFilePersonLinkInput,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StoredFileResponse:
+    _ = membership
+    updated = await upsert_workspace_file_person_link(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        link_in=req,
+        user=current_user,
+    )
+    await log_audit_event(
+        action="file.person_linked",
+        resource_type="stored_file",
+        resource_id=str(updated.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return map_file_to_response(updated)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/persons/{person_id}",
+    response_model=StoredFileResponse,
+    summary="Desvincular uma Pessoa de um Documento/Arquivo",
+    description="Remove o vínculo entre a Pessoa e o arquivo sem excluir o documento.",
+)
+async def remove_file_person_link_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    person_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StoredFileResponse:
+    _ = membership
+    updated = await remove_workspace_file_person_link(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        person_id=person_id,
+    )
+    await log_audit_event(
+        action="file.person_unlinked",
+        resource_type="stored_file",
+        resource_id=str(updated.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return map_file_to_response(updated)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/persons/{person_id}/files",
+    response_model=list[StoredFileResponse],
+    summary="Listar documentos e arquivos vinculados a uma Pessoa",
+    description=(
+        "Retorna todos os arquivos vinculados à Pessoa informada, respeitando estritamente a privacidade "
+        "do escopo (`personal` / Meus Arquivos só são visíveis ao dono do arquivo; `shared` / Compartilhados à equipe)."
+    ),
+)
+async def list_person_files_endpoint(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> list[StoredFileResponse]:
+    return await list_person_linked_files(
+        session=session,
+        workspace_id=workspace_id,
+        person_id=person_id,
+        user=current_user,
+        membership=membership,
     )
 
 

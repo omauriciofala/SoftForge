@@ -3,6 +3,8 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MaskedInput } from "@/components/ui/masked-input";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   Check,
   ClipboardPaste,
@@ -16,17 +18,39 @@ import {
   Save,
   Trash2,
   Upload,
+  Users,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import {
+  brDateToIso,
   formatFileSize,
   getFileCode,
   isImageContentType,
+  isoDateToBr,
+  PERSON_DOCUMENT_ROLE_OPTIONS,
+  type StorageFilePersonLinkInput,
   type StoredFileItem,
   withAuthMediaUrl,
 } from "./types";
+
+interface SimplePersonOption {
+  id: string;
+  code?: number;
+  name: string;
+  profile_name?: string | null;
+  doc_num?: string | null;
+  person_type?: string | null;
+}
+
+interface EditablePersonLinkRow {
+  person_id: string;
+  person_name: string;
+  role_label: string;
+  expires_at_br: string;
+  notes: string;
+}
 
 interface AttachmentModalProps {
   open: boolean;
@@ -39,6 +63,7 @@ interface AttachmentModalProps {
   defaultCategory?: string;
   defaultFolderId?: string | null;
   defaultScope?: string;
+  defaultPersonLinks?: StorageFilePersonLinkInput[];
   lockEntityBinding?: boolean;
   onSaved?: (file: StoredFileItem) => void;
   onDeleted?: (fileId: string) => void;
@@ -62,6 +87,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   defaultCategory = "evidencia",
   defaultFolderId = null,
   defaultScope = "shared",
+  defaultPersonLinks = [],
   lockEntityBinding = false,
   onSaved,
   onDeleted,
@@ -90,6 +116,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [description, setDescription] = useState<string>("");
   const [tagsInput, setTagsInput] = useState<string>("");
   const [isPublic, setIsPublic] = useState<boolean>(false);
+
+  // Vínculos N:N com Pessoas
+  const [availablePersons, setAvailablePersons] = useState<SimplePersonOption[]>([]);
+  const [personLinks, setPersonLinks] = useState<EditablePersonLinkRow[]>([]);
+  const [selectedPersonToAdd, setSelectedPersonToAdd] = useState<string>("");
 
   const [saving, setSaving] = useState<boolean>(false);
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
@@ -126,6 +157,30 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     });
   }, []);
 
+  // Carrega lista de Pessoas do Workspace para vínculo N:N
+  useEffect(() => {
+    if (!open || !workspaceId) return;
+    let active = true;
+    AXIOS_INSTANCE.get<{ persons?: SimplePersonOption[] } | SimplePersonOption[]>(
+      `/api/v1/workspaces/${workspaceId}/pessoas/items`
+    )
+      .then((res) => {
+        if (!active) return;
+        const list = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray((res.data as any)?.persons)
+            ? (res.data as any).persons
+            : [];
+        setAvailablePersons(list);
+      })
+      .catch(() => {
+        if (active) setAvailablePersons([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, workspaceId]);
+
   // Inicialização ao abrir o modal
   useEffect(() => {
     if (!open) return;
@@ -135,6 +190,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setCropMode(false);
     setWasCroppedOrEdited(false);
     setEditedBlobForExisting(null);
+    setSelectedPersonToAdd("");
 
     if (initialFile) {
       setSelectedFile(null);
@@ -147,6 +203,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setDescription(initialFile.description || "");
       setTagsInput(Array.isArray(initialFile.tags) ? initialFile.tags.join(", ") : "");
       setIsPublic(Boolean(initialFile.is_public));
+      setPersonLinks(
+        (initialFile.linked_persons || []).map((lp) => ({
+          person_id: lp.person_id,
+          person_name: lp.person_name || lp.person_id,
+          role_label: lp.role_label || "Titular",
+          expires_at_br: isoDateToBr(lp.expires_at),
+          notes: lp.notes || "",
+        }))
+      );
       setPreviewUrl(
         isImageContentType(initialFile.content_type)
           ? withAuthMediaUrl(initialFile.download_url)
@@ -159,6 +224,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setDescription("");
       setTagsInput("");
       setIsPublic(false);
+      setPersonLinks(
+        (defaultPersonLinks || []).map((pl) => ({
+          person_id: pl.person_id,
+          person_name: pl.person_id,
+          role_label: pl.role_label || "Titular",
+          expires_at_br: isoDateToBr(pl.expires_at),
+          notes: pl.notes || "",
+        }))
+      );
       if (initialPastedFile) {
         loadNewFileIntoStage(initialPastedFile);
       } else {
@@ -176,6 +250,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     defaultEntityType,
     defaultEntityId,
     defaultCategory,
+    defaultPersonLinks,
     loadNewFileIntoStage,
   ]);
 
@@ -390,6 +465,12 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean);
+        const personLinksPayload: StorageFilePersonLinkInput[] = personLinks.map((pl) => ({
+          person_id: pl.person_id,
+          role_label: pl.role_label.trim() || null,
+          expires_at: brDateToIso(pl.expires_at_br),
+          notes: pl.notes.trim() || null,
+        }));
         const patchRes = await AXIOS_INSTANCE.patch<StoredFileItem>(
           `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`,
           {
@@ -400,6 +481,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             category: category.trim() || null,
             description: description.trim() || null,
             tags: tagsList,
+            person_links: personLinksPayload,
           }
         );
         latestFile = patchRes.data;
@@ -420,6 +502,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       if (tagsInput.trim()) formData.append("tags", tagsInput.trim());
       if (defaultFolderId) formData.append("folder_id", defaultFolderId);
       if (defaultScope) formData.append("scope", defaultScope);
+      if (personLinks.length > 0) {
+        const personLinksPayload: StorageFilePersonLinkInput[] = personLinks.map((pl) => ({
+          person_id: pl.person_id,
+          role_label: pl.role_label.trim() || null,
+          expires_at: brDateToIso(pl.expires_at_br),
+          notes: pl.notes.trim() || null,
+        }));
+        formData.append("person_links_json", JSON.stringify(personLinksPayload));
+      }
 
       const uploadRes = await AXIOS_INSTANCE.post<StoredFileItem>(
         `/api/v1/workspaces/${workspaceId}/storage/upload`,
@@ -836,6 +927,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
                 >
                   <option value="general">Geral (Workspace)</option>
+                  <option value="pessoas">Pessoas (pessoas)</option>
                   <option value="project">Projetos (project)</option>
                   <option value="dev_task">DevTasks (dev_task)</option>
                   <option value="whatsapp">WhatsApp (whatsapp)</option>
@@ -851,12 +943,132 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                 >
                   <option value="evidencia">Evidência / Foto</option>
-                  <option value="documento">Documento Técnico</option>
+                  <option value="documento">Documento Técnico / Pessoal</option>
                   <option value="contrato">Contrato / Legal</option>
                   <option value="relatorio">Relatório / Laudo</option>
                   <option value="midia">Mídia / Apresentação</option>
                 </select>
               </div>
+            </div>
+
+            {/* VÍNCULO N:N COM PESSOAS (Meus Arquivos / Compartilhados ↔ Pessoas) */}
+            <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Users className="h-3.5 w-3.5 text-primary" />
+                  <span>Pessoas Vinculadas ({personLinks.length})</span>
+                </div>
+                <span className="text-[10px] text-muted-foreground">Vínculo N:N bidirecional</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0">
+                  <SearchableSelect
+                    value={selectedPersonToAdd}
+                    onChange={(val) => {
+                      if (!val) return;
+                      if (personLinks.some((pl) => pl.person_id === val)) {
+                        setSelectedPersonToAdd("");
+                        return;
+                      }
+                      const found = availablePersons.find((p) => p.id === val);
+                      setPersonLinks((prev) => [
+                        ...prev,
+                        {
+                          person_id: val,
+                          person_name: found?.name || val,
+                          role_label: "Titular",
+                          expires_at_br: "",
+                          notes: "",
+                        },
+                      ]);
+                      setSelectedPersonToAdd("");
+                    }}
+                    placeholder="+ Selecionar pessoa para vincular..."
+                    options={[
+                      { value: "", label: "Selecionar pessoa do diretório..." },
+                      ...availablePersons
+                        .filter((p) => !personLinks.some((pl) => pl.person_id === p.id))
+                        .map((p) => ({
+                          value: p.id,
+                          label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
+                        })),
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {personLinks.length > 0 && (
+                <div className="space-y-2 pt-1 max-h-44 overflow-y-auto pr-0.5">
+                  {personLinks.map((pl, idx) => {
+                    const personObj = availablePersons.find((p) => p.id === pl.person_id);
+                    const displayName = personObj?.name || pl.person_name;
+                    return (
+                      <div
+                        key={pl.person_id}
+                        className="rounded-md border border-border bg-card p-2 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground truncate">
+                            {displayName}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPersonLinks((prev) =>
+                                prev.filter((item) => item.person_id !== pl.person_id)
+                              )
+                            }
+                            className="text-muted-foreground hover:text-destructive p-0.5"
+                            title="Remover vínculo desta pessoa"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div>
+                            <select
+                              value={pl.role_label}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPersonLinks((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, role_label: val } : item
+                                  )
+                                );
+                              }}
+                              className="w-full h-7 rounded border border-input bg-background px-2 text-[11px]"
+                            >
+                              {PERSON_DOCUMENT_ROLE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <MaskedInput
+                              mask="date"
+                              value={pl.expires_at_br}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPersonLinks((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, expires_at_br: val } : item
+                                  )
+                                );
+                              }}
+                              placeholder="Validade DD/MM/AAAA"
+                              className="h-7 text-[11px]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

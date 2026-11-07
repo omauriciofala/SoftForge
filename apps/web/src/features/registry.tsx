@@ -39,6 +39,7 @@ import {
   IconPuzzle,
   IconRobot,
   IconScale,
+  IconServer,
   IconShieldCheck,
   IconSparkles,
   IconTerminal2,
@@ -188,6 +189,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconFolders,
     order: 7,
   },
+  terminal: {
+    id: "terminal",
+    slug: "terminal",
+    aliases: ["pty", "shell", "console", "hermes-terminal"],
+    label: "Terminal",
+    subtitle: "Consoles PTY, Agentes TUI & Snippets",
+    description: "Central de Terminais POSIX PTY, Agentes TUI (Hermes & Antigravity), Servidor & Containers, Comandos Rápidos e Perfis de Execução.",
+    icon: IconTerminal2,
+    order: 8,
+  },
 };
 
 /**
@@ -228,21 +239,90 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: SoftForge Core (`appId: "core"`)
+  // APP: Terminal (`appId: "terminal"` — rotas `/app/terminal/<slug>`)
   // =========================================================================
   terminal: {
     id: "terminal",
-    appId: "core",
-    slug: "terminal",
-    aliases: ["pty", "shell", "console", "hermes-terminal"],
-    label: "Terminal",
+    appId: "terminal",
+    slug: "console",
+    aliases: ["terminal", "pty", "shell", "sessoes", "hermes-terminal"],
+    label: "Console Multi-Abas",
     icon: IconTerminal2,
     exportName: "TerminalView",
     category: "addon",
-    order: 5,
+    order: 10,
     showInSidebar: true,
     customShellLayout: true,
   },
+  terminal_hermes: {
+    id: "terminal_hermes",
+    appId: "terminal",
+    slug: "hermes",
+    aliases: ["agentes", "agentes-tui", "hermes-tui"],
+    label: "Hermes",
+    icon: IconRobot,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_agy: {
+    id: "terminal_agy",
+    appId: "terminal",
+    slug: "agy",
+    aliases: ["antigravity", "agy-cli"],
+    label: "Agy (Antigravity)",
+    icon: IconSparkles,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 25,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_servidor: {
+    id: "terminal_servidor",
+    appId: "terminal",
+    slug: "servidor",
+    aliases: ["containers", "infra", "host-bash", "docker"],
+    label: "Servidor & Containers",
+    icon: IconServer,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 30,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_comandos: {
+    id: "terminal_comandos",
+    appId: "terminal",
+    slug: "comandos",
+    aliases: ["snippets", "quick-commands", "atalhos"],
+    label: "Comandos Rápidos & Snippets",
+    icon: IconBolt,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_perfis: {
+    id: "terminal_perfis",
+    appId: "terminal",
+    slug: "perfis",
+    aliases: ["diretorios", "profiles", "cwds", "bridge"],
+    label: "Perfis & Diretórios",
+    icon: IconFolders,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 50,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+
+  // =========================================================================
+  // APP: SoftForge Core (`appId: "core"`)
+  // =========================================================================
   projects: {
     id: "projects",
     appId: "core",
@@ -1154,6 +1234,28 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
           ...entry,
           appId: entry.appId || "arquivos",
           Component: storageFeature.Component,
+        });
+      }
+    }
+  }
+
+  // Propaga as views virtuais do App `Terminal` reutilizando o componente `TerminalView`
+  const terminalFeature = discovered.get("terminal");
+  if (terminalFeature) {
+    const virtualTerminalIds = [
+      "terminal_hermes",
+      "terminal_agy",
+      "terminal_servidor",
+      "terminal_comandos",
+      "terminal_perfis",
+    ];
+    for (const vId of virtualTerminalIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "terminal",
+          Component: terminalFeature.Component,
         });
       }
     }

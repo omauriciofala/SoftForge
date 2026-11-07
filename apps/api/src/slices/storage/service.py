@@ -11,12 +11,14 @@ from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.config import settings
 from src.core.accel import extract_image_dimensions, sha256_bytes
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.slices.auth.models import User
-from src.slices.storage.models import StorageFolder, StorageShareLink, StoredFile
+from src.slices.pessoas.models import PessoasPerson
+from src.slices.storage.models import StorageFilePersonLink, StorageFolder, StorageShareLink, StoredFile
 from src.slices.storage.schemas import (
     FolderEffectivePermissions,
     StorageBatchActionRequest,
@@ -24,6 +26,8 @@ from src.slices.storage.schemas import (
     StorageBreadcrumbItem,
     StorageExplorerResponse,
     StorageExplorerStats,
+    StorageFilePersonLinkInput,
+    StorageFilePersonLinkResponse,
     StorageFolderCreateRequest,
     StorageFolderResponse,
     StorageFolderTreeNode,
@@ -289,13 +293,39 @@ def build_thumbnail_url(file: StoredFile) -> str | None:
 
 
 def map_file_to_response(f: StoredFile) -> StoredFileResponse:
-    """Converte a entidade StoredFile para o schema público incluindo code, host_file_path, download_url, thumbnail_url e is_text_editable."""
+    """Converte a entidade StoredFile para o schema público incluindo code, host_file_path, linked_persons, download_url, thumbnail_url e is_text_editable."""
     uploader_name = None
     try:
         if f.user:
             uploader_name = f.user.full_name or f.user.email
     except Exception:
         uploader_name = None
+
+    linked_persons: list[StorageFilePersonLinkResponse] = []
+    try:
+        raw_links = getattr(f, "person_links", None) or []
+        for lk in raw_links:
+            person_obj = getattr(lk, "person", None)
+            if person_obj and getattr(person_obj, "is_trashed", False):
+                continue
+            linked_persons.append(
+                StorageFilePersonLinkResponse(
+                    id=lk.id,
+                    file_id=lk.file_id,
+                    person_id=lk.person_id,
+                    person_code=getattr(person_obj, "code", None),
+                    person_name=getattr(person_obj, "name", None) or "Pessoa",
+                    person_profile_name=getattr(person_obj, "profile_name", None),
+                    person_type=getattr(person_obj, "person_type", None) or "PF",
+                    person_doc_num=getattr(person_obj, "doc_num", None),
+                    role_label=lk.role_label,
+                    expires_at=lk.expires_at,
+                    notes=lk.notes,
+                    created_at=lk.created_at,
+                )
+            )
+    except Exception:
+        linked_persons = []
 
     return StoredFileResponse(
         id=f.id,
@@ -323,6 +353,7 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
         trashed_at=f.trashed_at,
         is_text_editable=is_text_editable_file(f.filename, f.content_type),
         host_file_path=build_host_file_path(f.storage_path),
+        linked_persons=linked_persons,
         download_url=build_download_url(f.id, f.checksum_sha256),
         thumbnail_url=build_thumbnail_url(f),
         created_at=f.created_at,
@@ -445,6 +476,93 @@ def resolve_folder_permissions(
     return base_perms
 
 
+async def _sync_file_person_links_internal(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file: StoredFile,
+    links_input: list[StorageFilePersonLinkInput],
+    user_id: uuid.UUID | None = None,
+) -> None:
+    """Sincroniza de forma declarativa a lista de vínculos N:N (StorageFilePersonLink) de um arquivo."""
+    dedup_map: dict[uuid.UUID, StorageFilePersonLinkInput] = {}
+    for item in links_input:
+        dedup_map[item.person_id] = item
+
+    target_person_ids = list(dedup_map.keys())
+    valid_person_ids: set[uuid.UUID] = set()
+    if target_person_ids:
+        p_res = await session.execute(
+            select(PessoasPerson.id).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.id.in_(target_person_ids),
+            )
+        )
+        valid_person_ids = set(p_res.scalars().all())
+
+    existing_res = await session.execute(
+        select(StorageFilePersonLink).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file.id,
+        )
+    )
+    existing_links = list(existing_res.scalars().all())
+    existing_by_pid = {lk.person_id: lk for lk in existing_links}
+
+    for pid, existing_lk in existing_by_pid.items():
+        if pid not in valid_person_ids:
+            await session.delete(existing_lk)
+
+    await session.flush()
+    session.expire(file, ["person_links"])
+
+    ordered_valid_pids = [pid for pid in target_person_ids if pid in valid_person_ids]
+    for pid in ordered_valid_pids:
+        inp = dedup_map[pid]
+        clean_role = inp.role_label.strip() if inp.role_label and inp.role_label.strip() else None
+        clean_notes = inp.notes.strip() if inp.notes and inp.notes.strip() else None
+        if pid in existing_by_pid:
+            lk = existing_by_pid[pid]
+            lk.role_label = clean_role
+            lk.expires_at = inp.expires_at
+            lk.notes = clean_notes
+            session.add(lk)
+        else:
+            session.add(
+                StorageFilePersonLink(
+                    workspace_id=workspace_id,
+                    file_id=file.id,
+                    person_id=pid,
+                    role_label=clean_role,
+                    expires_at=inp.expires_at,
+                    notes=clean_notes,
+                    created_by_user_id=user_id,
+                )
+            )
+
+    if ordered_valid_pids:
+        if not file.entity_type or file.entity_type in ("general", "pessoas", "person"):
+            file.entity_type = "pessoas"
+            file.entity_id = str(ordered_valid_pids[0])
+            session.add(file)
+    elif file.entity_type in ("pessoas", "person"):
+        file.entity_type = None
+        file.entity_id = None
+        session.add(file)
+
+
+def _file_has_person(fi: StoredFile, target_person_id: uuid.UUID) -> bool:
+    """Verifica se um arquivo está vinculado à Pessoa informada (via N:N ou entity_id)."""
+    try:
+        for lk in getattr(fi, "person_links", None) or []:
+            if lk.person_id == target_person_id:
+                return True
+    except Exception:
+        pass
+    if (fi.entity_type or "").lower() in ("pessoas", "person") and fi.entity_id == str(target_person_id):
+        return True
+    return False
+
+
 async def upload_workspace_file(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -461,8 +579,9 @@ async def upload_workspace_file(
     metadata_json: dict[str, Any] | None = None,
     folder_id: uuid.UUID | None = None,
     scope: str | None = None,
+    person_links: list[StorageFilePersonLinkInput] | None = None,
 ) -> StoredFile:
-    """Armazena um novo arquivo ou mídia associado ao workspace, pasta e escopo."""
+    """Armazena um novo arquivo ou mídia associado ao workspace, pasta, escopo e pessoas vinculadas."""
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if len(data) > max_bytes:
         raise AppException(
@@ -518,9 +637,28 @@ async def upload_workspace_file(
         is_trashed=False,
     )
     session.add(stored_file)
+    await session.flush()
+
+    initial_links: list[StorageFilePersonLinkInput] = list(person_links or [])
+    if not initial_links and (entity_type or "").strip().lower() in ("pessoas", "person") and entity_id:
+        try:
+            pid = uuid.UUID(entity_id.strip())
+            initial_links.append(StorageFilePersonLinkInput(person_id=pid))
+        except ValueError:
+            pass
+
+    if initial_links:
+        await _sync_file_person_links_internal(
+            session=session,
+            workspace_id=workspace_id,
+            file=stored_file,
+            links_input=initial_links,
+            user_id=user_id,
+        )
+
     await session.commit()
-    await session.refresh(stored_file)
-    return stored_file
+    reloaded = await get_stored_file(session, stored_file.id)
+    return reloaded
 
 
 async def upload_user_avatar(
@@ -591,7 +729,16 @@ async def get_stored_file(
     file_id: uuid.UUID,
 ) -> StoredFile:
     """Busca o registro do arquivo no banco de dados."""
-    stmt = select(StoredFile).where(StoredFile.id == file_id)
+    stmt = (
+        select(StoredFile)
+        .where(StoredFile.id == file_id)
+        .options(
+            selectinload(StoredFile.person_links).selectinload(
+                StorageFilePersonLink.person
+            )
+        )
+        .execution_options(populate_existing=True)
+    )
     res = await session.execute(stmt)
     file = res.scalar_one_or_none()
     if not file:
@@ -660,10 +807,22 @@ def _apply_workspace_file_filters(
     media_group: str | None = None,
     search: str | None = None,
     include_trashed: bool = False,
+    person_id: uuid.UUID | None = None,
 ) -> Any:
     stmt = stmt.where(StoredFile.workspace_id == workspace_id)
     if not include_trashed:
         stmt = stmt.where(StoredFile.is_trashed.is_(False))
+    if person_id:
+        link_subq = select(StorageFilePersonLink.file_id).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.person_id == person_id,
+        )
+        stmt = stmt.where(
+            or_(
+                StoredFile.id.in_(link_subq),
+                (StoredFile.entity_type == "pessoas") & (StoredFile.entity_id == str(person_id)),
+            )
+        )
     if entity_type:
         stmt = stmt.where(StoredFile.entity_type == entity_type)
     if entity_id:
@@ -690,6 +849,19 @@ def _apply_workspace_file_filters(
             )
     if search:
         term = f"%{search.strip()}%"
+        person_search_subq = (
+            select(StorageFilePersonLink.file_id)
+            .join(PessoasPerson, PessoasPerson.id == StorageFilePersonLink.person_id)
+            .where(
+                StorageFilePersonLink.workspace_id == workspace_id,
+                or_(
+                    PessoasPerson.name.ilike(term),
+                    PessoasPerson.profile_name.ilike(term),
+                    PessoasPerson.doc_num.ilike(term),
+                    StorageFilePersonLink.role_label.ilike(term),
+                ),
+            )
+        )
         stmt = stmt.where(
             or_(
                 StoredFile.code.ilike(term),
@@ -697,6 +869,7 @@ def _apply_workspace_file_filters(
                 StoredFile.description.ilike(term),
                 StoredFile.category.ilike(term),
                 StoredFile.entity_type.ilike(term),
+                StoredFile.id.in_(person_search_subq),
             )
         )
     return stmt
@@ -710,8 +883,9 @@ async def list_workspace_files(
     category: str | None = None,
     media_group: str | None = None,
     search: str | None = None,
+    person_id: uuid.UUID | None = None,
 ) -> list[StoredFile]:
-    """Lista arquivos anexados ao workspace com suporte a filtros polimórficos e de mídia."""
+    """Lista arquivos anexados ao workspace com suporte a filtros polimórficos, pessoa e mídia."""
     stmt = _apply_workspace_file_filters(
         select(StoredFile),
         workspace_id=workspace_id,
@@ -720,6 +894,7 @@ async def list_workspace_files(
         category=category,
         media_group=media_group,
         search=search,
+        person_id=person_id,
     ).order_by(StoredFile.created_at.desc())
     res = await session.execute(stmt)
     return list(res.scalars().all())
@@ -733,6 +908,7 @@ async def count_workspace_files(
     category: str | None = None,
     media_group: str | None = None,
     search: str | None = None,
+    person_id: uuid.UUID | None = None,
 ) -> tuple[int, int]:
     """Retorna (total_arquivos, total_bytes) armazenados no workspace para o filtro ativo."""
     stmt = _apply_workspace_file_filters(
@@ -743,6 +919,7 @@ async def count_workspace_files(
         category=category,
         media_group=media_group,
         search=search,
+        person_id=person_id,
     )
     res = await session.execute(stmt)
     row = res.one()
@@ -756,7 +933,7 @@ async def update_workspace_file_metadata(
     req: StoredFileUpdateRequest,
     user: User | None = None,
 ) -> StoredFile:
-    """Atualiza metadados, pasta, classificação, tags ou lixeira de um arquivo do workspace."""
+    """Atualiza metadados, pasta, classificação, tags, vínculos N:N de pessoas ou lixeira de um arquivo do workspace."""
     stmt = select(StoredFile).where(
         StoredFile.id == file_id,
         StoredFile.workspace_id == workspace_id,
@@ -805,9 +982,20 @@ async def update_workspace_file_metadata(
         file.trashed_by_user_id = user.id if (trashed and user) else None
 
     session.add(file)
+    await session.flush()
+
+    if req.person_links is not None:
+        await _sync_file_person_links_internal(
+            session=session,
+            workspace_id=workspace_id,
+            file=file,
+            links_input=req.person_links,
+            user_id=user.id if user else None,
+        )
+
     await session.commit()
-    await session.refresh(file)
-    return file
+    reloaded = await get_stored_file(session, file.id)
+    return reloaded
 
 
 async def replace_workspace_file_content(
@@ -1058,6 +1246,7 @@ async def get_storage_explorer(
     module_key: str | None = None,
     search: str | None = None,
     media_group: str | None = None,
+    person_id: uuid.UUID | None = None,
 ) -> StorageExplorerResponse:
     """Retorna a árvore de diretórios, subpastas, arquivos, permissões efetivas e estatísticas do Gerenciador de Arquivos."""
     clean_scope = (scope or "shared").strip().lower()
@@ -1100,6 +1289,7 @@ async def get_storage_explorer(
 
     for f in all_files:
         f_scope = f.scope or ("module" if f.entity_type else "shared")
+        has_module_link = bool(f.entity_type or getattr(f, "person_links", None) or f_scope == "module")
         if f.is_trashed:
             if f_scope != "personal" or f.uploaded_by_user_id == user.id:
                 trash_bytes += f.file_size_bytes
@@ -1110,7 +1300,10 @@ async def get_storage_explorer(
                 personal_bytes += f.file_size_bytes
                 personal_files_count += 1
                 visible_active_files += 1
-        elif f.entity_type or f_scope == "module":
+                if has_module_link:
+                    module_bytes += f.file_size_bytes
+                    module_files_count += 1
+        elif f_scope == "module":
             module_bytes += f.file_size_bytes
             module_files_count += 1
             visible_active_files += 1
@@ -1118,6 +1311,9 @@ async def get_storage_explorer(
             shared_bytes += f.file_size_bytes
             shared_files_count += 1
             visible_active_files += 1
+            if has_module_link:
+                module_bytes += f.file_size_bytes
+                module_files_count += 1
 
     # Contadores por pasta (subpastas e arquivos não excluídos)
     subfolders_count_map: dict[uuid.UUID, int] = {}
@@ -1222,6 +1418,8 @@ async def get_storage_explorer(
     m_group = media_group.strip().lower() if media_group and media_group.strip() else None
 
     def _matches_file_filter(fi: StoredFile) -> bool:
+        if person_id and not _file_has_person(fi, person_id):
+            return False
         if m_group:
             ct = (fi.content_type or "").lower()
             if m_group == "image" and not ct.startswith("image/"):
@@ -1240,6 +1438,21 @@ async def get_storage_explorer(
             ):
                 return False
         if q_term:
+            person_tokens: list[str] = []
+            try:
+                for lk in getattr(fi, "person_links", None) or []:
+                    p_obj = getattr(lk, "person", None)
+                    if p_obj:
+                        if p_obj.name:
+                            person_tokens.append(p_obj.name)
+                        if p_obj.profile_name:
+                            person_tokens.append(p_obj.profile_name)
+                        if p_obj.doc_num:
+                            person_tokens.append(p_obj.doc_num)
+                    if lk.role_label:
+                        person_tokens.append(lk.role_label)
+            except Exception:
+                pass
             hay = " ".join(
                 filter(
                     None,
@@ -1250,6 +1463,7 @@ async def get_storage_explorer(
                         fi.category,
                         fi.entity_type,
                         " ".join(fi.tags or []),
+                        " ".join(person_tokens),
                     ],
                 )
             ).lower()
@@ -1280,12 +1494,20 @@ async def get_storage_explorer(
                 out_files.append(map_file_to_response(fi))
 
     elif clean_scope == "module":
-        # Agrupa arquivos vinculados a módulos (entity_type != None ou scope == 'module')
+        # Agrupa arquivos vinculados a módulos (entity_type != None, person_links ou scope == 'module')
         bucket_counts: dict[str, list[int]] = {}
         for fi in all_files:
             if fi.is_trashed:
                 continue
-            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
+            fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
+            if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
+                continue
+            has_p_links = bool(getattr(fi, "person_links", None))
+            mod_k = (
+                "pessoas"
+                if has_p_links and not fi.entity_type
+                else (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
+            )
             if not mod_k:
                 continue
             if mod_k not in bucket_counts:
@@ -1293,10 +1515,15 @@ async def get_storage_explorer(
             bucket_counts[mod_k][0] += 1
             bucket_counts[mod_k][1] += fi.file_size_bytes
 
-            if module_key and mod_k == module_key.strip().lower():
+            target_mk = module_key.strip().lower() if module_key else None
+            matches_mod = (
+                (target_mk == mod_k)
+                or (target_mk == "pessoas" and has_p_links)
+            )
+            if target_mk and matches_mod:
                 if _matches_file_filter(fi):
                     out_files.append(map_file_to_response(fi))
-            elif not module_key and (q_term or m_group):
+            elif not target_mk and (q_term or m_group or person_id):
                 if _matches_file_filter(fi):
                     out_files.append(map_file_to_response(fi))
 
@@ -1344,7 +1571,12 @@ async def get_storage_explorer(
                     )
                     if not fl_p.can_view:
                         continue
-            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
+            has_p_links = bool(getattr(fi, "person_links", None))
+            mod_k = (
+                "pessoas"
+                if has_p_links and not fi.entity_type
+                else (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
+            )
             if mod_k:
                 if mod_k not in bucket_counts_home:
                     bucket_counts_home[mod_k] = [0, 0]
@@ -1397,9 +1629,9 @@ async def get_storage_explorer(
             elif clean_scope == "shared":
                 if fi_scope == "personal":
                     continue
-                if folder_id is None and fi.entity_type and fi.folder_id is None:
-                    # Mantém raiz de Compartilhados limpa mostrando anexos de módulos apenas se estiverem em pasta ou busca
-                    if not q_term and not m_group:
+                if fi_scope == "module" and folder_id is None and fi.folder_id is None:
+                    # Mantém raiz de Compartilhados limpa mostrando anexos exclusivos de módulos apenas em pasta ou busca
+                    if not q_term and not m_group and not person_id:
                         continue
             elif clean_scope == "all":
                 if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
@@ -1414,7 +1646,7 @@ async def get_storage_explorer(
                     if not fl_p.can_view:
                         continue
 
-            if q_term or m_group:
+            if q_term or m_group or person_id:
                 if folder_id and fi.folder_id != folder_id:
                     continue
                 if _matches_file_filter(fi):
@@ -1493,6 +1725,7 @@ async def create_text_file(
         description=req.description,
         folder_id=req.folder_id,
         scope=scope,
+        person_links=req.person_links,
     )
     return map_file_to_response(stored)
 
@@ -2029,3 +2262,197 @@ async def resolve_public_share_download(
         return zip_bytes, "application/zip", f"{sanitize_filename(link.folder.name)}.zip"
 
     raise NotFoundException(message="Conteúdo compartilhado não encontrado.")
+
+
+# =============================================================================
+# VÍNCULO BIDIRECIONAL N:N DE DOCUMENTOS / ARQUIVOS A PESSOAS (StorageFilePersonLink)
+# =============================================================================
+
+
+async def set_workspace_file_persons(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    links: list[StorageFilePersonLinkInput],
+    user: User | None = None,
+) -> StoredFile:
+    """Define a lista completa de Pessoas vinculadas a um arquivo (preservando escopo e pasta)."""
+    stmt = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    file = res.scalar_one_or_none()
+    if not file:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+
+    await _sync_file_person_links_internal(
+        session=session,
+        workspace_id=workspace_id,
+        file=file,
+        links_input=links,
+        user_id=user.id if user else None,
+    )
+    await session.commit()
+    return await get_stored_file(session, file.id)
+
+
+async def upsert_workspace_file_person_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    link_in: StorageFilePersonLinkInput,
+    user: User | None = None,
+) -> StoredFile:
+    """Adiciona ou atualiza o vínculo de uma Pessoa específica com um documento."""
+    stmt = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    file = res.scalar_one_or_none()
+    if not file:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+
+    person = await session.scalar(
+        select(PessoasPerson).where(
+            PessoasPerson.id == link_in.person_id,
+            PessoasPerson.workspace_id == workspace_id,
+        )
+    )
+    if not person:
+        raise NotFoundException(message="Pessoa não encontrada neste workspace.")
+
+    existing = await session.scalar(
+        select(StorageFilePersonLink).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file.id,
+            StorageFilePersonLink.person_id == person.id,
+        )
+    )
+    clean_role = link_in.role_label.strip() if link_in.role_label and link_in.role_label.strip() else None
+    clean_notes = link_in.notes.strip() if link_in.notes and link_in.notes.strip() else None
+    if existing:
+        existing.role_label = clean_role
+        existing.expires_at = link_in.expires_at
+        existing.notes = clean_notes
+        session.add(existing)
+    else:
+        session.add(
+            StorageFilePersonLink(
+                workspace_id=workspace_id,
+                file_id=file.id,
+                person_id=person.id,
+                role_label=clean_role,
+                expires_at=link_in.expires_at,
+                notes=clean_notes,
+                created_by_user_id=user.id if user else None,
+            )
+        )
+
+    if not file.entity_type or file.entity_type == "general":
+        file.entity_type = "pessoas"
+        file.entity_id = str(person.id)
+        session.add(file)
+
+    await session.commit()
+    return await get_stored_file(session, file.id)
+
+
+async def remove_workspace_file_person_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    person_id: uuid.UUID,
+) -> StoredFile:
+    """Remove o vínculo entre uma Pessoa e um documento."""
+    stmt = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    file = res.scalar_one_or_none()
+    if not file:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+
+    existing = await session.scalar(
+        select(StorageFilePersonLink).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file_id,
+            StorageFilePersonLink.person_id == person_id,
+        )
+    )
+    if existing:
+        await session.delete(existing)
+        await session.flush()
+        session.expire(file, ["person_links"])
+
+    remaining_res = await session.execute(
+        select(StorageFilePersonLink.person_id).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file_id,
+        )
+    )
+    remaining_pids = list(remaining_res.scalars().all())
+    if not remaining_pids and file.entity_type in ("pessoas", "person"):
+        file.entity_type = None
+        file.entity_id = None
+        session.add(file)
+    elif remaining_pids and file.entity_type in ("pessoas", "person"):
+        file.entity_id = str(remaining_pids[0])
+        session.add(file)
+
+    await session.commit()
+    return await get_stored_file(session, file.id)
+
+
+async def list_person_linked_files(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    user: User,
+    membership: WorkspaceMember | None = None,
+) -> list[StoredFileResponse]:
+    """Lista os documentos vinculados a uma Pessoa respeitando a privacidade de escopo (personal vs shared)."""
+    folders_res = await session.execute(
+        select(StorageFolder).where(StorageFolder.workspace_id == workspace_id)
+    )
+    folders_by_id = {f.id: f for f in folders_res.scalars().all()}
+
+    link_subq = select(StorageFilePersonLink.file_id).where(
+        StorageFilePersonLink.workspace_id == workspace_id,
+        StorageFilePersonLink.person_id == person_id,
+    )
+    stmt = (
+        select(StoredFile)
+        .where(
+            StoredFile.workspace_id == workspace_id,
+            StoredFile.is_trashed.is_(False),
+            or_(
+                StoredFile.id.in_(link_subq),
+                (StoredFile.entity_type == "pessoas") & (StoredFile.entity_id == str(person_id)),
+            ),
+        )
+        .order_by(func.coalesce(StoredFile.updated_at, StoredFile.created_at).desc(), StoredFile.created_at.desc())
+    )
+    res = await session.execute(stmt)
+    files = list(res.scalars().all())
+
+    out: list[StoredFileResponse] = []
+    for fi in files:
+        fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
+        # Regra de Privacidade (Meus Arquivos vs Compartilhados):
+        # Arquivos em Meus Arquivos (personal) só são visíveis ao dono do arquivo
+        if fi_scope == "personal" and fi.uploaded_by_user_id != user.id and not user.is_superuser:
+            continue
+        if fi.folder_id:
+            parent_fl = folders_by_id.get(fi.folder_id)
+            if parent_fl:
+                fl_p = resolve_folder_permissions(
+                    parent_fl, folders_by_id, user, membership, scope=parent_fl.scope
+                )
+                if not fl_p.can_view:
+                    continue
+        out.append(map_file_to_response(fi))
+    return out
+

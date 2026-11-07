@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.storage.schemas import (
+    StorageFilePersonLinkInput,
     StorageFolderCreateRequest,
     StorageShareLinkCreateRequest,
     StorageTextFileCreateRequest,
@@ -22,6 +23,7 @@ from src.slices.storage.service import (
     is_text_editable_file,
     map_file_to_response,
     read_text_file_content,
+    set_workspace_file_persons,
     update_text_file_content,
 )
 from src.slices.workspaces.models import WorkspaceMember
@@ -186,6 +188,35 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
                     "description": "Limite máximo de downloads",
                 },
             },
+        },
+    },
+    {
+        "name": "link_storage_file_persons",
+        "description": "Vincula uma ou mais Pessoas (do módulo Pessoas) a um documento/arquivo pelo código ARQ-XXXX ou file_id, permitindo informar opcionalmente o papel no documento (role_label) e data de validade (expires_at YYYY-MM-DD).",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto do arquivo (ex: ARQ-7F3A) ou UUID",
+                },
+                "links": {
+                    "type": "array",
+                    "description": "Lista de Pessoas a vincular ao arquivo",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "person_id": {"type": "string", "description": "UUID da Pessoa"},
+                            "role_label": {"type": "string", "description": "Papel opcional (ex: Titular, Contratante, Contratada)"},
+                            "expires_at": {"type": "string", "description": "Data de validade opcional (YYYY-MM-DD)"},
+                            "notes": {"type": "string", "description": "Observação opcional"},
+                        },
+                        "required": ["person_id"],
+                    },
+                },
+            },
+            "required": ["code", "links"],
         },
     },
 ]
@@ -373,6 +404,31 @@ async def execute_slice_tool(
         return {
             "content": [
                 {"type": "text", "text": json.dumps(link.model_dump(mode="json"), indent=2)}
+            ]
+        }
+
+    if tool_name == "link_storage_file_persons":
+        raw_ref = str(arguments.get("code") or arguments.get("file_id") or "").strip()
+        stored = await get_workspace_file_by_code(
+            session=session,
+            workspace_id=workspace_id,
+            code_or_id=raw_ref,
+        )
+        raw_links = arguments.get("links") or []
+        parsed_links: list[StorageFilePersonLinkInput] = []
+        for item in raw_links:
+            if isinstance(item, dict) and item.get("person_id"):
+                parsed_links.append(StorageFilePersonLinkInput(**item))
+        updated = await set_workspace_file_persons(
+            session=session,
+            workspace_id=workspace_id,
+            file_id=stored.id,
+            links=parsed_links,
+            user=user,
+        )
+        return {
+            "content": [
+                {"type": "text", "text": json.dumps(map_file_to_response(updated).model_dump(mode="json"), indent=2)}
             ]
         }
 
