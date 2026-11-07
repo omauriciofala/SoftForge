@@ -63,7 +63,7 @@ type TerminalAppSlice =
   | "console"
   | "hermes"
   | "agy"
-  | "servidor"
+  | "bash"
   | "comandos"
   | "perfis";
 
@@ -144,8 +144,8 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
   if (["agy", "antigravity", "agy-cli"].includes(raw)) {
     return "agy";
   }
-  if (["servidor", "containers", "infra", "host-bash", "docker"].includes(raw)) {
-    return "servidor";
+  if (["bash", "servidor", "containers", "infra", "host-bash", "docker"].includes(raw)) {
+    return "bash";
   }
   if (["comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
     return "comandos";
@@ -321,7 +321,7 @@ export const TerminalView: React.FC = () => {
     activeSlice === "console" ||
     activeSlice === "hermes" ||
     activeSlice === "agy" ||
-    activeSlice === "servidor";
+    activeSlice === "bash";
 
   const [catalog, setCatalog] = useState<TerminalCatalogResponse | null>(null);
   const [sessions, setSessions] = useState<TerminalSessionItem[]>([]);
@@ -373,7 +373,7 @@ export const TerminalView: React.FC = () => {
   const reconnectCounterRef = useRef<number>(0);
   const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
 
-  // Sessões visíveis de acordo com a fatia ativa (Console = todas, Hermes = hermes, Agy = agy, Servidor = host_bash/container_shell)
+  // Sessões visíveis de acordo com a fatia ativa (Console = todas, Hermes = hermes, Agy = agy, Bash = host_bash)
   const visibleSessions = useMemo(() => {
     if (activeSlice === "hermes") {
       return sessions.filter((s) => s.profile === "hermes");
@@ -381,10 +381,8 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "agy") {
       return sessions.filter((s) => s.profile === "agy");
     }
-    if (activeSlice === "servidor") {
-      return sessions.filter(
-        (s) => s.profile === "host_bash" || s.profile === "container_shell"
-      );
+    if (activeSlice === "bash") {
+      return sessions.filter((s) => s.profile === "host_bash");
     }
     return sessions;
   }, [sessions, activeSlice]);
@@ -398,8 +396,8 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "agy") {
       return all.filter((p) => p.id === "agy");
     }
-    if (activeSlice === "servidor") {
-      return all.filter((p) => p.id === "host_bash" || p.id === "container_shell");
+    if (activeSlice === "bash") {
+      return all.filter((p) => p.id === "host_bash");
     }
     return all;
   }, [catalog, activeSlice]);
@@ -1122,7 +1120,7 @@ export const TerminalView: React.FC = () => {
           ? "hermes"
           : activeSlice === "agy"
             ? "agy"
-            : activeSlice === "servidor"
+            : activeSlice === "bash"
               ? "host_bash"
               : "hermes");
       const meta = catalog?.profiles.find((p) => p.id === targetProf);
@@ -1140,27 +1138,35 @@ export const TerminalView: React.FC = () => {
     autoSpawnedSliceRef.current = null;
   }, [activeSlice]);
 
-  // Zero-click auto-spawn ao abrir os menus dedicados `/app/terminal/hermes` ou `/app/terminal/agy`
+  // Zero-click auto-spawn ao abrir os menus dedicados `/app/terminal/hermes`, `/app/terminal/agy` ou `/app/terminal/bash`
   useEffect(() => {
     if (
       !hasLoadedCatalog ||
       isLoading ||
       isSpawning ||
-      (activeSlice !== "hermes" && activeSlice !== "agy")
+      (activeSlice !== "hermes" && activeSlice !== "agy" && activeSlice !== "bash")
     ) {
       return;
     }
     if (visibleSessions.length === 0 && autoSpawnedSliceRef.current !== activeSlice) {
       autoSpawnedSliceRef.current = activeSlice;
       const targetProfile: TerminalProfileType =
-        activeSlice === "hermes" ? "hermes" : "agy";
+        activeSlice === "hermes"
+          ? "hermes"
+          : activeSlice === "agy"
+            ? "agy"
+            : "host_bash";
       const profileMeta = catalog?.profiles.find((p) => p.id === targetProfile);
       const defaultCwd =
         profileMeta?.default_cwd ||
         (targetProfile === "hermes" ? "/home/mol" : "/home/mol/Dev/CoreDebian");
       const defaultLabel =
         profileMeta?.label ||
-        (targetProfile === "hermes" ? "Hermes Agent TUI" : "Antigravity CLI (agy)");
+        (targetProfile === "hermes"
+          ? "Hermes Agent TUI"
+          : targetProfile === "agy"
+            ? "Antigravity CLI (agy)"
+            : "Bash Host (agy1)");
       void handleSpawnSession(targetProfile, defaultCwd, defaultLabel, false);
     }
   }, [
@@ -1945,15 +1951,15 @@ export const TerminalView: React.FC = () => {
   }
 
   // =========================================================================
-  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `servidor`)
+  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `bash`)
   // =========================================================================
   const sliceHeaderLabel =
     activeSlice === "hermes"
       ? "Hermes TUI"
       : activeSlice === "agy"
         ? "Agy (Antigravity)"
-        : activeSlice === "servidor"
-          ? "Servidor & Containers"
+        : activeSlice === "bash"
+          ? "Bash Host (agy1)"
           : "Console PTY";
 
   return (
@@ -1974,7 +1980,7 @@ export const TerminalView: React.FC = () => {
                 <IconRobot className="h-4 w-4" />
               ) : activeSlice === "agy" ? (
                 <IconSparkles className="h-4 w-4" />
-              ) : activeSlice === "servidor" ? (
+              ) : activeSlice === "bash" ? (
                 <IconServer className="h-4 w-4" />
               ) : (
                 <IconTerminal2 className="h-4 w-4" />
@@ -2210,7 +2216,7 @@ export const TerminalView: React.FC = () => {
                     <IconRobot className="h-6 w-6" />
                   ) : activeSlice === "agy" ? (
                     <IconSparkles className="h-6 w-6" />
-                  ) : activeSlice === "servidor" ? (
+                  ) : activeSlice === "bash" ? (
                     <IconServer className="h-6 w-6" />
                   ) : (
                     <IconTerminal2 className="h-6 w-6" />
@@ -2222,8 +2228,8 @@ export const TerminalView: React.FC = () => {
                       ? "Hermes Agent TUI (hermes --tui)"
                       : activeSlice === "agy"
                         ? "Antigravity CLI (agy)"
-                        : activeSlice === "servidor"
-                          ? "Servidor Host (agy1) & Containers"
+                        : activeSlice === "bash"
+                          ? "Bash Host (agy1)"
                           : "Central de Terminais PTY & Agentes (agy1)"}
                   </h2>
                   <p className="text-xs text-muted-foreground">
@@ -2231,8 +2237,8 @@ export const TerminalView: React.FC = () => {
                       ? "Terminal interativo oficial do Hermes Agent conectado ao gateway local do servidor agy1."
                       : activeSlice === "agy"
                         ? "Assistente de código Antigravity CLI no servidor agy1 com escolha de diretório de projeto."
-                        : activeSlice === "servidor"
-                          ? "Inicie um shell Bash no servidor agy1 ou dentro do container da API com persistência de estado PTY."
+                        : activeSlice === "bash"
+                          ? "Shell Bash interativo no servidor agy1 com persistência de estado PTY."
                           : "Sessões POSIX PTY persistentes com RingBuffer de 1 MiB, aceleração WebGL (@xterm/xterm) e reconexão automática."}
                   </p>
                 </div>

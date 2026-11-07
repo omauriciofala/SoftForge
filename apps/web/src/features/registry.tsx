@@ -280,12 +280,12 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     customShellLayout: true,
   },
-  terminal_servidor: {
-    id: "terminal_servidor",
+  terminal_bash: {
+    id: "terminal_bash",
     appId: "terminal",
-    slug: "servidor",
-    aliases: ["containers", "infra", "host-bash", "docker"],
-    label: "Servidor & Containers",
+    slug: "bash",
+    aliases: ["servidor", "containers", "infra", "host-bash", "docker"],
+    label: "Bash",
     icon: IconServer,
     exportName: "TerminalView",
     category: "addon",
@@ -1245,7 +1245,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     const virtualTerminalIds = [
       "terminal_hermes",
       "terminal_agy",
-      "terminal_servidor",
+      "terminal_bash",
       "terminal_comandos",
       "terminal_perfis",
     ];
