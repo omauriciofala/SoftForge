@@ -160,7 +160,8 @@ const SLICE_LABELS_FALLBACK: Record<string, string> = {
   apikeys: "Chaves de API",
   members: "Equipe & RBAC",
   storage: "Arquivos & Storage",
-  themes: "Temas & Cores",
+  tenant_branding: "Empresa",
+  themes: "Aparência",
   design_system: "Design.md & UI",
   profile: "Meu Perfil",
 };

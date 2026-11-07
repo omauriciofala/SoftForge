@@ -1,21 +1,65 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  IconCheck,
+  IconChevronDown,
+  IconChevronUp,
+  IconCode,
+  IconCpu,
+  IconDeviceFloppy,
+  IconLogin,
+  IconPalette,
+  IconPhoto,
+  IconRefresh,
+  IconSquare,
+  IconTypography,
+} from "@tabler/icons-react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { ClearableInput } from "@/components/ui/clearable-input";
 import { PageHeader } from "@/components/ui/page-header";
+import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
-import { IconTypography } from "@tabler/icons-react";
-import {
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Code2,
-  Cpu,
-  Square,
-} from "lucide-react";
+import { type FeatureMetadata, type SubNavGroup } from "@/features/registry";
+import { type TenantProfileData } from "@/features/tenant_branding/TenantBrandingView";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+
+export const APPEARANCE_SUB_NAV: SubNavGroup[] = [
+  {
+    id: "aparencia-sistema",
+    label: "Aparência",
+    items: [
+      {
+        id: "cores",
+        title: "Tema & Cores",
+        summary: "Cor primária, cantos, escala de fonte e CSS",
+        icon: IconPalette,
+      },
+      {
+        id: "login",
+        title: "Tela de Login",
+        summary: "Slogan, capa de fundo, opções e pré-visualização",
+        icon: IconLogin,
+      },
+    ],
+  },
+];
+
+export const FEATURE_META: Partial<FeatureMetadata> = {
+  id: "themes",
+  appId: "core",
+  slug: "temas",
+  aliases: ["aparencia", "themes", "cores"],
+  label: "Aparência",
+  icon: IconPalette,
+  category: "core",
+  order: 110,
+  showInSidebar: true,
+  subNavSearchPlaceholder: "Filtrar seção de aparência...",
+  subNav: APPEARANCE_SUB_NAV,
+};
 
 const COLOR_PRESETS = [
   { name: "Blue (Oficial)", color: "#2563eb" },
@@ -55,9 +99,15 @@ function parseFontScaleToPct(scaleStr: string | undefined | null): number {
 }
 
 export const ThemesView: React.FC = () => {
-  const { activeTheme, systemThemes, updateTheme } = useTheme();
+  const { activeTheme, systemThemes, updateTheme, refreshTheme } = useTheme();
+  const { activeWorkspace } = useWorkspaces();
   const { user } = useAuth();
-  const { navigate } = useRouter();
+  const { segments, navigate } = useRouter();
+
+  const activeSection = useMemo(() => {
+    const sub = (segments[1] || "cores").toLowerCase();
+    return sub === "login" ? "login" : "cores";
+  }, [segments]);
 
   const [selectedSlug, setSelectedSlug] = useState(activeTheme?.theme_slug || "default-react");
   const [primaryColor, setPrimaryColor] = useState(
@@ -85,6 +135,23 @@ export const ThemesView: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  // Estado da subseção Tela de Login (/temas/login)
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSavedOk, setProfileSavedOk] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [tenantProfile, setTenantProfile] = useState<TenantProfileData | null>(null);
+  const [loginHeadline, setLoginHeadline] = useState(
+    "Gestão Integrada de Operações, Suprimentos e Finanças"
+  );
+  const [loginSubtitle, setLoginSubtitle] = useState(
+    "Acesse sua conta corporativa para gerenciar processos, equipes e indicadores."
+  );
+  const [loginBgUrl, setLoginBgUrl] = useState("");
+  const [allowPublicRegister, setAllowPublicRegister] = useState(false);
+  const [showDocsLink, setShowDocsLink] = useState(false);
+  const bgInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (activeTheme) {
       setSelectedSlug(activeTheme.theme_slug || "default-react");
@@ -111,6 +178,39 @@ export const ThemesView: React.FC = () => {
       }
     }
   }, [activeTheme]);
+
+  const loadTenantProfile = useCallback(async () => {
+    if (!activeWorkspace?.id) return;
+    setProfileLoading(true);
+    setProfileError(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<TenantProfileData>(
+        `/api/v1/workspaces/${activeWorkspace.id}/tenant-profile`
+      );
+      const d = res.data;
+      setTenantProfile(d);
+      setLoginHeadline(
+        d.login_headline || "Gestão Integrada de Operações, Suprimentos e Finanças"
+      );
+      setLoginSubtitle(
+        d.login_subtitle ||
+          "Acesse sua conta corporativa para gerenciar processos, equipes e indicadores."
+      );
+      setLoginBgUrl(d.login_bg_url || "");
+      setAllowPublicRegister(Boolean(d.allow_public_register));
+      setShowDocsLink(Boolean(d.show_docs_link));
+    } catch (err: any) {
+      setProfileError(
+        err?.response?.data?.message || "Erro ao carregar configurações do login."
+      );
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [activeWorkspace?.id]);
+
+  useEffect(() => {
+    loadTenantProfile();
+  }, [loadTenantProfile]);
 
   const handleFontScaleChange = (nextPct: number) => {
     const clamped = Math.min(125, Math.max(85, nextPct));
@@ -161,23 +261,341 @@ export const ThemesView: React.FC = () => {
     }
   };
 
+  const handleImageFile = (
+    file: File | undefined,
+    onLoaded: (dataUri: string) => void
+  ) => {
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setProfileError("A imagem deve ter no máximo 2 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        onLoaded(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveLoginAppearance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspace?.id) return;
+    setProfileSaving(true);
+    setProfileSavedOk(false);
+    setProfileError(null);
+    try {
+      const payload: TenantProfileData = {
+        trade_name: tenantProfile?.trade_name || activeWorkspace.name,
+        legal_name:
+          tenantProfile?.legal_name ||
+          tenantProfile?.trade_name ||
+          activeWorkspace.name,
+        cnpj: tenantProfile?.cnpj || null,
+        logo_url: tenantProfile?.logo_url || logoUrl || null,
+        login_headline:
+          loginHeadline.trim() ||
+          "Gestão Integrada de Operações, Suprimentos e Finanças",
+        login_subtitle:
+          loginSubtitle.trim() ||
+          "Acesse sua conta corporativa para gerenciar processos, equipes e indicadores.",
+        login_bg_url: loginBgUrl.trim() || null,
+        support_email: tenantProfile?.support_email || null,
+        support_phone: tenantProfile?.support_phone || null,
+        website_url: tenantProfile?.website_url || null,
+        allow_public_register: allowPublicRegister,
+        show_docs_link: showDocsLink,
+      };
+
+      const res = await AXIOS_INSTANCE.put<TenantProfileData>(
+        `/api/v1/workspaces/${activeWorkspace.id}/tenant-profile`,
+        payload
+      );
+      setTenantProfile(res.data);
+      await refreshTheme();
+      setProfileSavedOk(true);
+      setTimeout(() => setProfileSavedOk(false), 3000);
+    } catch (err: any) {
+      setProfileError(
+        err?.response?.data?.message || "Não foi possível salvar a tela de login."
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   const handleSwitchThemeSlug = (slug: string) => {
     setSelectedSlug(slug);
   };
 
-  const currentEngine = systemThemes.find((t) => t.slug === selectedSlug) || systemThemes[0];
+  const currentEngine =
+    systemThemes.find((t) => t.slug === selectedSlug) || systemThemes[0];
+
+  const previewTradeName = tenantProfile?.trade_name || activeWorkspace?.name || "Rede Pronta";
+  const previewLegalName = tenantProfile?.legal_name || previewTradeName;
+  const previewLogoUrl = tenantProfile?.logo_url || logoUrl || "";
+
+  if (activeSection === "login") {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="Tela de Login"
+          subtitle="Textos, capa de fundo e opções exibidos na tela de entrada."
+          actions={
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={loadTenantProfile}
+                disabled={profileLoading}
+              >
+                <IconRefresh
+                  size={15}
+                  className={profileLoading ? "animate-spin" : ""}
+                />
+                <span>Atualizar</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSaveLoginAppearance}
+                disabled={profileSaving}
+              >
+                <IconDeviceFloppy size={15} />
+                <span>{profileSaving ? "Salvando..." : "Salvar"}</span>
+              </Button>
+            </div>
+          }
+        />
+
+        {profileSavedOk && (
+          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <IconCheck size={15} />
+            <span>Aparência da tela de login atualizada.</span>
+          </div>
+        )}
+
+        {profileError && (
+          <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-xs font-medium text-destructive">
+            {profileError}
+          </div>
+        )}
+
+        <form
+          onSubmit={handleSaveLoginAppearance}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6"
+        >
+          <div className="lg:col-span-7 space-y-6">
+            <Card className="border-border">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm flex items-center gap-2">
+                  <IconLogin size={16} className="text-primary" />
+                  <span>Personalização da Tela de Login</span>
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Textos do painel institucional à esquerda e opções de acesso na tela de entrada.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Slogan / Título Principal
+                  </label>
+                  <ClearableInput
+                    value={loginHeadline}
+                    onChange={(e) => setLoginHeadline(e.target.value)}
+                    onClear={() => setLoginHeadline("")}
+                    placeholder="Gestão Integrada de Operações, Suprimentos e Finanças"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Mensagem de Apoio
+                  </label>
+                  <ClearableInput
+                    value={loginSubtitle}
+                    onChange={(e) => setLoginSubtitle(e.target.value)}
+                    onClear={() => setLoginSubtitle("")}
+                    placeholder="Acesse sua conta corporativa para gerenciar processos, equipes e indicadores."
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Imagem de Capa do Painel Esquerdo (Opcional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={bgInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleImageFile(e.target.files?.[0], setLoginBgUrl);
+                        e.target.value = "";
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => bgInputRef.current?.click()}
+                    >
+                      <IconPhoto size={14} />
+                      <span>Enviar Capa</span>
+                    </Button>
+                    <div className="flex-1">
+                      <ClearableInput
+                        value={loginBgUrl.startsWith("data:") ? "" : loginBgUrl}
+                        onChange={(e) => setLoginBgUrl(e.target.value)}
+                        onClear={() => setLoginBgUrl("")}
+                        placeholder={
+                          loginBgUrl.startsWith("data:")
+                            ? "Imagem de capa enviada por arquivo"
+                            : "URL da imagem de fundo (https://...)"
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+                    <span className="text-xs text-muted-foreground">
+                      Exibir "Registre-se" no login
+                    </span>
+                    <Switch
+                      checked={allowPublicRegister}
+                      onCheckedChange={setAllowPublicRegister}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+                    <span className="text-xs text-muted-foreground">
+                      Exibir link do Manual no login
+                    </span>
+                    <Switch checked={showDocsLink} onCheckedChange={setShowDocsLink} />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="lg:col-span-5">
+            <Card className="border-border sticky top-20">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm">Pré-visualização do Login</CardTitle>
+                <CardDescription className="text-xs">
+                  Simulação em tempo real da tela <code>/login</code>.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="overflow-hidden rounded-xl border border-border shadow-md grid grid-cols-12 min-h-[340px]">
+                  <div
+                    className="col-span-5 relative flex flex-col justify-between p-4 text-white overflow-hidden"
+                    style={{
+                      backgroundColor: primaryColor,
+                      backgroundImage: loginBgUrl
+                        ? `linear-gradient(135deg, rgba(15,23,42,0.82), rgba(15,23,42,0.68)), url(${loginBgUrl})`
+                        : `linear-gradient(145deg, ${primaryColor}, #0f172a)`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      {previewLogoUrl ? (
+                        <div className="h-8 w-8 rounded-lg bg-white/95 p-1 flex items-center justify-center shrink-0 shadow-xs">
+                          <img
+                            src={previewLogoUrl}
+                            alt="Logo"
+                            className="h-full w-full object-contain"
+                          />
+                        </div>
+                      ) : (
+                        <div className="h-8 w-8 rounded-lg bg-white/20 flex items-center justify-center font-bold text-xs shrink-0">
+                          {previewTradeName.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate leading-tight">
+                          {previewTradeName}
+                        </div>
+                        <div className="text-[10px] text-white/75 truncate">
+                          {previewLegalName}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 my-4">
+                      <div className="text-xs font-bold leading-snug">
+                        {loginHeadline || "Gestão Integrada de Operações"}
+                      </div>
+                      <div className="text-[10px] text-white/80 leading-relaxed line-clamp-3">
+                        {loginSubtitle || "Acesse sua conta corporativa."}
+                      </div>
+                    </div>
+
+                    <div className="text-[9px] text-white/70 truncate">
+                      {tenantProfile?.cnpj
+                        ? `CNPJ ${tenantProfile.cnpj}`
+                        : tenantProfile?.website_url || tenantProfile?.support_email || ""}
+                    </div>
+                  </div>
+
+                  <div className="col-span-7 bg-card p-4 flex flex-col justify-center space-y-3">
+                    <div>
+                      <div className="text-xs font-bold text-foreground">
+                        Acessar {previewTradeName}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground">
+                        Informe suas credenciais corporativas
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="h-6 rounded border border-border bg-muted/30 px-2 flex items-center text-[10px] text-muted-foreground">
+                        usuario@empresa.com
+                      </div>
+                      <div className="h-6 rounded border border-border bg-muted/30 px-2 flex items-center text-[10px] text-muted-foreground">
+                        ••••••••
+                      </div>
+                      <div
+                        className="h-6 rounded text-white text-[10px] font-semibold flex items-center justify-center"
+                        style={{ backgroundColor: primaryColor }}
+                      >
+                        Entrar
+                      </div>
+                    </div>
+                    {(tenantProfile?.support_email || tenantProfile?.support_phone) && (
+                      <div className="pt-2 border-t border-border text-[9px] text-muted-foreground truncate">
+                        Suporte:{" "}
+                        {tenantProfile?.support_email || tenantProfile?.support_phone}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Temas & White-Labeling Agnóstico"
-        subtitle="Personalização global de cores, bordas, fontes e marca."
+        title="Aparência"
+        subtitle="Personalização global de cores, bordas, fontes e estilo."
       />
 
       {savedSuccess && (
         <div className="bg-green-500/10 border border-green-500/30 text-green-700 dark:text-green-300 p-3 rounded-lg text-xs flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-green-500" />
-          <span>Configurações visuais salvas e propagadas dinamicamente para os Design Tokens do tenant!</span>
+          <IconCheck size={16} className="text-green-500" />
+          <span>
+            Configurações visuais salvas e propagadas dinamicamente para os Design Tokens do tenant!
+          </span>
         </div>
       )}
 
@@ -186,7 +604,7 @@ export const ThemesView: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center space-x-3">
             <div className="p-2 rounded-md bg-primary/10 text-primary">
-              <Cpu className="h-4 w-4" />
+              <IconCpu size={16} />
             </div>
             <div>
               <div className="flex items-center space-x-2">
@@ -198,7 +616,10 @@ export const ThemesView: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                <code>{currentEngine?.slug || selectedSlug}</code> • v{currentEngine?.version || "1.0.0"} • {currentEngine?.description || "Motor oficial padrão em React 18, Vite e Tailwind CSS"}
+                <code>{currentEngine?.slug || selectedSlug}</code> • v
+                {currentEngine?.version || "1.0.0"} •{" "}
+                {currentEngine?.description ||
+                  "Motor oficial padrão em React 18, Vite e Tailwind CSS"}
               </p>
             </div>
           </div>
@@ -212,14 +633,13 @@ export const ThemesView: React.FC = () => {
           >
             <span>{showEngineDetails ? "Ocultar Motores" : "Alternar Motor"}</span>
             {showEngineDetails ? (
-              <ChevronUp className="h-3.5 w-3.5" />
+              <IconChevronUp size={14} />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
+              <IconChevronDown size={14} />
             )}
           </Button>
         </div>
 
-        {/* Detalhes expandidos sob demanda */}
         {showEngineDetails && (
           <div className="pt-3 border-t border-border/60 grid grid-cols-1 md:grid-cols-2 gap-3 animate-in fade-in duration-200">
             {systemThemes.map((theme) => {
@@ -238,7 +658,7 @@ export const ThemesView: React.FC = () => {
                     <div>
                       <div className="font-semibold text-foreground flex items-center gap-1.5">
                         {theme.name}
-                        {isSelected && <Check className="h-3.5 w-3.5 text-primary" />}
+                        {isSelected && <IconCheck size={14} className="text-primary" />}
                       </div>
                       <div className="text-[10px] text-muted-foreground font-mono mt-0.5">
                         {theme.slug} • v{theme.version}
@@ -261,14 +681,13 @@ export const ThemesView: React.FC = () => {
       {/* Customização de White-Labeling */}
       <Card className="border-border">
         <CardHeader>
-          <CardTitle className="text-lg">Customização de Identidade Visual (Tenant)</CardTitle>
+          <CardTitle className="text-lg">Tema & Cores do Sistema</CardTitle>
           <CardDescription className="text-xs">
-            Ajuste a cor primária, o arredondamento dos cantos e a marca. Os Design Tokens Universais (<code>--sf-*</code>) serão atualizados em tempo real.
+            Ajuste a cor primária, o arredondamento dos cantos e a escala de fonte. Os Design Tokens (<code>--sf-*</code>) são atualizados em tempo real.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSaveTheme} className="space-y-6">
-            {/* Seletor de Cores */}
             <div className="space-y-3">
               <label className="text-xs font-normal text-muted-foreground block">
                 Cor Primária do Tenant
@@ -288,7 +707,7 @@ export const ThemesView: React.FC = () => {
                     />
                     <span>{p.name}</span>
                     {primaryColor.toLowerCase() === p.color.toLowerCase() && (
-                      <Check className="h-3 w-3 ml-1" />
+                      <IconCheck size={12} className="ml-1" />
                     )}
                   </button>
                 ))}
@@ -306,11 +725,10 @@ export const ThemesView: React.FC = () => {
               </div>
             </div>
 
-            {/* Intensidade do Arredondamento dos Cantos */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-normal text-muted-foreground flex items-center gap-1.5">
-                  <Square className="h-4 w-4" />
+                  <IconSquare size={16} />
                   Intensidade do Arredondamento dos Cantos (Border Radius)
                 </label>
                 <div className="flex items-center gap-2">
@@ -352,7 +770,6 @@ export const ThemesView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Mini preview do canto */}
                 <div className="flex flex-col items-center gap-1 pl-3 border-l border-border/60">
                   <div
                     className="w-10 h-10 bg-primary/20 border-2 border-primary flex items-center justify-center transition-all duration-150"
@@ -363,12 +780,8 @@ export const ThemesView: React.FC = () => {
                   <span className="text-[10px] font-mono text-muted-foreground">{radiusPx}px</span>
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Controla o arredondamento dos elementos no site inteiro (cards, botões, inputs, modais e abas). Ao selecionar <code>0px</code>, todos os cantos ficam 100% quadrados.
-              </p>
             </div>
 
-            {/* Escala Global de Tipografia / Tamanho das Fontes */}
             <div className="space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <label className="text-xs font-normal text-muted-foreground flex items-center gap-1.5">
@@ -416,7 +829,6 @@ export const ThemesView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Mini preview da escala de fonte */}
                 <div className="flex flex-col items-center gap-1 pl-3 border-l border-border/60">
                   <div className="w-10 h-10 rounded-md bg-primary/20 border-2 border-primary flex items-center justify-center transition-all duration-150">
                     <span
@@ -426,11 +838,13 @@ export const ThemesView: React.FC = () => {
                       Aa
                     </span>
                   </div>
-                  <span className="text-[10px] font-mono text-muted-foreground">{fontScalePct}%</span>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    {fontScalePct}%
+                  </span>
                 </div>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Define a escala global padrão para todos os usuários do workspace (<code>--sf-font-scale</code> em títulos, menus laterais, tabelas, inputs e códigos) sem alterar as larguras estruturais do layout. Cada usuário também pode ajustar uma escala exclusiva para a própria sessão em{" "}
+                Define a escala padrão do workspace. Cada usuário também pode ajustar sua própria escala em{" "}
                 <button
                   type="button"
                   onClick={() => navigate("/perfil")}
@@ -441,7 +855,7 @@ export const ThemesView: React.FC = () => {
                 {user?.preferred_font_scale ? (
                   <span>
                     {" "}
-                    (sua sessão atual usa override individual de <code>{user.preferred_font_scale}</code>).
+                    (sua sessão usa override de <code>{user.preferred_font_scale}</code>).
                   </span>
                 ) : (
                   "."
@@ -449,31 +863,14 @@ export const ThemesView: React.FC = () => {
               </p>
             </div>
 
-            {/* URL do Logotipo */}
             <div className="space-y-2">
-              <label className="text-xs font-normal text-muted-foreground block">
-                URL do Logotipo Customizado
-              </label>
-              <Input
-                placeholder="https://cdn.seuservico.com/logos/meu-tenant.png"
-                value={logoUrl}
-                onChange={(e) => setLogoUrl(e.target.value)}
-                className="text-xs"
-              />
-              <p className="text-[11px] text-muted-foreground">
-                Se informado, substituirá a logo padrão na barra lateral e nas telas do sistema.
-              </p>
-            </div>
-
-            {/* CSS Customizado */}
-            <div className="space-y-2">
-              <label className="text-xs font-normal text-muted-foreground block flex items-center gap-1.5">
-                <Code2 className="h-4 w-4" />
+              <label className="text-xs font-normal text-muted-foreground flex items-center gap-1.5">
+                <IconCode size={16} />
                 CSS Personalizado Injetado
               </label>
               <textarea
                 rows={3}
-                placeholder="/* Adicione regras CSS específicas para este workspace */"
+                placeholder="/* Regras CSS específicas para este workspace */"
                 value={customCss}
                 onChange={(e) => setCustomCss(e.target.value)}
                 className="w-full bg-background border rounded-md p-3 font-mono text-xs focus:ring-1 focus:ring-primary focus:outline-none"
@@ -481,7 +878,7 @@ export const ThemesView: React.FC = () => {
             </div>
 
             <Button type="submit" disabled={isSaving} className="gap-2">
-              {isSaving ? "Salvando Alterações..." : "Salvar & Aplicar Tema no Workspace"}
+              {isSaving ? "Salvando..." : "Salvar Tema & Cores"}
             </Button>
           </form>
         </CardContent>
