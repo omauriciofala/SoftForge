@@ -1,88 +1,55 @@
-# Fatia: Storage & Hub Central de Anexos, Documentos e Mídias
+# Fatia: Storage & App `Arquivos` (FileBrowser Quantum + Código `ARQ-XXXX`)
 
-> **Hub unificado e multi-módulo para gestão de anexos, imagens, miniaturas WebP, colagem `Ctrl+V` e edição/recorte (`Crop`) com isolamento multi-tenant.**
-
----
-
-## 1. Visão Geral da Fatia
-
-A fatia `storage` (`apps/api/src/slices/storage/` e `apps/web/src/features/storage/`) é a **Central Unificada de Anexos e Mídias** do SoftForge. Nenhum módulo de negócio (`projects`, `dev_tasks`, `whatsapp`, `knowledge` ou `app_slices` de produtos) cria tabelas próprias de anexos: todos consomem o slice `storage` via API e pelo componente React plugável `<EntityAttachments />`:
-
-- **Vínculo Polimórfico Multi-Módulo:** Cada registro em `stored_files` suporta `entity_type` (ex.: `project`, `dev_task`, `whatsapp`, `knowledge`, `general`), `entity_id`, `category` (ex.: `evidencia`, `documento`, `contrato`, `relatorio`), `description`, `tags` (JSON) e `metadata_json` (JSON).
-- **Pipeline Automático de Imagens:** Ao receber imagens (`PNG`, `JPEG`, `WebP`, `GIF`), o backend calcula o hash `checksum_sha256`, extrai as dimensões reais (`width` × `height`) e gera automaticamente uma miniatura otimizada em **WebP** (`thumbnail_url` em `/api/v1/storage/files/{id}/thumbnail`).
-- **Recorte (`Crop`) e Rotação com Cache-Busting:** O endpoint `PUT /api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` substitui atomicamente os bytes de uma imagem editada/recortada, regenera a miniatura WebP, recalcula `checksum_sha256` e atualiza `download_url` / `thumbnail_url` com `?v=<sha256[:8]>`.
-- **Kit Completo de UI/UX (`AttachmentModal` + `<EntityAttachments />` + `StorageView`):**
-  - Colagem direta da área de transferência via **`Ctrl + V`**, *Drag & Drop* e fila de múltiplos arquivos.
-  - Visualizador Lightbox com exibição 100% inteira (`object-contain`), Zoom, Rotação e **Ferramenta de Recorte Livre (`Crop`)** com alças redimensionáveis em alta resolução (`<canvas>`).
-  - Fluxo contínuo **"+ Salvar e Continuar"** (mantendo módulo/categoria preenchidos para colar o próximo anexo com `Ctrl+V`) e **"Salvar e Fechar"**.
-- **Isolamento Multi-Tenant & Acesso Público Real:** Arquivos de workspace exigem permissão RBAC (`Viewer` para leitura, `Member` para upload/edição/exclusão), enquanto arquivos marcados com `is_public=True` (como avatares) são servidos sem exigir cabeçalho ou cookie de autenticação.
+> **Gerenciador nativo de arquivos, pastas hierárquicas, permissões ACL, código curto `ARQ-XXXX` para agentes MCP, editor Markdown integrado e hub polimórfico de anexos com pipeline WebP e Crop.**
 
 ---
 
-## 2. Diagrama de Fluxo de Upload, Processamento de Imagem e Crop
+## 1. Visão Geral do App `Arquivos` (`/app/arquivos/*`)
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Cliente as Usuário / Módulo Consumidor
-    participant UI as AttachmentModal / <EntityAttachments />
-    participant API as API Storage (FastAPI)
-    participant Img as Image Pipeline (Pillow / WebP)
-    participant Disk as Storage (/var/repo/uploads ou S3)
-    participant DB as PostgreSQL (stored_files)
+A fatia `storage` (`apps/api/src/slices/storage/` e `apps/web/src/features/storage/`) atua em duas frentes complementares no SoftForge:
+1. **App Dedicado `Arquivos` (`/app/arquivos/*` no `AppLauncher`):** Gerenciador completo de documentos e mídias inspirado no **FileBrowser Quantum** e no **Obsidian**, com protagonismo para o espaço privado do usuário (**`Meus Arquivos`**) e pastas compartilhadas da equipe (**`Compartilhados`**).
+2. **Hub Polimórfico de Anexos (`<EntityAttachments />`):** Central unificada consumida por qualquer módulo (`projects`, `dev_tasks`, `tickets`, `suprimentos`, `financas`, `whatsapp`, `knowledge`) sem duplicar tabelas de upload.
 
-    Cliente->>UI: Cola imagem (Ctrl+V) ou arrasta arquivo
-    UI->>API: POST /workspaces/{id}/storage/upload (file + entity_type + entity_id + category)
-    API->>Img: Extrai (width, height), SHA-256 e gera miniatura WebP (400x400)
-    API->>Disk: Persiste original + _thumb.webp
-    API->>DB: Grava StoredFile com vínculo polimórfico
-    API-->>UI: HTTP 201 Created (download_url + thumbnail_url + width/height)
-
-    Note over Cliente,DB: Edição / Recorte (Crop) posterior
-    Cliente->>UI: Ajusta caixa de Crop no Lightbox e clica em Salvar
-    UI->>API: PUT /workspaces/{id}/storage/files/{file_id}/content
-    API->>Img: Recalcula dimensões, novo SHA-256 e regenera miniatura WebP
-    API-->>UI: HTTP 200 OK (URLs com cache-buster ?v=novo_hash)
-```
+### Navegação Principal do App `Arquivos`
+1. **Início (`/app/arquivos/inicio`):** Painel de boas-vindas com barra **"Novos Arquivos & Criação Rápida"** (apontando por padrão para `Meus Arquivos` ou qualquer pasta escolhida), card em destaque **"Meus Arquivos"** (acesso direto às pastas pessoais e arquivos pessoais recentes), 4 cards de resumo de armazenamento por escopo e listagem **"Arquivos Recentes & Novos no Workspace"** com filtro por tipo de mídia.
+2. **Meus Arquivos (`/app/arquivos/meus-arquivos`):** Espaço 100% privado do usuário logado (`visibility = "private"`) com sub-sidebar estilo Obsidian exibindo a árvore hierárquica de pastas/subpastas pessoais.
+3. **Compartilhados (`/app/arquivos/compartilhados`):** Diretórios e arquivos compartilhados no workspace (`visibility = "workspace"`) com controle granular de permissões ACL (`viewer`, `editor`, `manager`) por pasta.
+4. **Anexos de Módulos (`/app/arquivos/modulos`):** Visão consolidada dos arquivos anexados a tarefas, projetos, chamados e operações de módulos.
+5. **Links Externos (`/app/arquivos/links`):** Gestão de links públicos temporários (`/s/{token}`) com expiração, limite de downloads e revogação imediata.
+6. **Lixeira (`/app/arquivos/lixeira`):** Arquivos movidos para exclusão lógica (`is_trashed = true`) com restauração em 1 clique ou exclusão permanente.
 
 ---
 
-## 3. Endpoints da Fatia
+## 2. Código Curto `ARQ-XXXX` para Agentes de IA (MCP + `/var/repo/`)
 
-| Método | Rota | Descrição | Permissão Mínima |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/workspaces/{workspace_id}/storage/upload` | Upload de arquivo/imagem com vínculo polimórfico (`entity_type`, `entity_id`, `category`, `tags`) | `Member` |
-| `GET` | `/api/v1/workspaces/{workspace_id}/storage/files` | Lista e filtra arquivos por `entity_type`, `entity_id`, `category`, `media_group` e `search` | `Viewer` |
-| `PATCH` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Atualiza metadados, classificação, descrição, tags e visibilidade | `Member` |
-| `PUT` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` | Substitui o conteúdo binário (pós-Crop ou Rotação) regenerando miniatura e SHA-256 | `Member` |
-| `DELETE` | `/api/v1/workspaces/{workspace_id}/storage/files/{file_id}` | Exclui arquivo físico, miniatura WebP e registro no banco | `Member` |
-| `GET` | `/api/v1/storage/files/{file_id}/download` | Faz download/streaming do arquivo original | `Público / Autenticado` |
-| `GET` | `/api/v1/storage/files/{file_id}/thumbnail` | Faz streaming da miniatura WebP da imagem | `Público / Autenticado` |
-| `POST` | `/api/v1/users/me/avatar` | Atualiza a foto de perfil do usuário logado | `Autenticado` |
+Cada arquivo armazenado em `stored_files` recebe automaticamente um código curto único e imutável no formato **`ARQ-XXXX`** (ex.: `ARQ-7F3A`, migration `0031_add_code_to_stored_files.py`):
+
+- **Cópia em 1 Clique na UI:** Exibido como pill clicável nos Cards da Grade, coluna dedicada **`Código`** na visualização em Lista, botão `Copiar Código` no `<ActionMenu />`, no Editor de Texto/Markdown e no modal de detalhes (`AttachmentModal`).
+- **Resolução Direta no Servidor MCP (`/mcp`):** Quando você informa apenas o código `ARQ-XXXX` no prompt para o **Antigravity (`agy`)** ou **Hermes**, o agente chama `get_storage_file_by_code` (ou passa `code="ARQ-XXXX"` em `read_storage_text_file`, `write_storage_text_file` e `create_storage_share_link`) e recebe instantaneamente:
+  - Todos os metadados do arquivo (`id`, `original_name`, `mime_type`, `size_bytes`, `folder_id`, `download_url`);
+  - O **caminho físico absoluto no servidor `agy1` (`host_file_path` em `/var/repo/...`)**, permitindo que agentes no host processem PDFs, planilhas, imagens ou zips diretamente no disco.
 
 ---
 
-## 4. Como Consumir nos Demais Módulos (Widget `<EntityAttachments />`)
+## 3. Recursos Avançados da Fatia `storage`
 
-Qualquer tela de módulo no frontend (`apps/web/src/features/<modulo>/`) pode incorporar a galeria e o modal de anexos em uma única linha:
-
-```tsx
-import { EntityAttachments } from "@/features/storage/EntityAttachments";
-
-<EntityAttachments
-  entityType="project"
-  entityId={project.id}
-  defaultCategory="evidencia"
-  title="Anexos & Evidências do Projeto"
-/>
-```
+- **Ícones Semânticos por MIME Type (`getFileMimeMeta`):** Identificação visual rica por formato (`PDF`, `Excel/XLSX`, `CSV`, `Word/DOCX`, `PowerPoint`, `ZIP/TAR`, `Markdown`, `JSON`, `SQL`, `Python`, `TypeScript/JS`, `HTML/CSS`, `SVG`, `Vídeo`, `Áudio`) com cores semânticas por família tanto na Grade quanto na Tabela.
+- **Editor Integrado de Texto, Código e Markdown:** Criação (`+ Novo MD/Texto`) e edição direta no navegador com preview lado a lado e salvamento atômico (`PUT /files/{id}/text`).
+- **Compactação em Lote (`.zip`):** Seleção múltipla de arquivos para download imediato de pacote `.zip` ou geração de arquivo `.zip` diretamente na pasta atual (`POST /zip`).
+- **Pipeline de Imagens WebP + Recorte Livre (`Crop`):** Extração automática de dimensões (`width × height`), hash `checksum_sha256`, geração de miniatura WebP (`400x400`) e recorte interativo (`Crop`) no Lightbox com cache-busting automático (`?v=<sha256[:8]>`).
+- **Configuração do Diretório Físico no Host (`/var/repo/`):** O Drawer de Configurações da fatia exibe e permite configurar o caminho absoluto de armazenamento no servidor (`host_storage_path`).
 
 ---
 
-## 5. Validação Automática & Testes
+## 4. Principais Endpoints HTTP & Tools MCP
 
-A fatia conta com cobertura de integração completa em `test_storage_slice.py`:
-1. **Upload, Checksum SHA-256 e Integridade de Bytes.**
-2. **Vínculo Polimórfico (`entity_type` + `entity_id`), Filtros e Edição `PATCH`.**
-3. **Pipeline de Imagem (`width` × `height`), Miniatura WebP (`/thumbnail`) e Substituição Pós-Crop (`PUT .../content`).**
-4. **Isolamento Multi-Tenant (HTTP 403 Forbidden entre workspaces) e Acesso Público Anônimo Real.**
+| Método / Tool | Rota / Nome | Descrição |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/workspaces/{id}/storage/explorer` | Lista pastas da sub-sidebar, breadcrumbs, resumo de uso e arquivos do escopo (`home`, `personal`, `shared`, `modules`, `trash`) |
+| `GET` | `/api/v1/workspaces/{id}/storage/by-code/{code}` | Resolve qualquer arquivo pelo código curto `ARQ-XXXX` (inclui `host_file_path`) |
+| `POST` | `/api/v1/workspaces/{id}/storage/upload` | Upload de arquivo/imagem com `folder_id`, `visibility` (`private`/`workspace`) e vínculo polimórfico |
+| `POST` | `/api/v1/workspaces/{id}/storage/text-file` | Cria novo arquivo `.md`, `.txt`, `.json` ou código diretamente na pasta |
+| `PUT` | `/api/v1/workspaces/{id}/storage/files/{file_id}/text` | Atualiza conteúdo textual de arquivo editável |
+| `POST` | `/api/v1/workspaces/{id}/storage/zip` | Compacta múltiplos arquivos selecionados em um `.zip` |
+| `MCP` | `get_storage_file_by_code` | Tool MCP para localizar metadados e `host_file_path` a partir do código `ARQ-XXXX` |
+| `MCP` | `read_storage_text_file` / `write_storage_text_file` | Lê ou edita arquivos textuais no workspace por `file_id` ou `code` (`ARQ-XXXX`) |

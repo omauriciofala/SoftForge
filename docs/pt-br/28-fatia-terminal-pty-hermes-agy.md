@@ -1,0 +1,49 @@
+# 28. Fatia: Terminal Web PTY Persistente (`/terminal` — Hermes & Antigravity CLI)
+
+> **Módulo Nativo:** `apps/api/src/slices/terminal/` + `apps/web/src/features/terminal/TerminalView.tsx`  
+> **Host Daemon (`agy1`):** `/home/mol/Dev/CoreDebian/scripts/softforge-pty-bridge.py` (`softforge-pty-bridge.service` em `172.18.0.1:9129`)  
+> **Emulador Frontend:** `@xterm/xterm` v6.0 + `@xterm/addon-webgl` + `@xterm/addon-fit`
+
+---
+
+## 1. Visão Geral e Arquitetura
+
+A fatia **`terminal`** (`/:workspace/terminal`) oferece um emulador de terminal web multi-sessão com **Keep-Alive real** e **RingBuffer de 1 MiB** por sessão. Mesmo que o operador feche a aba do navegador ou troque de rota no SoftForge, os processos continuam rodando em background no servidor `agy1` e restauram instantaneamente a tela (`replay`) ao reconectar.
+
+```text
+Navegador (@xterm/xterm v6 + WebGL)
+   │  WebSocket (/api/v1/workspaces/{id}/terminal/sessions/{sid}/ws)
+   ▼
+Container API SoftForge (apps/api/src/slices/terminal/service.py)
+   │  TCP JSON-RPC autenticado via HMAC (172.18.0.1:9129)
+   ▼
+Host PTY Bridge Daemon (scripts/softforge-pty-bridge.py — systemd user service)
+   ├── Perfil `hermes`    ➔ /home/mol/.hermes/hermes-agent/.hermes/bin/hermes --tui
+   ├── Perfil `agy`       ➔ /home/mol/.local/bin/agy (Antigravity CLI)
+   ├── Perfil `host_bash` ➔ /bin/bash -l (Operador mol no host agy1)
+   └── Fallback Container ➔ /bin/bash (Shell interno do container da API)
+```
+
+---
+
+## 2. Perfis de Sessão Disponíveis
+
+| Perfil (`id`) | Nome na UI | Alvo de Execução | Diretórios Permitidos (`ALLOWED_CWDS`) |
+| :--- | :--- | :--- | :--- |
+| `hermes` | **Hermes Agent TUI** | Host `agy1` (`hermes --tui`) | `/home/mol`, `/home/mol/Dev/CoreDebian`, `/var/www/dev-*` |
+| `agy` | **Antigravity CLI (`agy`)** | Host `agy1` (`~/.local/bin/agy`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
+| `host_bash` | **Bash Host (`agy1`)** | Host `agy1` (`/bin/bash -l`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
+| `container_shell` | **Shell Container API** | Container Docker (`softforge-api`) | Diretório raiz da aplicação no container |
+
+---
+
+## 3. Engenharia de Baixa Latência para TUIs (`Hermes` & `Agy CLI`)
+
+TUIs modernas baseadas em Go/BubbleTea (`agy`) e Node.js (`hermes --tui`) emitem sondagens de capacidade (`XTVERSION \x1b[>q`, `DA1 \x1b[c`, `DECRQM \x1b[?2026$p` e `OSC 10/11`) logo na abertura do `/dev/tty`, esperando resposta em menos de 150ms. Para evitar timeouts causados pela latência de rede do WebSocket:
+
+1. **Responder Local de Probes em `< 1ms` (`_intercept_terminal_probes`):** O daemon `softforge-pty-bridge.py` intercepta essas consultas diretamente no `master_fd` do host, responde em `< 1ms` (`\x1bP>|xterm(6.0.0)\x1b\\\x1b[?1;2c` e paleta RGB) e remove as sequências de consulta e de Synchronized Output (`?2026h/l`) antes de enviar os frames ao navegador.
+2. **Normal Buffer Puro e Feedback Instantâneo:** No perfil `agy`, o bridge exibe feedback imediato (`⚡ Inicializando Antigravity CLI (agy)...`), suprime o splash transitório de 70ms em Alternate Screen (`?1049h -> ?1049l`) e desenha o banner colorido diretamente no Normal Buffer em ~1.3s.
+3. **Blindagem de Input e Composição PT-BR (`TerminalView.tsx`):**
+   - Guarda contra delegação de eventos do React 18 em dead-keys/acentos (`ã`, `é`, `ç`, `ô`) e fallback `compositionend`.
+   - Bloqueio de relatórios de mouse SGR (`SGR_MOUSE_RE`) e de respostas automáticas tardias do `xterm.js` (`TERM_PROBE_REPLY_RE`).
+   - Canvas do terminal sempre escuro (`#0b0f17`) para legibilidade perfeita das paletas ANSI 24-bit tanto no Tema Claro quanto no Tema Escuro, com barra de controles compacta (Copiar, Colar, Redesenhar `SIGWINCH` e Tela Cheia).

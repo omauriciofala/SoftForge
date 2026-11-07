@@ -534,8 +534,8 @@ export const TerminalView: React.FC = () => {
     };
 
     let isReplaying = false;
-    const REPLAY_QUERY_RE =
-      /\x1b\[>0?q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\]7501;\?(?:\x07|\x1b\\)|\x1b\[\?\d+\$p|\x1b\[0?c|\x1b\[\?u|\x1b\[6n|\x1b\[\?2026[hl]/g;
+    // eslint-disable-next-line no-control-regex
+    const REPLAY_QUERY_RE = /\x1b\[>0?q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\]7501;\?(?:\x07|\x1b\\)|\x1b\[\?\d+\$p|\x1b\[0?c|\x1b\[\?u|\x1b\[6n|\x1b\[\?2026[hl]/g;
 
     ws.onmessage = (event) => {
       try {
@@ -601,9 +601,10 @@ export const TerminalView: React.FC = () => {
 
     // Filtra relatórios de mouse SGR (\x1b[<btn;col;rowM/m) e respostas automáticas de probes
     // geradas pelo xterm.js (DA1, DECRPM, OSC 10/11, XTVERSION) para não sujar o stdin da TUI
+    // eslint-disable-next-line no-control-regex
     const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
-    const TERM_PROBE_REPLY_RE =
-      /^(?:\x1b\[\?[\d;]+c|\x1b\[\?\d+;\d+\$y|\x1b\]1[01];rgb:[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP>\|[^\x1b]*\x1b\\)+$/;
+    // eslint-disable-next-line no-control-regex
+    const TERM_PROBE_REPLY_RE = /^(?:\x1b\[\?[\d;]+c|\x1b\[\?\d+;\d+\$y|\x1b\]1[01];rgb:[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP>\|[^\x1b]*\x1b\\)+$/;
     let lastOnDataText = "";
     let lastOnDataAt = 0;
 

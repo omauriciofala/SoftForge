@@ -69,6 +69,12 @@ def main() -> None:
         if not run_step("Rust Static Design & Slice Audit (sf audit-design)", [sf_bin, "audit-design"], cwd=root_dir):
             success = False
 
+    # 0.5 Sincronização Automática do Portal de Documentação (/docs/* <- docs/pt-br/*.md)
+    sync_docs_script = root_dir / "tools" / "scripts" / "sync_docs_portal.py"
+    if sync_docs_script.exists():
+        if not run_step("Docs Portal Sync (sync_docs_portal.py)", [py_exec, str(sync_docs_script)], cwd=root_dir):
+            success = False
+
     # 1. Exportação e Validação Estática do OpenAPI 3.1
     export_script = root_dir / "tools" / "scripts" / "export_openapi.py"
     if not run_step("OpenAPI Spec Export", [py_exec, str(export_script)]):
