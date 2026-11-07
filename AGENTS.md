@@ -10,12 +10,24 @@
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
    - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/atualizar-produção`** (`/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh <dominio>`).
-2. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**
+2. **Abertura e Fechamento Obrigatórios em `/tarefas/todas` (`dev_tasks.py`):**
+   - **TODA tarefa técnica, nova funcionalidade, ajuste de UI ou correção de bug** executada por qualquer agente (`Antigravity` ou `Hermes`) neste repositório **DEVE obrigatoriamente**:
+     1. **Ao iniciar:** Criar e assumir a tarefa em `/tarefas/todas`:
+        ```bash
+        python3 tools/scripts/dev_tasks.py create --slice "<slice>" --task-type "<feature|bugfix|refactor|doc|chore>" --priority "<medium|high|urgent>" --title "<título>" --instruction "<instrução>" --target-files "<arquivos>" --verify-cmd "./tools/sf-cli/target/release/sf audit-design"
+        python3 tools/scripts/dev_tasks.py claim <numero> --agent "antigravity"
+        ```
+     2. **Ao concluir (junto com o commit e o registro no Obsidian):** Concluir a tarefa disparando a verificação:
+        ```bash
+        python3 tools/scripts/dev_tasks.py complete <numero> --summary "<resumo da entrega>"
+        ```
+3. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**
    - Mantenha sincronizados na pasta canônica do projeto no Obsidian: `Ficha-Tecnica.md`, `Glossario.md` (Linguagem Ubíqua), `ADRs/`, `Planos/`, `Relatórios/` e `Change-log.md`.
-3. **Princípios Karpathy + Verificação Determinística (`verify.py`):**
-   - Pense antes de codificar, prefira módulos profundos com interfaces simples (*Deep Modules*), faça mudanças cirúrgicas e **NUNCA declare vitória sem 100% de aprovação no pipeline unificado**:
+4. **Princípios Karpathy + Verificação Determinística (`verify.py` / `sf audit-design`):**
+   - Pense antes de codificar, prefira módulos profundos com interfaces simples (*Deep Modules*), faça mudanças cirúrgicas e **NUNCA declare vitória sem 100% de aprovação nos guardrails**:
      ```bash
-     python tools/scripts/verify.py
+     ./tools/sf-cli/target/release/sf audit-design
+     python3 tools/scripts/verify.py
      ```
 
 ### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Globais (`~/.agents/skills/`)
