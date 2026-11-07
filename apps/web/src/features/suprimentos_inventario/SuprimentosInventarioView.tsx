@@ -21,13 +21,13 @@ import { ListingFilters } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { Switch } from "@/components/ui/switch";
 import {
   SuprimentosBootstrapResponse,
   SuprimentosInventory,
   SuprimentosInventorySnapshotRow,
   brDateToIso,
   fetchSuprimentosBootstrap,
+  formatPhysicalDepotLabel,
   formatQty,
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
@@ -62,7 +62,6 @@ export function SuprimentosInventarioView() {
   const [invDateBr, setInvDateBr] = useState(() =>
     isoToBrDate(new Date().toISOString().slice(0, 10))
   );
-  const [isUnified, setIsUnified] = useState(false);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -87,6 +86,10 @@ export function SuprimentosInventarioView() {
 
   const inventories = data?.inventories || [];
   const depots = data?.depots || [];
+  const physicalDepots = useMemo(
+    () => depots.filter((d) => d.position_level === 3),
+    [depots]
+  );
   const persons = data?.persons || [];
 
   const filteredInventories = useMemo(() => {
@@ -105,7 +108,7 @@ export function SuprimentosInventarioView() {
   const handleCreateInventory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspace?.id || !depotId) {
-      setFeedback({ type: "error", text: "Selecione o depósito a ser inventariado." });
+      setFeedback({ type: "error", text: "Selecione o depósito físico a ser inventariado." });
       return;
     }
     setSaving(true);
@@ -116,7 +119,7 @@ export function SuprimentosInventarioView() {
           depot_id: depotId,
           responsible_person_id: responsibleId || null,
           inventory_date: brDateToIso(invDateBr) || new Date().toISOString().slice(0, 10),
-          is_unified: isUnified,
+          is_unified: false,
           notes: notes.trim() || null,
         }
       );
@@ -194,7 +197,7 @@ export function SuprimentosInventarioView() {
               type="button"
               size="sm"
               onClick={() => {
-                setDepotId(depots[0]?.id || "");
+                setDepotId(physicalDepots[0]?.id || "");
                 setResponsibleId("");
                 setNotes("");
                 setCreateOpen(true);
@@ -291,7 +294,7 @@ export function SuprimentosInventarioView() {
                 type="button"
                 size="sm"
                 onClick={() => {
-                  setDepotId(depots[0]?.id || "");
+                  setDepotId(physicalDepots[0]?.id || "");
                   setCreateOpen(true);
                 }}
               >
@@ -342,7 +345,10 @@ export function SuprimentosInventarioView() {
                     <td className="py-2 px-3 font-mono font-semibold">{inv.protocol}</td>
                     <td className="py-2 px-3 font-mono">{isoToBrDate(inv.inventory_date)}</td>
                     <td className="py-2 px-3 font-medium">
-                      {inv.depot_code} — {inv.depot_name}
+                      {formatPhysicalDepotLabel({
+                        code: inv.depot_code,
+                        name: inv.depot_name,
+                      })}
                     </td>
                     <td className="py-2 px-3 text-muted-foreground">
                       {inv.responsible_person_name || "—"}
@@ -404,14 +410,14 @@ export function SuprimentosInventarioView() {
             </div>
             <div className="p-5 space-y-3.5 text-xs">
               <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico (P3) *</label>
                 <SearchableSelect
                   value={depotId}
                   onChange={setDepotId}
-                  placeholder="Selecione o depósito..."
-                  options={depots.map((d) => ({
+                  placeholder="Selecione o depósito físico..."
+                  options={physicalDepots.map((d) => ({
                     value: d.id,
-                    label: `${d.code} — ${d.name}`,
+                    label: formatPhysicalDepotLabel(d),
                   }))}
                 />
               </div>
@@ -438,15 +444,6 @@ export function SuprimentosInventarioView() {
                   onChange={(e) => setInvDateBr(e.target.value)}
                   placeholder="DD/MM/AAAA"
                 />
-              </div>
-              <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
-                <div>
-                  <div className="font-semibold">Inventário Unificado</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Consolidar sub-depósitos vinculados
-                  </div>
-                </div>
-                <Switch checked={isUnified} onCheckedChange={setIsUnified} />
               </div>
               <div>
                 <label className="text-xs font-normal text-muted-foreground block mb-1">Observações</label>
@@ -489,7 +486,10 @@ export function SuprimentosInventarioView() {
                   Contagem de Inventário — {countingInv.protocol}
                 </h3>
                 <p className="text-[11px] text-muted-foreground">
-                  {countingInv.depot_code} — {countingInv.depot_name}
+                  {formatPhysicalDepotLabel({
+                    code: countingInv.depot_code,
+                    name: countingInv.depot_name,
+                  })}
                 </p>
               </div>
               <Button

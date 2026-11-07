@@ -27,6 +27,7 @@ import {
   brDateToIso,
   fetchSuprimentosBootstrap,
   formatCurrencyBRL,
+  formatPhysicalDepotLabel,
   formatQty,
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
@@ -102,6 +103,10 @@ export function SuprimentosMovimentacoesView() {
 
   const operations = data?.operations || [];
   const depots = data?.depots || [];
+  const physicalDepots = useMemo(
+    () => depots.filter((d) => d.position_level === 3),
+    [depots]
+  );
   const materials = data?.materials || [];
   const opTypes = data?.operation_types || [];
   const persons = data?.persons || [];
@@ -141,8 +146,8 @@ export function SuprimentosMovimentacoesView() {
     setNature(initialNature);
     const matchingType = opTypes.find((t) => t.nature === initialNature);
     setOperationTypeId(matchingType?.id || "");
-    setSourceDepotId(depots[0]?.id || "");
-    setTargetDepotId(depots[1]?.id || depots[0]?.id || "");
+    setSourceDepotId(physicalDepots[0]?.id || "");
+    setTargetDepotId(physicalDepots[1]?.id || physicalDepots[0]?.id || "");
     setPersonId("");
     setDepartmentId(departments[0]?.id || "");
     setDocumentNumber("");
@@ -537,28 +542,28 @@ export function SuprimentosMovimentacoesView() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(nature === "EXIT" || nature === "TRANSFER") && (
                   <div>
-                    <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito de Origem *</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico de Origem *</label>
                     <SearchableSelect
                       value={sourceDepotId}
                       onChange={setSourceDepotId}
-                      placeholder="Selecione o depósito de origem..."
-                      options={depots.map((d) => ({
+                      placeholder="Selecione o depósito físico de origem..."
+                      options={physicalDepots.map((d) => ({
                         value: d.id,
-                        label: `${d.code} — ${d.name}`,
+                        label: formatPhysicalDepotLabel(d),
                       }))}
                     />
                   </div>
                 )}
                 {(nature === "ENTRY" || nature === "TRANSFER" || nature === "ADJUSTMENT") && (
                   <div>
-                    <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito de Destino *</label>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico de Destino *</label>
                     <SearchableSelect
                       value={targetDepotId}
                       onChange={setTargetDepotId}
-                      placeholder="Selecione o depósito de destino..."
-                      options={depots.map((d) => ({
+                      placeholder="Selecione o depósito físico de destino..."
+                      options={physicalDepots.map((d) => ({
                         value: d.id,
-                        label: `${d.code} — ${d.name}`,
+                        label: formatPhysicalDepotLabel(d),
                       }))}
                     />
                   </div>
