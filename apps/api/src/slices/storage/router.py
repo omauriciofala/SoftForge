@@ -14,19 +14,47 @@ from src.slices.auth.models import User
 from src.slices.storage.models import StoredFile
 from src.slices.storage.schemas import (
     AvatarUploadResponse,
+    StorageBatchActionRequest,
+    StorageBatchActionResponse,
+    StorageExplorerResponse,
+    StorageFolderCreateRequest,
+    StorageFolderResponse,
+    StorageFolderUpdateRequest,
+    StoragePublicShareInfoResponse,
+    StorageShareAccessRequest,
+    StorageShareLinkCreateRequest,
+    StorageShareLinkResponse,
+    StorageTextFileContentResponse,
+    StorageTextFileCreateRequest,
+    StorageTextFileUpdateRequest,
+    StorageZipDownloadRequest,
     StoredFileListResponse,
     StoredFileResponse,
     StoredFileUpdateRequest,
 )
 from src.slices.storage.service import (
-    build_download_url,
-    build_thumbnail_url,
+    build_zip_archive_bytes,
+    copy_workspace_file,
     count_workspace_files,
+    create_share_link,
+    create_storage_folder,
+    create_text_file,
     delete_workspace_file,
+    empty_storage_trash,
+    execute_storage_batch_action,
+    get_public_share_info,
+    get_storage_explorer,
     get_stored_file,
+    list_share_links,
     list_workspace_files,
+    map_file_to_response,
     read_bytes,
+    read_text_file_content,
     replace_workspace_file_content,
+    resolve_public_share_download,
+    revoke_share_link,
+    update_storage_folder,
+    update_text_file_content,
     update_workspace_file_metadata,
     upload_user_avatar,
     upload_workspace_file,
@@ -36,33 +64,6 @@ from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(tags=["Armazenamento & Storage de Arquivos"])
-
-
-def map_file_to_response(f: StoredFile) -> StoredFileResponse:
-    """Converte a entidade StoredFile para o schema público incluindo download_url e thumbnail_url."""
-    return StoredFileResponse(
-        id=f.id,
-        workspace_id=f.workspace_id,
-        uploaded_by_user_id=f.uploaded_by_user_id,
-        filename=f.filename,
-        content_type=f.content_type,
-        file_size_bytes=f.file_size_bytes,
-        storage_backend=f.storage_backend,
-        is_public=f.is_public,
-        entity_type=f.entity_type,
-        entity_id=f.entity_id,
-        category=f.category,
-        description=f.description,
-        tags=f.tags if isinstance(f.tags, list) else [],
-        metadata_json=f.metadata_json if isinstance(f.metadata_json, dict) else {},
-        checksum_sha256=f.checksum_sha256,
-        width=f.width,
-        height=f.height,
-        download_url=build_download_url(f.id, f.checksum_sha256),
-        thumbnail_url=build_thumbnail_url(f),
-        created_at=f.created_at,
-        updated_at=f.updated_at,
-    )
 
 
 def _parse_tags_form(raw_tags: str | None) -> list[str]:
@@ -107,9 +108,17 @@ async def _authorize_file_read(
             WorkspaceMember.user_id == current_user.id,
         )
         res = await session.execute(membership_stmt)
-        if not res.scalar_one_or_none():
+        member = res.scalar_one_or_none()
+        if not member and not current_user.is_superuser:
             raise ForbiddenException(message="Você não possui autorização para baixar este arquivo.")
-    elif file.uploaded_by_user_id != current_user.id:
+        if (
+            file.scope == "personal"
+            and file.uploaded_by_user_id != current_user.id
+            and not current_user.is_superuser
+            and (not member or member.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN))
+        ):
+            raise ForbiddenException(message="Este arquivo pertence a uma pasta pessoal privada.")
+    elif file.uploaded_by_user_id != current_user.id and not current_user.is_superuser:
         raise ForbiddenException(message="Você não possui autorização para baixar este arquivo pessoal.")
 
 
@@ -119,8 +128,8 @@ async def _authorize_file_read(
     status_code=status.HTTP_201_CREATED,
     summary="Fazer upload de arquivo ou mídia no workspace",
     description=(
-        "Armazena um anexo, imagem ou documento associado ao workspace e opcionalmente vinculado "
-        "a qualquer módulo (`entity_type` + `entity_id`). Para imagens, gera miniatura WebP e extrai dimensões."
+        "Armazena um anexo, imagem ou documento associado ao workspace, pasta opcional (`folder_id`), "
+        "escopo (`personal`, `shared`, `module`) e opcionalmente vinculado a qualquer módulo (`entity_type` + `entity_id`)."
     ),
 )
 async def upload_file(
@@ -133,6 +142,8 @@ async def upload_file(
     description: str | None = Form(default=None),
     tags: str | None = Form(default=None),
     metadata_json: str | None = Form(default=None),
+    folder_id: uuid.UUID | None = Form(default=None),
+    scope: str | None = Form(default=None),
     current_user: Annotated[User, Depends(get_current_user)] = None,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
     session: Annotated[AsyncSession, Depends(get_db)] = None,
@@ -154,6 +165,8 @@ async def upload_file(
         description=description,
         tags=_parse_tags_form(tags),
         metadata_json=_parse_metadata_form(metadata_json),
+        folder_id=folder_id,
+        scope=scope,
     )
 
     await log_audit_event(
@@ -178,11 +191,459 @@ async def upload_file(
             "entity_type": stored_file.entity_type,
             "entity_id": stored_file.entity_id,
             "category": stored_file.category,
+            "folder_id": str(stored_file.folder_id) if stored_file.folder_id else None,
+            "scope": stored_file.scope,
             "uploaded_by": str(current_user.id),
         },
     )
 
     return map_file_to_response(stored_file)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/explorer",
+    response_model=StorageExplorerResponse,
+    summary="Navegador Hierárquico do Gerenciador de Arquivos (FileBrowser Quantum)",
+    description=(
+        "Retorna a árvore de diretórios visíveis ao usuário, breadcrumbs, subpastas, arquivos da pasta atual, "
+        "permissões efetivas de ACL (`can_view`, `can_upload`, `can_edit`, `can_delete`, `can_share`, `can_manage_acl`), "
+        "buckets de módulos e estatísticas de uso por escopo."
+    ),
+)
+async def get_explorer_view(
+    workspace_id: uuid.UUID,
+    scope: str = Query(default="shared", description="Escopo: shared, personal, module, trash, all"),
+    folder_id: uuid.UUID | None = Query(default=None, description="ID da pasta atual"),
+    module_key: str | None = Query(default=None, description="Chave do módulo quando scope=module"),
+    search: str | None = Query(default=None, description="Busca textual em arquivos e pastas"),
+    media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> StorageExplorerResponse:
+    return await get_storage_explorer(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+        scope=scope,
+        folder_id=folder_id,
+        module_key=module_key,
+        search=search,
+        media_group=media_group,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/folders",
+    response_model=StorageFolderResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar pasta ou subpasta no Gerenciador de Arquivos",
+    description="Cria uma pasta no escopo `shared` (Compartilhados) ou `personal` (Meus Arquivos) com regras opcionais de ACL.",
+)
+async def create_folder_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageFolderCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StorageFolderResponse:
+    folder = await create_storage_folder(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+        req=req,
+    )
+    await log_audit_event(
+        action="storage.folder_created",
+        resource_type="storage_folder",
+        resource_id=str(folder.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return folder
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/storage/folders/{folder_id}",
+    response_model=StorageFolderResponse,
+    summary="Renomear, mover, configurar ACL ou enviar pasta para lixeira",
+    description="Atualiza nome, cor, descrição, pasta pai (`parent_id`), regras de ACL (`acl_rules`) ou status na lixeira (`is_trashed`).",
+)
+async def update_folder_endpoint(
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    req: StorageFolderUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StorageFolderResponse:
+    updated = await update_storage_folder(
+        session=session,
+        workspace_id=workspace_id,
+        folder_id=folder_id,
+        user=current_user,
+        membership=membership,
+        req=req,
+    )
+    await log_audit_event(
+        action="storage.folder_updated",
+        resource_type="storage_folder",
+        resource_id=str(updated.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return updated
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/files/text",
+    response_model=StoredFileResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar novo arquivo de texto, Markdown, JSON ou código pelo navegador",
+    description="Cria um arquivo editável diretamente na pasta/escopo selecionados sem necessidade de upload prévio.",
+)
+async def create_text_file_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageTextFileCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StoredFileResponse:
+    created = await create_text_file(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+        req=req,
+    )
+    await log_audit_event(
+        action="file.text_created",
+        resource_type="stored_file",
+        resource_id=str(created.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return created
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/text",
+    response_model=StorageTextFileContentResponse,
+    summary="Ler conteúdo textual de um arquivo para o Editor Integrado",
+    description="Retorna o texto UTF-8 de arquivos `.md`, `.txt`, `.json`, `.yaml`, `.csv`, `.py`, `.ts`, `.sql`, etc.",
+)
+async def read_text_file_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> StorageTextFileContentResponse:
+    return await read_text_file_content(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        user=current_user,
+        membership=membership,
+    )
+
+
+@router.put(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/text",
+    response_model=StoredFileResponse,
+    summary="Salvar alterações de arquivo no Editor de Texto/Código Integrado",
+    description="Sobrescreve de forma atômica o conteúdo textual do arquivo e recalcula tamanho e SHA-256.",
+)
+async def update_text_file_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    req: StorageTextFileUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StoredFileResponse:
+    updated = await update_text_file_content(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        user=current_user,
+        membership=membership,
+        req=req,
+    )
+    await log_audit_event(
+        action="file.text_updated",
+        resource_type="stored_file",
+        resource_id=str(updated.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return updated
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/copy",
+    response_model=StoredFileResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Duplicar/copiar arquivo no workspace",
+    description="Cria uma cópia física e lógica de um arquivo na mesma pasta ou em uma pasta de destino.",
+)
+async def copy_file_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    target_folder_id: uuid.UUID | None = Query(default=None),
+    target_scope: str | None = Query(default=None),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> StoredFileResponse:
+    _ = membership
+    return await copy_workspace_file(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        user=current_user,
+        target_folder_id=target_folder_id,
+        target_scope=target_scope,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/batch",
+    response_model=StorageBatchActionResponse,
+    summary="Executar ação em lote sobre múltiplos arquivos e pastas",
+    description="Suporta `trash` (mover para lixeira), `restore` (restaurar da lixeira), `delete_permanent` e `move`.",
+)
+async def batch_storage_action_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageBatchActionRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StorageBatchActionResponse:
+    res = await execute_storage_batch_action(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+        req=req,
+    )
+    await log_audit_event(
+        action=f"storage.batch_{res.action}",
+        resource_type="storage_batch",
+        resource_id=f"files:{res.affected_files},folders:{res.affected_folders}",
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return res
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/trash/empty",
+    response_model=StorageBatchActionResponse,
+    summary="Esvaziar lixeira do Gerenciador de Arquivos",
+    description="Remove definitivamente todos os arquivos e pastas que estão na lixeira.",
+)
+async def empty_trash_endpoint(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> StorageBatchActionResponse:
+    res = await empty_storage_trash(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+    )
+    await log_audit_event(
+        action="storage.trash_emptied",
+        resource_type="storage_trash",
+        resource_id=f"files:{res.affected_files},folders:{res.affected_folders}",
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return res
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/zip",
+    summary="Baixar múltiplos arquivos e pastas compactados em .ZIP",
+    description="Empacota recursivamente pastas e arquivos selecionados em um arquivo `.zip` gerado em streaming.",
+)
+async def download_zip_archive_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageZipDownloadRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> Response:
+    _ = membership
+    zip_bytes = await build_zip_archive_bytes(
+        session=session,
+        workspace_id=workspace_id,
+        file_ids=req.file_ids,
+        folder_ids=req.folder_ids,
+    )
+    archive_name = (req.archive_name or "arquivos-softforge.zip").strip()
+    if not archive_name.lower().endswith(".zip"):
+        archive_name = f"{archive_name}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{archive_name}"'},
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/shares",
+    response_model=list[StorageShareLinkResponse],
+    summary="Listar links públicos de compartilhamento do workspace",
+    description="Retorna todos os links externos gerados para arquivos ou pastas do workspace.",
+)
+async def list_shares_endpoint(
+    workspace_id: uuid.UUID,
+    request: Request,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> list[StorageShareLinkResponse]:
+    _ = membership
+    base_url = str(request.base_url).rstrip("/")
+    return await list_share_links(session=session, workspace_id=workspace_id, base_url=base_url)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/shares",
+    response_model=StorageShareLinkResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar link público de compartilhamento para arquivo ou pasta",
+    description="Gera um link externo temporário com suporte a senha opcional, validade em horas e limite de downloads.",
+)
+async def create_share_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageShareLinkCreateRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> StorageShareLinkResponse:
+    _ = membership
+    base_url = str(request.base_url).rstrip("/")
+    share = await create_share_link(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        req=req,
+        base_url=base_url,
+    )
+    await log_audit_event(
+        action="storage.share_created",
+        resource_type="storage_share_link",
+        resource_id=str(share.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return share
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/storage/shares/{share_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revogar e excluir link de compartilhamento",
+    description="Invalida imediatamente o link público de compartilhamento.",
+)
+async def revoke_share_endpoint(
+    workspace_id: uuid.UUID,
+    share_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    request: Request = None,
+) -> None:
+    _ = membership
+    await revoke_share_link(session=session, workspace_id=workspace_id, share_id=share_id)
+    await log_audit_event(
+        action="storage.share_revoked",
+        resource_type="storage_share_link",
+        resource_id=str(share_id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+
+@router.get(
+    "/storage/share/{token}",
+    response_model=StoragePublicShareInfoResponse,
+    summary="Consultar metadados públicos de um Link de Compartilhamento",
+    description="Endpoint público que retorna nome do item, tamanho, validade e se exige senha antes do download.",
+)
+async def get_public_share_metadata_endpoint(
+    token: str,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StoragePublicShareInfoResponse:
+    return await get_public_share_info(session=session, token=token)
+
+
+@router.get(
+    "/storage/share/{token}/download",
+    summary="Baixar arquivo ou pasta (.ZIP) através de Link de Compartilhamento Público",
+    description="Faz download direto do item compartilhado. Se protegido por senha, informe `?password=...`.",
+)
+async def download_public_share_get_endpoint(
+    token: str,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    password: str | None = Query(default=None, description="Senha opcional do link compartilhado"),
+) -> Response:
+    raw, media_type, filename = await resolve_public_share_download(
+        session=session, token=token, password=password
+    )
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post(
+    "/storage/share/{token}/download",
+    summary="Baixar arquivo ou pasta (.ZIP) via POST enviando senha no corpo",
+    description="Permite baixar conteúdo de link protegido por senha sem expor a senha na query string.",
+)
+async def download_public_share_post_endpoint(
+    token: str,
+    req: StorageShareAccessRequest,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    raw, media_type, filename = await resolve_public_share_download(
+        session=session, token=token, password=req.password
+    )
+    return Response(
+        content=raw,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get(
@@ -234,7 +695,7 @@ async def list_files(
     "/workspaces/{workspace_id}/storage/files/{file_id}",
     response_model=StoredFileResponse,
     summary="Atualizar metadados e classificação do arquivo",
-    description="Atualiza nome, visibilidade (`is_public`), vínculo (`entity_type`, `entity_id`), categoria, descrição e tags.",
+    description="Atualiza nome, pasta (`folder_id`), escopo, visibilidade (`is_public`), vínculo (`entity_type`, `entity_id`), categoria, descrição e tags.",
 )
 async def update_file(
     workspace_id: uuid.UUID,
@@ -246,7 +707,7 @@ async def update_file(
     request: Request = None,
 ) -> StoredFileResponse:
     _ = membership
-    updated = await update_workspace_file_metadata(session, workspace_id, file_id, req)
+    updated = await update_workspace_file_metadata(session, workspace_id, file_id, req, user=current_user)
 
     await log_audit_event(
         action="file.updated",

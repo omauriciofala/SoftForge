@@ -31,6 +31,8 @@ interface AttachmentModalProps {
   defaultEntityType?: string;
   defaultEntityId?: string;
   defaultCategory?: string;
+  defaultFolderId?: string | null;
+  defaultScope?: string;
   lockEntityBinding?: boolean;
   onSaved?: (file: StoredFileItem) => void;
   onDeleted?: (fileId: string) => void;
@@ -52,6 +54,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   defaultEntityType = "general",
   defaultEntityId = "",
   defaultCategory = "evidencia",
+  defaultFolderId = null,
+  defaultScope = "shared",
   lockEntityBinding = false,
   onSaved,
   onDeleted,
@@ -407,6 +411,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       if (category.trim()) formData.append("category", category.trim());
       if (description.trim()) formData.append("description", description.trim());
       if (tagsInput.trim()) formData.append("tags", tagsInput.trim());
+      if (defaultFolderId) formData.append("folder_id", defaultFolderId);
+      if (defaultScope) formData.append("scope", defaultScope);
 
       const uploadRes = await AXIOS_INSTANCE.post<StoredFileItem>(
         `/api/v1/workspaces/${workspaceId}/storage/upload`,
