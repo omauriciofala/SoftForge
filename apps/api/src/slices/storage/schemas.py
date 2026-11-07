@@ -159,6 +159,12 @@ class StorageExplorerStats(BaseModel):
     shared_bytes: int = 0
     module_bytes: int = 0
     trash_bytes: int = 0
+    personal_files_count: int = 0
+    shared_files_count: int = 0
+    module_files_count: int = 0
+    trash_files_count: int = 0
+    personal_folders_count: int = 0
+    shared_folders_count: int = 0
     total_files: int = 0
     total_folders: int = 0
     active_shares: int = 0
