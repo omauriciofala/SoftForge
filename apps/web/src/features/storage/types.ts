@@ -90,6 +90,9 @@ export interface StorageFolderTreeNode {
   scope: string;
   name: string;
   color?: string | null;
+  description?: string | null;
+  acl_rules?: FolderAclRules;
+  effective_permissions?: FolderEffectivePermissions;
   files_count: number;
   subfolders_count: number;
 }
