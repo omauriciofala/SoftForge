@@ -11,12 +11,15 @@ from src.core.errors import AppException
 from src.core.logging import logger
 from src.slices.themes.models import WorkspaceTheme
 from src.slices.themes.schemas import (
+    PublicBrandingRead,
+    TenantProfileConfig,
     ThemeAssets,
     ThemeManifest,
     ThemeTokens,
     WorkspaceThemeRead,
     WorkspaceThemeUpdate,
 )
+from src.slices.workspaces.models import Workspace
 
 DEFAULT_FALLBACK_MANIFEST = ThemeManifest(
     name="SoftForge Default React",
@@ -215,10 +218,18 @@ class ThemeService:
         record = result.scalar_one_or_none()
 
         active_slug = record.theme_slug if record else "default-react"
-        custom_logo = record.custom_logo_url if record else None
+        tokens_override = record.tokens_override if (record and record.tokens_override) else {}
+        tenant_profile_dict = (
+            tokens_override.get("tenant_profile")
+            if isinstance(tokens_override.get("tenant_profile"), dict)
+            else {}
+        )
+        custom_logo = (
+            tenant_profile_dict.get("logo_url")
+            or (record.custom_logo_url if record else None)
+        )
         custom_primary = record.custom_primary_color if record else None
         custom_css = record.custom_css if record else None
-        tokens_override = record.tokens_override if (record and record.tokens_override) else {}
 
         manifest = cls.get_theme_by_slug(active_slug)
         if not manifest:
@@ -292,3 +303,128 @@ class ThemeService:
         await session.refresh(theme_record)
 
         return await cls.evaluate_workspace_theme(session, workspace_id)
+
+    @classmethod
+    async def get_tenant_profile(
+        cls,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+    ) -> TenantProfileConfig:
+        """Retorna os dados institucionais e de personalização de login do Tenant."""
+        ws_res = await session.execute(select(Workspace).where(Workspace.id == workspace_id))
+        ws = ws_res.scalar_one_or_none()
+        ws_name = ws.name if ws else "Rede Pronta"
+
+        theme_res = await session.execute(
+            select(WorkspaceTheme).where(WorkspaceTheme.workspace_id == workspace_id)
+        )
+        record = theme_res.scalar_one_or_none()
+        tokens_override = record.tokens_override if (record and record.tokens_override) else {}
+        raw_profile = (
+            tokens_override.get("tenant_profile")
+            if isinstance(tokens_override.get("tenant_profile"), dict)
+            else {}
+        )
+
+        trade_name = (raw_profile.get("trade_name") or ws_name or "Rede Pronta").strip()
+        legal_name = (raw_profile.get("legal_name") or trade_name).strip()
+        logo_url = raw_profile.get("logo_url") or (record.custom_logo_url if record else None)
+
+        return TenantProfileConfig(
+            trade_name=trade_name,
+            legal_name=legal_name,
+            cnpj=raw_profile.get("cnpj"),
+            logo_url=logo_url,
+            login_headline=raw_profile.get("login_headline")
+            or "Gestão Integrada de Operações, Suprimentos e Finanças",
+            login_subtitle=raw_profile.get("login_subtitle")
+            or "Acesse sua conta corporativa para gerenciar processos, equipes e indicadores.",
+            login_bg_url=raw_profile.get("login_bg_url"),
+            support_email=raw_profile.get("support_email"),
+            support_phone=raw_profile.get("support_phone"),
+            website_url=raw_profile.get("website_url"),
+            allow_public_register=bool(raw_profile.get("allow_public_register", False)),
+            show_docs_link=bool(raw_profile.get("show_docs_link", False)),
+        )
+
+    @classmethod
+    async def update_tenant_profile(
+        cls,
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        data: TenantProfileConfig,
+    ) -> TenantProfileConfig:
+        """Atualiza os dados institucionais, logo e personalização de login do Tenant."""
+        theme_record, _ = await cls.get_or_create_workspace_theme(session, workspace_id)
+        existing_override = dict(theme_record.tokens_override or {})
+
+        profile_dump = data.model_dump()
+        existing_override["tenant_profile"] = profile_dump
+        theme_record.tokens_override = existing_override
+
+        if data.logo_url and len(data.logo_url) <= 500:
+            theme_record.custom_logo_url = data.logo_url
+        elif not data.logo_url:
+            theme_record.custom_logo_url = None
+        else:
+            # Data-URI longo permanece salvo em tokens_override["tenant_profile"]["logo_url"]
+            theme_record.custom_logo_url = None
+
+        if data.trade_name and data.trade_name.strip():
+            ws_res = await session.execute(select(Workspace).where(Workspace.id == workspace_id))
+            ws = ws_res.scalar_one_or_none()
+            if ws:
+                ws.name = data.trade_name.strip()[:100]
+
+        await session.commit()
+        return await cls.get_tenant_profile(session, workspace_id)
+
+    @classmethod
+    async def get_public_branding(
+        cls,
+        session: AsyncSession,
+        workspace_slug: str | None = None,
+    ) -> PublicBrandingRead:
+        """Retorna o branding público do Tenant principal para exibição na tela de Login."""
+        ws: Workspace | None = None
+        if workspace_slug:
+            res = await session.execute(
+                select(Workspace).where(Workspace.slug == workspace_slug.strip().lower())
+            )
+            ws = res.scalar_one_or_none()
+
+        if ws is None:
+            res = await session.execute(
+                select(Workspace).order_by(Workspace.created_at.asc()).limit(1)
+            )
+            ws = res.scalar_one_or_none()
+
+        if ws is None:
+            return PublicBrandingRead()
+
+        profile = await cls.get_tenant_profile(session, ws.id)
+        evaluated = await cls.evaluate_workspace_theme(session, ws.id)
+        primary_color = (
+            evaluated.custom_primary_color
+            or evaluated.css_variables.get("--sf-color-primary")
+            or "#2563eb"
+        )
+        border_radius = evaluated.css_variables.get("--sf-radius") or "8px"
+
+        return PublicBrandingRead(
+            workspace_id=ws.id,
+            trade_name=profile.trade_name or ws.name,
+            legal_name=profile.legal_name or profile.trade_name or ws.name,
+            cnpj=profile.cnpj,
+            logo_url=profile.logo_url or evaluated.custom_logo_url,
+            primary_color=primary_color,
+            border_radius=border_radius,
+            login_headline=profile.login_headline,
+            login_subtitle=profile.login_subtitle,
+            login_bg_url=profile.login_bg_url,
+            support_email=profile.support_email,
+            support_phone=profile.support_phone,
+            website_url=profile.website_url,
+            allow_public_register=profile.allow_public_register,
+            show_docs_link=profile.show_docs_link,
+        )
