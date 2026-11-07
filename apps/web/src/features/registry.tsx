@@ -178,6 +178,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconTicket,
     order: 6,
   },
+  arquivos: {
+    id: "arquivos",
+    slug: "arquivos",
+    aliases: ["files", "filebrowser", "drive", "pastas", "storage-app"],
+    label: "Arquivos",
+    subtitle: "Gerenciador de Arquivos & Pastas",
+    description: "Explorador hierárquico de pastas e arquivos com permissões granulares (ACL), Meus Arquivos, Links Externos e Lixeira.",
+    icon: IconFolders,
+    order: 7,
+  },
 };
 
 /**
@@ -355,14 +365,74 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   storage: {
     id: "storage",
-    appId: "core",
-    slug: "storage",
-    aliases: ["arquivos", "anexos", "files"],
-    label: "Arquivos & Storage",
+    appId: "arquivos",
+    slug: "explorador",
+    aliases: ["storage", "arquivos", "anexos", "files", "explorer"],
+    label: "Explorador",
+    icon: IconFolders,
+    exportName: "StorageView",
+    category: "core",
+    order: 10,
+    showInSidebar: true,
+  },
+  arquivos_pessoais: {
+    id: "arquivos_pessoais",
+    appId: "arquivos",
+    slug: "meus-arquivos",
+    aliases: ["pessoais", "personal", "meu-drive"],
+    label: "Meus Arquivos",
+    icon: IconUser,
+    exportName: "StorageView",
+    category: "core",
+    order: 20,
+    showInSidebar: true,
+  },
+  arquivos_compartilhados: {
+    id: "arquivos_compartilhados",
+    appId: "arquivos",
+    slug: "compartilhados",
+    aliases: ["shared", "pastas-compartilhadas"],
+    label: "Compartilhados",
+    icon: IconUsersGroup,
+    exportName: "StorageView",
+    category: "core",
+    order: 30,
+    showInSidebar: true,
+  },
+  arquivos_modulos: {
+    id: "arquivos_modulos",
+    appId: "arquivos",
+    slug: "modulos",
+    aliases: ["anexos-modulos", "modules"],
+    label: "Anexos de Módulos",
+    icon: IconBoxMultiple,
+    exportName: "StorageView",
+    category: "core",
+    order: 40,
+    showInSidebar: true,
+  },
+  arquivos_links: {
+    id: "arquivos_links",
+    appId: "arquivos",
+    slug: "links",
+    aliases: ["shares", "links-externos", "compartilhamentos"],
+    label: "Links Externos",
+    icon: IconPlugConnected,
+    exportName: "StorageView",
+    category: "core",
+    order: 50,
+    showInSidebar: true,
+  },
+  arquivos_lixeira: {
+    id: "arquivos_lixeira",
+    appId: "arquivos",
+    slug: "lixeira",
+    aliases: ["trash", "excluidos"],
+    label: "Lixeira",
     icon: IconDatabase,
     exportName: "StorageView",
     category: "core",
-    order: 100,
+    order: 60,
     showInSidebar: true,
   },
   tenant_branding: {
@@ -1050,6 +1120,28 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
         customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,
       Component,
     });
+  }
+
+  // Propaga as views virtuais do App `Arquivos` reutilizando o componente `StorageView`
+  const storageFeature = discovered.get("storage");
+  if (storageFeature) {
+    const virtualStorageIds = [
+      "arquivos_pessoais",
+      "arquivos_compartilhados",
+      "arquivos_modulos",
+      "arquivos_links",
+      "arquivos_lixeira",
+    ];
+    for (const vId of virtualStorageIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "arquivos",
+          Component: storageFeature.Component,
+        });
+      }
+    }
   }
 
   return Array.from(discovered.values()).sort((a, b) => a.order - b.order);

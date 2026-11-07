@@ -327,7 +327,7 @@ export function McpServerView() {
     <div className="space-y-6">
       <PageHeader
         title="Servidor MCP (Model Context Protocol)"
-        subtitle="Barramento nativo JSON-RPC 2.0 com autodescoberta de fatias verticais, controle de escopo por Chave de API e Playground interativo para Agentes de IA."
+        subtitle="Barramento JSON-RPC 2.0 com autodescoberta de fatias para IA."
         actions={
           <div className="flex items-center gap-2">
             <Button
