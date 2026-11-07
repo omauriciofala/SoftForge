@@ -1062,6 +1062,9 @@ async def get_storage_explorer(
                 scope=fl.scope,
                 name=fl.name,
                 color=fl.color,
+                description=fl.description,
+                acl_rules=fl.acl_rules or {},
+                effective_permissions=fl_perms,
                 files_count=files_count_map.get(fl.id, 0),
                 subfolders_count=subfolders_count_map.get(fl.id, 0),
             )

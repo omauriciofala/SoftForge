@@ -131,6 +131,9 @@ class StorageFolderTreeNode(BaseModel):
     scope: str
     name: str
     color: str | None = None
+    description: str | None = None
+    acl_rules: dict[str, Any] = Field(default_factory=dict)
+    effective_permissions: FolderEffectivePermissions = Field(default_factory=FolderEffectivePermissions)
     files_count: int = 0
     subfolders_count: int = 0
 
