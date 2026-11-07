@@ -262,7 +262,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     appId: "core",
     slug: "conhecimento",
     aliases: ["knowledge", "pgvector"],
-    label: "Base & pgvector",
+    label: "Conhecimento",
     icon: IconBrain,
     exportName: "KnowledgeView",
     category: "addon",

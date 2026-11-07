@@ -63,7 +63,7 @@ async def _bridge_rpc(payload: dict[str, Any], timeout: float = 3.0) -> dict[str
         return None
     try:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=timeout
+            asyncio.open_connection(host, port, limit=8 * 1024 * 1024), timeout=timeout
         )
         req = dict(payload)
         req["auth"] = token
@@ -648,7 +648,7 @@ async def _stream_host_bridge_pty(
 
     try:
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port), timeout=4.0
+            asyncio.open_connection(host, port, limit=8 * 1024 * 1024), timeout=4.0
         )
     except Exception as exc:
         await websocket.send_json(

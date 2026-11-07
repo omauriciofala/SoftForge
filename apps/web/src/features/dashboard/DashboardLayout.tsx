@@ -416,7 +416,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     : "U";
 
   const isFixedViewportApp =
-    activeFeature?.id === "conversa_inbox" || activeFeature?.id === "conversa_groups";
+    activeFeature?.id === "conversa_inbox" ||
+    activeFeature?.id === "conversa_groups" ||
+    activeFeature?.id === "terminal";
 
   return (
     <div

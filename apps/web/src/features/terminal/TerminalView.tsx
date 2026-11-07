@@ -192,8 +192,16 @@ export const TerminalView: React.FC = () => {
       const cwd = cwdOverride ?? (selectedCwd || profileMeta?.default_cwd || "/home/mol");
       const title = (titleOverride ?? customTitle).trim() || undefined;
 
-      const cols = xtermRef.current?.cols || 120;
-      const rows = xtermRef.current?.rows || 34;
+      const estimatedCols =
+        typeof window !== "undefined"
+          ? Math.max(80, Math.min(300, Math.floor((window.innerWidth - 280) / 8.15)))
+          : 120;
+      const estimatedRows =
+        typeof window !== "undefined"
+          ? Math.max(20, Math.min(100, Math.floor((window.innerHeight - 175) / 19)))
+          : 34;
+      const cols = xtermRef.current?.cols || estimatedCols;
+      const rows = xtermRef.current?.rows || estimatedRows;
 
       setIsSpawning(true);
       setErrorMessage(null);
@@ -408,6 +416,10 @@ export const TerminalView: React.FC = () => {
       term.focus();
     };
 
+    let isReplaying = false;
+    const REPLAY_QUERY_RE =
+      /\x1b\[>0q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\[\?1000\$p|\x1b\[0?c|\x1b\[6n/g;
+
     ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(event.data as string) as {
@@ -420,10 +432,16 @@ export const TerminalView: React.FC = () => {
         };
         if (msg.type === "replay") {
           term.clear();
-          if (msg.data_b64) {
-            term.write(decodeBase64Utf8(msg.data_b64));
-          } else if (msg.data) {
-            term.write(msg.data);
+          const rawReplay = msg.data_b64
+            ? new TextDecoder("utf-8").decode(decodeBase64Utf8(msg.data_b64))
+            : msg.data || "";
+          if (rawReplay) {
+            const sanitizedReplay = rawReplay.replace(REPLAY_QUERY_RE, "");
+            isReplaying = true;
+            term.write(sanitizedReplay, () => {
+              isReplaying = false;
+              term.scrollToBottom();
+            });
           }
           if (msg.session) {
             const updatedSession = msg.session;
@@ -471,6 +489,9 @@ export const TerminalView: React.FC = () => {
 
     const dataDisposable = term.onData((data) => {
       if (SGR_MOUSE_RE.test(data)) {
+        return;
+      }
+      if (isReplaying && data.startsWith("\x1b")) {
         return;
       }
       lastOnDataText = data;
@@ -522,6 +543,19 @@ export const TerminalView: React.FC = () => {
     });
     resizeObserver.observe(container);
 
+    const onWindowFocus = () => {
+      const active = document.activeElement;
+      if (
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        container.contains(active)
+      ) {
+        term.focus();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+
     const pingTimer = window.setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "ping" }));
@@ -530,6 +564,7 @@ export const TerminalView: React.FC = () => {
 
     return () => {
       window.clearInterval(pingTimer);
+      window.removeEventListener("focus", onWindowFocus);
       if (resizeRaf !== null) {
         window.cancelAnimationFrame(resizeRaf);
       }
@@ -592,9 +627,9 @@ export const TerminalView: React.FC = () => {
   }, []);
 
   return (
-    <div className="flex h-full min-h-[calc(100vh-3.5rem)] w-full flex-col bg-slate-950 text-slate-100">
+    <div className="flex h-full min-h-0 flex-1 w-full flex-col overflow-hidden bg-slate-950 text-slate-100">
       {/* Barra Superior de Abas de Sessão PTY e Controles */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/90 px-3 py-2">
         <div className="flex items-center gap-1.5 overflow-x-auto">
           <div className="mr-2 flex items-center gap-2 border-r border-slate-800 pr-3">
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-sky-500/15 text-sky-400">
@@ -625,10 +660,19 @@ export const TerminalView: React.FC = () => {
                 key={sess.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => setActiveSessionId(sess.id)}
+                onClick={() => {
+                  setActiveSessionId(sess.id);
+                  window.requestAnimationFrame(() => {
+                    xtermRef.current?.focus();
+                  });
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
                     setActiveSessionId(sess.id);
+                    window.requestAnimationFrame(() => {
+                      xtermRef.current?.focus();
+                    });
                   }
                 }}
                 className={cn(
@@ -788,9 +832,9 @@ export const TerminalView: React.FC = () => {
       {/* Área Principal: Emulador @xterm/xterm ou Launchpad de Perfis */}
       {activeSessionId ? (
         <div
-          className="relative flex-1 overflow-hidden bg-[#0b0f17] p-2"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
+          className="relative flex-1 min-h-0 overflow-hidden bg-[#0b0f17] p-2"
+          onClick={() => {
+            if (!xtermRef.current?.hasSelection()) {
               xtermRef.current?.focus();
             }
           }}
@@ -801,7 +845,7 @@ export const TerminalView: React.FC = () => {
           />
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center p-6">
+        <div className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto p-6">
           <div className="w-full max-w-3xl rounded-xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
             <div className="mb-5 flex items-center gap-3">
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
