@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconArchive,
   IconBoxMultiple,
+  IconBrandPython,
   IconCheck,
   IconChevronDown,
   IconChevronRight,
@@ -13,24 +14,47 @@ import {
   IconEye,
   IconFile,
   IconFileCode,
-  IconFileText,
-  IconFileZip,
+  IconFileSpreadsheet,
+  IconFileTypeCss,
+  IconFileTypeCsv,
+  IconFileTypeDocx,
+  IconFileTypeHtml,
+  IconFileTypeJpg,
+  IconFileTypeJs,
+  IconFileTypeJsx,
+  IconFileTypePdf,
+  IconFileTypePhp,
+  IconFileTypePng,
+  IconFileTypePpt,
+  IconFileTypeRs,
+  IconFileTypeSql,
+  IconFileTypeSvg,
+  IconFileTypeTs,
+  IconFileTypeTsx,
+  IconFileTypeTxt,
+  IconFileTypeVue,
+  IconFileTypeXls,
+  IconFileTypeXml,
+  IconFileTypeZip,
   IconFolder,
   IconFolderOpen,
   IconFolderPlus,
   IconFolderShare,
   IconFolders,
+  IconHeadphones,
+  IconJson,
   IconLayoutGrid,
   IconLink,
   IconList,
   IconLock,
+  IconMarkdown,
   IconMovie,
-  IconMusic,
   IconPhoto,
   IconPlus,
   IconRefresh,
   IconRestore,
   IconShieldLock,
+  IconTerminal2,
   IconTrash,
   IconUpload,
   IconUser,
@@ -54,6 +78,7 @@ import {
   type FolderAclGrant,
   type FolderAclRules,
   formatFileSize,
+  getFileCode,
   isImageContentType,
   type StorageExplorerResponse,
   type StorageFolderItem,
@@ -80,29 +105,373 @@ function getFolderIconColor(color?: string | null): string {
   return found ? found.iconClass : "text-sky-500";
 }
 
-function getFileTypeIcon(file: StoredFileItem) {
+export interface FileMimeVisualMeta {
+  Icon: React.ComponentType<{ size?: number | string; className?: string; stroke?: number | string }>;
+  extLabel: string;
+  categoryLabel: string;
+  iconColorClass: string;
+  badgeContainerClass: string;
+}
+
+export function getFileMimeMeta(file: {
+  filename?: string | null;
+  content_type?: string | null;
+  is_text_editable?: boolean;
+}): FileMimeVisualMeta {
   const ct = (file.content_type || "").toLowerCase();
-  const name = (file.filename || "").toLowerCase();
-  if (ct.startsWith("image/")) return <IconPhoto size={18} className="text-emerald-500" />;
-  if (ct.startsWith("video/")) return <IconMovie size={18} className="text-purple-500" />;
-  if (ct.startsWith("audio/")) return <IconMusic size={18} className="text-amber-500" />;
-  if (name.endsWith(".zip") || name.endsWith(".tar") || name.endsWith(".gz")) {
-    return <IconFileZip size={18} className="text-orange-500" />;
+  const name = (file.filename || "").toLowerCase().trim();
+  const ext = name.includes(".") ? name.split(".").pop() || "" : "";
+
+  // 1. PDF
+  if (ext === "pdf" || ct.includes("application/pdf")) {
+    return {
+      Icon: IconFileTypePdf,
+      extLabel: "PDF",
+      categoryLabel: "Documento PDF",
+      iconColorClass: "text-rose-600 dark:text-rose-400",
+      badgeContainerClass: "bg-rose-500/12 border-rose-500/25 text-rose-600 dark:text-rose-400",
+    };
   }
+
+  // 2. CSV / TSV
+  if (ext === "csv" || ext === "tsv" || ct.includes("text/csv") || ct.includes("tab-separated")) {
+    return {
+      Icon: IconFileTypeCsv,
+      extLabel: ext === "tsv" ? "TSV" : "CSV",
+      categoryLabel: "Dados Tabulares",
+      iconColorClass: "text-teal-600 dark:text-teal-400",
+      badgeContainerClass: "bg-teal-500/12 border-teal-500/25 text-teal-600 dark:text-teal-400",
+    };
+  }
+
+  // 3. Excel / Planilhas (.xls, .xlsx, .ods, .numbers)
   if (
-    file.is_text_editable ||
-    name.endsWith(".md") ||
-    name.endsWith(".json") ||
-    name.endsWith(".py") ||
-    name.endsWith(".ts") ||
-    name.endsWith(".tsx")
+    ext === "xls" ||
+    ext === "xlsx" ||
+    ext === "xlsm" ||
+    ext === "ods" ||
+    ct.includes("spreadsheet") ||
+    ct.includes("ms-excel") ||
+    ct.includes("oasis.opendocument.spreadsheet")
   ) {
-    return <IconFileCode size={18} className="text-sky-500" />;
+    return {
+      Icon: ext === "ods" ? IconFileSpreadsheet : IconFileTypeXls,
+      extLabel: (ext || "XLSX").toUpperCase(),
+      categoryLabel: "Planilha",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
   }
-  if (ct.includes("pdf") || ct.startsWith("text/")) {
-    return <IconFileText size={18} className="text-blue-500" />;
+
+  // 4. Word / Documentos de Texto Rico (.doc, .docx, .odt, .rtf)
+  if (
+    ext === "doc" ||
+    ext === "docx" ||
+    ext === "odt" ||
+    ext === "rtf" ||
+    ct.includes("msword") ||
+    ct.includes("wordprocessingml") ||
+    ct.includes("opendocument.text")
+  ) {
+    return {
+      Icon: IconFileTypeDocx,
+      extLabel: (ext || "DOCX").toUpperCase(),
+      categoryLabel: "Documento Word",
+      iconColorClass: "text-blue-600 dark:text-blue-400",
+      badgeContainerClass: "bg-blue-500/12 border-blue-500/25 text-blue-600 dark:text-blue-400",
+    };
   }
-  return <IconFile size={18} className="text-muted-foreground" />;
+
+  // 5. PowerPoint / Apresentações (.ppt, .pptx, .odp)
+  if (
+    ext === "ppt" ||
+    ext === "pptx" ||
+    ext === "odp" ||
+    ct.includes("presentationml") ||
+    ct.includes("ms-powerpoint") ||
+    ct.includes("opendocument.presentation")
+  ) {
+    return {
+      Icon: IconFileTypePpt,
+      extLabel: (ext || "PPTX").toUpperCase(),
+      categoryLabel: "Apresentação",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+
+  // 6. Markdown (.md, .markdown, .mdx)
+  if (ext === "md" || ext === "markdown" || ext === "mdx" || ct.includes("markdown")) {
+    return {
+      Icon: IconMarkdown,
+      extLabel: "MD",
+      categoryLabel: "Markdown",
+      iconColorClass: "text-violet-600 dark:text-violet-400",
+      badgeContainerClass: "bg-violet-500/12 border-violet-500/25 text-violet-600 dark:text-violet-400",
+    };
+  }
+
+  // 7. JSON / YAML / TOML
+  if (ext === "json" || ext === "jsonl" || ct.includes("application/json")) {
+    return {
+      Icon: IconJson,
+      extLabel: ext === "jsonl" ? "JSONL" : "JSON",
+      categoryLabel: "Dados JSON",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+  if (ext === "yaml" || ext === "yml" || ext === "toml" || ct.includes("yaml")) {
+    return {
+      Icon: IconFileCode,
+      extLabel: ext.toUpperCase() || "YAML",
+      categoryLabel: "Configuração",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+
+  // 8. SQL / Database
+  if (ext === "sql" || ext === "db" || ext === "sqlite" || ct.includes("sql")) {
+    return {
+      Icon: IconFileTypeSql,
+      extLabel: (ext || "SQL").toUpperCase(),
+      categoryLabel: "Script SQL",
+      iconColorClass: "text-cyan-600 dark:text-cyan-400",
+      badgeContainerClass: "bg-cyan-500/12 border-cyan-500/25 text-cyan-600 dark:text-cyan-400",
+    };
+  }
+
+  // 9. Python
+  if (ext === "py" || ext === "ipynb") {
+    return {
+      Icon: IconBrandPython,
+      extLabel: ext.toUpperCase(),
+      categoryLabel: "Python",
+      iconColorClass: "text-sky-600 dark:text-sky-400",
+      badgeContainerClass: "bg-sky-500/12 border-sky-500/25 text-sky-600 dark:text-sky-400",
+    };
+  }
+
+  // 10. TypeScript / JavaScript / Web / Rust / PHP / Vue
+  if (ext === "ts" || ext === "tsx") {
+    return {
+      Icon: ext === "tsx" ? IconFileTypeTsx : IconFileTypeTs,
+      extLabel: ext.toUpperCase(),
+      categoryLabel: "TypeScript",
+      iconColorClass: "text-blue-600 dark:text-blue-400",
+      badgeContainerClass: "bg-blue-500/12 border-blue-500/25 text-blue-600 dark:text-blue-400",
+    };
+  }
+  if (ext === "js" || ext === "jsx" || ext === "mjs" || ct.includes("javascript")) {
+    return {
+      Icon: ext === "jsx" ? IconFileTypeJsx : IconFileTypeJs,
+      extLabel: ext.toUpperCase() || "JS",
+      categoryLabel: "JavaScript",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+  if (ext === "html" || ext === "htm" || ct.includes("text/html")) {
+    return {
+      Icon: IconFileTypeHtml,
+      extLabel: "HTML",
+      categoryLabel: "Página Web",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+  if (ext === "css" || ext === "scss" || ct.includes("text/css")) {
+    return {
+      Icon: IconFileTypeCss,
+      extLabel: ext.toUpperCase() || "CSS",
+      categoryLabel: "Folha de Estilo",
+      iconColorClass: "text-indigo-600 dark:text-indigo-400",
+      badgeContainerClass: "bg-indigo-500/12 border-indigo-500/25 text-indigo-600 dark:text-indigo-400",
+    };
+  }
+  if (ext === "rs") {
+    return {
+      Icon: IconFileTypeRs,
+      extLabel: "RS",
+      categoryLabel: "Rust",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+  if (ext === "php") {
+    return {
+      Icon: IconFileTypePhp,
+      extLabel: "PHP",
+      categoryLabel: "PHP",
+      iconColorClass: "text-indigo-600 dark:text-indigo-400",
+      badgeContainerClass: "bg-indigo-500/12 border-indigo-500/25 text-indigo-600 dark:text-indigo-400",
+    };
+  }
+  if (ext === "vue") {
+    return {
+      Icon: IconFileTypeVue,
+      extLabel: "VUE",
+      categoryLabel: "Vue",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+
+  // 11. XML
+  if (ext === "xml" || ct.includes("xml")) {
+    return {
+      Icon: IconFileTypeXml,
+      extLabel: "XML",
+      categoryLabel: "Documento XML",
+      iconColorClass: "text-orange-600 dark:text-orange-400",
+      badgeContainerClass: "bg-orange-500/12 border-orange-500/25 text-orange-600 dark:text-orange-400",
+    };
+  }
+
+  // 12. Shell / Conf / Log / Env
+  if (
+    ext === "sh" ||
+    ext === "bash" ||
+    ext === "zsh" ||
+    ext === "env" ||
+    ext === "ini" ||
+    ext === "conf" ||
+    ext === "log"
+  ) {
+    return {
+      Icon: IconTerminal2,
+      extLabel: ext.toUpperCase(),
+      categoryLabel: "Script / Log",
+      iconColorClass: "text-slate-600 dark:text-slate-300",
+      badgeContainerClass: "bg-slate-500/12 border-slate-500/25 text-slate-700 dark:text-slate-300",
+    };
+  }
+
+  // 13. Compactados (.zip, .rar, .7z, .tar, .gz)
+  if (
+    ext === "zip" ||
+    ext === "rar" ||
+    ext === "7z" ||
+    ext === "tar" ||
+    ext === "gz" ||
+    ext === "tgz" ||
+    ct.includes("zip") ||
+    ct.includes("compressed") ||
+    ct.includes("tar")
+  ) {
+    return {
+      Icon: IconFileTypeZip,
+      extLabel: (ext || "ZIP").toUpperCase(),
+      categoryLabel: "Arquivo Compactado",
+      iconColorClass: "text-amber-600 dark:text-amber-400",
+      badgeContainerClass: "bg-amber-500/12 border-amber-500/25 text-amber-600 dark:text-amber-400",
+    };
+  }
+
+  // 14. Imagens (SVG, PNG, JPG, WebP, GIF)
+  if (ext === "svg" || ct.includes("image/svg")) {
+    return {
+      Icon: IconFileTypeSvg,
+      extLabel: "SVG",
+      categoryLabel: "Vetor SVG",
+      iconColorClass: "text-fuchsia-600 dark:text-fuchsia-400",
+      badgeContainerClass: "bg-fuchsia-500/12 border-fuchsia-500/25 text-fuchsia-600 dark:text-fuchsia-400",
+    };
+  }
+  if (ext === "png" || ct.includes("image/png")) {
+    return {
+      Icon: IconFileTypePng,
+      extLabel: "PNG",
+      categoryLabel: "Imagem PNG",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+  if (ext === "jpg" || ext === "jpeg" || ct.includes("image/jpeg")) {
+    return {
+      Icon: IconFileTypeJpg,
+      extLabel: "JPG",
+      categoryLabel: "Imagem JPEG",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+  if (ct.startsWith("image/")) {
+    return {
+      Icon: IconPhoto,
+      extLabel: (ext || "IMG").toUpperCase(),
+      categoryLabel: "Imagem",
+      iconColorClass: "text-emerald-600 dark:text-emerald-400",
+      badgeContainerClass: "bg-emerald-500/12 border-emerald-500/25 text-emerald-600 dark:text-emerald-400",
+    };
+  }
+
+  // 15. Vídeo
+  if (
+    ct.startsWith("video/") ||
+    ext === "mp4" ||
+    ext === "webm" ||
+    ext === "mov" ||
+    ext === "mkv" ||
+    ext === "avi"
+  ) {
+    return {
+      Icon: IconMovie,
+      extLabel: (ext || "MP4").toUpperCase(),
+      categoryLabel: "Vídeo",
+      iconColorClass: "text-purple-600 dark:text-purple-400",
+      badgeContainerClass: "bg-purple-500/12 border-purple-500/25 text-purple-600 dark:text-purple-400",
+    };
+  }
+
+  // 16. Áudio
+  if (
+    ct.startsWith("audio/") ||
+    ext === "mp3" ||
+    ext === "wav" ||
+    ext === "ogg" ||
+    ext === "m4a" ||
+    ext === "flac"
+  ) {
+    return {
+      Icon: IconHeadphones,
+      extLabel: (ext || "MP3").toUpperCase(),
+      categoryLabel: "Áudio",
+      iconColorClass: "text-pink-600 dark:text-pink-400",
+      badgeContainerClass: "bg-pink-500/12 border-pink-500/25 text-pink-600 dark:text-pink-400",
+    };
+  }
+
+  // 17. Texto Puro (.txt)
+  if (ext === "txt" || ct.startsWith("text/plain")) {
+    return {
+      Icon: IconFileTypeTxt,
+      extLabel: "TXT",
+      categoryLabel: "Texto",
+      iconColorClass: "text-slate-600 dark:text-slate-300",
+      badgeContainerClass: "bg-slate-500/12 border-slate-500/25 text-slate-600 dark:text-slate-300",
+    };
+  }
+
+  // 18. Outros arquivos editáveis de código
+  if (file.is_text_editable || ct.startsWith("text/")) {
+    return {
+      Icon: IconFileCode,
+      extLabel: (ext || "TXT").toUpperCase(),
+      categoryLabel: "Código / Texto",
+      iconColorClass: "text-sky-600 dark:text-sky-400",
+      badgeContainerClass: "bg-sky-500/12 border-sky-500/25 text-sky-600 dark:text-sky-400",
+    };
+  }
+
+  return {
+    Icon: IconFile,
+    extLabel: (ext || "ARQ").slice(0, 6).toUpperCase(),
+    categoryLabel: "Arquivo",
+    iconColorClass: "text-muted-foreground",
+    badgeContainerClass: "bg-muted border-border text-muted-foreground",
+  };
 }
 
 export const StorageView: React.FC = () => {
@@ -189,10 +558,12 @@ export const StorageView: React.FC = () => {
   // Modal Editor Integrado de Texto / Markdown / Código
   const [textModalOpen, setTextModalOpen] = useState<boolean>(false);
   const [editingTextFileId, setEditingTextFileId] = useState<string | null>(null);
+  const [editingTextFileCode, setEditingTextFileCode] = useState<string>("");
   const [textFilename, setTextFilename] = useState<string>("documento.md");
   const [textContent, setTextContent] = useState<string>("");
   const [textPreviewMd, setTextPreviewMd] = useState<boolean>(false);
   const [savingTextFile, setSavingTextFile] = useState<boolean>(false);
+  const [copiedCodeFileId, setCopiedCodeFileId] = useState<string | null>(null);
 
   // Modal Criar Link de Compartilhamento
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
@@ -521,6 +892,7 @@ export const StorageView: React.FC = () => {
   // Editor Integrado de Texto / Markdown / Código
   const openCreateTextModal = () => {
     setEditingTextFileId(null);
+    setEditingTextFileCode("");
     setTextFilename("notas.md");
     setTextContent("# Novo Documento\n\nEscreva seu conteúdo aqui...\n");
     setTextPreviewMd(false);
@@ -534,12 +906,28 @@ export const StorageView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${file.id}/text`
       );
       setEditingTextFileId(file.id);
+      setEditingTextFileCode(res.data.code || getFileCode(file));
       setTextFilename(res.data.filename);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
       setTextModalOpen(true);
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
+    }
+  };
+
+  const copyFileCode = async (file: { id: string; code?: string | null }, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const code = getFileCode(file);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeFileId(file.id);
+      notifyStatus("ok", `Código ${code} copiado! Aponte este código para o Agente.`);
+      window.setTimeout(() => {
+        setCopiedCodeFileId((prev) => (prev === file.id ? null : prev));
+      }, 2000);
+    } catch {
+      notifyStatus("err", "Não foi possível copiar o código.");
     }
   };
 
@@ -1346,7 +1734,7 @@ export const StorageView: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
                     <div className="w-full sm:w-64">
                       <ClearableInput
-                        placeholder="Filtrar arquivos nesta pasta..."
+                        placeholder="Filtrar por código (ARQ-...) ou nome..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         onClear={() => setSearchQuery("")}
@@ -1783,6 +2171,25 @@ export const StorageView: React.FC = () => {
                                     />
                                   </div>
 
+                                  <button
+                                    type="button"
+                                    onClick={(e) => void copyFileCode(file, e)}
+                                    title="Clique para copiar o código deste arquivo e usar com o Agente"
+                                    className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded border border-border/80 bg-background/90 hover:bg-primary hover:text-primary-foreground px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground shadow-2xs transition-colors"
+                                  >
+                                    {copiedCodeFileId === file.id ? (
+                                      <>
+                                        <IconCheck size={11} className="text-emerald-500" />
+                                        <span>Copiado</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span>{getFileCode(file)}</span>
+                                        <IconCopy size={11} className="opacity-75" />
+                                      </>
+                                    )}
+                                  </button>
+
                                   {isImg ? (
                                     <img
                                       src={thumbSrc}
@@ -1791,12 +2198,22 @@ export const StorageView: React.FC = () => {
                                       loading="lazy"
                                     />
                                   ) : (
-                                    <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
-                                      {getFileTypeIcon(file)}
-                                      <span className="text-[10px] uppercase font-semibold tracking-wider">
-                                        {file.filename.split(".").pop() || "ARQ"}
-                                      </span>
-                                    </div>
+                                    (() => {
+                                      const mimeMeta = getFileMimeMeta(file);
+                                      const MimeIcon = mimeMeta.Icon;
+                                      return (
+                                        <div className="flex flex-col items-center gap-1.5">
+                                          <div
+                                            className={`h-14 w-14 rounded-xl border flex items-center justify-center shadow-2xs ${mimeMeta.badgeContainerClass}`}
+                                          >
+                                            <MimeIcon size={32} stroke={1.6} />
+                                          </div>
+                                          <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-muted-foreground">
+                                            {mimeMeta.extLabel} · {mimeMeta.categoryLabel}
+                                          </span>
+                                        </div>
+                                      );
+                                    })()
                                   )}
                                 </div>
 
@@ -1808,15 +2225,30 @@ export const StorageView: React.FC = () => {
                                     >
                                       {file.filename}
                                     </div>
-                                    <div className="text-[11px] text-muted-foreground truncate">
-                                      {formatFileSize(file.file_size_bytes)}
-                                      {file.entity_type ? ` · ${file.entity_type}` : ""}
+                                    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground truncate">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => void copyFileCode(file, e)}
+                                        className="font-mono font-semibold text-primary hover:underline shrink-0"
+                                        title="Copiar código para usar com o Agente"
+                                      >
+                                        {getFileCode(file)}
+                                      </button>
+                                      <span>·</span>
+                                      <span>{formatFileSize(file.file_size_bytes)}</span>
+                                      {file.entity_type ? <span>· {file.entity_type}</span> : null}
                                     </div>
                                   </div>
 
                                   <ActionMenu>
                                     {!file.is_trashed ? (
                                       <>
+                                        <ActionMenuItem
+                                          icon={<IconCopy size={14} />}
+                                          onClick={() => void copyFileCode(file)}
+                                        >
+                                          Copiar Código ({getFileCode(file)})
+                                        </ActionMenuItem>
                                         {file.is_text_editable && (
                                           <ActionMenuItem
                                             icon={<IconCode size={14} />}
@@ -1933,6 +2365,7 @@ export const StorageView: React.FC = () => {
                                 className="h-3.5 w-3.5 rounded border-border"
                               />
                             </th>
+                            <th className="py-2.5 px-3 font-semibold w-28">Código</th>
                             <th className="py-2.5 px-3 font-semibold">Arquivo</th>
                             <th className="py-2.5 px-3 font-semibold">Escopo / Módulo</th>
                             <th className="py-2.5 px-3 font-semibold">Tamanho</th>
@@ -1953,6 +2386,9 @@ export const StorageView: React.FC = () => {
                                   onChange={() => toggleFolderSelect(folder.id)}
                                   className="h-3.5 w-3.5 rounded border-border"
                                 />
+                              </td>
+                              <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                                —
                               </td>
                               <td className="py-2 px-3 font-semibold text-foreground">
                                 <div className="flex items-center gap-2">
@@ -1999,6 +2435,26 @@ export const StorageView: React.FC = () => {
                                   className="h-3.5 w-3.5 rounded border-border"
                                 />
                               </td>
+                              <td className="py-2 px-3">
+                                <button
+                                  type="button"
+                                  onClick={(e) => void copyFileCode(file, e)}
+                                  title="Clique para copiar o código deste arquivo e usar com o Agente"
+                                  className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary transition-colors"
+                                >
+                                  {copiedCodeFileId === file.id ? (
+                                    <>
+                                      <IconCheck size={12} className="text-emerald-500" />
+                                      <span>Copiado</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span>{getFileCode(file)}</span>
+                                      <IconCopy size={11} className="opacity-70" />
+                                    </>
+                                  )}
+                                </button>
+                              </td>
                               <td
                                 className="py-2 px-3 font-medium text-foreground cursor-pointer"
                                 onClick={() => {
@@ -2011,9 +2467,27 @@ export const StorageView: React.FC = () => {
                                   }
                                 }}
                               >
-                                <div className="flex items-center gap-2">
-                                  {getFileTypeIcon(file)}
-                                  <span className="truncate max-w-xs">{file.filename}</span>
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {(() => {
+                                    const mimeMeta = getFileMimeMeta(file);
+                                    const MimeIcon = mimeMeta.Icon;
+                                    return (
+                                      <span
+                                        className={`h-7 w-7 rounded-md border flex items-center justify-center shrink-0 ${mimeMeta.badgeContainerClass}`}
+                                        title={mimeMeta.categoryLabel}
+                                      >
+                                        <MimeIcon size={16} stroke={1.75} />
+                                      </span>
+                                    );
+                                  })()}
+                                  <div className="min-w-0">
+                                    <div className="truncate max-w-xs font-semibold text-foreground">
+                                      {file.filename}
+                                    </div>
+                                    <div className="text-[10px] text-muted-foreground">
+                                      {getFileMimeMeta(file).categoryLabel}
+                                    </div>
+                                  </div>
                                 </div>
                               </td>
                               <td className="py-2 px-3 text-muted-foreground">
@@ -2027,6 +2501,12 @@ export const StorageView: React.FC = () => {
                               </td>
                               <td className="py-2 px-3 text-right">
                                 <ActionMenu>
+                                  <ActionMenuItem
+                                    icon={<IconCopy size={14} />}
+                                    onClick={() => void copyFileCode(file)}
+                                  >
+                                    Copiar Código ({getFileCode(file)})
+                                  </ActionMenuItem>
                                   {file.is_text_editable && (
                                     <ActionMenuItem
                                       icon={<IconCode size={14} />}
@@ -2284,9 +2764,33 @@ export const StorageView: React.FC = () => {
           <Card className="w-full max-w-4xl shadow-xl">
             <CardHeader className="pb-3 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base flex items-center gap-2">
+                <CardTitle className="text-base flex flex-wrap items-center gap-2">
                   <IconFileCode size={18} className="text-primary" />
-                  {editingTextFileId ? `Editor Integrado: ${textFilename}` : "Novo Arquivo de Texto / Markdown / Código"}
+                  <span>
+                    {editingTextFileId ? `Editor Integrado: ${textFilename}` : "Novo Arquivo de Texto / Markdown / Código"}
+                  </span>
+                  {editingTextFileId && editingTextFileCode && (
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        void copyFileCode({ id: editingTextFileId, code: editingTextFileCode }, e)
+                      }
+                      title="Copiar código para usar com o Agente"
+                      className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 hover:bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary"
+                    >
+                      {copiedCodeFileId === editingTextFileId ? (
+                        <>
+                          <IconCheck size={12} className="text-emerald-500" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{editingTextFileCode}</span>
+                          <IconCopy size={12} />
+                        </>
+                      )}
+                    </button>
+                  )}
                 </CardTitle>
                 <CardDescription>
                   Edite arquivos `.md`, `.txt`, `.json`, `.yaml`, `.csv`, `.py`, `.ts` ou `.sql` diretamente no navegador.

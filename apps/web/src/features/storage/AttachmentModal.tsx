@@ -20,7 +20,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { formatFileSize, isImageContentType, type StoredFileItem, withAuthMediaUrl } from "./types";
+import {
+  formatFileSize,
+  getFileCode,
+  isImageContentType,
+  type StoredFileItem,
+  withAuthMediaUrl,
+} from "./types";
 
 interface AttachmentModalProps {
   open: boolean;
@@ -87,6 +93,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
   const [saving, setSaving] = useState<boolean>(false);
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -456,6 +463,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setTimeout(() => setCopiedUrl(false), 2000);
   };
 
+  const handleCopyFileCode = () => {
+    if (!initialFile) return;
+    const code = getFileCode(initialFile);
+    navigator.clipboard.writeText(code);
+    setCopiedCode(true);
+    setStatusMessage(`Código ${code} copiado! Aponte este código para o Agente.`);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
+
   const handleDeleteCurrent = async () => {
     if (!initialFile || !workspaceId) return;
     if (!window.confirm("Tem certeza que deseja excluir permanentemente este anexo?")) return;
@@ -775,6 +791,31 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
           {/* Formulário de Metadados */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+            {isEditExisting && initialFile && (
+              <div className="rounded-md border border-border bg-muted/30 p-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] text-muted-foreground">Código para o Agente (MCP)</div>
+                  <div className="font-mono text-xs font-bold text-primary">
+                    {getFileCode(initialFile)}
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyFileCode}
+                  className="h-7 text-xs gap-1.5"
+                >
+                  {copiedCode ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedCode ? "Copiado!" : "Copiar Código"}
+                </Button>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-xs font-normal text-muted-foreground">Nome do Arquivo</label>
               <Input

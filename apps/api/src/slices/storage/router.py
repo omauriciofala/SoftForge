@@ -45,6 +45,7 @@ from src.slices.storage.service import (
     get_public_share_info,
     get_storage_explorer,
     get_stored_file,
+    get_workspace_file_by_code,
     list_share_links,
     list_workspace_files,
     map_file_to_response,
@@ -232,6 +233,32 @@ async def get_explorer_view(
         search=search,
         media_group=media_group,
     )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/by-code/{code}",
+    response_model=StoredFileResponse,
+    summary="Resolver arquivo pelo Código Curto (ARQ-XXXX) ou UUID",
+    description=(
+        "Localiza um arquivo do workspace diretamente pelo seu código curto alfanumérico (`ARQ-XXXX` ou `XXXX`), "
+        "retornando seus metadados completos, URL de download e o caminho físico absoluto no servidor (`host_file_path`)."
+    ),
+)
+async def get_file_by_code_endpoint(
+    workspace_id: uuid.UUID,
+    code: str,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> StoredFileResponse:
+    _ = membership
+    stored = await get_workspace_file_by_code(
+        session=session,
+        workspace_id=workspace_id,
+        code_or_id=code,
+    )
+    await _authorize_file_read(session=session, file=stored, current_user=current_user)
+    return map_file_to_response(stored)
 
 
 @router.post(
