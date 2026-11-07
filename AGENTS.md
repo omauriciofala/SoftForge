@@ -68,10 +68,12 @@
    python tools/scripts/migrate.py makemigrations "add <nome_da_fatia>"
    ```
 3. **Frontend Feature:** Crie `apps/web/src/features/<nome_da_fatia>/<Nome>View.tsx` seguindo estritamente `/DESIGN.md`: topo `<PageHeader />` ou `<ListingHeader />` (`border-b pb-4`), componentes de `@/components/ui/`, Tailwind CSS e ícones `@tabler/icons-react`.
-4. **Testes, OpenAPI e Guardrails:**
+4. **Testes, Documentação (`/docs`), OpenAPI e Guardrails:**
+   - Atualize ou crie o capítulo correspondente em `docs/pt-br/` (sincronizado automaticamente para `apps/web/src/features/docs/docsData.ts` via `sync_docs_portal.py`).
    ```bash
-   python tools/scripts/export_openapi.py
-   python tools/scripts/verify.py
+   python3 tools/scripts/sync_docs_portal.py
+   python3 tools/scripts/export_openapi.py
+   python3 tools/scripts/verify.py
    ```
 
 ---
