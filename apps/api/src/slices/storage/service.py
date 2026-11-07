@@ -1243,6 +1243,14 @@ async def get_storage_explorer(
                 if fi.folder_id == folder_id:
                     out_files.append(map_file_to_response(fi))
 
+    default_host_repo = (
+        "/var/repo/dev-softforge.redepronta.com/uploads"
+        if "dev-" in (settings.FRONTEND_URL or "")
+        else "/var/repo/softforge.redepronta.com/uploads"
+    )
+    host_repo_path = (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")
+    workspace_repo_path = f"{host_repo_path}/workspaces/{workspace_id}"
+
     stats = StorageExplorerStats(
         personal_bytes=personal_bytes,
         shared_bytes=shared_bytes,
@@ -1251,6 +1259,8 @@ async def get_storage_explorer(
         total_files=visible_active_files,
         total_folders=visible_folders_count,
         active_shares=active_shares_count,
+        host_repository_path=host_repo_path,
+        workspace_repository_path=workspace_repo_path,
     )
 
     return StorageExplorerResponse(

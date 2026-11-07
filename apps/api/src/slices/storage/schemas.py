@@ -159,6 +159,8 @@ class StorageExplorerStats(BaseModel):
     total_files: int = 0
     total_folders: int = 0
     active_shares: int = 0
+    host_repository_path: str = "/var/repo/softforge.redepronta.com/uploads"
+    workspace_repository_path: str = ""
 
 
 class StorageExplorerResponse(BaseModel):

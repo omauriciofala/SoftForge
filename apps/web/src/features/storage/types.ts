@@ -112,6 +112,8 @@ export interface StorageExplorerStats {
   total_files: number;
   total_folders: number;
   active_shares: number;
+  host_repository_path?: string;
+  workspace_repository_path?: string;
 }
 
 export interface StorageExplorerResponse {
