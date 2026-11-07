@@ -7,15 +7,15 @@ description: Manages autonomous development tasks created and executed exclusive
 
 > *"Never declare victory without automated verification. Plan surgically, log progress, and let guardrails validate the truth."*
 
-**Regra de Domínio:** As tarefas de `/tarefas-ia` (`DevTasks`) **não são criadas por humanos**. É o próprio agente autônomo (`Antigravity`, `Hermes`, etc.) que cria as tarefas para si mesmo (ou para subagentes) executar, decompondo demandas complexas com:
+**Regra de Domínio Inegociável:** As tarefas de `/tarefas/todas` (`DevTasks`) **não são criadas por humanos**. É o próprio agente autônomo (`Antigravity`, `Hermes`, etc.) que **DEVE criar (`create`), assumir (`claim`) e concluir (`complete`) uma tarefa para toda demanda executada no repositório**, decompondo demandas com:
 1. **Número da Tarefa (`task_number` / `#001`, `#002`...):** Gerado sequencialmente de forma automática por workspace.
 2. **Título (`title`):** Resumo objetivo da tarefa.
 3. **Instrução (`instruction`):** Instrução técnica detalhada para o agente executar a tarefa.
 4. **Tipo de Tarefa (`task_type`):** `feature`, `bugfix`, `refactor`, `test`, `doc`, `chore`.
 5. **Prioridade (`priority`):** `low`, `medium`, `high`, `urgent`.
-6. **Slice (`slice_name`):** Fatia vertical alvo da tarefa (ex.: `storage`, `auth`, `whatsapp`, `design_system`, `themes`, `core`).
+6. **Slice (`slice_name`):** Fatia vertical alvo da tarefa (ex.: `storage`, `suprimentos`, `terminal`, `mcp`, `conversa`, `financas`, `pessoas`, `tickets`, `auth`, `whatsapp`, `design_system`, `themes`, `core`).
 
-A interface web (`/tarefas-ia`) funciona como **Painel de Observabilidade em Tabela Canônica (`<DataTableCard />`)** para o operador acompanhar as tarefas criadas e executadas pelos agentes.
+A interface web (`/tarefas/todas`) funciona como **Painel de Observabilidade em Tabela Canônica (`<DataTableCard />`)** para o operador acompanhar as tarefas criadas e executadas pelos agentes.
 
 ---
 
