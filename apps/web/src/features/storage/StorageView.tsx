@@ -3,7 +3,6 @@ import {
   IconArchive,
   IconBoxMultiple,
   IconCheck,
-  IconChevronDown,
   IconChevronRight,
   IconCode,
   IconCopy,
@@ -27,14 +26,11 @@ import {
   IconMovie,
   IconMusic,
   IconPhoto,
-  IconPlus,
   IconRefresh,
   IconRestore,
   IconShieldLock,
   IconTrash,
   IconUpload,
-  IconUser,
-  IconUsersGroup,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -107,7 +103,7 @@ function getFileTypeIcon(file: StoredFileItem) {
 
 export const StorageView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { segments, navigate } = useRouter();
+  const { segments } = useRouter();
 
   // Determina a seção ativa pela URL (/app/arquivos/<secao>)
   const routeSliceSlug = useMemo<ExplorerSection>(() => {
@@ -123,7 +119,6 @@ export const StorageView: React.FC = () => {
   const [activeSection, setActiveSection] = useState<ExplorerSection>(routeSliceSlug);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
-  const [expandedTreeIds, setExpandedTreeIds] = useState<Set<string>>(new Set());
 
   // sincroniza quando o usuário clica na sidebar principal do App `Arquivos`
   useEffect(() => {
@@ -138,6 +133,7 @@ export const StorageView: React.FC = () => {
     if (activeSection === "meus-arquivos") return "personal";
     if (activeSection === "modulos") return "module";
     if (activeSection === "lixeira") return "trash";
+    if (activeSection === "explorador") return "all";
     return "shared";
   }, [activeSection]);
 
@@ -290,15 +286,6 @@ export const StorageView: React.FC = () => {
     return () => window.removeEventListener("paste", handleGlobalPaste);
   }, [attachmentModalOpen, folderModalOpen, textModalOpen, aclModalOpen, shareModalOpen]);
 
-  const switchSection = (sec: ExplorerSection) => {
-    setActiveSection(sec);
-    setCurrentFolderId(null);
-    setSelectedModuleKey(null);
-    setSelectedFileIds(new Set());
-    setSelectedFolderIds(new Set());
-    navigate(`/app/arquivos/${sec}`);
-  };
-
   const openFolder = (folder: StorageFolderItem | StorageFolderTreeNode) => {
     if (folder.scope === "personal" && activeSection !== "meus-arquivos" && activeSection !== "explorador") {
       setActiveSection("meus-arquivos");
@@ -306,12 +293,6 @@ export const StorageView: React.FC = () => {
       setActiveSection("compartilhados");
     }
     setCurrentFolderId(folder.id);
-    setExpandedTreeIds((prev) => {
-      const next = new Set(prev);
-      next.add(folder.id);
-      if (folder.parent_id) next.add(folder.parent_id);
-      return next;
-    });
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
   };
@@ -725,80 +706,6 @@ export const StorageView: React.FC = () => {
     can_manage_acl: false,
   };
 
-  // Renderização recursiva da árvore lateral de pastas
-  const folderTreeByParent = useMemo(() => {
-    const map = new Map<string | null, StorageFolderTreeNode[]>();
-    for (const node of explorer?.folder_tree || []) {
-      const key = node.parent_id || null;
-      const list = map.get(key) || [];
-      list.push(node);
-      map.set(key, list);
-    }
-    return map;
-  }, [explorer?.folder_tree]);
-
-  const renderTreeBranch = (parentId: string | null, scopeFilter: "shared" | "personal", depth = 0): React.ReactNode => {
-    const children = (folderTreeByParent.get(parentId) || []).filter(
-      (n) => (parentId === null ? n.scope === scopeFilter : true)
-    );
-    if (children.length === 0) return null;
-
-    return (
-      <div className={depth > 0 ? "pl-3 border-l border-border/60 ml-2 space-y-0.5" : "space-y-0.5"}>
-        {children.map((node) => {
-          const hasChildren = (folderTreeByParent.get(node.id) || []).length > 0;
-          const isExpanded = expandedTreeIds.has(node.id);
-          const isCurrent = currentFolderId === node.id;
-
-          return (
-            <div key={node.id}>
-              <div
-                className={`group flex items-center justify-between rounded-md px-2 py-1 text-xs cursor-pointer transition-colors ${
-                  isCurrent
-                    ? "bg-primary/10 text-primary font-semibold"
-                    : "text-foreground/85 hover:bg-muted/70"
-                }`}
-                onClick={() => openFolder(node)}
-              >
-                <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                  {hasChildren ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setExpandedTreeIds((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(node.id)) next.delete(node.id);
-                          else next.add(node.id);
-                          return next;
-                        });
-                      }}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      {isExpanded ? <IconChevronDown size={13} /> : <IconChevronRight size={13} />}
-                    </button>
-                  ) : (
-                    <span className="w-3.5" />
-                  )}
-                  {isCurrent ? (
-                    <IconFolderOpen size={15} className={`shrink-0 ${getFolderIconColor(node.color)}`} />
-                  ) : (
-                    <IconFolder size={15} className={`shrink-0 ${getFolderIconColor(node.color)}`} />
-                  )}
-                  <span className="truncate">{node.name}</span>
-                </div>
-                {node.files_count > 0 && (
-                  <span className="text-[10px] text-muted-foreground ml-1">{node.files_count}</span>
-                )}
-              </div>
-              {hasChildren && isExpanded && renderTreeBranch(node.id, scopeFilter, depth + 1)}
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
-
   if (!activeWorkspace) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
@@ -933,188 +840,8 @@ export const StorageView: React.FC = () => {
         </div>
       )}
 
-      {/* Layout Principal FileBrowser Quantum: Árvore Lateral + Área do Explorador */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Coluna Esquerda: Escopos, Árvore de Diretórios e Uso de Disco */}
-        <Card className="lg:col-span-3 border-border/80">
-          <CardContent className="p-3 space-y-4">
-            {/* Navegação de Escopos */}
-            <div className="space-y-1">
-              <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Locais & Escopos
-              </div>
-              <button
-                type="button"
-                onClick={() => switchSection("explorador")}
-                className={`w-full flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  activeSection === "explorador" || activeSection === "compartilhados"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-muted"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <IconUsersGroup size={15} />
-                  Compartilhados (Workspace)
-                </span>
-                <span className="text-[11px] opacity-80">
-                  {formatFileSize(explorer?.stats.shared_bytes || 0)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => switchSection("meus-arquivos")}
-                className={`w-full flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  activeSection === "meus-arquivos"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-muted"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <IconUser size={15} />
-                  Meus Arquivos (Pessoal)
-                </span>
-                <span className="text-[11px] opacity-80">
-                  {formatFileSize(explorer?.stats.personal_bytes || 0)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => switchSection("modulos")}
-                className={`w-full flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  activeSection === "modulos"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-muted"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <IconBoxMultiple size={15} />
-                  Anexos de Módulos
-                </span>
-                <span className="text-[11px] opacity-80">
-                  {formatFileSize(explorer?.stats.module_bytes || 0)}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => switchSection("links")}
-                className={`w-full flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  activeSection === "links"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-muted"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <IconLink size={15} />
-                  Links Externos
-                </span>
-                <span className="text-[11px] opacity-80">
-                  {explorer?.stats.active_shares || 0}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => switchSection("lixeira")}
-                className={`w-full flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  activeSection === "lixeira"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-muted"
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <IconTrash size={15} />
-                  Lixeira
-                </span>
-                <span className="text-[11px] opacity-80">
-                  {formatFileSize(explorer?.stats.trash_bytes || 0)}
-                </span>
-              </button>
-            </div>
-
-            {/* Árvore Hierárquica de Pastas */}
-            <div className="border-t border-border pt-3 space-y-2">
-              <div className="flex items-center justify-between px-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Árvore de Pastas
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openCreateFolderModal(null)}
-                  title="Criar pasta na raiz"
-                  className="text-muted-foreground hover:text-primary"
-                >
-                  <IconPlus size={14} />
-                </button>
-              </div>
-
-              <div className="max-h-72 overflow-y-auto pr-1 space-y-2">
-                <div>
-                  <div
-                    onClick={() => {
-                      setActiveSection("compartilhados");
-                      setCurrentFolderId(null);
-                    }}
-                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                      (activeSection === "explorador" || activeSection === "compartilhados") && !currentFolderId
-                        ? "bg-muted font-semibold text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <IconFolders size={14} className="text-sky-500" />
-                    <span>Raiz Compartilhada</span>
-                  </div>
-                  {renderTreeBranch(null, "shared", 1)}
-                </div>
-
-                <div>
-                  <div
-                    onClick={() => {
-                      setActiveSection("meus-arquivos");
-                      setCurrentFolderId(null);
-                    }}
-                    className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                      activeSection === "meus-arquivos" && !currentFolderId
-                        ? "bg-muted font-semibold text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <IconUser size={14} className="text-emerald-500" />
-                    <span>Raiz Pessoal</span>
-                  </div>
-                  {renderTreeBranch(null, "personal", 1)}
-                </div>
-              </div>
-            </div>
-
-            {/* Resumo de Armazenamento */}
-            <div className="border-t border-border pt-3 px-2 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span>Arquivos Ativos</span>
-                <span className="font-semibold text-foreground">{explorer?.stats.total_files || 0}</span>
-              </div>
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span>Pastas Visíveis</span>
-                <span className="font-semibold text-foreground">{explorer?.stats.total_folders || 0}</span>
-              </div>
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span>Espaço Total Ocupado</span>
-                <span className="font-semibold text-foreground">
-                  {formatFileSize(
-                    (explorer?.stats.shared_bytes || 0) +
-                      (explorer?.stats.personal_bytes || 0) +
-                      (explorer?.stats.module_bytes || 0)
-                  )}
-                </span>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Coluna Direita: Área Principal do Explorador */}
-        <div className="lg:col-span-9 space-y-3">
+      {/* Área Principal do Explorador em Largura Total (100% alinhado à Sidebar Canônica do App) */}
+      <div className="space-y-3">
           {/* Barra de Breadcrumbs + Permissão Efetiva + Filtros */}
           <Card className="border-border/80">
             <CardContent className="p-3 space-y-3">
@@ -1130,15 +857,17 @@ export const StorageView: React.FC = () => {
                     className="font-semibold text-primary hover:underline flex items-center gap-1"
                   >
                     <IconFolders size={15} />
-                    {activeSection === "meus-arquivos"
-                      ? "Meus Arquivos"
-                      : activeSection === "modulos"
-                        ? "Anexos de Módulos"
-                        : activeSection === "links"
-                          ? "Links Externos"
-                          : activeSection === "lixeira"
-                            ? "Lixeira"
-                            : "Compartilhados"}
+                    {activeSection === "explorador"
+                      ? "Explorador"
+                      : activeSection === "meus-arquivos"
+                        ? "Meus Arquivos"
+                        : activeSection === "modulos"
+                          ? "Anexos de Módulos"
+                          : activeSection === "links"
+                            ? "Links Externos"
+                            : activeSection === "lixeira"
+                              ? "Lixeira"
+                              : "Compartilhados"}
                   </button>
 
                   {selectedModuleKey && activeSection === "modulos" && (
@@ -1196,6 +925,19 @@ export const StorageView: React.FC = () => {
                       )}
                     </>
                   )}
+                  <span className="hidden md:inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span>{explorer?.stats.total_folders || 0} pasta(s)</span>
+                    <span>·</span>
+                    <span>{explorer?.stats.total_files || 0} arquivo(s)</span>
+                    <span>·</span>
+                    <span className="font-medium text-foreground">
+                      {formatFileSize(
+                        (explorer?.stats.shared_bytes || 0) +
+                          (explorer?.stats.personal_bytes || 0) +
+                          (explorer?.stats.module_bytes || 0)
+                      )}
+                    </span>
+                  </span>
                   <span className="hidden sm:inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 bg-muted/40">
                     <IconLock size={12} />
                     {[
@@ -2053,7 +1795,6 @@ export const StorageView: React.FC = () => {
               )}
             </>
           )}
-        </div>
       </div>
 
       {/* MODAL 1: CRIAR / EDITAR PASTA */}
