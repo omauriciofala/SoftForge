@@ -68,6 +68,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { Input } from "@/components/ui/input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
+import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
@@ -75,12 +76,16 @@ import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AttachmentModal } from "./AttachmentModal";
 import {
+  brDateToIso,
   type FolderAclGrant,
   type FolderAclRules,
   formatFileSize,
   getFileCode,
   isImageContentType,
+  isoDateToBr,
+  PERSON_DOCUMENT_ROLE_OPTIONS,
   type StorageExplorerResponse,
+  type StorageFilePersonLinkInput,
   type StorageFolderItem,
   type StorageFolderTreeNode,
   type StorageShareLinkItem,
@@ -88,6 +93,23 @@ import {
   type StoredFileItem,
   withAuthMediaUrl,
 } from "./types";
+
+interface WorkspacePersonSummary {
+  id: string;
+  code?: number;
+  name: string;
+  profile_name?: string | null;
+  doc_num?: string | null;
+  person_type?: string | null;
+}
+
+interface EditablePersonLinkRow {
+  person_id: string;
+  person_name: string;
+  role_label: string;
+  expires_at_br: string;
+  notes: string;
+}
 
 type ExplorerSection = "inicio" | "explorador" | "meus-arquivos" | "compartilhados" | "modulos" | "links" | "lixeira";
 type HomeRecentTab = "all" | "personal" | "shared" | "docs" | "sheets" | "images" | "code";
@@ -547,6 +569,15 @@ export const StorageView: React.FC = () => {
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [mediaGroupFilter, setMediaGroupFilter] = useState<string>("");
+  const [personFilter, setPersonFilter] = useState<string>("");
+  const [workspacePersons, setWorkspacePersons] = useState<WorkspacePersonSummary[]>([]);
+
+  // Modal Vincular Pessoas ao Documento (N:N)
+  const [personLinkModalOpen, setPersonLinkModalOpen] = useState<boolean>(false);
+  const [personLinkTargetFile, setPersonLinkTargetFile] = useState<StoredFileItem | null>(null);
+  const [personLinkRows, setPersonLinkRows] = useState<EditablePersonLinkRow[]>([]);
+  const [personLinkAddSelect, setPersonLinkAddSelect] = useState<string>("");
+  const [savingPersonLinks, setSavingPersonLinks] = useState<boolean>(false);
 
   // Seleção múltipla
   const [selectedFileIds, setSelectedFileIds] = useState<Set<string>>(new Set());
@@ -619,6 +650,7 @@ export const StorageView: React.FC = () => {
       if (selectedModuleKey) params.module_key = selectedModuleKey;
       if (searchQuery.trim()) params.search = searchQuery.trim();
       if (mediaGroupFilter) params.media_group = mediaGroupFilter;
+      if (personFilter) params.person_id = personFilter;
 
       const [expRes, sharesRes] = await Promise.all([
         AXIOS_INSTANCE.get<StorageExplorerResponse>(
@@ -649,6 +681,7 @@ export const StorageView: React.FC = () => {
     selectedModuleKey,
     searchQuery,
     mediaGroupFilter,
+    personFilter,
     activeSection,
     notifyStatus,
   ]);
@@ -656,6 +689,81 @@ export const StorageView: React.FC = () => {
   useEffect(() => {
     void fetchExplorer();
   }, [fetchExplorer]);
+
+  // Carrega diretório de Pessoas do Workspace para o filtro e modal de vínculo N:N
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    let active = true;
+    AXIOS_INSTANCE.get<{ persons?: WorkspacePersonSummary[] } | WorkspacePersonSummary[]>(
+      `/api/v1/workspaces/${activeWorkspace.id}/pessoas/items`
+    )
+      .then((res) => {
+        if (!active) return;
+        const list = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray((res.data as any)?.persons)
+            ? (res.data as any).persons
+            : [];
+        setWorkspacePersons(list);
+      })
+      .catch(() => {
+        if (active) setWorkspacePersons([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeWorkspace]);
+
+  const openPersonLinkModal = (file: StoredFileItem, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setPersonLinkTargetFile(file);
+    setPersonLinkAddSelect("");
+    setPersonLinkRows(
+      (file.linked_persons || []).map((lp) => ({
+        person_id: lp.person_id,
+        person_name: lp.person_name || lp.person_id,
+        role_label: lp.role_label || "Titular",
+        expires_at_br: isoDateToBr(lp.expires_at),
+        notes: lp.notes || "",
+      }))
+    );
+    setPersonLinkModalOpen(true);
+  };
+
+  const handleSavePersonLinks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspace || !personLinkTargetFile) return;
+    setSavingPersonLinks(true);
+    try {
+      const payloadLinks: StorageFilePersonLinkInput[] = personLinkRows.map((r) => ({
+        person_id: r.person_id,
+        role_label: r.role_label.trim() || null,
+        expires_at: brDateToIso(r.expires_at_br),
+        notes: r.notes.trim() || null,
+      }));
+      await AXIOS_INSTANCE.put<StoredFileItem>(
+        `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${personLinkTargetFile.id}/persons`,
+        { links: payloadLinks }
+      );
+      notifyStatus(
+        "ok",
+        payloadLinks.length > 0
+          ? `Documento "${personLinkTargetFile.filename}" vinculado a ${payloadLinks.length} pessoa(s).`
+          : `Vínculos de pessoas removidos de "${personLinkTargetFile.filename}".`
+      );
+      setPersonLinkModalOpen(false);
+      await fetchExplorer();
+    } catch (err: any) {
+      notifyStatus(
+        "err",
+        err?.response?.data?.message ||
+          err?.response?.data?.detail ||
+          "Falha ao salvar vínculos de pessoas."
+      );
+    } finally {
+      setSavingPersonLinks(false);
+    }
+  };
 
   // Atalho Global Ctrl+V direto no Explorador
   useEffect(() => {
@@ -2351,20 +2459,36 @@ export const StorageView: React.FC = () => {
                       />
                     </div>
                     {activeSection !== "links" && (
-                      <div className="w-full sm:w-48">
-                        <SearchableSelect
-                          value={mediaGroupFilter}
-                          onChange={(val) => setMediaGroupFilter(val)}
-                          placeholder="Todos os tipos"
-                          options={[
-                            { value: "", label: "Todos os formatos" },
-                            { value: "image", label: "Imagens (PNG/JPG/WebP)" },
-                            { value: "document", label: "Documentos, Código & MD" },
-                            { value: "video", label: "Vídeos" },
-                            { value: "audio", label: "Áudios" },
-                          ]}
-                        />
-                      </div>
+                      <>
+                        <div className="w-full sm:w-48">
+                          <SearchableSelect
+                            value={mediaGroupFilter}
+                            onChange={(val) => setMediaGroupFilter(val)}
+                            placeholder="Todos os tipos"
+                            options={[
+                              { value: "", label: "Todos os formatos" },
+                              { value: "image", label: "Imagens (PNG/JPG/WebP)" },
+                              { value: "document", label: "Documentos, Código & MD" },
+                              { value: "video", label: "Vídeos" },
+                              { value: "audio", label: "Áudios" },
+                            ]}
+                          />
+                        </div>
+                        <div className="w-full sm:w-56">
+                          <SearchableSelect
+                            value={personFilter}
+                            onChange={(val) => setPersonFilter(val)}
+                            placeholder="Filtrar por Pessoa..."
+                            options={[
+                              { value: "", label: "Todas as pessoas" },
+                              ...workspacePersons.map((p) => ({
+                                value: p.id,
+                                label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
+                              })),
+                            ]}
+                          />
+                        </div>
+                      </>
                     )}
                   </div>
 
@@ -2881,11 +3005,54 @@ export const StorageView: React.FC = () => {
                                         </>
                                       )}
                                     </div>
+                                    {!file.is_trashed && (
+                                      <div className="pt-1 flex items-center gap-1 flex-wrap">
+                                        {file.linked_persons && file.linked_persons.length > 0 ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => openPersonLinkModal(file, e)}
+                                            className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/8 hover:bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary max-w-full truncate transition-colors"
+                                            title={file.linked_persons
+                                              .map(
+                                                (lp) =>
+                                                  `${lp.person_name}${lp.role_label ? ` (${lp.role_label})` : ""}${lp.expires_at ? ` · Val: ${isoDateToBr(lp.expires_at)}` : ""}`
+                                              )
+                                              .join(" | ")}
+                                          >
+                                            <IconUser size={11} className="shrink-0" />
+                                            <span className="truncate">
+                                              {file.linked_persons[0].person_name}
+                                            </span>
+                                            {file.linked_persons.length > 1 && (
+                                              <span className="font-bold shrink-0">
+                                                +{file.linked_persons.length - 1}
+                                              </span>
+                                            )}
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => openPersonLinkModal(file, e)}
+                                            className="inline-flex items-center gap-1 rounded border border-dashed border-border hover:border-primary/50 hover:text-primary px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors"
+                                            title="Vincular este documento a uma ou mais Pessoas"
+                                          >
+                                            <IconUser size={11} className="shrink-0" />
+                                            <span>+ Vincular Pessoa</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
 
                                   <ActionMenu>
                                     {!file.is_trashed ? (
                                       <>
+                                        <ActionMenuItem
+                                          icon={<IconUser size={14} />}
+                                          onClick={() => openPersonLinkModal(file)}
+                                        >
+                                          Vincular Pessoas ({file.linked_persons?.length || 0})
+                                        </ActionMenuItem>
                                         <ActionMenuItem
                                           icon={<IconCopy size={14} />}
                                           onClick={() => void copyFileCode(file)}
@@ -3010,6 +3177,7 @@ export const StorageView: React.FC = () => {
                             </th>
                             <th className="py-2.5 px-3 font-semibold w-28">Código</th>
                             <th className="py-2.5 px-3 font-semibold">Arquivo</th>
+                            <th className="py-2.5 px-3 font-semibold">Pessoas</th>
                             <th className="py-2.5 px-3 font-semibold">Pasta / Escopo</th>
                             <th className="py-2.5 px-3 font-semibold">Tamanho</th>
                             <th className="py-2.5 px-3 font-semibold">Atualizado em</th>
@@ -3039,6 +3207,7 @@ export const StorageView: React.FC = () => {
                                   <span>{folder.name}</span>
                                 </div>
                               </td>
+                              <td className="py-2 px-3 text-muted-foreground">—</td>
                               <td className="py-2 px-3 text-muted-foreground">
                                 Pasta ({folder.scope === "personal" ? "Pessoal" : "Compartilhada"})
                               </td>
@@ -3136,6 +3305,40 @@ export const StorageView: React.FC = () => {
                                     </div>
                                   </div>
                                 </td>
+                                <td className="py-2 px-3">
+                                  {file.linked_persons && file.linked_persons.length > 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => openPersonLinkModal(file, e)}
+                                      className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/8 hover:bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary max-w-[200px] truncate transition-colors"
+                                      title={file.linked_persons
+                                        .map(
+                                          (lp) =>
+                                            `${lp.person_name}${lp.role_label ? ` (${lp.role_label})` : ""}${lp.expires_at ? ` · Val: ${isoDateToBr(lp.expires_at)}` : ""}`
+                                        )
+                                        .join(" | ")}
+                                    >
+                                      <IconUser size={12} className="shrink-0" />
+                                      <span className="truncate">
+                                        {file.linked_persons[0].person_name}
+                                      </span>
+                                      {file.linked_persons.length > 1 && (
+                                        <span className="font-bold shrink-0">
+                                          +{file.linked_persons.length - 1}
+                                        </span>
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => openPersonLinkModal(file, e)}
+                                      className="inline-flex items-center gap-1 rounded border border-dashed border-border hover:border-primary/50 hover:text-primary px-2 py-0.5 text-[11px] text-muted-foreground transition-colors"
+                                    >
+                                      <IconUser size={12} className="shrink-0" />
+                                      <span>+ Vincular</span>
+                                    </button>
+                                  )}
+                                </td>
                                 <td className="py-2 px-3 text-muted-foreground">
                                   {folderNode ? (
                                     <button
@@ -3171,6 +3374,12 @@ export const StorageView: React.FC = () => {
                                 </td>
                               <td className="py-2 px-3 text-right">
                                 <ActionMenu>
+                                  <ActionMenuItem
+                                    icon={<IconUser size={14} />}
+                                    onClick={() => openPersonLinkModal(file)}
+                                  >
+                                    Vincular Pessoas ({file.linked_persons?.length || 0})
+                                  </ActionMenuItem>
                                   <ActionMenuItem
                                     icon={<IconCopy size={14} />}
                                     onClick={() => void copyFileCode(file)}
@@ -3680,7 +3889,172 @@ export const StorageView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 6: ESTÚDIO DE IMAGEM / UPLOAD / CROP / LIGHTBOX (AttachmentModal) */}
+      {/* MODAL 6: VINCULAR PESSOAS AO DOCUMENTO (N:N Bidirecional) */}
+      {personLinkModalOpen && personLinkTargetFile && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <Card className="w-full max-w-xl shadow-xl">
+            <CardHeader className="pb-3 flex flex-row items-center justify-between border-b border-border/60">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <IconUser size={18} className="text-primary" />
+                  <span>Vincular Pessoas ao Documento</span>
+                </CardTitle>
+                <CardDescription>
+                  Arquivo: <strong>{personLinkTargetFile.filename}</strong> ({getFileCode(personLinkTargetFile)}) ·{" "}
+                  {(personLinkTargetFile.scope || "shared") === "personal"
+                    ? "Meus Arquivos (Privado ao seu usuário)"
+                    : "Compartilhado com a equipe"}
+                </CardDescription>
+              </div>
+              <button type="button" onClick={() => setPersonLinkModalOpen(false)}>
+                <IconX size={18} />
+              </button>
+            </CardHeader>
+            <CardContent className="pt-4">
+              <form onSubmit={handleSavePersonLinks} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    Adicionar Pessoa ao Documento (Vínculo N:N)
+                  </label>
+                  <SearchableSelect
+                    value={personLinkAddSelect}
+                    onChange={(val) => {
+                      if (!val) return;
+                      if (personLinkRows.some((r) => r.person_id === val)) {
+                        setPersonLinkAddSelect("");
+                        return;
+                      }
+                      const found = workspacePersons.find((p) => p.id === val);
+                      setPersonLinkRows((prev) => [
+                        ...prev,
+                        {
+                          person_id: val,
+                          person_name: found?.name || val,
+                          role_label: "Titular",
+                          expires_at_br: "",
+                          notes: "",
+                        },
+                      ]);
+                      setPersonLinkAddSelect("");
+                    }}
+                    placeholder="+ Pesquisar e selecionar pessoa (PF ou PJ)..."
+                    options={[
+                      { value: "", label: "Selecionar pessoa do diretório..." },
+                      ...workspacePersons
+                        .filter((p) => !personLinkRows.some((r) => r.person_id === p.id))
+                        .map((p) => ({
+                          value: p.id,
+                          label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
+                        })),
+                    ]}
+                  />
+                </div>
+
+                {personLinkRows.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border p-5 text-center text-xs text-muted-foreground">
+                    Nenhuma pessoa vinculada a este documento. Selecione uma ou mais pessoas acima (ex.: Titular, Contratante, Contratada, Sócio).
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                    {personLinkRows.map((row, idx) => {
+                      const pInfo = workspacePersons.find((p) => p.id === row.person_id);
+                      return (
+                        <div
+                          key={row.person_id}
+                          className="rounded-lg border border-border bg-muted/20 p-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <IconUser size={15} className="text-primary shrink-0" />
+                              <span className="text-xs font-semibold text-foreground truncate">
+                                {pInfo?.name || row.person_name}
+                              </span>
+                              {pInfo?.doc_num && (
+                                <span className="text-[11px] font-mono text-muted-foreground shrink-0">
+                                  ({pInfo.doc_num})
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPersonLinkRows((prev) =>
+                                  prev.filter((item) => item.person_id !== row.person_id)
+                                )
+                              }
+                              className="text-muted-foreground hover:text-destructive p-1"
+                              title="Desvincular pessoa"
+                            >
+                              <IconTrash size={14} />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-normal text-muted-foreground mb-1">
+                                Papel da Pessoa no Documento
+                              </label>
+                              <SearchableSelect
+                                value={row.role_label}
+                                onChange={(val) =>
+                                  setPersonLinkRows((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, role_label: val || "Titular" } : item
+                                    )
+                                  )
+                                }
+                                options={PERSON_DOCUMENT_ROLE_OPTIONS}
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-normal text-muted-foreground mb-1">
+                                Validade / Vencimento (Opcional)
+                              </label>
+                              <MaskedInput
+                                mask="date"
+                                value={row.expires_at_br}
+                                onChange={(e) =>
+                                  setPersonLinkRows((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, expires_at_br: e.target.value } : item
+                                    )
+                                  )
+                                }
+                                placeholder="DD/MM/AAAA"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-2 border-t border-border">
+                  <span className="text-[11px] text-muted-foreground">
+                    O arquivo permanece na pasta original e aparece na ficha da Pessoa em `/app/pessoas`.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setPersonLinkModalOpen(false)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button type="submit" size="sm" disabled={savingPersonLinks}>
+                      {savingPersonLinks ? "Salvando..." : "Salvar Vínculos"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* MODAL 7: ESTÚDIO DE IMAGEM / UPLOAD / CROP / LIGHTBOX (AttachmentModal) */}
       <AttachmentModal
         open={attachmentModalOpen}
         onClose={() => {

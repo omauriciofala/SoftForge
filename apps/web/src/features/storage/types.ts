@@ -1,3 +1,35 @@
+export interface StorageFilePersonLinkInput {
+  person_id: string;
+  role_label?: string | null;
+  expires_at?: string | null;
+  notes?: string | null;
+}
+
+export interface StorageFilePersonLinkItem {
+  id: string;
+  file_id: string;
+  person_id: string;
+  person_code?: number | null;
+  person_name: string;
+  person_profile_name?: string | null;
+  person_type?: string | null;
+  person_doc_num?: string | null;
+  role_label?: string | null;
+  expires_at?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export const PERSON_DOCUMENT_ROLE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "Titular", label: "Titular do Documento" },
+  { value: "Contratante", label: "Contratante" },
+  { value: "Contratada", label: "Contratada / Prestador" },
+  { value: "Representante / Sócio", label: "Representante Legal / Sócio" },
+  { value: "Testemunha / Fiador", label: "Testemunha / Fiador" },
+  { value: "Colaborador", label: "Colaborador / Funcionário" },
+  { value: "Outro", label: "Outro Vínculo" },
+];
+
 export interface StoredFileItem {
   id: string;
   code?: string;
@@ -16,6 +48,7 @@ export interface StoredFileItem {
   category?: string | null;
   description?: string | null;
   tags: string[];
+  linked_persons?: StorageFilePersonLinkItem[];
   metadata_json: Record<string, unknown>;
   checksum_sha256?: string | null;
   width?: number | null;
@@ -194,3 +227,24 @@ export function formatFileSize(bytes: number): string {
 export function isImageContentType(contentType?: string | null): boolean {
   return Boolean(contentType && contentType.toLowerCase().startsWith("image/"));
 }
+
+export function isoDateToBr(iso?: string | null): string {
+  if (!iso) return "";
+  const clean = iso.slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function brDateToIso(br?: string | null): string | null {
+  if (!br) return null;
+  const trimmed = br.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parts = trimmed.split("/");
+  if (parts.length !== 3) return null;
+  const [dd, mm, yyyy] = parts;
+  if (!dd || !mm || !yyyy || yyyy.length !== 4) return null;
+  return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+}
+

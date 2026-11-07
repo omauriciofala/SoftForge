@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.models import User
 from src.slices.brasilapi.schemas import (
     BrasilApiBankItem,
     BrasilApiCepResponse,
@@ -27,8 +29,6 @@ from src.slices.brasilapi.service import (
     lookup_ibge_municipios,
     lookup_ibge_ufs,
 )
-from src.slices.auth.dependencies import get_current_user
-from src.slices.auth.models import User
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 

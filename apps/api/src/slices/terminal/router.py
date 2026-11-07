@@ -20,16 +20,26 @@ from src.slices.terminal.schemas import (
     TerminalCatalogResponse,
     TerminalResizeRequest,
     TerminalSessionCreateRequest,
+    TerminalSessionInputRequest,
     TerminalSessionListResponse,
     TerminalSessionResponse,
+    TerminalSnippetCreateRequest,
+    TerminalSnippetItem,
+    TerminalSnippetListResponse,
+    TerminalSnippetUpdateRequest,
 )
 from src.slices.terminal.service import (
     close_terminal_session,
     create_terminal_session,
+    create_terminal_snippet,
+    delete_terminal_snippet,
     get_terminal_catalog,
     list_terminal_sessions,
+    list_terminal_snippets,
     resize_terminal_session,
+    send_terminal_session_input,
     stream_terminal_websocket,
+    update_terminal_snippet,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
@@ -112,6 +122,27 @@ async def resize_session(
     )
 
 
+@router.post(
+    "/sessions/{session_id}/input",
+    response_model=TerminalSessionResponse,
+    summary="Injetar comando ou texto no stdin da sessão PTY",
+    description="Envia texto ou comando diretamente para a sessão PTY ativa (com ou sem Enter no final). Requer Admin.",
+)
+async def send_session_input(
+    workspace_id: uuid.UUID,
+    session_id: str,
+    req: TerminalSessionInputRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+) -> TerminalSessionResponse:
+    return await send_terminal_session_input(
+        workspace_id=workspace_id,
+        session_id=session_id,
+        data=req.data,
+        append_newline=req.append_newline,
+    )
+
+
 @router.delete(
     "/sessions/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -125,6 +156,73 @@ async def delete_session(
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
 ) -> Response:
     await close_terminal_session(workspace_id=workspace_id, session_id=session_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/snippets",
+    response_model=TerminalSnippetListResponse,
+    summary="Listar Comandos Rápidos e Snippets do Terminal",
+    description="Retorna a biblioteca operacional pré-carregada do SoftForge consolidada com os snippets customizados do workspace. Requer Admin.",
+)
+async def get_snippets(
+    workspace_id: uuid.UUID,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+) -> TerminalSnippetListResponse:
+    items = await list_terminal_snippets(workspace_id)
+    return TerminalSnippetListResponse(items=items)
+
+
+@router.post(
+    "/snippets",
+    response_model=TerminalSnippetItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar novo Snippet de Comando Rápido no Workspace",
+    description="Salva um comando rápido reutilizável no catálogo do Terminal do workspace. Requer Admin.",
+)
+async def post_snippet(
+    workspace_id: uuid.UUID,
+    req: TerminalSnippetCreateRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+) -> TerminalSnippetItem:
+    return await create_terminal_snippet(workspace_id=workspace_id, req=req)
+
+
+@router.put(
+    "/snippets/{snippet_id}",
+    response_model=TerminalSnippetItem,
+    summary="Atualizar Snippet de Comando Rápido customizado",
+    description="Atualiza título, comando, categoria, diretório ou modo de execução de um snippet customizado. Requer Admin.",
+)
+async def put_snippet(
+    workspace_id: uuid.UUID,
+    snippet_id: str,
+    req: TerminalSnippetUpdateRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+) -> TerminalSnippetItem:
+    return await update_terminal_snippet(
+        workspace_id=workspace_id,
+        snippet_id=snippet_id,
+        req=req,
+    )
+
+
+@router.delete(
+    "/snippets/{snippet_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover Snippet de Comando Rápido customizado",
+    description="Remove um snippet customizado do workspace (snippets nativos não podem ser excluídos). Requer Admin.",
+)
+async def remove_snippet(
+    workspace_id: uuid.UUID,
+    snippet_id: str,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+) -> Response:
+    await delete_terminal_snippet(workspace_id=workspace_id, snippet_id=snippet_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

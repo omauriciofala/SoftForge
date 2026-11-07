@@ -482,3 +482,127 @@ async def test_filebrowser_quantum_folders_acls_text_editor_zip_and_shares(
     assert restore_resp.status_code == 200
     assert restore_resp.json()["affected_files"] == 1
 
+
+@pytest.mark.asyncio
+async def test_storage_file_person_links_nn_and_privacy_scope(
+    client: AsyncClient,
+) -> None:
+    """Valida vínculo N:N de documentos (Meus Arquivos e Compartilhados) a Pessoas, filtro por pessoa e privacidade personal vs shared."""
+    email_owner = f"doc_owner_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email_owner, "password": "Password123!", "full_name": "Owner User"},
+    )
+    login_owner = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email_owner, "password": "Password123!"},
+    )
+    headers_owner = {"Authorization": f"Bearer {login_owner.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Docs Pessoas WS", "slug": f"docs-pessoas-{uuid.uuid4().hex[:6]}"},
+        headers=headers_owner,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Cadastra duas pessoas (Cliente PF e Fornecedor PJ)
+    p1_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "João da Silva Contratante",
+            "person_type": "PF",
+            "doc_num": "12345678909",
+            "is_customer": True,
+        },
+        headers=headers_owner,
+    )
+    assert p1_resp.status_code in (200, 201)
+    p1_id = p1_resp.json()["id"]
+
+    p2_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Construtora Alfa LTDA",
+            "person_type": "PJ",
+            "doc_num": "11222333000181",
+            "is_supplier": True,
+        },
+        headers=headers_owner,
+    )
+    assert p2_resp.status_code in (200, 201)
+    p2_id = p2_resp.json()["id"]
+
+    # 2. Cria um documento em Meus Arquivos (scope="personal")
+    doc_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/files/text",
+        json={
+            "filename": "contrato-prestacao-servicos.md",
+            "content": "# Contrato de Prestação de Serviços\nCláusula 1...",
+            "scope": "personal",
+        },
+        headers=headers_owner,
+    )
+    assert doc_create.status_code == 201
+    file_id = doc_create.json()["id"]
+    assert doc_create.json()["scope"] == "personal"
+
+    # 3. Vincula o documento simultaneamente às 2 pessoas (N:N) com papéis e validade
+    link_resp = await client.put(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/persons",
+        json={
+            "links": [
+                {
+                    "person_id": p1_id,
+                    "role_label": "Contratante",
+                    "expires_at": "2027-12-31",
+                },
+                {
+                    "person_id": p2_id,
+                    "role_label": "Contratada",
+                    "expires_at": "2027-12-31",
+                },
+            ]
+        },
+        headers=headers_owner,
+    )
+    assert link_resp.status_code == 200
+    linked_data = link_resp.json()
+    assert linked_data["scope"] == "personal"
+    assert len(linked_data["linked_persons"]) == 2
+    roles_by_person = {
+        lp["person_id"]: (lp["role_label"], lp["expires_at"])
+        for lp in linked_data["linked_persons"]
+    }
+    assert roles_by_person[p1_id] == ("Contratante", "2027-12-31")
+    assert roles_by_person[p2_id] == ("Contratada", "2027-12-31")
+
+    # 4. Verifica que o documento permanece em Meus Arquivos (scope=personal) e filtra por person_id
+    exp_personal = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "personal", "person_id": p1_id},
+        headers=headers_owner,
+    )
+    assert exp_personal.status_code == 200
+    assert any(f["id"] == file_id for f in exp_personal.json()["files"])
+
+    # 5. Verifica que o documento aparece na aba Documentos da Pessoa 1 e da Pessoa 2 para o dono
+    p1_files = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/persons/{p1_id}/files",
+        headers=headers_owner,
+    )
+    assert p1_files.status_code == 200
+    assert len(p1_files.json()) == 1
+    assert p1_files.json()[0]["id"] == file_id
+
+    # 6. Desvincula a Pessoa 2 e confirma que a Pessoa 1 permanece vinculada
+    del_resp = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/persons/{p2_id}",
+        headers=headers_owner,
+    )
+    assert del_resp.status_code == 200
+    assert len(del_resp.json()["linked_persons"]) == 1
+    assert del_resp.json()["linked_persons"][0]["person_id"] == p1_id
+
+

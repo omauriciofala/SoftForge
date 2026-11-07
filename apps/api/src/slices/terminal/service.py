@@ -15,10 +15,12 @@ import termios
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect, status
 
+from src.config import settings
 from src.slices.terminal.schemas import (
     TerminalAllowedCwd,
     TerminalCatalogResponse,
@@ -26,6 +28,9 @@ from src.slices.terminal.schemas import (
     TerminalProfileType,
     TerminalSessionCreateRequest,
     TerminalSessionResponse,
+    TerminalSnippetCreateRequest,
+    TerminalSnippetItem,
+    TerminalSnippetUpdateRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -763,3 +768,315 @@ async def _stream_host_bridge_pty(
         b_task.cancel()
         w_task.cancel()
         writer.close()
+
+
+DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
+    {
+        "id": "builtin-sf-audit-design",
+        "title": "Auditoria Estática de Design (sf audit-design)",
+        "command": "./tools/sf-cli/target/release/sf audit-design",
+        "description": "Valida todas as views do frontend contra os guardrails de UI e padrões do DESIGN.md.",
+        "category": "guardrails",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-sf-verify",
+        "title": "Verificação Determinística Completa (verify.py)",
+        "command": "python3 tools/scripts/verify.py",
+        "description": "Executa a suíte completa de guardrails arquiteturais, OpenAPI, Ruff, Mypy e Pytest.",
+        "category": "guardrails",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-sf-export-openapi",
+        "title": "Exportar Contrato OpenAPI 3.1",
+        "command": "python3 tools/scripts/export_openapi.py",
+        "description": "Regenera o arquivo openapi.json sincronizando os schemas Pydantic v2 do backend.",
+        "category": "guardrails",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-sf-dev-tasks",
+        "title": "Listar Tarefas de Agentes (/tarefas/todas)",
+        "command": "python3 tools/scripts/dev_tasks.py list",
+        "description": "Exibe a fila de tarefas técnicas atribuídas aos agentes autônomos Antigravity e Hermes.",
+        "category": "guardrails",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-docker-ps",
+        "title": "Status dos Containers Docker (agy1)",
+        "command": 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"',
+        "description": "Lista todos os containers em execução no servidor agy1 com status de saúde.",
+        "category": "docker",
+        "target_profile": "host_bash",
+        "cwd": "/home/mol/Dev/CoreDebian",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-docker-logs-api",
+        "title": "Logs em Tempo Real — SoftForge Dev API",
+        "command": "docker logs --tail 80 -f softforge-dev-api",
+        "description": "Acompanha os últimos 80 eventos do container da API de desenvolvimento do SoftForge.",
+        "category": "docker",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-docker-rebuild-dev",
+        "title": "Rebuild & Up — Stack SoftForge Dev",
+        "command": "docker compose -p softforge-dev -f docker-compose.yml -f docker-compose.agy1.yml up -d --build",
+        "description": "Reconstrói e atualiza os containers da stack de desenvolvimento (softforge-dev).",
+        "category": "docker",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": False,
+    },
+    {
+        "id": "builtin-git-status",
+        "title": "Git Status & Últimos Commits",
+        "command": "git status -sb && git log -n 5 --oneline",
+        "description": "Verifica o estado da árvore de trabalho e os 5 commits mais recentes da branch atual.",
+        "category": "git",
+        "target_profile": "host_bash",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-srv-health",
+        "title": "Diagnóstico de Recursos (CPU, RAM e Disco)",
+        "command": "uptime && free -h && df -h / /var/www /var/repo",
+        "description": "Inspeciona carga do processador, memória disponível e ocupação de disco no servidor agy1.",
+        "category": "servidor",
+        "target_profile": "host_bash",
+        "cwd": "/home/mol/Dev/CoreDebian",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-obsidian-sync",
+        "title": "Sincronizar Segundo Cérebro (Obsidian <-> Drive)",
+        "command": "/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh",
+        "description": "Dispara a sincronização bidirecional imediata do cofre Obsidian (Cerebro) com o Google Drive.",
+        "category": "obsidian",
+        "target_profile": "host_bash",
+        "cwd": "/home/mol/Dev/CoreDebian",
+        "auto_execute": True,
+    },
+]
+
+
+def _snippets_file_for_workspace(workspace_id: uuid.UUID) -> Path:
+    base_dir = Path(settings.STORAGE_LOCAL_DIR) / "_terminal_snippets"
+    try:
+        base_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        base_dir = Path("/tmp/softforge_terminal_snippets")
+        base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir / f"{workspace_id}.json"
+
+
+def _load_custom_snippets(workspace_id: uuid.UUID) -> list[TerminalSnippetItem]:
+    path = _snippets_file_for_workspace(workspace_id)
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return []
+        return [TerminalSnippetItem(**item) for item in raw if isinstance(item, dict)]
+    except Exception as exc:
+        logger.warning("Falha ao ler snippets do terminal (%s): %s", path, exc)
+        return []
+
+
+def _save_custom_snippets(
+    workspace_id: uuid.UUID, items: list[TerminalSnippetItem]
+) -> None:
+    path = _snippets_file_for_workspace(workspace_id)
+    payload = [item.model_dump(mode="json") for item in items]
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+async def list_terminal_snippets(workspace_id: uuid.UUID) -> list[TerminalSnippetItem]:
+    ws_str = str(workspace_id)
+    builtins = [
+        TerminalSnippetItem(
+            id=item["id"],
+            workspace_id=ws_str,
+            title=item["title"],
+            command=item["command"],
+            description=item.get("description", ""),
+            category=item.get("category", "custom"),
+            target_profile=item.get("target_profile", "host_bash"),
+            cwd=item.get("cwd"),
+            auto_execute=bool(item.get("auto_execute", True)),
+            is_builtin=True,
+            created_at=1700000000.0 + idx,
+        )
+        for idx, item in enumerate(DEFAULT_TERMINAL_SNIPPETS)
+    ]
+    custom = _load_custom_snippets(workspace_id)
+    return [*custom, *builtins]
+
+
+async def create_terminal_snippet(
+    *,
+    workspace_id: uuid.UUID,
+    req: TerminalSnippetCreateRequest,
+) -> TerminalSnippetItem:
+    custom = _load_custom_snippets(workspace_id)
+    item = TerminalSnippetItem(
+        id=str(uuid.uuid4()),
+        workspace_id=str(workspace_id),
+        title=req.title.strip(),
+        command=req.command,
+        description=req.description.strip(),
+        category=req.category,
+        target_profile=req.target_profile,
+        cwd=(req.cwd or "").strip() or None,
+        auto_execute=req.auto_execute,
+        is_builtin=False,
+        created_at=time.time(),
+    )
+    custom.insert(0, item)
+    _save_custom_snippets(workspace_id, custom)
+    return item
+
+
+async def update_terminal_snippet(
+    *,
+    workspace_id: uuid.UUID,
+    snippet_id: str,
+    req: TerminalSnippetUpdateRequest,
+) -> TerminalSnippetItem:
+    if snippet_id.startswith("builtin-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Snippets nativos da biblioteca padrão não podem ser alterados.",
+        )
+    custom = _load_custom_snippets(workspace_id)
+    target_idx = next((i for i, s in enumerate(custom) if s.id == snippet_id), None)
+    if target_idx is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Snippet de comando não encontrado neste workspace.",
+        )
+
+    current = custom[target_idx]
+    updated = current.model_copy(
+        update={
+            "title": req.title.strip() if req.title is not None else current.title,
+            "command": req.command if req.command is not None else current.command,
+            "description": (
+                req.description.strip()
+                if req.description is not None
+                else current.description
+            ),
+            "category": req.category if req.category is not None else current.category,
+            "target_profile": (
+                req.target_profile
+                if req.target_profile is not None
+                else current.target_profile
+            ),
+            "cwd": (
+                (req.cwd.strip() or None) if req.cwd is not None else current.cwd
+            ),
+            "auto_execute": (
+                req.auto_execute
+                if req.auto_execute is not None
+                else current.auto_execute
+            ),
+        }
+    )
+    custom[target_idx] = updated
+    _save_custom_snippets(workspace_id, custom)
+    return updated
+
+
+async def delete_terminal_snippet(
+    *,
+    workspace_id: uuid.UUID,
+    snippet_id: str,
+) -> None:
+    if snippet_id.startswith("builtin-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Snippets nativos da biblioteca padrão não podem ser removidos.",
+        )
+    custom = _load_custom_snippets(workspace_id)
+    filtered = [s for s in custom if s.id != snippet_id]
+    if len(filtered) == len(custom):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Snippet de comando não encontrado neste workspace.",
+        )
+    _save_custom_snippets(workspace_id, filtered)
+
+
+async def send_terminal_session_input(
+    *,
+    workspace_id: uuid.UUID,
+    session_id: str,
+    data: str,
+    append_newline: bool = True,
+) -> TerminalSessionResponse:
+    ws_str = str(workspace_id)
+    payload_str = data
+    if append_newline and not payload_str.endswith(("\n", "\r")):
+        payload_str = f"{payload_str}\n"
+    raw_bytes = payload_str.encode("utf-8")
+
+    local_sess = local_pty_manager.get_session(ws_str, session_id)
+    if local_sess:
+        local_sess.last_activity_at = time.time()
+        await local_pty_manager.write_all(local_sess, raw_bytes)
+        return local_sess.to_response()
+
+    host, port, token = _bridge_settings()
+    if token:
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port, limit=8 * 1024 * 1024), timeout=3.0
+            )
+            attach_req = {
+                "auth": token,
+                "cmd": "attach",
+                "workspace_id": ws_str,
+                "session_id": session_id,
+            }
+            writer.write((json.dumps(attach_req) + "\n").encode("utf-8"))
+            await writer.drain()
+            first_line = await asyncio.wait_for(reader.readline(), timeout=3.0)
+            if first_line:
+                first_msg = json.loads(first_line.decode("utf-8"))
+                if first_msg.get("ok"):
+                    b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    writer.write(
+                        (json.dumps({"type": "input", "data_b64": b64}) + "\n").encode(
+                            "utf-8"
+                        )
+                    )
+                    await writer.drain()
+                    await asyncio.sleep(0.04)
+                    writer.close()
+                    return TerminalSessionResponse(
+                        **first_msg["session"], execution_target="host"
+                    )
+            writer.close()
+        except Exception as exc:
+            logger.debug("Falha ao enviar input para Host PTY Bridge: %s", exc)
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Sessão de terminal não encontrada.",
+    )
+

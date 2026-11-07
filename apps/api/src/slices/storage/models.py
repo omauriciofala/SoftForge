@@ -1,14 +1,15 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Uuid
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
 
 if TYPE_CHECKING:
     from src.slices.auth.models import User
+    from src.slices.pessoas.models import PessoasPerson
     from src.slices.workspaces.models import Workspace
 
 
@@ -115,6 +116,59 @@ class StoredFile(Base):
 
     user: Mapped["User"] = relationship("User", lazy="joined")
     workspace: Mapped["Workspace | None"] = relationship("Workspace", lazy="selectin")
+    person_links: Mapped[list["StorageFilePersonLink"]] = relationship(
+        "StorageFilePersonLink",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+    )
+
+
+class StorageFilePersonLink(Base):
+    """Vínculo N:N enriquecido entre um Documento/Arquivo (StoredFile) e uma Pessoa (PessoasPerson)."""
+
+    __tablename__ = "storage_file_person_links"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "file_id", "person_id", name="uq_storage_file_person_link"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role_label: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    expires_at: Mapped[date | None] = mapped_column(
+        Date,
+        nullable=True,
+        index=True,
+    )
+    notes: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    person: Mapped["PessoasPerson"] = relationship("PessoasPerson", lazy="joined")
 
 
 class StorageShareLink(Base):

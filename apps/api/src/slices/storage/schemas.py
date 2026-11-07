@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +12,51 @@ class FolderEffectivePermissions(BaseModel):
     can_delete: bool = True
     can_share: bool = True
     can_manage_acl: bool = False
+
+
+class StorageFilePersonLinkInput(BaseModel):
+    """Entrada para vincular uma Pessoa a um Documento/Arquivo com papel e validade opcionais."""
+
+    person_id: uuid.UUID
+    role_label: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Papel da pessoa no documento (ex: Titular, Contratante, Contratada, Sócio, Testemunha)",
+    )
+    expires_at: date | None = Field(
+        default=None,
+        description="Data opcional de validade/vencimento do documento (YYYY-MM-DD)",
+    )
+    notes: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Observação curta sobre o vínculo",
+    )
+
+
+class StorageFilePersonLinkResponse(BaseModel):
+    """Representação de uma Pessoa vinculada a um Documento/Arquivo."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    file_id: uuid.UUID
+    person_id: uuid.UUID
+    person_code: int | None = None
+    person_name: str
+    person_profile_name: str | None = None
+    person_type: str = "PF"
+    person_doc_num: str | None = None
+    role_label: str | None = None
+    expires_at: date | None = None
+    notes: str | None = None
+    created_at: datetime | None = None
+
+
+class StorageFilePersonsReplaceRequest(BaseModel):
+    """Substitui a lista completa de Pessoas vinculadas a um arquivo (N:N)."""
+
+    links: list[StorageFilePersonLinkInput] = Field(default_factory=list)
 
 
 class StoredFileResponse(BaseModel):
@@ -47,6 +92,10 @@ class StoredFileResponse(BaseModel):
     trashed_at: datetime | None = None
     is_text_editable: bool = False
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
+    linked_persons: list[StorageFilePersonLinkResponse] = Field(
+        default_factory=list,
+        description="Lista de Pessoas vinculadas a este documento (N:N enriquecido)",
+    )
 
     download_url: str = Field(description="URL para download ou streaming do arquivo")
     thumbnail_url: str | None = Field(default=None, description="URL da miniatura WebP quando imagem")
@@ -69,6 +118,7 @@ class StoredFileUpdateRequest(BaseModel):
     tags: list[str] | None = None
     metadata_json: dict[str, Any] | None = None
     is_trashed: bool | None = None
+    person_links: list[StorageFilePersonLinkInput] | None = None
 
 
 class StoredFileListResponse(BaseModel):
@@ -191,6 +241,7 @@ class StorageTextFileCreateRequest(BaseModel):
     scope: str = Field(default="shared")
     content_type: str | None = Field(default=None)
     description: str | None = Field(default=None, max_length=500)
+    person_links: list[StorageFilePersonLinkInput] | None = None
 
 
 class StorageTextFileUpdateRequest(BaseModel):

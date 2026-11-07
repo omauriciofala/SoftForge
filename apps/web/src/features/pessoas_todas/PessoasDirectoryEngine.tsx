@@ -5,16 +5,21 @@ import {
   IconBuilding,
   IconCheck,
   IconCopy,
+  IconDownload,
   IconEdit,
+  IconEye,
+  IconFileText,
   IconIdBadge2,
   IconLink,
   IconMapPin,
+  IconPaperclip,
   IconPhone,
   IconRefresh,
   IconRotateClockwise,
   IconSearch,
   IconSparkles,
   IconTrash,
+  IconUpload,
   IconUser,
   IconUsers,
   IconX,
@@ -28,6 +33,14 @@ import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingFilters } from "@/components/ui/page-header";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
+import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import {
+  formatFileSize,
+  getFileCode,
+  PERSON_DOCUMENT_ROLE_OPTIONS,
+  type StoredFileItem,
+  withAuthMediaUrl,
+} from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   PERSON_ROLE_DEFINITIONS,
@@ -279,6 +292,99 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [inviteResult, setInviteResult] = useState<PessoasInviteRead | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
+
+  // Documentos e Arquivos Digitais Vinculados à Pessoa (N:N Storage)
+  const [personFiles, setPersonFiles] = useState<StoredFileItem[]>([]);
+  const [loadingPersonFiles, setLoadingPersonFiles] = useState(false);
+  const [linkExistingOpen, setLinkExistingOpen] = useState(false);
+  const [availableStorageFiles, setAvailableStorageFiles] = useState<StoredFileItem[]>([]);
+  const [selectedExistingFileId, setSelectedExistingFileId] = useState("");
+  const [existingFileRole, setExistingFileRole] = useState("Titular");
+  const [existingFileExpiresBr, setExistingFileExpiresBr] = useState("");
+  const [linkingExistingFile, setLinkingExistingFile] = useState(false);
+  const [uploadDocScope, setUploadDocScope] = useState<"personal" | "shared">("personal");
+  const [personAttachmentModalOpen, setPersonAttachmentModalOpen] = useState(false);
+  const [activePersonDocFile, setActivePersonDocFile] = useState<StoredFileItem | null>(null);
+  const [copiedDocCodeId, setCopiedDocCodeId] = useState<string | null>(null);
+
+  const fetchPersonLinkedFiles = useCallback(
+    async (personId: string) => {
+      if (!activeWorkspace || !personId) return;
+      setLoadingPersonFiles(true);
+      try {
+        const res = await AXIOS_INSTANCE.get<StoredFileItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/storage/persons/${personId}/files`
+        );
+        setPersonFiles(Array.isArray(res.data) ? res.data : []);
+      } catch {
+        setPersonFiles([]);
+      } finally {
+        setLoadingPersonFiles(false);
+      }
+    },
+    [activeWorkspace]
+  );
+
+  const fetchAvailableStorageFiles = useCallback(async () => {
+    if (!activeWorkspace) return;
+    try {
+      const res = await AXIOS_INSTANCE.get<{ items?: StoredFileItem[] }>(
+        `/api/v1/workspaces/${activeWorkspace.id}/storage/files?limit=200`
+      );
+      setAvailableStorageFiles(Array.isArray(res.data?.items) ? res.data.items : []);
+    } catch {
+      setAvailableStorageFiles([]);
+    }
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    if (modalOpen && form.id) {
+      void fetchPersonLinkedFiles(form.id);
+    } else {
+      setPersonFiles([]);
+      setLinkExistingOpen(false);
+    }
+  }, [modalOpen, form.id, fetchPersonLinkedFiles]);
+
+  const handleLinkExistingFileToPerson = async () => {
+    if (!activeWorkspace || !form.id || !selectedExistingFileId) return;
+    setLinkingExistingFile(true);
+    try {
+      await AXIOS_INSTANCE.post(
+        `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${selectedExistingFileId}/persons`,
+        {
+          person_id: form.id,
+          role_label: existingFileRole || "Titular",
+          expires_at: brToIsoDate(existingFileExpiresBr),
+        }
+      );
+      setSelectedExistingFileId("");
+      setExistingFileExpiresBr("");
+      setLinkExistingOpen(false);
+      await fetchPersonLinkedFiles(form.id);
+      await fetchBootstrap();
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text: err?.response?.data?.detail || "Não foi possível vincular o arquivo selecionado.",
+      });
+    } finally {
+      setLinkingExistingFile(false);
+    }
+  };
+
+  const handleUnlinkFileFromPerson = async (fileId: string) => {
+    if (!activeWorkspace || !form.id) return;
+    try {
+      await AXIOS_INSTANCE.delete(
+        `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${fileId}/persons/${form.id}`
+      );
+      await fetchPersonLinkedFiles(form.id);
+      await fetchBootstrap();
+    } catch {
+      setFeedback({ type: "error", text: "Erro ao desvincular documento da pessoa." });
+    }
+  };
 
   const fetchBootstrap = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -960,11 +1066,26 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                             ))
                           )}
                         </div>
-                        {p.financial_entries_count > 0 && (
-                          <div className="mt-1 text-[10px] text-muted-foreground">
-                            {p.financial_entries_count} título(s) no Finanças
-                          </div>
-                        )}
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                          {p.financial_entries_count > 0 && (
+                            <span>{p.financial_entries_count} título(s) no Finanças</span>
+                          )}
+                          {(p.documents_count || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setForm(personToForm(p));
+                                setActiveTab("documents");
+                                setModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/8 px-1.5 py-0.5 font-medium text-primary hover:bg-primary/15"
+                              title="Ver documentos e arquivos vinculados a esta pessoa"
+                            >
+                              <IconPaperclip size={11} />
+                              <span>{p.documents_count} doc(s)</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-4 py-3 text-xs text-muted-foreground">
@@ -1043,6 +1164,16 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                                 onClick={() => handleOpenEdit(p)}
                               >
                                 Editar Cadastro
+                              </ActionMenuItem>
+                              <ActionMenuItem
+                                icon={<IconPaperclip className="h-4 w-4" />}
+                                onClick={() => {
+                                  setForm(personToForm(p));
+                                  setActiveTab("documents");
+                                  setModalOpen(true);
+                                }}
+                              >
+                                Documentos & Arquivos ({p.documents_count || 0})
                               </ActionMenuItem>
                               <ActionMenuItem
                                 icon={<IconArrowsExchange className="h-4 w-4" />}
@@ -1562,6 +1693,258 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* SEÇÃO DE DOCUMENTOS E ARQUIVOS DIGITAIS VINCULADOS (Meus Arquivos / Compartilhados ↔ Pessoa) */}
+                  <div className="rounded-lg border border-border p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                          <IconPaperclip size={15} className="text-primary" />
+                          <span>
+                            Documentos e Arquivos Digitais Vinculados ({personFiles.length})
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Arquivos em <strong>Meus Arquivos</strong> continuam privados ao seu usuário; arquivos em{" "}
+                          <strong>Compartilhados</strong> ficam visíveis para a equipe autorizada.
+                        </p>
+                      </div>
+
+                      {form.id && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="w-48">
+                            <SearchableSelect
+                              value={uploadDocScope}
+                              onChange={(val) =>
+                                setUploadDocScope((val as "personal" | "shared") || "personal")
+                              }
+                              options={[
+                                { value: "personal", label: "Destino: Meus Arquivos" },
+                                { value: "shared", label: "Destino: Compartilhados" },
+                              ]}
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const next = !linkExistingOpen;
+                              setLinkExistingOpen(next);
+                              if (next) void fetchAvailableStorageFiles();
+                            }}
+                          >
+                            <IconLink size={14} className="mr-1.5" />
+                            Vincular Existente
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              setActivePersonDocFile(null);
+                              setPersonAttachmentModalOpen(true);
+                            }}
+                          >
+                            <IconUpload size={14} className="mr-1.5" />
+                            + Enviar Documento
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+
+                    {!form.id ? (
+                      <div className="rounded-lg border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+                        Salve o cadastro desta pessoa primeiro para enviar ou vincular documentos digitais de{" "}
+                        <strong>Meus Arquivos</strong> ou <strong>Compartilhados</strong>.
+                      </div>
+                    ) : (
+                      <>
+                        {linkExistingOpen && (
+                          <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2.5">
+                            <div className="text-xs font-semibold text-foreground">
+                              Vincular arquivo existente de Meus Arquivos / Compartilhados a {form.name}
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                              <div className="md:col-span-5">
+                                <label className="block text-[11px] font-normal text-muted-foreground mb-1">
+                                  Arquivo (Nome ou Código ARQ-XXXX)
+                                </label>
+                                <SearchableSelect
+                                  value={selectedExistingFileId}
+                                  onChange={setSelectedExistingFileId}
+                                  placeholder="Pesquisar arquivo existente..."
+                                  options={[
+                                    { value: "", label: "Selecione um arquivo..." },
+                                    ...availableStorageFiles
+                                      .filter((af) => !personFiles.some((pf) => pf.id === af.id))
+                                      .map((af) => ({
+                                        value: af.id,
+                                        label: `[${getFileCode(af)}] ${af.filename} (${
+                                          (af.scope || "shared") === "personal"
+                                            ? "Meus Arquivos"
+                                            : "Compartilhados"
+                                        })`,
+                                      })),
+                                  ]}
+                                />
+                              </div>
+                              <div className="md:col-span-3">
+                                <label className="block text-[11px] font-normal text-muted-foreground mb-1">
+                                  Papel no Documento
+                                </label>
+                                <SearchableSelect
+                                  value={existingFileRole}
+                                  onChange={(val) => setExistingFileRole(val || "Titular")}
+                                  options={PERSON_DOCUMENT_ROLE_OPTIONS}
+                                />
+                              </div>
+                              <div className="md:col-span-2">
+                                <label className="block text-[11px] font-normal text-muted-foreground mb-1">
+                                  Validade (Opcional)
+                                </label>
+                                <MaskedInput
+                                  mask="date"
+                                  value={existingFileExpiresBr}
+                                  onChange={(e) => setExistingFileExpiresBr(e.target.value)}
+                                  placeholder="DD/MM/AAAA"
+                                />
+                              </div>
+                              <div className="md:col-span-2 flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="w-full"
+                                  disabled={!selectedExistingFileId || linkingExistingFile}
+                                  onClick={() => void handleLinkExistingFileToPerson()}
+                                >
+                                  {linkingExistingFile ? "Vinculando..." : "Vincular"}
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {loadingPersonFiles ? (
+                          <div className="py-4 text-center text-xs text-muted-foreground">
+                            Carregando documentos vinculados...
+                          </div>
+                        ) : personFiles.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-border p-5 text-center text-xs text-muted-foreground">
+                            Nenhum documento digital vinculado a <strong>{form.name}</strong> ainda. Clique em{" "}
+                            <strong>+ Enviar Documento</strong> ou <strong>Vincular Existente</strong>.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-border/60 rounded-lg border border-border overflow-hidden">
+                            {personFiles.map((docFile) => {
+                              const linkInfo = (docFile.linked_persons || []).find(
+                                (lp) => lp.person_id === form.id
+                              );
+                              const isPersonalScope = (docFile.scope || "shared") === "personal";
+                              const fileCode = getFileCode(docFile);
+                              return (
+                                <div
+                                  key={docFile.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-card hover:bg-muted/30 text-xs"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                    <div className="h-8 w-8 rounded-md border border-border bg-muted/40 flex items-center justify-center text-primary shrink-0">
+                                      <IconFileText size={16} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-semibold text-foreground truncate">
+                                          {docFile.filename}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard.writeText(fileCode);
+                                            setCopiedDocCodeId(docFile.id);
+                                            setTimeout(() => setCopiedDocCodeId(null), 2000);
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary hover:bg-primary/10"
+                                          title="Copiar código do arquivo"
+                                        >
+                                          {copiedDocCodeId === docFile.id ? "Copiado!" : fileCode}
+                                        </button>
+                                        {linkInfo?.role_label && (
+                                          <span className="rounded border border-primary/30 bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                                            {linkInfo.role_label}
+                                          </span>
+                                        )}
+                                        {linkInfo?.expires_at && (
+                                          <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                            Validade: {isoToBrDate(linkInfo.expires_at)}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                                        <span
+                                          className={
+                                            isPersonalScope
+                                              ? "text-emerald-600 dark:text-emerald-400 font-medium"
+                                              : "text-sky-600 dark:text-sky-400 font-medium"
+                                          }
+                                        >
+                                          {isPersonalScope ? "Meus Arquivos (Privado)" : "Compartilhados"}
+                                        </span>
+                                        <span>·</span>
+                                        <span>{formatFileSize(docFile.file_size_bytes)}</span>
+                                        {(docFile.linked_persons?.length || 0) > 1 && (
+                                          <>
+                                            <span>·</span>
+                                            <span>
+                                              Vinculado a {docFile.linked_persons?.length} pessoas
+                                            </span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setActivePersonDocFile(docFile);
+                                        setPersonAttachmentModalOpen(true);
+                                      }}
+                                      title="Visualizar / Editar metadados do documento"
+                                    >
+                                      <IconEye size={14} />
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        window.open(withAuthMediaUrl(docFile.download_url), "_blank");
+                                      }}
+                                      title="Baixar / Abrir arquivo"
+                                    >
+                                      <IconDownload size={14} />
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => void handleUnlinkFileFromPerson(docFile.id)}
+                                      className="text-destructive hover:text-destructive"
+                                      title="Desvincular documento desta pessoa (mantém o arquivo na pasta original)"
+                                    >
+                                      <IconTrash size={14} />
+                                    </Button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1931,6 +2314,33 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {activeWorkspace && (
+        <AttachmentModal
+          open={personAttachmentModalOpen}
+          onClose={() => {
+            setPersonAttachmentModalOpen(false);
+            setActivePersonDocFile(null);
+          }}
+          workspaceId={activeWorkspace.id}
+          initialFile={activePersonDocFile}
+          defaultEntityType="pessoas"
+          defaultEntityId={form.id || ""}
+          defaultCategory="documento"
+          defaultScope={uploadDocScope}
+          defaultPersonLinks={
+            form.id ? [{ person_id: form.id, role_label: "Titular" }] : []
+          }
+          onSaved={() => {
+            if (form.id) void fetchPersonLinkedFiles(form.id);
+            void fetchBootstrap();
+          }}
+          onDeleted={() => {
+            if (form.id) void fetchPersonLinkedFiles(form.id);
+            void fetchBootstrap();
+          }}
+        />
       )}
     </div>
   );

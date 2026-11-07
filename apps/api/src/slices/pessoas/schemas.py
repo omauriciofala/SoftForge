@@ -219,6 +219,7 @@ class PessoasPersonRead(BaseModel):
     whatsapp_contact_id: uuid.UUID | None = None
     whatsapp_contact_name: str | None = None
     financial_entries_count: int = 0
+    documents_count: int = 0
     groups: list[PessoasGroupSummary] = Field(default_factory=list)
     group_ids: list[uuid.UUID] = Field(default_factory=list)
 
