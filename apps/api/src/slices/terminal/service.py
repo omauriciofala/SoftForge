@@ -303,10 +303,32 @@ class LocalPtyManager:
             except asyncio.QueueFull:
                 pass
 
+    async def write_all(self, sess: LocalPtySession, data: bytes) -> None:
+        if not data or sess.closed or not sess.is_alive:
+            return
+        view = memoryview(data)
+        offset = 0
+        retries = 0
+        while offset < len(view) and not sess.closed:
+            try:
+                written = os.write(sess.master_fd, view[offset:])
+                if written <= 0:
+                    break
+                offset += written
+                retries = 0
+            except BlockingIOError:
+                retries += 1
+                if retries > 100:
+                    break
+                await asyncio.sleep(0.005)
+            except OSError:
+                break
+
     def resize(self, sess: LocalPtySession, cols: int, rows: int) -> None:
+        changed = (cols != sess.cols) or (rows != sess.rows)
         sess.cols = cols
         sess.rows = rows
-        if not sess.closed:
+        if not sess.closed and changed:
             try:
                 _set_winsize(sess.master_fd, rows, cols)
                 os.killpg(os.getpgid(sess.pid), signal.SIGWINCH)
@@ -585,14 +607,14 @@ async def _stream_local_pty(
                     raw = str(msg.get("data", "")).encode("utf-8")
                 if raw and not sess.closed and sess.is_alive:
                     sess.last_activity_at = time.time()
-                    os.write(sess.master_fd, raw)
+                    await local_pty_manager.write_all(sess, raw)
             elif mtype == "resize":
                 local_pty_manager.resize(
                     sess, int(msg.get("cols", 120)), int(msg.get("rows", 34))
                 )
             elif mtype == "redraw":
                 if not sess.closed and sess.is_alive:
-                    os.write(sess.master_fd, b"\x0c")
+                    await local_pty_manager.write_all(sess, b"\x0c")
             elif mtype == "ping":
                 await websocket.send_json({"type": "pong"})
 
