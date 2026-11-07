@@ -182,67 +182,49 @@ function resolveXtermThemeFromDom() {
   const isDark = root.classList.contains("dark");
   const computed = window.getComputedStyle(root);
 
-  const bgHex = hslTokensToHex(
-    computed.getPropertyValue("--card") || computed.getPropertyValue("--background"),
-    isDark ? "#1e293b" : "#ffffff"
-  );
-  const fgHex = hslTokensToHex(
-    computed.getPropertyValue("--card-foreground") || computed.getPropertyValue("--foreground"),
-    isDark ? "#f8fafc" : "#1e293b"
-  );
+  // O canvas interno do terminal (@xterm/xterm) permanece sempre escuro (#161f2c no Modo Claro
+  // ou --card no Modo Escuro) para preservar 100% da fidelidade das cores TrueColor/ANSI
+  // de TUIs como o Hermes (--tui), Antigravity e Claude Code, enquanto a moldura/abas
+  // respeita o tema Claro/Escuro e o cursor/seleção acompanha a cor primária (--primary) ativa.
+  const bgHex = isDark
+    ? hslTokensToHex(
+        computed.getPropertyValue("--card") || computed.getPropertyValue("--background"),
+        "#161f2c"
+      )
+    : "#161f2c";
+  const fgHex = isDark
+    ? hslTokensToHex(
+        computed.getPropertyValue("--card-foreground") || computed.getPropertyValue("--foreground"),
+        "#f8fafc"
+      )
+    : "#f8fafc";
   const primaryHex = hslTokensToHex(
     computed.getPropertyValue("--primary"),
-    isDark ? "#38bdf8" : "#066fd1"
+    isDark ? "#38bdf8" : "#3b82f6"
   );
-
-  if (isDark) {
-    return {
-      background: bgHex,
-      foreground: fgHex,
-      cursor: primaryHex,
-      cursorAccent: bgHex,
-      selectionBackground: hexToRgba(primaryHex, 0.3),
-      black: "#1e293b",
-      red: "#f87171",
-      green: "#4ade80",
-      yellow: "#facc15",
-      blue: "#60a5fa",
-      magenta: "#c084fc",
-      cyan: "#22d3ee",
-      white: "#f1f5f9",
-      brightBlack: "#94a3b8",
-      brightRed: "#fca5a5",
-      brightGreen: "#86efac",
-      brightYellow: "#fde047",
-      brightBlue: "#93c5fd",
-      brightMagenta: "#d8b4fe",
-      brightCyan: "#67e8f9",
-      brightWhite: "#ffffff",
-    };
-  }
 
   return {
     background: bgHex,
     foreground: fgHex,
     cursor: primaryHex,
     cursorAccent: bgHex,
-    selectionBackground: hexToRgba(primaryHex, 0.22),
-    black: "#0f172a",
-    red: "#dc2626",
-    green: "#16a34a",
-    yellow: "#b45309",
-    blue: "#2563eb",
-    magenta: "#9333ea",
-    cyan: "#0891b2",
-    white: "#475569",
-    brightBlack: "#64748b",
-    brightRed: "#ef4444",
-    brightGreen: "#15803d",
-    brightYellow: "#d97706",
-    brightBlue: "#1d4ed8",
-    brightMagenta: "#7e22ce",
-    brightCyan: "#0e7490",
-    brightWhite: "#020617",
+    selectionBackground: hexToRgba(primaryHex, 0.32),
+    black: "#1e293b",
+    red: "#f87171",
+    green: "#4ade80",
+    yellow: "#facc15",
+    blue: "#60a5fa",
+    magenta: "#c084fc",
+    cyan: "#22d3ee",
+    white: "#f1f5f9",
+    brightBlack: "#94a3b8",
+    brightRed: "#fca5a5",
+    brightGreen: "#86efac",
+    brightYellow: "#fde047",
+    brightBlue: "#93c5fd",
+    brightMagenta: "#d8b4fe",
+    brightCyan: "#67e8f9",
+    brightWhite: "#ffffff",
   };
 }
 
@@ -411,6 +393,9 @@ export const TerminalView: React.FC = () => {
     };
     container.addEventListener("keydown", imeCompositionGuard, true);
 
+    const initialTheme = resolveXtermThemeFromDom();
+    container.style.backgroundColor = initialTheme.background;
+
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: "block",
@@ -419,17 +404,20 @@ export const TerminalView: React.FC = () => {
       fontSize: 13.5,
       lineHeight: 1.22,
       scrollback: 10000,
+      minimumContrastRatio: 1.2,
       allowProposedApi: true,
       macOptionIsMeta: true,
       macOptionClickForcesSelection: true,
       rightClickSelectsWord: true,
-      theme: resolveXtermThemeFromDom(),
+      theme: initialTheme,
     });
 
     // Sincroniza em tempo real caso o usuário alterne entre Tema Claro/Escuro ou mude as cores em /temas
     const themeMutationObserver = new MutationObserver(() => {
       try {
-        term.options.theme = resolveXtermThemeFromDom();
+        const nextTheme = resolveXtermThemeFromDom();
+        container.style.backgroundColor = nextTheme.background;
+        term.options.theme = nextTheme;
       } catch {
         // Ignora
       }

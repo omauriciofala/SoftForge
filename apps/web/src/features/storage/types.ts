@@ -111,6 +111,12 @@ export interface StorageExplorerStats {
   shared_bytes: number;
   module_bytes: number;
   trash_bytes: number;
+  personal_files_count?: number;
+  shared_files_count?: number;
+  module_files_count?: number;
+  trash_files_count?: number;
+  personal_folders_count?: number;
+  shared_folders_count?: number;
   total_files: number;
   total_folders: number;
   active_shares: number;

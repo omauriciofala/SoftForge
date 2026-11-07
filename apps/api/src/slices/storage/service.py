@@ -1061,7 +1061,7 @@ async def get_storage_explorer(
 ) -> StorageExplorerResponse:
     """Retorna a árvore de diretórios, subpastas, arquivos, permissões efetivas e estatísticas do Gerenciador de Arquivos."""
     clean_scope = (scope or "shared").strip().lower()
-    if clean_scope not in ("personal", "shared", "module", "trash", "all"):
+    if clean_scope not in ("home", "personal", "shared", "module", "trash", "all"):
         clean_scope = "shared"
 
     folders_res = await session.execute(
@@ -1075,7 +1075,7 @@ async def get_storage_explorer(
     files_res = await session.execute(
         select(StoredFile)
         .where(StoredFile.workspace_id == workspace_id)
-        .order_by(StoredFile.created_at.desc())
+        .order_by(func.coalesce(StoredFile.updated_at, StoredFile.created_at).desc(), StoredFile.created_at.desc())
     )
     all_files = list(files_res.scalars().all())
 
@@ -1092,6 +1092,10 @@ async def get_storage_explorer(
     shared_bytes = 0
     module_bytes = 0
     trash_bytes = 0
+    personal_files_count = 0
+    shared_files_count = 0
+    module_files_count = 0
+    trash_files_count = 0
     visible_active_files = 0
 
     for f in all_files:
@@ -1099,16 +1103,20 @@ async def get_storage_explorer(
         if f.is_trashed:
             if f_scope != "personal" or f.uploaded_by_user_id == user.id:
                 trash_bytes += f.file_size_bytes
+                trash_files_count += 1
             continue
         if f_scope == "personal":
             if f.uploaded_by_user_id == user.id:
                 personal_bytes += f.file_size_bytes
+                personal_files_count += 1
                 visible_active_files += 1
         elif f.entity_type or f_scope == "module":
             module_bytes += f.file_size_bytes
+            module_files_count += 1
             visible_active_files += 1
         else:
             shared_bytes += f.file_size_bytes
+            shared_files_count += 1
             visible_active_files += 1
 
     # Contadores por pasta (subpastas e arquivos não excluídos)
@@ -1157,6 +1165,8 @@ async def get_storage_explorer(
     # Monta Árvore Lateral de Pastas (somente pastas visíveis ao usuário)
     tree_nodes: list[StorageFolderTreeNode] = []
     visible_folders_count = 0
+    personal_folders_count = 0
+    shared_folders_count = 0
     for fl in all_folders:
         if fl.is_trashed:
             continue
@@ -1166,6 +1176,10 @@ async def get_storage_explorer(
         if not fl_perms.can_view:
             continue
         visible_folders_count += 1
+        if fl.scope == "personal":
+            personal_folders_count += 1
+        else:
+            shared_folders_count += 1
         tree_nodes.append(
             StorageFolderTreeNode(
                 id=fl.id,
@@ -1296,6 +1310,60 @@ async def get_storage_explorer(
                 )
             )
 
+    elif clean_scope == "home":
+        # Visão Inicial de Gestão de Arquivos: retorna todas as pastas visíveis (pessoais primeiro)
+        # e todos os arquivos recentes visíveis (inclusive dentro de pastas)
+        sorted_home_folders = sorted(
+            all_folders,
+            key=lambda item: (0 if item.scope == "personal" else 1, item.name.lower()),
+        )
+        for fl in sorted_home_folders:
+            if fl.is_trashed:
+                continue
+            if fl.scope == "personal" and fl.owner_user_id != user.id:
+                continue
+            fl_perms = resolve_folder_permissions(fl, folders_by_id, user, membership, scope=fl.scope)
+            if not fl_perms.can_view:
+                continue
+            if q_term and q_term not in fl.name.lower() and not (fl.description and q_term in fl.description.lower()):
+                continue
+            out_folders.append(_serialize_folder(fl))
+
+        bucket_counts_home: dict[str, list[int]] = {}
+        for fi in all_files:
+            if fi.is_trashed:
+                continue
+            fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
+            if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
+                continue
+            if fi.folder_id:
+                parent_fl = folders_by_id.get(fi.folder_id)
+                if parent_fl:
+                    fl_p = resolve_folder_permissions(
+                        parent_fl, folders_by_id, user, membership, scope=parent_fl.scope
+                    )
+                    if not fl_p.can_view:
+                        continue
+            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
+            if mod_k:
+                if mod_k not in bucket_counts_home:
+                    bucket_counts_home[mod_k] = [0, 0]
+                bucket_counts_home[mod_k][0] += 1
+                bucket_counts_home[mod_k][1] += fi.file_size_bytes
+
+            if _matches_file_filter(fi):
+                out_files.append(map_file_to_response(fi))
+
+        for mk, (cnt, bts) in sorted(bucket_counts_home.items()):
+            module_buckets.append(
+                StorageModuleBucketSummary(
+                    module_key=mk,
+                    module_label=MODULE_LABELS_MAP.get(mk, mk.replace("_", " ").title()),
+                    files_count=cnt,
+                    total_bytes=bts,
+                )
+            )
+
     else:
         # Escopos 'personal', 'shared' ou 'all'
         for fl in all_folders:
@@ -1368,6 +1436,12 @@ async def get_storage_explorer(
         shared_bytes=shared_bytes,
         module_bytes=module_bytes,
         trash_bytes=trash_bytes,
+        personal_files_count=personal_files_count,
+        shared_files_count=shared_files_count,
+        module_files_count=module_files_count,
+        trash_files_count=trash_files_count,
+        personal_folders_count=personal_folders_count,
+        shared_folders_count=shared_folders_count,
         total_files=visible_active_files,
         total_folders=visible_folders_count,
         active_shares=active_shares_count,
