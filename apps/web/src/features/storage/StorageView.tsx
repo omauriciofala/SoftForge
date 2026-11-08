@@ -66,6 +66,8 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ColumnSelector } from "@/components/ui/column-selector";
+import { DataTableCard } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { MaskedInput } from "@/components/ui/masked-input";
@@ -2178,10 +2180,20 @@ export const StorageView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={(e) => void copyFileCode(file, e)}
-                                      className="font-mono font-semibold text-primary hover:underline shrink-0"
+                                      className="inline-flex items-center gap-1 font-mono font-semibold text-primary hover:underline shrink-0"
                                       title="Copiar código para o Agente"
                                     >
-                                      {getFileCode(file)}
+                                      {copiedCodeFileId === file.id ? (
+                                        <>
+                                          <IconCheck size={11} className="text-emerald-500" />
+                                          <span>Copiado</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <span>{getFileCode(file)}</span>
+                                          <IconCopy size={11} className="opacity-75" />
+                                        </>
+                                      )}
                                     </button>
                                     <span>·</span>
                                     <span className="truncate">
@@ -2190,18 +2202,6 @@ export const StorageView: React.FC = () => {
                                   </div>
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={(e) => void copyFileCode(file, e)}
-                                className="h-7 w-7 rounded border border-border/80 bg-muted/40 hover:bg-primary hover:text-primary-foreground flex items-center justify-center shrink-0 transition-colors"
-                                title={`Copiar ${getFileCode(file)}`}
-                              >
-                                {copiedCodeFileId === file.id ? (
-                                  <IconCheck size={13} className="text-emerald-500" />
-                                ) : (
-                                  <IconCopy size={13} />
-                                )}
-                              </button>
                             </div>
                           );
                         })}
@@ -2609,6 +2609,8 @@ export const StorageView: React.FC = () => {
                         </button>
                       </div>
                     )}
+
+                    <ColumnSelector />
                   </div>
                 </div>
               </CardContent>
@@ -2630,7 +2632,7 @@ export const StorageView: React.FC = () => {
                       <strong>Compartilhar Link</strong>.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <DataTableCard>
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
                           <tr className="border-b border-border text-muted-foreground">
@@ -2725,7 +2727,7 @@ export const StorageView: React.FC = () => {
                           ))}
                         </tbody>
                       </table>
-                    </div>
+                    </DataTableCard>
                   )}
                 </CardContent>
               </Card>
@@ -2909,25 +2911,6 @@ export const StorageView: React.FC = () => {
                                     />
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    onClick={(e) => void copyFileCode(file, e)}
-                                    title="Clique para copiar o código deste arquivo e usar com o Agente"
-                                    className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 rounded border border-border/80 bg-background/90 hover:bg-primary hover:text-primary-foreground px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground shadow-2xs transition-colors"
-                                  >
-                                    {copiedCodeFileId === file.id ? (
-                                      <>
-                                        <IconCheck size={11} className="text-emerald-500" />
-                                        <span>Copiado</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span>{getFileCode(file)}</span>
-                                        <IconCopy size={11} className="opacity-75" />
-                                      </>
-                                    )}
-                                  </button>
-
                                   {isImg ? (
                                     <img
                                       src={thumbSrc}
@@ -2967,10 +2950,20 @@ export const StorageView: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={(e) => void copyFileCode(file, e)}
-                                        className="font-mono font-semibold text-primary hover:underline shrink-0"
-                                        title="Copiar código para usar com o Agente"
+                                        className="inline-flex items-center gap-1 font-mono font-semibold text-primary hover:underline shrink-0"
+                                        title="Clique para copiar o código deste arquivo e usar com o Agente"
                                       >
-                                        {getFileCode(file)}
+                                        {copiedCodeFileId === file.id ? (
+                                          <>
+                                            <IconCheck size={11} className="text-emerald-500" />
+                                            <span>Copiado</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <span>{getFileCode(file)}</span>
+                                            <IconCopy size={11} className="opacity-75" />
+                                          </>
+                                        )}
                                       </button>
                                       <span>·</span>
                                       <span>{formatFileSize(file.file_size_bytes)}</span>
@@ -3149,309 +3142,277 @@ export const StorageView: React.FC = () => {
                   </div>
                 ) : (
                   /* Visualização em Tabela (Lista Densa de Arquivos) */
-                  <Card>
-                    <CardContent className="p-0 overflow-x-auto">
-                      <table className="w-full text-left text-xs border-collapse">
-                        <thead>
-                          <tr className="border-b border-border bg-muted/40 text-muted-foreground">
-                            <th className="py-2.5 px-3 w-8">
+                  <DataTableCard>
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/40 text-muted-foreground">
+                          <th
+                            data-col-id="selecao"
+                            data-col-label="Seleção"
+                            data-col-locked={true}
+                            className="py-2.5 px-3 w-8"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={
+                                totalSelectedCount > 0 &&
+                                totalSelectedCount === folders.length + displayedFiles.length
+                              }
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  if (activeSection === "lixeira") {
+                                    setSelectedFolderIds(new Set(folders.map((f) => f.id)));
+                                  }
+                                  setSelectedFileIds(new Set(displayedFiles.map((f) => f.id)));
+                                } else {
+                                  setSelectedFolderIds(new Set());
+                                  setSelectedFileIds(new Set());
+                                }
+                              }}
+                              className="h-3.5 w-3.5 rounded border-border"
+                            />
+                          </th>
+                          <th className="py-2.5 px-3 font-semibold w-28">Código</th>
+                          <th className="py-2.5 px-3 font-semibold">Arquivo</th>
+                          <th className="py-2.5 px-3 font-semibold">Pessoas</th>
+                          <th className="py-2.5 px-3 font-semibold">Tamanho</th>
+                          <th className="py-2.5 px-3 font-semibold">Atualizado em</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {folders.map((folder) => (
+                          <tr
+                            key={`fl-${folder.id}`}
+                            className="hover:bg-muted/40"
+                          >
+                            <td className="py-2 px-3">
                               <input
                                 type="checkbox"
-                                checked={
-                                  totalSelectedCount > 0 &&
-                                  totalSelectedCount === folders.length + displayedFiles.length
-                                }
-                                onChange={(e) => {
-                                  if (e.target.checked) {
-                                    if (activeSection === "lixeira") {
-                                      setSelectedFolderIds(new Set(folders.map((f) => f.id)));
-                                    }
-                                    setSelectedFileIds(new Set(displayedFiles.map((f) => f.id)));
-                                  } else {
-                                    setSelectedFolderIds(new Set());
-                                    setSelectedFileIds(new Set());
-                                  }
-                                }}
+                                checked={selectedFolderIds.has(folder.id)}
+                                onChange={() => toggleFolderSelect(folder.id)}
                                 className="h-3.5 w-3.5 rounded border-border"
                               />
-                            </th>
-                            <th className="py-2.5 px-3 font-semibold w-28">Código</th>
-                            <th className="py-2.5 px-3 font-semibold">Arquivo</th>
-                            <th className="py-2.5 px-3 font-semibold">Pessoas</th>
-                            <th className="py-2.5 px-3 font-semibold">Pasta / Escopo</th>
-                            <th className="py-2.5 px-3 font-semibold">Tamanho</th>
-                            <th className="py-2.5 px-3 font-semibold">Atualizado em</th>
-                            <th className="py-2.5 px-3 font-semibold text-right">Ações</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border/60">
-                          {folders.map((folder) => (
-                            <tr
-                              key={`fl-${folder.id}`}
-                              className="hover:bg-muted/40"
-                            >
-                              <td className="py-2 px-3">
-                                <input
-                                  type="checkbox"
-                                  checked={selectedFolderIds.has(folder.id)}
-                                  onChange={() => toggleFolderSelect(folder.id)}
-                                  className="h-3.5 w-3.5 rounded border-border"
-                                />
-                              </td>
-                              <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                                —
-                              </td>
-                              <td className="py-2 px-3 font-semibold text-foreground">
-                                <div className="flex items-center gap-2">
-                                  <IconFolder size={17} className={getFolderIconColor(folder.color)} />
-                                  <span>{folder.name}</span>
-                                </div>
-                              </td>
-                              <td className="py-2 px-3 text-muted-foreground">—</td>
-                              <td className="py-2 px-3 text-muted-foreground">
-                                Pasta ({folder.scope === "personal" ? "Pessoal" : "Compartilhada"})
-                              </td>
-                              <td className="py-2 px-3 text-muted-foreground">
-                                {formatFileSize(folder.total_bytes)} ({folder.files_count} arq)
-                              </td>
-                              <td className="py-2 px-3 text-muted-foreground">
-                                {new Date(folder.created_at).toLocaleDateString("pt-BR")}
-                              </td>
-                              <td className="py-2 px-3 text-right">
-                                <ActionMenu>
-                                  <ActionMenuItem
-                                    icon={<IconRestore size={14} />}
-                                    onClick={() => void executeBatchAction("restore", [], [folder.id])}
-                                  >
-                                    Restaurar Pasta
-                                  </ActionMenuItem>
-                                  <ActionMenuItem
-                                    variant="danger"
-                                    icon={<IconTrash size={14} />}
-                                    onClick={() => void executeBatchAction("delete_permanent", [], [folder.id])}
-                                  >
-                                    Excluir Definitivo
-                                  </ActionMenuItem>
-                                </ActionMenu>
-                              </td>
-                            </tr>
-                          ))}
-
-                          {displayedFiles.map((file) => {
-                            const folderNode = file.folder_id ? folderByIdMap.get(file.folder_id) : null;
-                            const isPersonalFile = (file.scope || "shared") === "personal";
-                            return (
-                              <tr key={`fi-${file.id}`} className="hover:bg-muted/40">
-                                <td className="py-2 px-3">
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedFileIds.has(file.id)}
-                                    onChange={() => toggleFileSelect(file.id)}
-                                    className="h-3.5 w-3.5 rounded border-border"
-                                  />
-                                </td>
-                                <td className="py-2 px-3">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => void copyFileCode(file, e)}
-                                    title="Clique para copiar o código deste arquivo e usar com o Agente"
-                                    className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary transition-colors"
-                                  >
-                                    {copiedCodeFileId === file.id ? (
-                                      <>
-                                        <IconCheck size={12} className="text-emerald-500" />
-                                        <span>Copiado</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span>{getFileCode(file)}</span>
-                                        <IconCopy size={11} className="opacity-70" />
-                                      </>
-                                    )}
-                                  </button>
-                                </td>
-                                <td
-                                  className="py-2 px-3 font-medium text-foreground cursor-pointer"
-                                  onClick={() => {
-                                    if (file.is_text_editable) {
-                                      void openEditTextModal(file);
-                                    } else {
-                                      setActiveFileForModal(file);
-                                      setPastedFileForModal(null);
-                                      setAttachmentModalOpen(true);
-                                    }
-                                  }}
+                            </td>
+                            <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                              —
+                            </td>
+                            <td className="py-2 px-3 font-semibold text-foreground">
+                              <div className="flex items-center gap-2">
+                                <IconFolder size={17} className={getFolderIconColor(folder.color)} />
+                                <span>{folder.name}</span>
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-muted-foreground">—</td>
+                            <td className="py-2 px-3 text-muted-foreground">
+                              {formatFileSize(folder.total_bytes)} ({folder.files_count} arq)
+                            </td>
+                            <td className="py-2 px-3 text-muted-foreground">
+                              {new Date(folder.created_at).toLocaleDateString("pt-BR")}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <ActionMenu>
+                                <ActionMenuItem
+                                  icon={<IconRestore size={14} />}
+                                  onClick={() => void executeBatchAction("restore", [], [folder.id])}
                                 >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    {(() => {
-                                      const mimeMeta = getFileMimeMeta(file);
-                                      const MimeIcon = mimeMeta.Icon;
-                                      return (
-                                        <span
-                                          className={`h-7 w-7 rounded-md border flex items-center justify-center shrink-0 ${mimeMeta.badgeContainerClass}`}
-                                          title={mimeMeta.categoryLabel}
-                                        >
-                                          <MimeIcon size={16} stroke={1.75} />
-                                        </span>
-                                      );
-                                    })()}
-                                    <div className="min-w-0">
-                                      <div className="truncate max-w-xs font-semibold text-foreground">
-                                        {file.filename}
-                                      </div>
-                                      <div className="text-[10px] text-muted-foreground">
-                                        {getFileMimeMeta(file).categoryLabel}
-                                      </div>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td className="py-2 px-3">
-                                  {file.linked_persons && file.linked_persons.length > 0 ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => openPersonLinkModal(file, e)}
-                                      className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/8 hover:bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary max-w-[200px] truncate transition-colors"
-                                      title={file.linked_persons
-                                        .map(
-                                          (lp) =>
-                                            `${lp.person_name}${lp.role_label ? ` (${lp.role_label})` : ""}${lp.expires_at ? ` · Val: ${isoDateToBr(lp.expires_at)}` : ""}`
-                                        )
-                                        .join(" | ")}
-                                    >
-                                      <IconUser size={12} className="shrink-0" />
-                                      <span className="truncate">
-                                        {file.linked_persons[0].person_name}
-                                      </span>
-                                      {file.linked_persons.length > 1 && (
-                                        <span className="font-bold shrink-0">
-                                          +{file.linked_persons.length - 1}
-                                        </span>
-                                      )}
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => openPersonLinkModal(file, e)}
-                                      className="inline-flex items-center gap-1 rounded border border-dashed border-border hover:border-primary/50 hover:text-primary px-2 py-0.5 text-[11px] text-muted-foreground transition-colors"
-                                    >
-                                      <IconUser size={12} className="shrink-0" />
-                                      <span>+ Vincular</span>
-                                    </button>
-                                  )}
-                                </td>
-                                <td className="py-2 px-3 text-muted-foreground">
-                                  {folderNode ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => navigateToFolder(folderNode)}
-                                      className="inline-flex items-center gap-1 hover:underline text-foreground/90 font-medium"
-                                    >
-                                      <IconFolder
-                                        size={13}
-                                        className={getFolderIconColor(folderNode.color)}
-                                      />
-                                      <span>{folderNode.name}</span>
-                                    </button>
-                                  ) : (
+                                  Restaurar Pasta
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  variant="danger"
+                                  icon={<IconTrash size={14} />}
+                                  onClick={() => void executeBatchAction("delete_permanent", [], [folder.id])}
+                                >
+                                  Excluir Definitivo
+                                </ActionMenuItem>
+                              </ActionMenu>
+                            </td>
+                          </tr>
+                        ))}
+
+                        {displayedFiles.map((file) => (
+                          <tr key={`fi-${file.id}`} className="hover:bg-muted/40">
+                            <td className="py-2 px-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedFileIds.has(file.id)}
+                                onChange={() => toggleFileSelect(file.id)}
+                                className="h-3.5 w-3.5 rounded border-border"
+                              />
+                            </td>
+                            <td className="py-2 px-3">
+                              <button
+                                type="button"
+                                onClick={(e) => void copyFileCode(file, e)}
+                                title="Clique para copiar o código deste arquivo e usar com o Agente"
+                                className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary transition-colors"
+                              >
+                                {copiedCodeFileId === file.id ? (
+                                  <>
+                                    <IconCheck size={12} className="text-emerald-500" />
+                                    <span>Copiado</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <span>{getFileCode(file)}</span>
+                                    <IconCopy size={11} className="opacity-70" />
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                            <td
+                              className="py-2 px-3 font-medium text-foreground cursor-pointer"
+                              onClick={() => {
+                                if (file.is_text_editable) {
+                                  void openEditTextModal(file);
+                                } else {
+                                  setActiveFileForModal(file);
+                                  setPastedFileForModal(null);
+                                  setAttachmentModalOpen(true);
+                                }
+                              }}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                {(() => {
+                                  const mimeMeta = getFileMimeMeta(file);
+                                  const MimeIcon = mimeMeta.Icon;
+                                  return (
                                     <span
-                                      className={
-                                        isPersonalFile
-                                          ? "text-emerald-600 dark:text-emerald-400 font-medium"
-                                          : "text-muted-foreground"
-                                      }
+                                      className={`h-7 w-7 rounded-md border flex items-center justify-center shrink-0 ${mimeMeta.badgeContainerClass}`}
+                                      title={mimeMeta.categoryLabel}
                                     >
-                                      {isPersonalFile
-                                        ? "Meus Arquivos (Raiz)"
-                                        : file.entity_type || "Compartilhados (Raiz)"}
+                                      <MimeIcon size={16} stroke={1.75} />
+                                    </span>
+                                  );
+                                })()}
+                                <div className="min-w-0">
+                                  <div className="truncate max-w-xs font-semibold text-foreground">
+                                    {file.filename}
+                                  </div>
+                                  <div className="text-[10px] text-muted-foreground">
+                                    {getFileMimeMeta(file).categoryLabel}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-2 px-3">
+                              {file.linked_persons && file.linked_persons.length > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => openPersonLinkModal(file, e)}
+                                  className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/8 hover:bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary max-w-[200px] truncate transition-colors"
+                                  title={file.linked_persons
+                                    .map(
+                                      (lp) =>
+                                        `${lp.person_name}${lp.role_label ? ` (${lp.role_label})` : ""}${lp.expires_at ? ` · Val: ${isoDateToBr(lp.expires_at)}` : ""}`
+                                    )
+                                    .join(" | ")}
+                                >
+                                  <IconUser size={12} className="shrink-0" />
+                                  <span className="truncate">
+                                    {file.linked_persons[0].person_name}
+                                  </span>
+                                  {file.linked_persons.length > 1 && (
+                                    <span className="font-bold shrink-0">
+                                      +{file.linked_persons.length - 1}
                                     </span>
                                   )}
-                                </td>
-                                <td className="py-2 px-3 text-muted-foreground">
-                                  {formatFileSize(file.file_size_bytes)}
-                                </td>
-                                <td className="py-2 px-3 text-muted-foreground">
-                                  {new Date(file.updated_at || file.created_at).toLocaleDateString("pt-BR")}
-                                </td>
-                              <td className="py-2 px-3 text-right">
-                                <ActionMenu>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => openPersonLinkModal(file, e)}
+                                  className="inline-flex items-center gap-1 rounded border border-dashed border-border hover:border-primary/50 hover:text-primary px-2 py-0.5 text-[11px] text-muted-foreground transition-colors"
+                                >
+                                  <IconUser size={12} className="shrink-0" />
+                                  <span>+ Vincular</span>
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-muted-foreground">
+                              {formatFileSize(file.file_size_bytes)}
+                            </td>
+                            <td className="py-2 px-3 text-muted-foreground">
+                              {new Date(file.updated_at || file.created_at).toLocaleDateString("pt-BR")}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <ActionMenu>
+                                <ActionMenuItem
+                                  icon={<IconUser size={14} />}
+                                  onClick={() => openPersonLinkModal(file)}
+                                >
+                                  Vincular Pessoas ({file.linked_persons?.length || 0})
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  icon={<IconCopy size={14} />}
+                                  onClick={() => void copyFileCode(file)}
+                                >
+                                  Copiar Código ({getFileCode(file)})
+                                </ActionMenuItem>
+                                {file.is_text_editable && (
                                   <ActionMenuItem
-                                    icon={<IconUser size={14} />}
-                                    onClick={() => openPersonLinkModal(file)}
+                                    icon={<IconCode size={14} />}
+                                    onClick={() => void openEditTextModal(file)}
                                   >
-                                    Vincular Pessoas ({file.linked_persons?.length || 0})
+                                    Editar Texto / Código
                                   </ActionMenuItem>
-                                  <ActionMenuItem
-                                    icon={<IconCopy size={14} />}
-                                    onClick={() => void copyFileCode(file)}
-                                  >
-                                    Copiar Código ({getFileCode(file)})
-                                  </ActionMenuItem>
-                                  {file.is_text_editable && (
-                                    <ActionMenuItem
-                                      icon={<IconCode size={14} />}
-                                      onClick={() => void openEditTextModal(file)}
-                                    >
-                                      Editar Texto / Código
-                                    </ActionMenuItem>
-                                  )}
-                                  <ActionMenuItem
-                                    icon={<IconEye size={14} />}
-                                    onClick={() => {
-                                      setActiveFileForModal(file);
-                                      setPastedFileForModal(null);
-                                      setAttachmentModalOpen(true);
-                                    }}
-                                  >
-                                    Visualizar / Recortar
-                                  </ActionMenuItem>
-                                  <ActionMenuItem
-                                    icon={<IconDownload size={14} />}
-                                    onClick={() => {
-                                      window.open(withAuthMediaUrl(file.download_url), "_blank");
-                                    }}
-                                  >
-                                    Baixar
-                                  </ActionMenuItem>
-                                  <ActionMenuItem
-                                    icon={<IconLink size={14} />}
-                                    onClick={() => openCreateShareModal({ file })}
-                                  >
-                                    Compartilhar Link
-                                  </ActionMenuItem>
-                                  <ActionMenuItem
-                                    icon={<IconCopy size={14} />}
-                                    onClick={() => void handleCopyFile(file)}
-                                  >
-                                    Duplicar
-                                  </ActionMenuItem>
-                                  <ActionMenuItem
-                                    icon={<IconFolderOpen size={14} />}
-                                    onClick={() => {
-                                      setSelectedFileIds(new Set([file.id]));
-                                      setSelectedFolderIds(new Set());
-                                      setMoveTargetFolderId(currentFolderId || "");
-                                      setMoveModalOpen(true);
-                                    }}
-                                  >
-                                    Mover para Pasta...
-                                  </ActionMenuItem>
-                                  <ActionMenuSeparator />
-                                  <ActionMenuItem
-                                    variant="danger"
-                                    icon={<IconTrash size={14} />}
-                                    onClick={() => void executeBatchAction("trash", [file.id], [])}
-                                  >
-                                    Lixeira
-                                  </ActionMenuItem>
-                                </ActionMenu>
-                              </td>
-                            </tr>
-                          );
-                          })}
-                        </tbody>
-                      </table>
-                    </CardContent>
-                  </Card>
+                                )}
+                                <ActionMenuItem
+                                  icon={<IconEye size={14} />}
+                                  onClick={() => {
+                                    setActiveFileForModal(file);
+                                    setPastedFileForModal(null);
+                                    setAttachmentModalOpen(true);
+                                  }}
+                                >
+                                  Visualizar / Recortar
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  icon={<IconDownload size={14} />}
+                                  onClick={() => {
+                                    window.open(withAuthMediaUrl(file.download_url), "_blank");
+                                  }}
+                                >
+                                  Baixar
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  icon={<IconLink size={14} />}
+                                  onClick={() => openCreateShareModal({ file })}
+                                >
+                                  Compartilhar Link
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  icon={<IconCopy size={14} />}
+                                  onClick={() => void handleCopyFile(file)}
+                                >
+                                  Duplicar
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  icon={<IconFolderOpen size={14} />}
+                                  onClick={() => {
+                                    setSelectedFileIds(new Set([file.id]));
+                                    setSelectedFolderIds(new Set());
+                                    setMoveTargetFolderId(currentFolderId || "");
+                                    setMoveModalOpen(true);
+                                  }}
+                                >
+                                  Mover para Pasta...
+                                </ActionMenuItem>
+                                <ActionMenuSeparator />
+                                <ActionMenuItem
+                                  variant="danger"
+                                  icon={<IconTrash size={14} />}
+                                  onClick={() => void executeBatchAction("trash", [file.id], [])}
+                                >
+                                  Lixeira
+                                </ActionMenuItem>
+                              </ActionMenu>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </DataTableCard>
                 )}
               </>
             )}

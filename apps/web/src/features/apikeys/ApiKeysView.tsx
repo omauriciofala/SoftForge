@@ -3,6 +3,8 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ColumnSelector } from "@/components/ui/column-selector";
+import { DataTableCard } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -113,6 +115,7 @@ export const ApiKeysView: React.FC = () => {
       <ListingHeader
         title="Chaves de API & Tokens PAT"
         subtitle="Credenciais de acesso para integrações e agentes."
+        actions={<ColumnSelector />}
         primaryActionLabel="Gerar Chave de API"
         onPrimaryAction={() => setIsCreating(!isCreating)}
       />
@@ -182,80 +185,78 @@ export const ApiKeysView: React.FC = () => {
         </Card>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+      <DataTableCard>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+              <tr>
+                <th className="py-3 px-4">Nome</th>
+                <th className="py-3 px-4">Prefixo Mascarado</th>
+                <th className="py-3 px-4">Escopos</th>
+                <th className="py-3 px-4">Criada em</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4 text-right">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {loading ? (
                 <tr>
-                  <th className="py-3 px-4">Nome</th>
-                  <th className="py-3 px-4">Prefixo Mascarado</th>
-                  <th className="py-3 px-4">Escopos</th>
-                  <th className="py-3 px-4">Criada em</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Ação</th>
+                  <td colSpan={6} className="text-center py-12">
+                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="text-center py-12">
-                      <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+              ) : !Array.isArray(keys) || keys.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                    Nenhuma chave de API gerada.
+                  </td>
+                </tr>
+              ) : (
+                keys.map((k) => (
+                  <tr key={k.id} className="hover:bg-muted/20 transition-colors">
+                    <td className="py-3 px-4 font-semibold text-foreground">{k.name}</td>
+                    <td className="py-3 px-4 font-mono text-muted-foreground">
+                      {k.key_prefix}...••••••••
                     </td>
-                  </tr>
-                ) : !Array.isArray(keys) || keys.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center py-12 text-muted-foreground">
-                      Nenhuma chave de API gerada.
+                    <td className="py-3 px-4">
+                      <div className="flex gap-1">
+                        {Array.isArray(k.scopes) && k.scopes.map((s) => (
+                          <Badge key={s} variant="outline" className="text-[10px]">
+                            {s}
+                          </Badge>
+                        ))}
+                      </div>
                     </td>
-                  </tr>
-                ) : (
-                  keys.map((k) => (
-                    <tr key={k.id} className="hover:bg-muted/20 transition-colors">
-                      <td className="py-3 px-4 font-semibold text-foreground">{k.name}</td>
-                      <td className="py-3 px-4 font-mono text-muted-foreground">
-                        {k.key_prefix}...••••••••
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex gap-1">
-                          {Array.isArray(k.scopes) && k.scopes.map((s) => (
-                            <Badge key={s} variant="outline" className="text-[10px]">
-                              {s}
-                            </Badge>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-muted-foreground">
-                        {new Date(k.created_at).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4">
-                        <Badge
-                          variant={k.is_revoked ? "destructive" : "secondary"}
-                          className="text-[10px]"
+                    <td className="py-3 px-4 text-muted-foreground">
+                      {new Date(k.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="py-3 px-4">
+                      <Badge
+                        variant={k.is_revoked ? "destructive" : "secondary"}
+                        className="text-[10px]"
+                      >
+                        {k.is_revoked ? "Revogada" : "Ativa"}
+                      </Badge>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      {!k.is_revoked && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRevokeKey(k.id)}
+                          className="h-7 text-xs text-destructive hover:bg-destructive/10"
                         >
-                          {k.is_revoked ? "Revogada" : "Ativa"}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        {!k.is_revoked && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRevokeKey(k.id)}
-                            className="h-7 text-xs text-destructive hover:bg-destructive/10"
-                          >
-                            Revogar
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+                          Revogar
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </DataTableCard>
     </div>
   );
 };

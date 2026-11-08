@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { ColumnSelector } from "@/components/ui/column-selector";
+import { DataTableCard } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -203,77 +204,78 @@ export const AuditView: React.FC = () => {
                 className="pl-9 h-9 text-xs"
               />
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchAuditLogs}
-              className="gap-1.5 h-9"
-              disabled={auditLoading}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? "animate-spin" : ""}`} />
-              Atualizar
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={fetchAuditLogs}
+                className="gap-1.5 h-9"
+                disabled={auditLoading}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${auditLoading ? "animate-spin" : ""}`} />
+                Atualizar
+              </Button>
+              <ColumnSelector tableKey="/auditoria:audit" />
+            </div>
           </div>
 
-          <Card>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+          <DataTableCard tableKey="/auditoria:audit">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+                  <tr>
+                    <th className="py-3 px-4">Ação</th>
+                    <th className="py-3 px-4">Tipo de Recurso</th>
+                    <th className="py-3 px-4">Usuário</th>
+                    <th className="py-3 px-4">Endereço IP</th>
+                    <th className="py-3 px-4">Data & Horário</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {auditLoading ? (
                     <tr>
-                      <th className="py-3 px-4">Ação</th>
-                      <th className="py-3 px-4">Tipo de Recurso</th>
-                      <th className="py-3 px-4">Usuário</th>
-                      <th className="py-3 px-4">Endereço IP</th>
-                      <th className="py-3 px-4">Data & Horário</th>
+                      <td colSpan={5} className="text-center py-12">
+                        <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {auditLoading ? (
-                      <tr>
-                        <td colSpan={5} className="text-center py-12">
-                          <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+                  ) : filteredAuditLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center py-12 text-muted-foreground">
+                        Nenhum evento de conformidade encontrado.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAuditLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-muted/20 transition-colors">
+                        <td className="py-3 px-4">
+                          <Badge variant="outline" className="font-mono text-[11px] bg-background">
+                            {log.action}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 font-medium text-foreground">
+                          {log.resource_type}
+                          {log.resource_id && (
+                            <span className="text-muted-foreground text-[10px] block font-mono">
+                              ID: {log.resource_id.substring(0, 8)}...
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground">
+                          {log.user_email || <span className="italic">Sistema / Worker</span>}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-muted-foreground">
+                          {log.ip_address || "127.0.0.1"}
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
+                          {new Date(log.created_at).toLocaleString()}
                         </td>
                       </tr>
-                    ) : filteredAuditLogs.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="text-center py-12 text-muted-foreground">
-                          Nenhum evento de conformidade encontrado.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredAuditLogs.map((log) => (
-                        <tr key={log.id} className="hover:bg-muted/20 transition-colors">
-                          <td className="py-3 px-4">
-                            <Badge variant="outline" className="font-mono text-[11px] bg-background">
-                              {log.action}
-                            </Badge>
-                          </td>
-                          <td className="py-3 px-4 font-medium text-foreground">
-                            {log.resource_type}
-                            {log.resource_id && (
-                              <span className="text-muted-foreground text-[10px] block font-mono">
-                                ID: {log.resource_id.substring(0, 8)}...
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-muted-foreground">
-                            {log.user_email || <span className="italic">Sistema / Worker</span>}
-                          </td>
-                          <td className="py-3 px-4 font-mono text-muted-foreground">
-                            {log.ip_address || "127.0.0.1"}
-                          </td>
-                          <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
-                            {new Date(log.created_at).toLocaleString()}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </DataTableCard>
         </div>
       )}
 
@@ -290,115 +292,116 @@ export const AuditView: React.FC = () => {
                 className="pl-9 h-9 text-xs"
               />
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchIncidents}
-              className="gap-1.5 h-9"
-              disabled={incidentsLoading}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${incidentsLoading ? "animate-spin" : ""}`} />
-              Atualizar
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={fetchIncidents}
+                className="gap-1.5 h-9"
+                disabled={incidentsLoading}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${incidentsLoading ? "animate-spin" : ""}`} />
+                Atualizar
+              </Button>
+              <ColumnSelector tableKey="/auditoria:incidents" />
+            </div>
           </div>
 
-          <Card>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+          <DataTableCard tableKey="/auditoria:incidents">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+                  <tr>
+                    <th className="py-3 px-4">Incidente ID</th>
+                    <th className="py-3 px-4">Tipo & Status</th>
+                    <th className="py-3 px-4">Método & Rota</th>
+                    <th className="py-3 px-4">Latência</th>
+                    <th className="py-3 px-4">Logs em Ring Buffer</th>
+                    <th className="py-3 px-4">Data & Horário</th>
+                    <th className="py-3 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {incidentsLoading ? (
                     <tr>
-                      <th className="py-3 px-4">Incidente ID</th>
-                      <th className="py-3 px-4">Tipo & Status</th>
-                      <th className="py-3 px-4">Método & Rota</th>
-                      <th className="py-3 px-4">Latência</th>
-                      <th className="py-3 px-4">Logs em Ring Buffer</th>
-                      <th className="py-3 px-4">Data & Horário</th>
-                      <th className="py-3 px-4 text-right">Ação</th>
+                      <td colSpan={7} className="text-center py-12">
+                        <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {incidentsLoading ? (
-                      <tr>
-                        <td colSpan={7} className="text-center py-12">
-                          <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
-                        </td>
-                      </tr>
-                    ) : filteredIncidents.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="text-center py-12 text-muted-foreground">
-                          Nenhum incidente técnico ou alerta de latência registrado. O sistema está operando perfeitamente.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredIncidents.map((inc) => (
-                        <tr key={inc.id} className="hover:bg-muted/20 transition-colors">
-                          <td className="py-3 px-4">
-                            <span className="font-mono font-bold text-foreground text-xs flex items-center gap-1.5">
-                              {inc.incident_id}
-                              <button
-                                type="button"
-                                onClick={() => copyToClipboard(inc.incident_id, inc.id)}
-                                title="Copiar ID do incidente"
-                                className="text-muted-foreground hover:text-foreground transition-colors"
-                              >
-                                <Copy className="h-3 w-3" />
-                              </button>
-                            </span>
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5">
-                              {inc.incident_type === "EXCEPTION_500" ? (
-                                <Badge variant="destructive" className="font-mono text-[10px] gap-1">
-                                  <AlertTriangle className="h-3 w-3" />
-                                  500 ERROR
-                                </Badge>
-                              ) : (
-                                <Badge className="bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-mono text-[10px] gap-1">
-                                  <Clock className="h-3 w-3" />
-                                  SLOW ({inc.status_code})
-                                </Badge>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 font-mono">
-                            <span className="font-bold text-foreground mr-1.5">{inc.method}</span>
-                            <span className="text-muted-foreground truncate max-w-xs inline-block align-bottom" title={inc.path}>
-                              {inc.path}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 font-mono font-semibold">
-                            <span className={inc.duration_ms > 1000 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>
-                              {inc.duration_ms.toFixed(1)} ms
-                            </span>
-                          </td>
-                          <td className="py-3 px-4">
-                            <Badge variant="outline" className="font-mono text-[10px]">
-                              {inc.flight_logs?.length || 0} eventos
-                            </Badge>
-                          </td>
-                          <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
-                            {new Date(inc.created_at).toLocaleString()}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setSelectedIncident(inc)}
-                              className="h-7 text-xs gap-1.5 font-medium hover:border-primary"
+                  ) : filteredIncidents.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="text-center py-12 text-muted-foreground">
+                        Nenhum incidente técnico ou alerta de latência registrado. O sistema está operando perfeitamente.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredIncidents.map((inc) => (
+                      <tr key={inc.id} className="hover:bg-muted/20 transition-colors">
+                        <td className="py-3 px-4">
+                          <span className="font-mono font-bold text-foreground text-xs flex items-center gap-1.5">
+                            {inc.incident_id}
+                            <button
+                              type="button"
+                              onClick={() => copyToClipboard(inc.incident_id, inc.id)}
+                              title="Copiar ID do incidente"
+                              className="text-muted-foreground hover:text-foreground transition-colors"
                             >
-                              <Bug className="h-3 w-3 text-primary" />
-                              Inspecionar Logs
-                            </Button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-1.5">
+                            {inc.incident_type === "EXCEPTION_500" ? (
+                              <Badge variant="destructive" className="font-mono text-[10px] gap-1">
+                                <AlertTriangle className="h-3 w-3" />
+                                500 ERROR
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30 font-mono text-[10px] gap-1">
+                                <Clock className="h-3 w-3" />
+                                SLOW ({inc.status_code})
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono">
+                          <span className="font-bold text-foreground mr-1.5">{inc.method}</span>
+                          <span className="text-muted-foreground truncate max-w-xs inline-block align-bottom" title={inc.path}>
+                            {inc.path}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold">
+                          <span className={inc.duration_ms > 1000 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>
+                            {inc.duration_ms.toFixed(1)} ms
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <Badge variant="outline" className="font-mono text-[10px]">
+                            {inc.flight_logs?.length || 0} eventos
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
+                          {new Date(inc.created_at).toLocaleString()}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setSelectedIncident(inc)}
+                            className="h-7 text-xs gap-1.5 font-medium hover:border-primary"
+                          >
+                            <Bug className="h-3 w-3 text-primary" />
+                            Inspecionar Logs
+                          </Button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </DataTableCard>
         </div>
       )}
 

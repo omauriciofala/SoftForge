@@ -25,6 +25,7 @@ import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
@@ -1723,6 +1724,10 @@ export const WhatsAppView: React.FC = () => {
               </form>
             </CardContent>
           </Card>
+
+          <div className="flex justify-end">
+            <ColumnSelector />
+          </div>
 
           <DataTableCard>
             {templates.length === 0 ? (
