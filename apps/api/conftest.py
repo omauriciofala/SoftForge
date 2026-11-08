@@ -8,6 +8,27 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+# Isolamento hermético do ambiente: as env vars do host/container (ENVIRONMENT=staging,
+# DEBUG=false, POSTGRES_PASSWORD forte etc.) não podem vazar para o Settings — senão
+# os guardrails de config rodam contra produção e o FakeQueue é desativado.
+_TEST_HERMETIC_ENV_KEYS = (
+    "ENVIRONMENT",
+    "DEBUG",
+    "DATABASE_URL",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+    "POSTGRES_DB",
+    "SECRET_KEY",
+    "WHATSAPP_WEBHOOK_SECRET",
+    "LOG_LEVEL",
+    "LOG_FORMAT",
+    "REDIS_URL",
+)
+for _key in _TEST_HERMETIC_ENV_KEYS:
+    os.environ.pop(_key, None)
+# Garante FakeQueueClient offline independente do ENVIRONMENT declarado no container.
+os.environ["TESTING"] = "1"
+
 import src.core.database as core_db
 from src.core.database import Base, discover_and_import_models, get_db
 from src.main import app
@@ -49,6 +70,20 @@ try:
     dev_tasks_mcp.AsyncSessionLocal = TestingSessionLocal
 except Exception:
     pass
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _reset_rate_limiter() -> AsyncGenerator[None, Any]:
+    """Isola o rate limiter em memória por teste.
+
+    O MemoryRateLimiter é singleton global; sem reset, o limite de 60 req/60s do IP
+    127.0.0.1 é consumido acumulativamente por toda a suíte (429 espúrios).
+    """
+    from src.core.ratelimit.limiter import get_rate_limiter
+
+    get_rate_limiter().clear()
+    yield
+    get_rate_limiter().clear()
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)

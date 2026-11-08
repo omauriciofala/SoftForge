@@ -24,9 +24,26 @@ def _write_slice(root: Path, package: str, name: str, prefix: str) -> None:
     )
 
 
+def _iter_route_paths(routes) -> list[str]:
+    """Coleta todos os caminhos de rota recursivamente.
+
+    Starlette >= 1.0 representa include_router como _IncludedRouter (wrapper sem .path);
+    navegamos até as rotas reais via original_router.routes.
+    """
+    paths: list[str] = []
+    for route in routes:
+        if hasattr(route, "path"):
+            paths.append(route.path)
+        for attr in ("original_router",):
+            nested = getattr(route, attr, None)
+            if nested is not None:
+                paths.extend(_iter_route_paths(getattr(nested, "routes", [])))
+    return paths
+
+
 def test_every_framework_slice_router_is_registered() -> None:
     slice_routers = sorted(p.parent.name for p in (BASE_DIR / "src" / "slices").glob("*/router.py"))
-    registered = {route.path for router in discover_routers() for route in router.routes}
+    registered = {path for router in discover_routers() for path in _iter_route_paths(router.routes)}
     openapi_paths = set(app.openapi()["paths"])
 
     assert len(discover_routers()) == len(slice_routers)

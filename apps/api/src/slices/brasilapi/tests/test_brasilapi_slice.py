@@ -7,13 +7,13 @@ from httpx import AsyncClient
 async def _setup_workspace(client: AsyncClient) -> tuple[str, dict[str, str]]:
     unique_email = f"brasilapi_{uuid.uuid4().hex[:8]}@softforge.dev"
     reg = await client.post(
-        "/api/v1/users/register",
-        json={"email": unique_email, "password": "Password123!"},
+        "/api/v1/auth/register",
+        json={"email": unique_email, "password": "Password123!", "full_name": "BrasilAPI Tester"},
     )
     assert reg.status_code == 201
     login = await client.post(
         "/api/v1/auth/login",
-        data={"username": unique_email, "password": "Password123!"},
+        json={"email": unique_email, "password": "Password123!"},
     )
     assert login.status_code == 200
     token = login.json()["access_token"]
