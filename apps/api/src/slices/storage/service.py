@@ -570,8 +570,11 @@ async def _sync_file_person_links_internal(
             )
 
     if ordered_valid_pids:
-        if not file.entity_type or file.entity_type in ("general", "pessoas", "person"):
+        if file.scope == "module" and (not file.entity_type or file.entity_type in ("general", "pessoas", "person")):
             file.entity_type = "pessoas"
+            file.entity_id = str(ordered_valid_pids[0])
+            session.add(file)
+        elif file.entity_type in ("pessoas", "person"):
             file.entity_id = str(ordered_valid_pids[0])
             session.add(file)
     elif file.entity_type in ("pessoas", "person"):
@@ -1339,7 +1342,7 @@ async def get_storage_explorer(
 
     for f in all_files:
         f_scope = f.scope or ("module" if f.entity_type else "shared")
-        has_module_link = bool(f.entity_type or getattr(f, "person_links", None) or f_scope == "module")
+        has_module_link = bool(f.entity_type or f_scope == "module")
         if f.is_trashed:
             if f_scope != "personal" or f.uploaded_by_user_id == user.id:
                 trash_bytes += f.file_size_bytes
@@ -1544,7 +1547,7 @@ async def get_storage_explorer(
                 out_files.append(map_file_to_response(fi))
 
     elif clean_scope == "module":
-        # Agrupa arquivos vinculados a módulos (entity_type != None, person_links ou scope == 'module')
+        # Agrupa anexos enviados por módulos (entity_type != None ou scope == 'module')
         bucket_counts: dict[str, list[int]] = {}
         for fi in all_files:
             if fi.is_trashed:
@@ -1552,12 +1555,7 @@ async def get_storage_explorer(
             fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
             if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
                 continue
-            has_p_links = bool(getattr(fi, "person_links", None))
-            mod_k = (
-                "pessoas"
-                if has_p_links and not fi.entity_type
-                else (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
-            )
+            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
             if not mod_k:
                 continue
             if mod_k not in bucket_counts:
@@ -1566,10 +1564,7 @@ async def get_storage_explorer(
             bucket_counts[mod_k][1] += fi.file_size_bytes
 
             target_mk = module_key.strip().lower() if module_key else None
-            matches_mod = (
-                (target_mk == mod_k)
-                or (target_mk == "pessoas" and has_p_links)
-            )
+            matches_mod = target_mk == mod_k
             if target_mk and matches_mod:
                 if _matches_file_filter(fi):
                     out_files.append(map_file_to_response(fi))
@@ -1621,12 +1616,7 @@ async def get_storage_explorer(
                     )
                     if not fl_p.can_view:
                         continue
-            has_p_links = bool(getattr(fi, "person_links", None))
-            mod_k = (
-                "pessoas"
-                if has_p_links and not fi.entity_type
-                else (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
-            )
+            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
             if mod_k:
                 if mod_k not in bucket_counts_home:
                     bucket_counts_home[mod_k] = [0, 0]
@@ -2984,8 +2974,11 @@ async def upsert_workspace_file_person_link(
             )
         )
 
-    if not file.entity_type or file.entity_type == "general":
+    if file.scope == "module" and (not file.entity_type or file.entity_type == "general"):
         file.entity_type = "pessoas"
+        file.entity_id = str(person.id)
+        session.add(file)
+    elif file.entity_type in ("pessoas", "person"):
         file.entity_id = str(person.id)
         session.add(file)
 
