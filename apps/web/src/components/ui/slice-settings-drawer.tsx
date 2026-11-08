@@ -571,6 +571,18 @@ const TERMINAL_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
   },
 ];
 
+const AGY_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
+  ...TERMINAL_SLICE_PRESET_FIELDS,
+  {
+    key: "skip_permissions",
+    label: "Iniciar com 'agy --dangerously-skip-permissions'",
+    description:
+      "Aprova automaticamente execuções de ferramentas na sessão interativa do Antigravity CLI.",
+    type: "boolean",
+    defaultValue: true,
+  },
+];
+
 const STORAGE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
   {
     key: "server_repository_path",
@@ -708,7 +720,7 @@ const SLICE_PARAM_PRESETS: Record<string, SliceParamPresetField[]> = {
   arquivos_lixeira: STORAGE_SLICE_PRESET_FIELDS,
   terminal: TERMINAL_SLICE_PRESET_FIELDS,
   terminal_hermes: TERMINAL_SLICE_PRESET_FIELDS,
-  terminal_agy: TERMINAL_SLICE_PRESET_FIELDS,
+  terminal_agy: AGY_SLICE_PRESET_FIELDS,
   terminal_comandos: TERMINAL_SLICE_PRESET_FIELDS,
   terminal_perfis: TERMINAL_SLICE_PRESET_FIELDS,
 };
@@ -1267,6 +1279,19 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                       {resolvedTerminalDefaultCwd}
                     </div>
                   </div>
+
+                  {sliceId === "terminal_agy" && (
+                    <div className="space-y-1 pt-1 border-t border-border/60">
+                      <span className="text-[11px] font-semibold text-foreground block">
+                        Comando de Inicialização do Agy
+                      </span>
+                      <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-primary break-all select-all">
+                        {customParams.skip_permissions !== false
+                          ? "agy --dangerously-skip-permissions"
+                          : "agy"}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="pt-1 flex items-center justify-between gap-2 border-t border-border/60">
                     <span className="text-[10px] text-muted-foreground">

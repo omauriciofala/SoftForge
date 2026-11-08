@@ -44,6 +44,10 @@ class TerminalSessionCreateRequest(BaseModel):
     )
     cols: int = Field(default=120, ge=20, le=500, description="Largura inicial em colunas")
     rows: int = Field(default=34, ge=5, le=200, description="Altura inicial em linhas")
+    skip_permissions: bool = Field(
+        default=True,
+        description="Quando verdadeiro no perfil 'agy', inicia com 'agy --dangerously-skip-permissions'",
+    )
 
 
 class TerminalResizeRequest(BaseModel):

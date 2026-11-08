@@ -478,6 +478,7 @@ async def create_terminal_session(
                 "cwd": req.cwd,
                 "cols": req.cols,
                 "rows": req.rows,
+                "skip_permissions": req.skip_permissions,
             },
             timeout=4.0,
         )
