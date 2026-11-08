@@ -751,31 +751,31 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         } bg-card border border-border rounded-xl shadow-2xl overflow-hidden transition-all`}
       >
         {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP / PLANILHA */}
-        <div className="relative flex-1 flex flex-col bg-zinc-950 text-zinc-100 min-w-0 min-h-0">
+        <div className="relative flex-1 flex flex-col bg-background text-foreground min-w-0 min-h-0">
           {/* Barra Superior do Visualizador */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-zinc-900/90 border-b border-zinc-800 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-muted/40 border-b border-border text-xs">
             <div className="flex items-center gap-2 truncate min-w-0">
               {isSpreadsheet ? (
-                <FileSpreadsheet className="h-4 w-4 text-emerald-400 shrink-0" />
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
                 <ImageIcon className="h-4 w-4 text-primary shrink-0" />
               )}
-              <span className="font-medium truncate">
+              <span className="font-medium text-foreground truncate">
                 {filename || "Novo Anexo (Ctrl+V ou Arrastar e Soltar)"}
               </span>
               {isSpreadsheet && spreadsheetData && (
-                <span className="font-mono text-[11px] text-emerald-400 shrink-0">
+                <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
                   {spreadsheetData.sheets.length}{" "}
                   {spreadsheetData.sheets.length === 1 ? "aba" : "abas"}
                 </span>
               )}
               {initialFile?.width && initialFile?.height && (
-                <Badge variant="outline" className="border-zinc-700 text-zinc-300 font-mono text-[10px]">
+                <Badge variant="outline" className="border-border text-muted-foreground font-mono text-[10px]">
                   {initialFile.width}×{initialFile.height}px
                 </Badge>
               )}
               {wasCroppedOrEdited && (
-                <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px]">
+                <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[10px]">
                   {isSpreadsheet ? "Substituída" : "Editada"}
                 </Badge>
               )}
@@ -787,19 +787,19 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 {activeSheet && (
                   <>
                     <div className="relative flex items-center">
-                      <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-2.5 pointer-events-none" />
+                      <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
                       <input
                         type="text"
                         value={sheetSearchQuery}
                         onChange={(e) => setSheetSearchQuery(e.target.value)}
                         placeholder="Filtrar linhas na aba..."
-                        className="h-7 w-44 sm:w-52 rounded-md border border-zinc-700 bg-zinc-950 pl-8 pr-6 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-primary"
+                        className="h-7 w-44 sm:w-52 rounded-md border border-input bg-background pl-8 pr-6 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                       />
                       {sheetSearchQuery && (
                         <button
                           type="button"
                           onClick={() => setSheetSearchQuery("")}
-                          className="absolute right-1.5 text-zinc-400 hover:text-zinc-200"
+                          className="absolute right-1.5 text-muted-foreground hover:text-foreground"
                           title="Limpar filtro"
                         >
                           <X className="h-3 w-3" />
@@ -811,11 +811,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       variant="outline"
                       size="sm"
                       onClick={handleCopySheetAsTsv}
-                      className="h-7 px-2.5 gap-1.5 border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:bg-zinc-700 text-xs"
+                      className="h-7 px-2.5 gap-1.5 text-xs"
                       title="Copiar linhas exibidas em formato TSV (colável no Excel / Google Sheets)"
                     >
                       {copiedSheetTsv ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
@@ -828,7 +828,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     href={withAuthMediaUrl(initialFile.download_url)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:bg-zinc-700 text-xs font-medium"
+                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background text-foreground hover:bg-muted text-xs font-medium transition-colors"
                     title="Baixar arquivo original"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -865,7 +865,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     variant="ghost"
                     size="sm"
                     onClick={onClose}
-                    className="h-7 w-7 p-0 text-zinc-300 hover:bg-zinc-800"
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
                     title="Fechar modal"
                   >
                     <X className="h-4 w-4" />
@@ -884,12 +884,12 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       variant="ghost"
                       size="sm"
                       onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-                      className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+                      className="h-7 px-2 text-foreground hover:bg-muted"
                       title="Diminuir Zoom"
                     >
                       <ZoomOut className="h-3.5 w-3.5" />
                     </Button>
-                    <span className="font-mono text-[11px] text-zinc-400 w-11 text-center">
+                    <span className="font-mono text-[11px] text-muted-foreground w-11 text-center">
                       {Math.round(zoom * 100)}%
                     </span>
                     <Button
@@ -897,7 +897,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       variant="ghost"
                       size="sm"
                       onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
-                      className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+                      className="h-7 px-2 text-foreground hover:bg-muted"
                       title="Aumentar Zoom"
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
@@ -907,7 +907,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       variant="ghost"
                       size="sm"
                       onClick={() => setRotation((r) => (r + 90) % 360)}
-                      className="h-7 px-2 text-zinc-200 hover:bg-zinc-800"
+                      className="h-7 px-2 text-foreground hover:bg-muted"
                       title="Girar 90°"
                     >
                       <RotateCw className="h-3.5 w-3.5" />
@@ -932,7 +932,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                         variant="ghost"
                         size="sm"
                         onClick={handleRestoreOriginal}
-                        className="h-7 px-2 text-amber-300 hover:bg-zinc-800 gap-1 text-xs"
+                        className="h-7 px-2 text-amber-600 dark:text-amber-300 hover:bg-muted gap-1 text-xs"
                         title="Restaurar Original"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
@@ -956,7 +956,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       variant="ghost"
                       size="sm"
                       onClick={() => setCropMode(false)}
-                      className="h-7 px-2.5 text-zinc-300 hover:bg-zinc-800 text-xs"
+                      className="h-7 px-2.5 text-muted-foreground hover:text-foreground hover:bg-muted text-xs"
                     >
                       Cancelar Recorte
                     </Button>
@@ -981,18 +981,18 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           >
             {!selectedFile && !isEditExisting ? (
               /* Dropzone Ctrl+V */
-              <div className="w-full max-w-xl border-2 border-dashed border-zinc-700 hover:border-primary/70 transition-colors rounded-xl p-8 text-center bg-zinc-900/50 space-y-4">
+              <div className="w-full max-w-xl border-2 border-dashed border-border hover:border-primary/70 transition-colors rounded-xl p-8 text-center bg-card space-y-4 shadow-sm">
                 <div className="mx-auto w-14 h-14 rounded-full bg-primary/15 flex items-center justify-center text-primary">
                   <ClipboardPaste className="h-7 w-7" />
                 </div>
                 <div className="space-y-1.5">
-                  <h3 className="text-base font-semibold text-zinc-100">
+                  <h3 className="text-base font-semibold text-foreground">
                     Cole uma imagem com{" "}
-                    <kbd className="px-2 py-0.5 text-xs font-mono bg-zinc-800 border border-zinc-600 rounded text-primary">
+                    <kbd className="px-2 py-0.5 text-xs font-mono bg-muted border border-border rounded text-primary">
                       Ctrl + V
                     </kbd>
                   </h3>
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs text-muted-foreground">
                     Ou arraste e solte arquivos aqui, ou pesquise diretamente no seu computador (suporta múltiplos arquivos).
                   </p>
                 </div>
@@ -1001,7 +1001,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     type="button"
                     variant="outline"
                     onClick={() => fileInputRef.current?.click()}
-                    className="gap-2 border-zinc-700 bg-zinc-800 text-zinc-100 hover:bg-zinc-700"
+                    className="gap-2"
                   >
                     <Upload className="h-4 w-4" />
                     Pesquisar no Disco
@@ -1011,27 +1011,27 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             ) : isSpreadsheet ? (
               /* Preview Interativo de Planilhas (.xlsx, .xlsm, .ods, .xls) */
               spreadsheetLoading ? (
-                <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-md">
-                  <FileSpreadsheet className="h-12 w-12 text-emerald-400 mx-auto animate-pulse" />
-                  <p className="font-semibold text-sm text-zinc-100">
+                <div className="p-8 rounded-xl bg-card border border-border text-center space-y-3 max-w-md shadow-sm">
+                  <FileSpreadsheet className="h-12 w-12 text-emerald-600 dark:text-emerald-400 mx-auto animate-pulse" />
+                  <p className="font-semibold text-sm text-foreground">
                     Carregando preview da planilha...
                   </p>
-                  <p className="text-xs text-zinc-400 break-all">{filename}</p>
+                  <p className="text-xs text-muted-foreground break-all">{filename}</p>
                 </div>
               ) : activeSheet ? (
-                <div className="flex-1 flex flex-col min-w-0 min-h-0 w-full h-full">
+                <div className="flex-1 flex flex-col min-w-0 min-h-0 w-full h-full bg-background">
                   {/* Área Rolável da Grade Tabular */}
                   <div className="flex-1 overflow-auto min-w-0 min-h-0">
                     <table className="w-max min-w-full border-collapse text-xs select-text">
-                      <thead className="sticky top-0 z-20 bg-zinc-900 border-b border-zinc-700">
+                      <thead className="sticky top-0 z-20 bg-muted border-b border-border">
                         <tr>
-                          <th className="sticky left-0 z-30 w-12 min-w-[48px] bg-zinc-900 border-r border-b border-zinc-700 px-2 py-1.5 text-center font-mono text-[11px] font-semibold text-zinc-400 select-none">
+                          <th className="sticky left-0 z-30 w-12 min-w-[48px] bg-muted border-r border-b border-border px-2 py-1.5 text-center font-mono text-[11px] font-semibold text-muted-foreground select-none">
                             #
                           </th>
                           {Array.from({ length: activeColCount }, (_, colIdx) => (
                             <th
                               key={colIdx}
-                              className="min-w-[120px] max-w-[320px] bg-zinc-900 border-r border-b border-zinc-700 px-3 py-1.5 text-center font-mono text-[11px] font-semibold text-zinc-300 select-none"
+                              className="min-w-[120px] max-w-[320px] bg-muted border-r border-b border-border px-3 py-1.5 text-center font-mono text-[11px] font-semibold text-foreground select-none"
                             >
                               {toExcelColumnLabel(colIdx)}
                             </th>
@@ -1043,7 +1043,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           <tr>
                             <td
                               colSpan={activeColCount + 1}
-                              className="px-6 py-12 text-center text-xs text-zinc-400"
+                              className="px-6 py-12 text-center text-xs text-muted-foreground"
                             >
                               Nenhuma linha encontrada nesta aba para o filtro informado.
                             </td>
@@ -1056,11 +1056,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                                 key={origIndex}
                                 className={
                                   isHeaderRow
-                                    ? "bg-zinc-900/90 font-semibold text-zinc-100"
-                                    : "odd:bg-zinc-950 even:bg-zinc-900/35 text-zinc-200 hover:bg-emerald-500/10"
+                                    ? "bg-muted/70 font-semibold text-foreground"
+                                    : "odd:bg-background even:bg-muted/25 text-foreground hover:bg-emerald-500/10"
                                 }
                               >
-                                <td className="sticky left-0 z-10 w-12 min-w-[48px] bg-zinc-900 border-r border-b border-zinc-800 px-2 py-1.5 text-right font-mono text-[11px] text-zinc-500 select-none">
+                                <td className="sticky left-0 z-10 w-12 min-w-[48px] bg-muted border-r border-b border-border px-2 py-1.5 text-right font-mono text-[11px] text-muted-foreground select-none">
                                   {origIndex + 1}
                                 </td>
                                 {Array.from({ length: activeColCount }, (_, colIdx) => {
@@ -1069,10 +1069,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                                     <td
                                       key={colIdx}
                                       title={val ? String(val) : undefined}
-                                      className={`max-w-[320px] truncate border-r border-b border-zinc-800/80 px-3 py-1.5 whitespace-nowrap ${
+                                      className={`max-w-[320px] truncate border-r border-b border-border px-3 py-1.5 whitespace-nowrap ${
                                         isHeaderRow
-                                          ? "text-emerald-300 font-semibold bg-zinc-900/80"
-                                          : "text-zinc-200"
+                                          ? "text-emerald-700 dark:text-emerald-300 font-semibold bg-muted/60"
+                                          : "text-foreground"
                                       }`}
                                     >
                                       {val}
@@ -1088,7 +1088,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   </div>
 
                   {/* Barra de Abas (Sheets) Estilo Excel + Resumo de Linhas */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 border-t border-zinc-800 text-xs shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-muted/40 border-t border-border text-xs shrink-0">
                     <div className="flex items-center gap-1 overflow-x-auto max-w-full py-0.5">
                       {(spreadsheetData?.sheets || []).map((sheet, idx) => {
                         const isActive = idx === activeSheetIndex;
@@ -1099,8 +1099,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                             onClick={() => setActiveSheetIndex(idx)}
                             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                               isActive
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                                : "bg-zinc-800/70 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 border border-transparent"
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40"
+                                : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground border border-border/60"
                             }`}
                           >
                             <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
@@ -1113,15 +1113,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       })}
                     </div>
 
-                    <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono shrink-0">
+                    <div className="flex items-center gap-3 text-[11px] text-muted-foreground font-mono shrink-0">
                       <span>
                         Exibindo{" "}
-                        <strong className="text-zinc-200">{filteredSheetRows.length}</strong> de{" "}
-                        <strong className="text-zinc-200">{activeSheet.total_rows}</strong> linhas •{" "}
-                        <strong className="text-zinc-200">{activeColCount}</strong> col.
+                        <strong className="text-foreground">{filteredSheetRows.length}</strong> de{" "}
+                        <strong className="text-foreground">{activeSheet.total_rows}</strong> linhas •{" "}
+                        <strong className="text-foreground">{activeColCount}</strong> col.
                       </span>
                       {activeSheet.truncated && (
-                        <span className="text-amber-300">
+                        <span className="text-amber-600 dark:text-amber-300">
                           (Preview limitado às primeiras {activeSheet.rows.length} linhas)
                         </span>
                       )}
@@ -1129,24 +1129,28 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-lg">
-                  <FileSpreadsheet className="h-14 w-14 text-emerald-400 mx-auto" />
-                  <p className="font-semibold text-sm break-all">{filename}</p>
+                <div className="p-8 rounded-xl bg-card border border-border text-center space-y-3 max-w-lg shadow-sm">
+                  <FileSpreadsheet className="h-14 w-14 text-emerald-600 dark:text-emerald-400 mx-auto" />
+                  <p className="font-semibold text-sm text-foreground break-all">{filename}</p>
                   {spreadsheetError.toLowerCase().includes("físico") ? (
                     <div className="space-y-1.5 text-xs">
-                      <p className="text-amber-300 font-medium">
+                      <p className="text-amber-600 dark:text-amber-300 font-medium">
                         Arquivo físico original ausente no disco do servidor (
                         {initialFile ? getFileCode(initialFile) : "Storage"}).
                       </p>
-                      <p className="text-zinc-400 leading-relaxed">
+                      <p className="text-muted-foreground leading-relaxed">
                         Este registro foi salvo antes da montagem persistente de{" "}
-                        <code className="text-zinc-200">/var/repo/</code>. Selecione ou arraste a
-                        planilha <code className="text-emerald-300">.xlsx</code> abaixo para
-                        restaurar o binário automaticamente no servidor e abrir o preview na hora.
+                        <code className="text-foreground font-mono">/var/repo/</code>. Selecione ou
+                        arraste a planilha{" "}
+                        <code className="text-emerald-600 dark:text-emerald-300 font-mono">
+                          .xlsx
+                        </code>{" "}
+                        abaixo para restaurar o binário automaticamente no servidor e abrir o
+                        preview na hora.
                       </p>
                     </div>
                   ) : (
-                    <p className="text-xs text-amber-300">
+                    <p className="text-xs text-amber-600 dark:text-amber-300">
                       {spreadsheetError || "Não foi possível renderizar o preview desta planilha."}
                     </p>
                   )}
@@ -1156,7 +1160,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       variant="outline"
                       size="sm"
                       onClick={() => fileInputRef.current?.click()}
-                      className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs"
+                      className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       {spreadsheetError.toLowerCase().includes("físico")
@@ -1170,7 +1174,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           href={withAuthMediaUrl(initialFile.download_url)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 text-zinc-200 text-xs font-medium hover:bg-zinc-700"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-muted text-foreground text-xs font-medium hover:bg-muted/80"
                         >
                           <Download className="h-3.5 w-3.5" />
                           Baixar Original
@@ -1247,10 +1251,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               </div>
             ) : (
               /* Card de Documento Não-Imagem */
-              <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-md">
+              <div className="p-8 rounded-xl bg-card border border-border text-center space-y-3 max-w-md shadow-sm">
                 <FileText className="h-14 w-14 text-primary mx-auto" />
-                <p className="font-semibold text-sm break-all">{filename}</p>
-                <p className="text-xs text-zinc-400">
+                <p className="font-semibold text-sm text-foreground break-all">{filename}</p>
+                <p className="text-xs text-muted-foreground">
                   {currentContentType || "Documento binário"} •{" "}
                   {formatFileSize(
                     isEditExisting ? initialFile?.file_size_bytes || 0 : selectedFile?.size || 0
@@ -1281,11 +1285,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
           {/* Barra Inferior do Palco */}
           {(selectedFile || isEditExisting) && (
-            <div className="flex items-center justify-between px-4 py-2 bg-zinc-900/90 border-t border-zinc-800 text-xs text-zinc-400">
+            <div className="flex items-center justify-between px-4 py-2 bg-muted/40 border-t border-border text-xs text-muted-foreground">
               <div className="flex items-center gap-3">
                 <span>
                   Tamanho:{" "}
-                  <strong className="text-zinc-200">
+                  <strong className="text-foreground">
                     {formatFileSize(
                       selectedFile?.size || (isEditExisting ? initialFile?.file_size_bytes || 0 : 0)
                     )}
@@ -1302,7 +1306,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 variant="ghost"
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
-                className="h-7 text-xs text-zinc-300 hover:bg-zinc-800 gap-1.5"
+                className="h-7 text-xs text-muted-foreground hover:text-foreground hover:bg-muted gap-1.5"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Substituir Arquivo
