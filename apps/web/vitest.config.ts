@@ -11,6 +11,9 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Garante build de desenvolvimento do React DOM (act() disponível), independente
+    // de NODE_ENV legado definido no shell/ambiente do agy1.
+    env: { NODE_ENV: "test" },
     setupFiles: ["./src/test/setup.ts"],
     clearMocks: true,
     restoreMocks: true,
