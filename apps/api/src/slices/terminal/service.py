@@ -39,12 +39,16 @@ RING_BUFFER_CAPACITY = 1024 * 1024  # 1 MiB
 MAX_LOCAL_SESSIONS_PER_WORKSPACE = 12
 
 DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
-    ("/home/mol", "Home do Operador (/home/mol)"),
-    ("/home/mol/Dev/CoreDebian", "Governança CoreDebian (/home/mol/Dev/CoreDebian)"),
     (
         "/var/www/dev-softforge.redepronta.com",
         "SoftForge — DEV (/var/www/dev-softforge.redepronta.com)",
     ),
+    (
+        "/var/www/softforge.redepronta.com",
+        "SoftForge — PROD (/var/www/softforge.redepronta.com)",
+    ),
+    ("/home/mol/Dev/CoreDebian", "Governança CoreDebian (/home/mol/Dev/CoreDebian)"),
+    ("/home/mol", "Home do Operador (/home/mol)"),
     (
         "/var/www/dev-conversa.redepronta.com",
         "Conversa — DEV (/var/www/dev-conversa.redepronta.com)",
@@ -53,6 +57,15 @@ DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
     ("/var/www/dev-chat.redepronta.com", "Chat — DEV (/var/www/dev-chat.redepronta.com)"),
     ("/app", "Container API (/app)"),
 ]
+
+
+def _default_softforge_root_cwd() -> str:
+    env_override = os.environ.get("SOFTFORGE_HOST_PROJECT_ROOT", "").strip()
+    if env_override:
+        return env_override
+    if str(getattr(settings, "environment", "")).lower() in ("production", "prod"):
+        return "/var/www/softforge.redepronta.com"
+    return "/var/www/dev-softforge.redepronta.com"
 
 
 def _bridge_settings() -> tuple[str, int, str]:
@@ -373,12 +386,13 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
     bridge_res = await _bridge_rpc({"cmd": "profiles"}, timeout=1.5)
     host_connected = bool(bridge_res and bridge_res.get("ok"))
 
+    default_root_cwd = _default_softforge_root_cwd()
     profiles: list[TerminalProfileInfo] = [
         TerminalProfileInfo(
             id="hermes",
             label="Hermes Agent TUI",
             description="Terminal interativo oficial do Hermes Agent (hermes --tui) conectado ao gateway local do agy1.",
-            default_cwd="/home/mol",
+            default_cwd=default_root_cwd,
             badge="Agente IA",
             available=True,
         ),
@@ -386,7 +400,7 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
             id="agy",
             label="Antigravity CLI (agy)",
             description="Assistente de código Antigravity CLI no servidor agy1 com suporte a ditado de voz (/voice).",
-            default_cwd="/home/mol/Dev/CoreDebian",
+            default_cwd=default_root_cwd,
             badge="Agente IA",
             available=True,
         ),
@@ -394,7 +408,7 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
             id="host_bash",
             label="Bash Host (agy1)",
             description="Shell Bash interativo do operador mol no servidor agy1 (acesso a herdr, docker, git e scripts).",
-            default_cwd="/home/mol/Dev/CoreDebian",
+            default_cwd=default_root_cwd,
             badge="Host Linux",
             available=True,
         ),

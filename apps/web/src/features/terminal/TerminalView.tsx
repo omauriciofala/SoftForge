@@ -20,6 +20,7 @@ import {
   IconRefresh,
   IconRobot,
   IconServer,
+  IconSettings,
   IconSparkles,
   IconTerminal2,
   IconTrash,
@@ -31,6 +32,11 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, type FilterShortcutTab } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
+import {
+  getDefaultTerminalCwd,
+  SliceSettingsDrawer,
+  type WorkspaceSliceSettingsData,
+} from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import type { FeatureMetadata } from "@/features/registry";
@@ -42,8 +48,20 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "terminal",
   appId: "terminal",
   slug: "console",
-  aliases: ["terminal", "pty", "shell", "sessoes", "hermes-terminal"],
-  label: "Console Multi-Abas",
+  aliases: [
+    "terminal",
+    "bash",
+    "servidor",
+    "containers",
+    "infra",
+    "host-bash",
+    "docker",
+    "pty",
+    "shell",
+    "sessoes",
+    "hermes-terminal",
+  ],
+  label: "Console",
   icon: IconTerminal2,
   category: "addon",
   order: 10,
@@ -59,13 +77,7 @@ type TerminalSnippetCategory =
   | "servidor"
   | "obsidian"
   | "custom";
-type TerminalAppSlice =
-  | "console"
-  | "hermes"
-  | "agy"
-  | "bash"
-  | "comandos"
-  | "perfis";
+type TerminalAppSlice = "console" | "hermes" | "agy" | "comandos" | "perfis";
 
 interface TerminalProfileInfo {
   id: TerminalProfileType;
@@ -144,9 +156,6 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
   if (["agy", "antigravity", "agy-cli"].includes(raw)) {
     return "agy";
   }
-  if (["bash", "servidor", "containers", "infra", "host-bash", "docker"].includes(raw)) {
-    return "bash";
-  }
   if (["comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
     return "comandos";
   }
@@ -154,6 +163,12 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
     return "perfis";
   }
   return "console";
+}
+
+function getSliceRouteForProfile(profile: TerminalProfileType): string {
+  if (profile === "hermes") return "/app/terminal/hermes";
+  if (profile === "agy") return "/app/terminal/agy";
+  return "/app/terminal/console";
 }
 
 function decodeBase64Utf8(b64: string): Uint8Array {
@@ -318,10 +333,7 @@ export const TerminalView: React.FC = () => {
 
   const activeSlice = useMemo(() => resolveActiveTerminalSlice(segments), [segments]);
   const isEmulatorSlice =
-    activeSlice === "console" ||
-    activeSlice === "hermes" ||
-    activeSlice === "agy" ||
-    activeSlice === "bash";
+    activeSlice === "console" || activeSlice === "hermes" || activeSlice === "agy";
 
   const [catalog, setCatalog] = useState<TerminalCatalogResponse | null>(null);
   const [sessions, setSessions] = useState<TerminalSessionItem[]>([]);
@@ -339,11 +351,13 @@ export const TerminalView: React.FC = () => {
   const [pastedFeedback, setPastedFeedback] = useState<boolean>(false);
   const [copiedSnippetId, setCopiedSnippetId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState<boolean>(false);
+  const [sliceDefaultCwds, setSliceDefaultCwds] = useState<Record<string, string>>({});
 
   // Modal / Drawer de Nova Sessão
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
   const [selectedProfile, setSelectedProfile] = useState<TerminalProfileType>("hermes");
-  const [selectedCwd, setSelectedCwd] = useState<string>("/home/mol");
+  const [selectedCwd, setSelectedCwd] = useState<string>(() => getDefaultTerminalCwd());
   const [customTitle, setCustomTitle] = useState<string>("");
 
   // Filtros e Modal de Snippets (`/app/terminal/comandos`)
@@ -373,7 +387,7 @@ export const TerminalView: React.FC = () => {
   const reconnectCounterRef = useRef<number>(0);
   const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
 
-  // Sessões visíveis de acordo com a fatia ativa (Console = todas, Hermes = hermes, Agy = agy, Bash = host_bash)
+  // Sessões visíveis de acordo com a fatia ativa (Hermes = hermes, Agy = agy, Console = host_bash/container_shell)
   const visibleSessions = useMemo(() => {
     if (activeSlice === "hermes") {
       return sessions.filter((s) => s.profile === "hermes");
@@ -381,8 +395,10 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "agy") {
       return sessions.filter((s) => s.profile === "agy");
     }
-    if (activeSlice === "bash") {
-      return sessions.filter((s) => s.profile === "host_bash");
+    if (activeSlice === "console") {
+      return sessions.filter(
+        (s) => s.profile === "host_bash" || s.profile === "container_shell"
+      );
     }
     return sessions;
   }, [sessions, activeSlice]);
@@ -396,8 +412,8 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "agy") {
       return all.filter((p) => p.id === "agy");
     }
-    if (activeSlice === "bash") {
-      return all.filter((p) => p.id === "host_bash");
+    if (activeSlice === "console") {
+      return all.filter((p) => p.id === "host_bash" || p.id === "container_shell");
     }
     return all;
   }, [catalog, activeSlice]);
@@ -438,6 +454,28 @@ export const TerminalView: React.FC = () => {
       const list = sessRes.data.items || [];
       setSessions(list);
       setSnippets(snipRes.data.items || []);
+
+      // Carrega os diretórios padrão customizados por fatia (terminal, terminal_hermes, terminal_agy)
+      const sliceIdsToLoad = ["terminal", "terminal_hermes", "terminal_agy"] as const;
+      const settingsResults = await Promise.allSettled(
+        sliceIdsToLoad.map((sid) =>
+          AXIOS_INSTANCE.get<WorkspaceSliceSettingsData>(
+            `/api/v1/workspaces/${workspaceId}/slices/${sid}/settings`
+          )
+        )
+      );
+      const nextSliceCwds: Record<string, string> = {};
+      settingsResults.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          const customCwd = String(
+            res.value.data?.custom_params?.default_cwd || ""
+          ).trim();
+          if (customCwd) {
+            nextSliceCwds[sliceIdsToLoad[idx]] = customCwd;
+          }
+        }
+      });
+      setSliceDefaultCwds(nextSliceCwds);
       setActiveSessionId((prev) => {
         if (prev && list.some((s) => s.id === prev)) {
           return prev;
@@ -459,6 +497,27 @@ export const TerminalView: React.FC = () => {
     void fetchCatalogSessionsAndSnippets();
   }, [fetchCatalogSessionsAndSnippets]);
 
+  useEffect(() => {
+    const onSliceSettingsUpdated = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{
+          sliceId?: string;
+          customParams?: Record<string, any>;
+        }>
+      ).detail;
+      if (!detail?.sliceId) return;
+      const nextCwd = String(detail.customParams?.default_cwd || "").trim();
+      setSliceDefaultCwds((prev) => ({
+        ...prev,
+        [detail.sliceId!]: nextCwd || getDefaultTerminalCwd(),
+      }));
+    };
+    window.addEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
+    return () => {
+      window.removeEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
+    };
+  }, []);
+
   const handleSpawnSession = useCallback(
     async (
       profileOverride?: TerminalProfileType,
@@ -469,7 +528,9 @@ export const TerminalView: React.FC = () => {
       if (!workspaceId) return null;
       const prof = profileOverride ?? selectedProfile;
       const profileMeta = catalog?.profiles.find((p) => p.id === prof);
-      const cwd = cwdOverride ?? (selectedCwd || profileMeta?.default_cwd || "/home/mol");
+      const cwd =
+        cwdOverride ??
+        (selectedCwd || profileMeta?.default_cwd || getDefaultTerminalCwd());
       const title = (titleOverride ?? customTitle).trim() || undefined;
 
       const estimatedCols =
@@ -502,7 +563,7 @@ export const TerminalView: React.FC = () => {
         setIsNewModalOpen(false);
         setCustomTitle("");
         if (redirectToConsole) {
-          navigate("/app/terminal/console");
+          navigate(getSliceRouteForProfile(prof));
         }
         return created;
       } catch (err: unknown) {
@@ -581,7 +642,7 @@ export const TerminalView: React.FC = () => {
         );
 
         setActiveSessionId(targetSession.id);
-        navigate("/app/terminal/console");
+        navigate(getSliceRouteForProfile(targetSession.profile));
       } catch (err: unknown) {
         const detail =
           (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
@@ -1120,17 +1181,21 @@ export const TerminalView: React.FC = () => {
           ? "hermes"
           : activeSlice === "agy"
             ? "agy"
-            : activeSlice === "bash"
-              ? "host_bash"
-              : "hermes");
+            : "host_bash");
+      const sliceKey =
+        targetProf === "hermes"
+          ? "terminal_hermes"
+          : targetProf === "agy"
+            ? "terminal_agy"
+            : "terminal";
       const meta = catalog?.profiles.find((p) => p.id === targetProf);
       setSelectedProfile(targetProf);
-      if (meta?.default_cwd) {
-        setSelectedCwd(meta.default_cwd);
-      }
+      setSelectedCwd(
+        sliceDefaultCwds[sliceKey] || meta?.default_cwd || getDefaultTerminalCwd()
+      );
       setIsNewModalOpen(true);
     },
-    [activeSlice, catalog]
+    [activeSlice, catalog, sliceDefaultCwds]
   );
 
   // Reinicia guarda de auto-spawn sempre que o usuário troca de menu na sidebar
@@ -1138,13 +1203,13 @@ export const TerminalView: React.FC = () => {
     autoSpawnedSliceRef.current = null;
   }, [activeSlice]);
 
-  // Zero-click auto-spawn ao abrir os menus dedicados `/app/terminal/hermes`, `/app/terminal/agy` ou `/app/terminal/bash`
+  // Zero-click auto-spawn ao abrir os menus dedicados `/app/terminal/hermes`, `/app/terminal/agy` ou `/app/terminal/console`
   useEffect(() => {
     if (
       !hasLoadedCatalog ||
       isLoading ||
       isSpawning ||
-      (activeSlice !== "hermes" && activeSlice !== "agy" && activeSlice !== "bash")
+      (activeSlice !== "hermes" && activeSlice !== "agy" && activeSlice !== "console")
     ) {
       return;
     }
@@ -1156,10 +1221,17 @@ export const TerminalView: React.FC = () => {
           : activeSlice === "agy"
             ? "agy"
             : "host_bash";
+      const sliceKey =
+        activeSlice === "hermes"
+          ? "terminal_hermes"
+          : activeSlice === "agy"
+            ? "terminal_agy"
+            : "terminal";
       const profileMeta = catalog?.profiles.find((p) => p.id === targetProfile);
       const defaultCwd =
-        profileMeta?.default_cwd ||
-        (targetProfile === "hermes" ? "/home/mol" : "/home/mol/Dev/CoreDebian");
+        sliceDefaultCwds[sliceKey] ||
+        getDefaultTerminalCwd() ||
+        profileMeta?.default_cwd;
       const defaultLabel =
         profileMeta?.label ||
         (targetProfile === "hermes"
@@ -1176,6 +1248,7 @@ export const TerminalView: React.FC = () => {
     activeSlice,
     visibleSessions.length,
     catalog,
+    sliceDefaultCwds,
     handleSpawnSession,
   ]);
 
@@ -1644,11 +1717,11 @@ export const TerminalView: React.FC = () => {
                                     variant="outline"
                                     onClick={() => {
                                       setActiveSessionId(sess.id);
-                                      navigate("/app/terminal/console");
+                                      navigate(getSliceRouteForProfile(sess.profile));
                                     }}
                                     className="h-7 px-2.5 text-xs"
                                   >
-                                    Abrir Console
+                                    Abrir Terminal
                                   </Button>
                                   <Button
                                     type="button"
@@ -1951,16 +2024,28 @@ export const TerminalView: React.FC = () => {
   }
 
   // =========================================================================
-  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `bash`)
+  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`)
   // =========================================================================
   const sliceHeaderLabel =
     activeSlice === "hermes"
-      ? "Hermes TUI"
+      ? "Hermes"
       : activeSlice === "agy"
         ? "Agy (Antigravity)"
-        : activeSlice === "bash"
-          ? "Bash Host (agy1)"
-          : "Console PTY";
+        : "Console";
+
+  const activeEmulatorSliceId =
+    activeSlice === "hermes"
+      ? "terminal_hermes"
+      : activeSlice === "agy"
+        ? "terminal_agy"
+        : "terminal";
+
+  const activeEmulatorSliceSlug =
+    activeSlice === "hermes"
+      ? "app/terminal/hermes"
+      : activeSlice === "agy"
+        ? "app/terminal/agy"
+        : "app/terminal/console";
 
   return (
     <div
@@ -1980,8 +2065,6 @@ export const TerminalView: React.FC = () => {
                 <IconRobot className="h-4 w-4" />
               ) : activeSlice === "agy" ? (
                 <IconSparkles className="h-4 w-4" />
-              ) : activeSlice === "bash" ? (
-                <IconServer className="h-4 w-4" />
               ) : (
                 <IconTerminal2 className="h-4 w-4" />
               )}
@@ -2174,8 +2257,27 @@ export const TerminalView: React.FC = () => {
               <IconPower className="h-4 w-4" />
             </Button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIsSliceDrawerOpen(true)}
+            title={`Configurações do Slice: ${sliceHeaderLabel}`}
+            aria-label={`Configurações do Slice ${sliceHeaderLabel}`}
+            className="ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary shadow-2xs"
+          >
+            <IconSettings size={15} stroke={1.8} />
+          </button>
         </div>
       </div>
+
+      {/* Menu Drawer de Configurações da Fatia (Hermes, Agy ou Console) */}
+      <SliceSettingsDrawer
+        open={isSliceDrawerOpen}
+        onClose={() => setIsSliceDrawerOpen(false)}
+        sliceId={activeEmulatorSliceId}
+        sliceLabel={sliceHeaderLabel}
+        sliceSlug={activeEmulatorSliceSlug}
+      />
 
       {/* Mensagem de erro se houver */}
       {errorMessage && (
@@ -2216,8 +2318,6 @@ export const TerminalView: React.FC = () => {
                     <IconRobot className="h-6 w-6" />
                   ) : activeSlice === "agy" ? (
                     <IconSparkles className="h-6 w-6" />
-                  ) : activeSlice === "bash" ? (
-                    <IconServer className="h-6 w-6" />
                   ) : (
                     <IconTerminal2 className="h-6 w-6" />
                   )}
@@ -2228,18 +2328,14 @@ export const TerminalView: React.FC = () => {
                       ? "Hermes Agent TUI (hermes --tui)"
                       : activeSlice === "agy"
                         ? "Antigravity CLI (agy)"
-                        : activeSlice === "bash"
-                          ? "Bash Host (agy1)"
-                          : "Central de Terminais PTY & Agentes (agy1)"}
+                        : "Console — Bash Host (agy1)"}
                   </h2>
                   <p className="text-xs text-muted-foreground">
                     {activeSlice === "hermes"
                       ? "Terminal interativo oficial do Hermes Agent conectado ao gateway local do servidor agy1."
                       : activeSlice === "agy"
                         ? "Assistente de código Antigravity CLI no servidor agy1 com escolha de diretório de projeto."
-                        : activeSlice === "bash"
-                          ? "Shell Bash interativo no servidor agy1 com persistência de estado PTY."
-                          : "Sessões POSIX PTY persistentes com RingBuffer de 1 MiB, aceleração WebGL (@xterm/xterm) e reconexão automática."}
+                        : "Shell Bash interativo no servidor agy1 com persistência de estado PTY."}
                   </p>
                 </div>
               </div>
