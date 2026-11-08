@@ -95,19 +95,18 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   workspaceId,
   initialFile = null,
   initialPastedFile = null,
-  defaultEntityType = "general",
+  defaultEntityType = "",
   defaultEntityId = "",
-  defaultCategory = "evidencia",
+  defaultCategory = "",
   defaultFolderId = null,
   defaultScope = "shared",
   defaultPersonLinks = EMPTY_PERSON_LINKS,
-  lockEntityBinding = false,
   onSaved,
   onDeleted,
 }) => {
   const isEditExisting = Boolean(initialFile);
 
-  // Fila de arquivos quando em modo de novo anexo
+  // Fila de arquivos quando em modo de novo arquivo
   const [selectedFile, setSelectedFile] = useState<globalThis.File | null>(null);
   const [originalBlobBackup, setOriginalBlobBackup] = useState<globalThis.File | null>(null);
   const [fileQueue, setFileQueue] = useState<globalThis.File[]>([]);
@@ -121,11 +120,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [wasCroppedOrEdited, setWasCroppedOrEdited] = useState<boolean>(false);
   const [editedBlobForExisting, setEditedBlobForExisting] = useState<Blob | null>(null);
 
-  // Metadados e vínculo polimórfico
+  // Metadados do arquivo
   const [filename, setFilename] = useState<string>("");
-  const [entityType, setEntityType] = useState<string>(defaultEntityType);
-  const [entityId, setEntityId] = useState<string>(defaultEntityId);
-  const [category, setCategory] = useState<string>(defaultCategory);
   const [description, setDescription] = useState<string>("");
   const [tagsInput, setTagsInput] = useState<string>("");
   const [isPublic, setIsPublic] = useState<boolean>(false);
@@ -245,9 +241,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setOriginalBlobBackup(null);
       setFileQueue([]);
       setFilename(initialFile.filename);
-      setEntityType(initialFile.entity_type || "general");
-      setEntityId(initialFile.entity_id || "");
-      setCategory(initialFile.category || "evidencia");
       setDescription(initialFile.description || "");
       setTagsInput(Array.isArray(initialFile.tags) ? initialFile.tags.join(", ") : "");
       setIsPublic(Boolean(initialFile.is_public));
@@ -266,9 +259,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           : ""
       );
     } else {
-      setEntityType(defaultEntityType || "general");
-      setEntityId(defaultEntityId || "");
-      setCategory(defaultCategory || "evidencia");
       setDescription("");
       setTagsInput("");
       setIsPublic(false);
@@ -295,9 +285,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     open,
     initialFile,
     initialPastedFile,
-    defaultEntityType,
-    defaultEntityId,
-    defaultCategory,
     defaultPersonLinks,
     loadNewFileIntoStage,
   ]);
@@ -643,9 +630,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           {
             filename: filename.trim() || initialFile.filename,
             is_public: isPublic,
-            entity_type: entityType.trim() || null,
-            entity_id: entityId.trim() || null,
-            category: category.trim() || null,
             description: description.trim() || null,
             tags: tagsList,
             person_links: personLinksPayload,
@@ -660,11 +644,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       // Modo Novo Upload
       if (!finalBlobToUpload) return;
       const formData = new FormData();
-      formData.append("file", finalBlobToUpload, filename || "arquivo_anexo");
+      formData.append("file", finalBlobToUpload, filename || "arquivo");
       formData.append("is_public", String(isPublic));
-      if (entityType.trim()) formData.append("entity_type", entityType.trim());
-      if (entityId.trim()) formData.append("entity_id", entityId.trim());
-      if (category.trim()) formData.append("category", category.trim());
+      if (defaultEntityType.trim()) formData.append("entity_type", defaultEntityType.trim());
+      if (defaultEntityId.trim()) formData.append("entity_id", defaultEntityId.trim());
+      if (defaultCategory.trim()) formData.append("category", defaultCategory.trim());
       if (description.trim()) formData.append("description", description.trim());
       if (tagsInput.trim()) formData.append("tags", tagsInput.trim());
       if (defaultFolderId) formData.append("folder_id", defaultFolderId);
@@ -700,13 +684,13 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           setFilename("");
           setWasCroppedOrEdited(false);
           setRotation(0);
-          setStatusMessage("Salvo com sucesso! Pronto para colar o próximo anexo com Ctrl + V.");
+          setStatusMessage("Salvo com sucesso! Pronto para colar o próximo arquivo com Ctrl + V.");
         }
       } else {
         onClose();
       }
     } catch (err) {
-      console.error("Erro ao salvar anexo:", err);
+      console.error("Erro ao salvar arquivo:", err);
       setStatusMessage("Falha ao salvar o arquivo. Verifique o tamanho ou permissões.");
     } finally {
       setSaving(false);
@@ -732,7 +716,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
   const handleDeleteCurrent = async () => {
     if (!initialFile || !workspaceId) return;
-    if (!window.confirm("Tem certeza que deseja excluir permanentemente este anexo?")) return;
+    if (!window.confirm("Tem certeza que deseja excluir permanentemente este arquivo?")) return;
     try {
       await AXIOS_INSTANCE.delete(
         `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`
@@ -740,7 +724,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       onDeleted?.(initialFile.id);
       onClose();
     } catch (err) {
-      console.error("Erro ao excluir anexo:", err);
+      console.error("Erro ao excluir arquivo:", err);
     }
   };
 
@@ -772,7 +756,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 <ImageIcon className="h-4 w-4 text-primary shrink-0" />
               )}
               <span className="font-medium text-foreground truncate">
-                {filename || "Novo Anexo (Ctrl+V ou Arrastar e Soltar)"}
+                {filename || "Novo Arquivo (Ctrl+V ou Arrastar e Soltar)"}
               </span>
               {isSpreadsheet && spreadsheetData && (
                 <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -1328,10 +1312,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
             <div>
               <h3 className="text-sm font-bold">
-                {isEditExisting ? "Detalhes & Classificação do Anexo" : "Classificar Novo Anexo"}
+                {isEditExisting ? "Detalhes do Arquivo" : "Novo Arquivo"}
               </h3>
               <p className="text-[11px] text-muted-foreground">
-                Vínculo polimórfico de Storage para consumo multi-módulo
+                Propriedades, vínculos e permissões de compartilhamento
               </p>
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
@@ -1371,43 +1355,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               <Input
                 value={filename}
                 onChange={(e) => setFilename(e.target.value)}
-                placeholder="ex: evidencia_cto_01.png"
+                placeholder="ex: inventario_b2b.xlsx"
                 className="h-8 text-xs"
               />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-normal text-muted-foreground">Módulo (`entity_type`)</label>
-                <select
-                  value={entityType}
-                  disabled={lockEntityBinding}
-                  onChange={(e) => setEntityType(e.target.value)}
-                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
-                >
-                  <option value="general">Geral (Workspace)</option>
-                  <option value="pessoas">Pessoas (pessoas)</option>
-                  <option value="project">Projetos (project)</option>
-                  <option value="dev_task">DevTasks (dev_task)</option>
-                  <option value="whatsapp">WhatsApp (whatsapp)</option>
-                  <option value="knowledge">Knowledge (knowledge)</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-normal text-muted-foreground">Categoria (`category`)</label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
-                >
-                  <option value="evidencia">Evidência / Foto</option>
-                  <option value="documento">Documento Técnico / Pessoal</option>
-                  <option value="contrato">Contrato / Legal</option>
-                  <option value="relatorio">Relatório / Laudo</option>
-                  <option value="midia">Mídia / Apresentação</option>
-                </select>
-              </div>
             </div>
 
             {/* VÍNCULO N:N COM PESSOAS (Meus Arquivos / Compartilhados ↔ Pessoas) */}
@@ -1531,25 +1481,12 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-normal text-muted-foreground">
-                ID da Entidade no Módulo (`entity_id` opcional)
-              </label>
-              <Input
-                value={entityId}
-                disabled={lockEntityBinding}
-                onChange={(e) => setEntityId(e.target.value)}
-                placeholder="UUID ou código do projeto/tarefa..."
-                className="h-8 text-xs font-mono"
-              />
-            </div>
-
-            <div className="space-y-1.5">
               <label className="text-xs font-normal text-muted-foreground">Descrição / Observação Técnica</label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 rows={3}
-                placeholder="Descreva o contexto desta imagem, documento ou evidência..."
+                placeholder="Descreva o contexto deste arquivo, planilha ou documento..."
                 className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
               />
             </div>
@@ -1559,7 +1496,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               <Input
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="ex: fibra, cto-12, vistoria, aprovado"
+                placeholder="ex: inventario, b2b, contrato, aprovado"
                 className="h-8 text-xs"
               />
             </div>
@@ -1623,7 +1560,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   ? "IMAGEM RECORTADA / EDITADA"
                   : selectedFile || isEditExisting
                   ? "ARQUIVO CARREGADO"
-                  : "AGUARDANDO ANEXO (CTRL+V)"}
+                  : "AGUARDANDO ARQUIVO (CTRL+V)"}
               </Badge>
               <Button type="button" variant="ghost" size="sm" onClick={onClose} className="h-7 text-xs">
                 Cancelar
