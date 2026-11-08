@@ -91,6 +91,7 @@ class StoredFileResponse(BaseModel):
     is_trashed: bool = False
     trashed_at: datetime | None = None
     is_text_editable: bool = False
+    is_spreadsheet_previewable: bool = False
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
     linked_persons: list[StorageFilePersonLinkResponse] = Field(
         default_factory=list,
@@ -256,6 +257,30 @@ class StorageTextFileContentResponse(BaseModel):
     content_type: str
     file_size_bytes: int
     content: str
+    host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
+    updated_at: datetime | None = None
+
+
+class StorageSpreadsheetSheetPreview(BaseModel):
+    """Aba (Sheet) de uma planilha com linhas e células extraídas para preview tabular."""
+
+    name: str
+    total_rows: int = 0
+    total_cols: int = 0
+    truncated: bool = False
+    rows: list[list[str]] = Field(default_factory=list)
+
+
+class StorageSpreadsheetPreviewResponse(BaseModel):
+    """Resposta do preview estruturado de arquivos de planilha (.xlsx, .xlsm, .ods, .xls)."""
+
+    file_id: uuid.UUID
+    code: str = Field(default="", description="Código curto do arquivo (ex: ARQ-7F3A)")
+    filename: str
+    content_type: str
+    file_size_bytes: int
+    max_rows_per_sheet: int = 500
+    sheets: list[StorageSpreadsheetSheetPreview] = Field(default_factory=list)
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
     updated_at: datetime | None = None
 

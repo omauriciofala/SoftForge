@@ -26,8 +26,9 @@ _TEST_HERMETIC_ENV_KEYS = (
 )
 for _key in _TEST_HERMETIC_ENV_KEYS:
     os.environ.pop(_key, None)
-# Garante FakeQueueClient offline independente do ENVIRONMENT declarado no container.
+# Garante FakeQueueClient offline e diretório de uploads isolado em /tmp durante testes
 os.environ["TESTING"] = "1"
+os.environ["STORAGE_LOCAL_DIR"] = "/tmp/softforge_pytest_uploads"
 
 import src.core.database as core_db
 from src.core.database import Base, discover_and_import_models, get_db

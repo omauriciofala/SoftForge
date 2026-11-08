@@ -56,6 +56,7 @@ export interface StoredFileItem {
   is_trashed?: boolean;
   trashed_at?: string | null;
   is_text_editable?: boolean;
+  is_spreadsheet_previewable?: boolean;
   host_file_path?: string | null;
   download_url: string;
   thumbnail_url?: string | null;
@@ -198,6 +199,60 @@ export interface StorageTextFileContentResponse {
   content: string;
   host_file_path?: string | null;
   updated_at?: string | null;
+}
+
+export interface StorageSpreadsheetSheetPreview {
+  name: string;
+  total_rows: number;
+  total_cols: number;
+  truncated: boolean;
+  rows: string[][];
+}
+
+export interface StorageSpreadsheetPreviewResponse {
+  file_id: string;
+  code?: string;
+  filename: string;
+  content_type: string;
+  file_size_bytes: number;
+  max_rows_per_sheet: number;
+  sheets: StorageSpreadsheetSheetPreview[];
+  host_file_path?: string | null;
+  updated_at?: string | null;
+}
+
+export function isSpreadsheetFile(
+  filename?: string | null,
+  contentType?: string | null,
+  isSpreadsheetFlag?: boolean
+): boolean {
+  if (isSpreadsheetFlag) return true;
+  const name = (filename || "").toLowerCase().trim();
+  if (
+    name.endsWith(".xlsx") ||
+    name.endsWith(".xlsm") ||
+    name.endsWith(".ods") ||
+    name.endsWith(".xls")
+  ) {
+    return true;
+  }
+  const ct = (contentType || "").toLowerCase();
+  return (
+    ct.includes("spreadsheetml") ||
+    ct.includes("ms-excel") ||
+    ct.includes("opendocument.spreadsheet")
+  );
+}
+
+export function toExcelColumnLabel(colIndex: number): string {
+  let n = colIndex + 1;
+  let label = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    label = String.fromCharCode(65 + rem) + label;
+    n = Math.floor((n - 1) / 26);
+  }
+  return label || "A";
 }
 
 export function getFileCode(file: { id: string; code?: string | null }): string {

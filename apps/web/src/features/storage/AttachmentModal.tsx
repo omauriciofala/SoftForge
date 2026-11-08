@@ -11,11 +11,15 @@ import {
   Copy,
   Crop,
   Download,
+  FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   RotateCw,
   Save,
+  Search,
   Trash2,
   Upload,
   Users,
@@ -28,10 +32,13 @@ import {
   formatFileSize,
   getFileCode,
   isImageContentType,
+  isSpreadsheetFile,
   isoDateToBr,
   PERSON_DOCUMENT_ROLE_OPTIONS,
   type StorageFilePersonLinkInput,
+  type StorageSpreadsheetPreviewResponse,
   type StoredFileItem,
+  toExcelColumnLabel,
   withAuthMediaUrl,
 } from "./types";
 
@@ -127,6 +134,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>("");
 
+  // Estado de Preview Interativo de Planilhas (.xlsx, .xlsm, .ods, .xls)
+  const [spreadsheetData, setSpreadsheetData] =
+    useState<StorageSpreadsheetPreviewResponse | null>(null);
+  const [spreadsheetLoading, setSpreadsheetLoading] = useState<boolean>(false);
+  const [spreadsheetError, setSpreadsheetError] = useState<string>("");
+  const [activeSheetIndex, setActiveSheetIndex] = useState<number>(0);
+  const [sheetSearchQuery, setSheetSearchQuery] = useState<string>("");
+  const [copiedSheetTsv, setCopiedSheetTsv] = useState<boolean>(false);
+  const [stageExpanded, setStageExpanded] = useState<boolean>(false);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const cropStageRef = useRef<HTMLDivElement | null>(null);
@@ -142,20 +159,28 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     startRect: { x: 10, y: 10, w: 80, h: 80 },
   });
 
-  const loadNewFileIntoStage = useCallback((file: globalThis.File) => {
-    setSelectedFile(file);
-    setOriginalBlobBackup(file);
-    setFilename(file.name);
-    setZoom(1);
-    setRotation(0);
-    setCropMode(false);
-    setWasCroppedOrEdited(false);
-    const objectUrl = URL.createObjectURL(file);
-    setPreviewUrl((prev) => {
-      if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
-      return objectUrl;
-    });
-  }, []);
+  const loadNewFileIntoStage = useCallback(
+    (file: globalThis.File) => {
+      setSelectedFile(file);
+      setOriginalBlobBackup(file);
+      setFilename(file.name);
+      setZoom(1);
+      setRotation(0);
+      setCropMode(false);
+      if (isEditExisting) {
+        setEditedBlobForExisting(file);
+        setWasCroppedOrEdited(true);
+      } else {
+        setWasCroppedOrEdited(false);
+      }
+      const objectUrl = isImageContentType(file.type) ? URL.createObjectURL(file) : "";
+      setPreviewUrl((prev) => {
+        if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return objectUrl;
+      });
+    },
+    [isEditExisting]
+  );
 
   // Carrega lista de Pessoas do Workspace para vínculo N:N
   useEffect(() => {
@@ -191,6 +216,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setWasCroppedOrEdited(false);
     setEditedBlobForExisting(null);
     setSelectedPersonToAdd("");
+    setSpreadsheetData(null);
+    setSpreadsheetError("");
+    setActiveSheetIndex(0);
+    setSheetSearchQuery("");
+    setStageExpanded(false);
 
     if (initialFile) {
       setSelectedFile(null);
@@ -334,12 +364,110 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     };
   }, [cropMode]);
 
+  const activeFilename = selectedFile?.name || filename || initialFile?.filename || "";
+  const activeContentType = selectedFile?.type || initialFile?.content_type || "";
+  const isSpreadsheet = isSpreadsheetFile(
+    activeFilename,
+    activeContentType,
+    !selectedFile ? initialFile?.is_spreadsheet_previewable : undefined
+  );
+
+  // Carrega preview interativo quando o arquivo no palco é uma planilha (.xlsx, .xlsm, .ods, .xls)
+  useEffect(() => {
+    if (!open || !workspaceId || !isSpreadsheet) {
+      setSpreadsheetData(null);
+      setSpreadsheetLoading(false);
+      setSpreadsheetError("");
+      return;
+    }
+
+    let active = true;
+    setSpreadsheetLoading(true);
+    setSpreadsheetError("");
+
+    const loadPreview = async () => {
+      try {
+        if (selectedFile) {
+          const formData = new FormData();
+          formData.append("file", selectedFile, selectedFile.name);
+          const res = await AXIOS_INSTANCE.post<StorageSpreadsheetPreviewResponse>(
+            `/api/v1/workspaces/${workspaceId}/storage/spreadsheet/preview-upload?max_rows=500`,
+            formData,
+            { headers: { "Content-Type": "multipart/form-data" } }
+          );
+          if (!active) return;
+          setSpreadsheetData(res.data);
+          setActiveSheetIndex(0);
+          setSheetSearchQuery("");
+        } else if (isEditExisting && initialFile) {
+          const res = await AXIOS_INSTANCE.get<StorageSpreadsheetPreviewResponse>(
+            `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/spreadsheet?max_rows=500`
+          );
+          if (!active) return;
+          setSpreadsheetData(res.data);
+          setActiveSheetIndex(0);
+          setSheetSearchQuery("");
+        }
+      } catch (err: any) {
+        if (!active) return;
+        const detail =
+          err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Não foi possível carregar o preview desta planilha.";
+        setSpreadsheetData(null);
+        setSpreadsheetError(String(detail));
+      } finally {
+        if (active) setSpreadsheetLoading(false);
+      }
+    };
+
+    loadPreview();
+    return () => {
+      active = false;
+    };
+  }, [open, workspaceId, isSpreadsheet, selectedFile, isEditExisting, initialFile]);
+
   if (!open) return null;
 
   const currentContentType = isEditExisting
     ? initialFile?.content_type || ""
     : selectedFile?.type || "";
-  const isImage = isImageContentType(currentContentType) || Boolean(previewUrl);
+  const isImage = !isSpreadsheet && (isImageContentType(currentContentType) || Boolean(previewUrl));
+
+  const activeSheet =
+    spreadsheetData?.sheets?.[activeSheetIndex] || spreadsheetData?.sheets?.[0] || null;
+  const normalizedSheetQuery = sheetSearchQuery.trim().toLowerCase();
+  const filteredSheetRows: Array<{ origIndex: number; cells: string[] }> = activeSheet
+    ? (activeSheet.rows || [])
+        .map((cells, origIndex) => ({ origIndex, cells }))
+        .filter(({ origIndex, cells }) => {
+          if (!normalizedSheetQuery) return true;
+          if (origIndex === 0) return true; // Mantém a linha 1 (cabeçalho) fixa para referência
+          return cells.some((cell) => String(cell ?? "").toLowerCase().includes(normalizedSheetQuery));
+        })
+    : [];
+  const activeColCount = activeSheet
+    ? Math.max(
+        activeSheet.total_cols || 0,
+        ...(activeSheet.rows || []).map((r) => r.length),
+        1
+      )
+    : 1;
+
+  const handleCopySheetAsTsv = () => {
+    if (!activeSheet) return;
+    const tsvLines = filteredSheetRows.map(({ cells }) =>
+      Array.from({ length: activeColCount }, (_, idx) =>
+        String(cells[idx] ?? "").replace(/[\t\r\n]+/g, " ")
+      ).join("\t")
+    );
+    navigator.clipboard.writeText(tsvLines.join("\n"));
+    setCopiedSheetTsv(true);
+    setStatusMessage(
+      `Tabela da aba "${activeSheet.name}" copiada (${filteredSheetRows.length} linhas em TSV)!`
+    );
+    setTimeout(() => setCopiedSheetTsv(false), 2000);
+  };
 
   const handleFilesSelected = (filesList: FileList | null) => {
     if (!filesList || filesList.length === 0) return;
@@ -579,16 +707,30 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
   return (
     <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
-      <div className="relative flex flex-col lg:flex-row w-full max-w-6xl h-[90vh] bg-card border border-border rounded-xl shadow-2xl overflow-hidden">
-        {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP */}
+      <div
+        className={`relative flex flex-col lg:flex-row w-full ${
+          stageExpanded || isSpreadsheet ? "max-w-[95vw] h-[92vh]" : "max-w-6xl h-[90vh]"
+        } bg-card border border-border rounded-xl shadow-2xl overflow-hidden transition-all`}
+      >
+        {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP / PLANILHA */}
         <div className="relative flex-1 flex flex-col bg-zinc-950 text-zinc-100 min-w-0 min-h-0">
           {/* Barra Superior do Visualizador */}
-          <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-900/90 border-b border-zinc-800 text-xs">
-            <div className="flex items-center gap-2 truncate">
-              <ImageIcon className="h-4 w-4 text-primary shrink-0" />
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-zinc-900/90 border-b border-zinc-800 text-xs">
+            <div className="flex items-center gap-2 truncate min-w-0">
+              {isSpreadsheet ? (
+                <FileSpreadsheet className="h-4 w-4 text-emerald-400 shrink-0" />
+              ) : (
+                <ImageIcon className="h-4 w-4 text-primary shrink-0" />
+              )}
               <span className="font-medium truncate">
                 {filename || "Novo Anexo (Ctrl+V ou Arrastar e Soltar)"}
               </span>
+              {isSpreadsheet && spreadsheetData && (
+                <span className="font-mono text-[11px] text-emerald-400 shrink-0">
+                  {spreadsheetData.sheets.length}{" "}
+                  {spreadsheetData.sheets.length === 1 ? "aba" : "abas"}
+                </span>
+              )}
               {initialFile?.width && initialFile?.height && (
                 <Badge variant="outline" className="border-zinc-700 text-zinc-300 font-mono text-[10px]">
                   {initialFile.width}×{initialFile.height}px
@@ -596,10 +738,103 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               )}
               {wasCroppedOrEdited && (
                 <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px]">
-                  Editada
+                  {isSpreadsheet ? "Substituída" : "Editada"}
                 </Badge>
               )}
             </div>
+
+            {/* Ferramentas de Planilha (.xlsx, .xlsm, .ods, .xls) */}
+            {(selectedFile || isEditExisting) && isSpreadsheet && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeSheet && (
+                  <>
+                    <div className="relative flex items-center">
+                      <Search className="h-3.5 w-3.5 text-zinc-400 absolute left-2.5 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={sheetSearchQuery}
+                        onChange={(e) => setSheetSearchQuery(e.target.value)}
+                        placeholder="Filtrar linhas na aba..."
+                        className="h-7 w-44 sm:w-52 rounded-md border border-zinc-700 bg-zinc-950 pl-8 pr-6 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-primary"
+                      />
+                      {sheetSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSheetSearchQuery("")}
+                          className="absolute right-1.5 text-zinc-400 hover:text-zinc-200"
+                          title="Limpar filtro"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCopySheetAsTsv}
+                      className="h-7 px-2.5 gap-1.5 border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:bg-zinc-700 text-xs"
+                      title="Copiar linhas exibidas em formato TSV (colável no Excel / Google Sheets)"
+                    >
+                      {copiedSheetTsv ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      {copiedSheetTsv ? "Tabela Copiada!" : "Copiar Tabela"}
+                    </Button>
+                  </>
+                )}
+                {isEditExisting && initialFile && (
+                  <a
+                    href={withAuthMediaUrl(initialFile.download_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-zinc-700 bg-zinc-800/80 text-zinc-200 hover:bg-zinc-700 text-xs font-medium"
+                    title="Baixar arquivo original"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Baixar
+                  </a>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setStageExpanded((prev) => !prev)}
+                  className="h-7 px-2.5 gap-1.5 border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 text-xs"
+                  title={
+                    stageExpanded
+                      ? "Mostrar painel lateral de detalhes e classificação"
+                      : "Expandir tabela ocupando toda a largura do modal"
+                  }
+                >
+                  {stageExpanded ? (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5" />
+                      Mostrar Detalhes
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      Expandir Tabela
+                    </>
+                  )}
+                </Button>
+                {stageExpanded && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onClose}
+                    className="h-7 w-7 p-0 text-zinc-300 hover:bg-zinc-800"
+                    title="Fechar modal"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            )}
 
             {/* Ferramentas de Imagem */}
             {(selectedFile || isEditExisting) && isImage && (
@@ -695,7 +930,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
           {/* Palco Central */}
           <div
-            className="relative flex-1 flex items-center justify-center p-6 overflow-auto min-w-0 min-h-0"
+            className={`relative flex-1 flex ${
+              isSpreadsheet && activeSheet
+                ? "flex-col items-stretch justify-between p-0"
+                : "items-center justify-center p-6"
+            } overflow-auto min-w-0 min-h-0`}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -731,6 +970,158 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   </Button>
                 </div>
               </div>
+            ) : isSpreadsheet ? (
+              /* Preview Interativo de Planilhas (.xlsx, .xlsm, .ods, .xls) */
+              spreadsheetLoading ? (
+                <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-md">
+                  <FileSpreadsheet className="h-12 w-12 text-emerald-400 mx-auto animate-pulse" />
+                  <p className="font-semibold text-sm text-zinc-100">
+                    Carregando preview da planilha...
+                  </p>
+                  <p className="text-xs text-zinc-400 break-all">{filename}</p>
+                </div>
+              ) : activeSheet ? (
+                <div className="flex-1 flex flex-col min-w-0 min-h-0 w-full h-full">
+                  {/* Área Rolável da Grade Tabular */}
+                  <div className="flex-1 overflow-auto min-w-0 min-h-0">
+                    <table className="w-max min-w-full border-collapse text-xs select-text">
+                      <thead className="sticky top-0 z-20 bg-zinc-900 border-b border-zinc-700">
+                        <tr>
+                          <th className="sticky left-0 z-30 w-12 min-w-[48px] bg-zinc-900 border-r border-b border-zinc-700 px-2 py-1.5 text-center font-mono text-[11px] font-semibold text-zinc-400 select-none">
+                            #
+                          </th>
+                          {Array.from({ length: activeColCount }, (_, colIdx) => (
+                            <th
+                              key={colIdx}
+                              className="min-w-[120px] max-w-[320px] bg-zinc-900 border-r border-b border-zinc-700 px-3 py-1.5 text-center font-mono text-[11px] font-semibold text-zinc-300 select-none"
+                            >
+                              {toExcelColumnLabel(colIdx)}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredSheetRows.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={activeColCount + 1}
+                              className="px-6 py-12 text-center text-xs text-zinc-400"
+                            >
+                              Nenhuma linha encontrada nesta aba para o filtro informado.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredSheetRows.map(({ origIndex, cells }) => {
+                            const isHeaderRow = origIndex === 0;
+                            return (
+                              <tr
+                                key={origIndex}
+                                className={
+                                  isHeaderRow
+                                    ? "bg-zinc-900/90 font-semibold text-zinc-100"
+                                    : "odd:bg-zinc-950 even:bg-zinc-900/35 text-zinc-200 hover:bg-emerald-500/10"
+                                }
+                              >
+                                <td className="sticky left-0 z-10 w-12 min-w-[48px] bg-zinc-900 border-r border-b border-zinc-800 px-2 py-1.5 text-right font-mono text-[11px] text-zinc-500 select-none">
+                                  {origIndex + 1}
+                                </td>
+                                {Array.from({ length: activeColCount }, (_, colIdx) => {
+                                  const val = cells[colIdx] ?? "";
+                                  return (
+                                    <td
+                                      key={colIdx}
+                                      title={val ? String(val) : undefined}
+                                      className={`max-w-[320px] truncate border-r border-b border-zinc-800/80 px-3 py-1.5 whitespace-nowrap ${
+                                        isHeaderRow
+                                          ? "text-emerald-300 font-semibold bg-zinc-900/80"
+                                          : "text-zinc-200"
+                                      }`}
+                                    >
+                                      {val}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Barra de Abas (Sheets) Estilo Excel + Resumo de Linhas */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-zinc-900 border-t border-zinc-800 text-xs shrink-0">
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-full py-0.5">
+                      {(spreadsheetData?.sheets || []).map((sheet, idx) => {
+                        const isActive = idx === activeSheetIndex;
+                        return (
+                          <button
+                            key={`${sheet.name}-${idx}`}
+                            type="button"
+                            onClick={() => setActiveSheetIndex(idx)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                              isActive
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                : "bg-zinc-800/70 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200 border border-transparent"
+                            }`}
+                          >
+                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                            <span>{sheet.name}</span>
+                            <span className="font-mono text-[10px] opacity-75">
+                              ({sheet.total_rows}×{sheet.total_cols})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-3 text-[11px] text-zinc-400 font-mono shrink-0">
+                      <span>
+                        Exibindo{" "}
+                        <strong className="text-zinc-200">{filteredSheetRows.length}</strong> de{" "}
+                        <strong className="text-zinc-200">{activeSheet.total_rows}</strong> linhas •{" "}
+                        <strong className="text-zinc-200">{activeColCount}</strong> col.
+                      </span>
+                      {activeSheet.truncated && (
+                        <span className="text-amber-300">
+                          (Preview limitado às primeiras {activeSheet.rows.length} linhas)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-md">
+                  <FileSpreadsheet className="h-14 w-14 text-emerald-400 mx-auto" />
+                  <p className="font-semibold text-sm break-all">{filename}</p>
+                  <p className="text-xs text-amber-300">
+                    {spreadsheetError || "Não foi possível renderizar o preview desta planilha."}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Selecionar / Reenviar Planilha (.xlsx)
+                    </Button>
+                    {isEditExisting && initialFile && (
+                      <a
+                        href={withAuthMediaUrl(initialFile.download_url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 text-zinc-200 text-xs font-medium hover:bg-zinc-700"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Baixar Original
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )
             ) : isImage && previewUrl ? (
               /* Visualizador Inteiro (object-contain) + Overlay de Crop */
               <div
@@ -839,11 +1230,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   Tamanho:{" "}
                   <strong className="text-zinc-200">
                     {formatFileSize(
-                      isEditExisting ? initialFile?.file_size_bytes || 0 : selectedFile?.size || 0
+                      selectedFile?.size || (isEditExisting ? initialFile?.file_size_bytes || 0 : 0)
                     )}
                   </strong>
                 </span>
-                {initialFile?.checksum_sha256 && (
+                {initialFile?.checksum_sha256 && !selectedFile && (
                   <span className="font-mono text-[11px]">
                     SHA-256: {initialFile.checksum_sha256.slice(0, 12)}…
                   </span>
@@ -864,7 +1255,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         </div>
 
         {/* COLUNA DIREITA: CLASSIFICAÇÃO TÉCNICA & AÇÕES (420px) */}
-        <div className="w-full lg:w-[420px] flex flex-col bg-card border-t lg:border-t-0 lg:border-l border-border">
+        <div
+          className={`${
+            stageExpanded ? "hidden" : "w-full lg:w-[420px] flex"
+          } flex-col bg-card border-t lg:border-t-0 lg:border-l border-border`}
+        >
           {/* Header Lateral */}
           <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
             <div>

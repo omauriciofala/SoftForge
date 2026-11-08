@@ -26,6 +26,7 @@ from src.slices.storage.schemas import (
     StorageShareAccessRequest,
     StorageShareLinkCreateRequest,
     StorageShareLinkResponse,
+    StorageSpreadsheetPreviewResponse,
     StorageTextFileContentResponse,
     StorageTextFileCreateRequest,
     StorageTextFileUpdateRequest,
@@ -52,7 +53,9 @@ from src.slices.storage.service import (
     list_share_links,
     list_workspace_files,
     map_file_to_response,
+    parse_spreadsheet_bytes,
     read_bytes,
+    read_spreadsheet_preview,
     read_text_file_content,
     remove_workspace_file_person_link,
     replace_workspace_file_content,
@@ -411,6 +414,63 @@ async def read_text_file_endpoint(
         file_id=file_id,
         user=current_user,
         membership=membership,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/spreadsheet",
+    response_model=StorageSpreadsheetPreviewResponse,
+    summary="Ler abas e grade tabular de uma planilha (.xlsx, .xlsm, .ods, .xls) para Preview",
+    description=(
+        "Extrai todas as abas (Sheets) e até `max_rows` linhas por aba (padrão 500) de uma planilha armazenada "
+        "no workspace, respeitando permissões de ACL e privacidade de escopo (`personal` vs `shared`)."
+    ),
+)
+async def read_spreadsheet_preview_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    max_rows: int = Query(default=500, ge=1, le=2000, description="Limite máximo de linhas retornadas por aba"),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+) -> StorageSpreadsheetPreviewResponse:
+    return await read_spreadsheet_preview(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=file_id,
+        user=current_user,
+        membership=membership,
+        max_rows=max_rows,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/spreadsheet/preview-upload",
+    response_model=StorageSpreadsheetPreviewResponse,
+    summary="Gerar preview tabular em memória de um arquivo de planilha antes de salvar",
+    description=(
+        "Recebe um arquivo `.xlsx`, `.xlsm`, `.ods` ou `.xls` selecionado no palco do AttachmentModal e retorna "
+        "suas abas e células para pré-visualização imediata sem exigir persistência prévia."
+    ),
+)
+async def preview_uploaded_spreadsheet_endpoint(
+    workspace_id: uuid.UUID,
+    file: UploadFile = File(...),
+    max_rows: int = Query(default=500, ge=1, le=2000),
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
+) -> StorageSpreadsheetPreviewResponse:
+    _ = workspace_id, membership
+    raw = await file.read()
+    fname = file.filename or "planilha.xlsx"
+    sheets = parse_spreadsheet_bytes(raw, filename=fname, max_rows=max_rows)
+    return StorageSpreadsheetPreviewResponse(
+        file_id=uuid.UUID(int=0),
+        code="PREVIEW",
+        filename=fname,
+        content_type=file.content_type or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        file_size_bytes=len(raw),
+        max_rows_per_sheet=max_rows,
+        sheets=sheets,
     )
 
 
