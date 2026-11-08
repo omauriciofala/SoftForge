@@ -6,6 +6,12 @@ import { Input } from "@/components/ui/input";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
+  IconCheck,
+  IconCopy,
+  IconMaximize,
+  IconMinimize,
+} from "@tabler/icons-react";
+import {
   Check,
   ClipboardPaste,
   Copy,
@@ -14,8 +20,6 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
-  Maximize2,
-  Minimize2,
   RotateCcw,
   RotateCw,
   Save,
@@ -143,7 +147,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [spreadsheetError, setSpreadsheetError] = useState<string>("");
   const [activeSheetIndex, setActiveSheetIndex] = useState<number>(0);
   const [sheetSearchQuery, setSheetSearchQuery] = useState<string>("");
-  const [copiedSheetTsv, setCopiedSheetTsv] = useState<boolean>(false);
+  const [copiedSheetSelection, setCopiedSheetSelection] = useState<boolean>(false);
   const [stageExpanded, setStageExpanded] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -468,19 +472,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       )
     : 1;
 
-  const handleCopySheetAsTsv = () => {
-    if (!activeSheet) return;
-    const tsvLines = filteredSheetRows.map(({ cells }) =>
-      Array.from({ length: activeColCount }, (_, idx) =>
-        String(cells[idx] ?? "").replace(/[\t\r\n]+/g, " ")
-      ).join("\t")
-    );
-    navigator.clipboard.writeText(tsvLines.join("\n"));
-    setCopiedSheetTsv(true);
-    setStatusMessage(
-      `Tabela da aba "${activeSheet.name}" copiada (${filteredSheetRows.length} linhas em TSV)!`
-    );
-    setTimeout(() => setCopiedSheetTsv(false), 2000);
+  const handleCopyTableSelection = async () => {
+    const sel = window.getSelection()?.toString() || "";
+    if (!sel) return;
+    try {
+      await navigator.clipboard.writeText(sel);
+      setCopiedSheetSelection(true);
+      window.setTimeout(() => setCopiedSheetSelection(false), 1800);
+    } catch {
+      // Ignora
+    }
   };
 
   const handleFilesSelected = (filesList: FileList | null) => {
@@ -744,11 +745,21 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6">
+    <div
+      className={
+        stageExpanded
+          ? "fixed inset-0 m-0 z-50 h-screen w-screen bg-background"
+          : "fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6"
+      }
+    >
       <div
-        className={`relative flex flex-col lg:flex-row w-full ${
-          stageExpanded || isSpreadsheet ? "max-w-[95vw] h-[92vh]" : "max-w-6xl h-[90vh]"
-        } bg-card border border-border rounded-xl shadow-2xl overflow-hidden transition-all`}
+        className={`relative flex flex-col lg:flex-row ${
+          stageExpanded
+            ? "h-screen w-screen max-w-none bg-background border-0 rounded-none"
+            : isSpreadsheet
+              ? "w-full max-w-[95vw] h-[92vh] bg-card border border-border rounded-xl shadow-2xl"
+              : "w-full max-w-6xl h-[90vh] bg-card border border-border rounded-xl shadow-2xl"
+        } overflow-hidden transition-all`}
       >
         {/* COLUNA ESQUERDA: PALCO VISUALIZADOR / DROPZONE CTRL+V / CROP / PLANILHA */}
         <div className="relative flex-1 flex flex-col bg-background text-foreground min-w-0 min-h-0">
@@ -808,18 +819,19 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     </div>
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
-                      onClick={handleCopySheetAsTsv}
-                      className="h-7 px-2.5 gap-1.5 text-xs"
-                      title="Copiar linhas exibidas em formato TSV (colável no Excel / Google Sheets)"
+                      variant="ghost"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void handleCopyTableSelection()}
+                      className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      title="Copiar texto selecionado"
+                      aria-label="Copiar texto selecionado"
                     >
-                      {copiedSheetTsv ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      {copiedSheetSelection ? (
+                        <IconCheck className="h-4 w-4 text-emerald-500" />
                       ) : (
-                        <Copy className="h-3.5 w-3.5" />
+                        <IconCopy className="h-4 w-4" />
                       )}
-                      {copiedSheetTsv ? "Tabela Copiada!" : "Copiar Tabela"}
                     </Button>
                   </>
                 )}
@@ -837,26 +849,17 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 )}
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
+                  variant="ghost"
                   onClick={() => setStageExpanded((prev) => !prev)}
-                  className="h-7 px-2.5 gap-1.5 border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 text-xs"
-                  title={
-                    stageExpanded
-                      ? "Mostrar painel lateral de detalhes e classificação"
-                      : "Expandir tabela ocupando toda a largura do modal"
-                  }
+                  className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  title={stageExpanded ? "Restaurar tamanho padrão" : "Tela cheia"}
+                  aria-label={stageExpanded ? "Restaurar tamanho padrão" : "Tela cheia"}
                 >
                   {stageExpanded ? (
-                    <>
-                      <Minimize2 className="h-3.5 w-3.5" />
-                      Mostrar Detalhes
-                    </>
+                    <IconMinimize className="h-4 w-4 text-primary" />
                   ) : (
-                    <>
-                      <Maximize2 className="h-3.5 w-3.5" />
-                      Expandir Tabela
-                    </>
+                    <IconMaximize className="h-4 w-4" />
                   )}
                 </Button>
                 {stageExpanded && (
