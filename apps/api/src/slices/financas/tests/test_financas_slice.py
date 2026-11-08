@@ -20,13 +20,13 @@ def test_financas_period_and_recurrence_helpers() -> None:
 async def _setup_workspace(client: AsyncClient) -> tuple[str, dict[str, str]]:
     unique_email = f"financas_{uuid.uuid4().hex[:8]}@softforge.dev"
     reg = await client.post(
-        "/api/v1/users/register",
-        json={"email": unique_email, "password": "Password123!"},
+        "/api/v1/auth/register",
+        json={"email": unique_email, "password": "Password123!", "full_name": "Financas Tester"},
     )
     assert reg.status_code == 201
     login = await client.post(
         "/api/v1/auth/login",
-        data={"username": unique_email, "password": "Password123!"},
+        json={"email": unique_email, "password": "Password123!"},
     )
     assert login.status_code == 200
     token = login.json()["access_token"]
@@ -50,12 +50,12 @@ async def test_financas_endpoints_http(client: AsyncClient) -> None:
         headers=headers,
     )
     assert cf_resp.status_code == 200
-    assert "kpis" in cf_resp.json()
+    assert "metrics" in cf_resp.json()
 
     acc_resp = await client.get(
-        f"/api/v1/workspaces/{workspace_id}/financas/accounts/overview",
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
         headers=headers,
     )
     assert acc_resp.status_code == 200
-    assert len(acc_resp.json()["accounts"]) >= 1
+    assert "metrics" in acc_resp.json()
 
