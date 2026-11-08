@@ -153,7 +153,7 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
   if (["hermes", "hermes-tui", "agentes", "agentes-tui"].includes(raw)) {
     return "hermes";
   }
-  if (["agy", "antigravity", "agy-cli"].includes(raw)) {
+  if (["agy", "gemini", "antigravity", "agy-cli"].includes(raw)) {
     return "agy";
   }
   if (["comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
@@ -207,7 +207,7 @@ function getProfileLabel(profile: TerminalProfileType): string {
     case "hermes":
       return "Hermes Agent TUI";
     case "agy":
-      return "Antigravity CLI (agy)";
+      return "Gemini (Agy)";
     case "host_bash":
       return "Console — Bash Host (agy1)";
     default:
@@ -233,7 +233,7 @@ function getExecutorBadgeLabel(
   const found = catalogProfiles?.find((p) => p.id === profile);
   if (isAgentExecutorProfile(profile, catalogProfiles)) {
     if (profile === "hermes") return "Agente: Hermes";
-    if (profile === "agy") return "Agente: Agy (Antigravity)";
+    if (profile === "agy") return "Agente: Gemini (Agy)";
     return `Agente: ${found?.label || profile}`;
   }
   if (profile === "host_bash") return "Console: Bash Host";
@@ -1238,8 +1238,8 @@ export const TerminalView: React.FC = () => {
       },
       {
         id: "agy",
-        label: "Antigravity CLI (agy)",
-        description: "Assistente de código Antigravity CLI no servidor agy1.",
+        label: "Gemini (Agy)",
+        description: "Assistente de código Gemini / Antigravity CLI (agy) no servidor agy1.",
         default_cwd: getDefaultTerminalCwd(),
         badge: "Agente IA",
         available: true,
@@ -1273,14 +1273,14 @@ export const TerminalView: React.FC = () => {
     ];
   }, [catalog]);
 
-  // Abas segmentadas por Executor (Todos | Agente: Hermes | Agente: Agy | ... | Console Bash)
+  // Abas segmentadas por Executor (Todos | Agente: Hermes | Agente: Gemini (Agy) | ... | Console Bash)
   const snippetExecutorTabs = useMemo<FilterShortcutTab[]>(() => {
     const agentTabs: FilterShortcutTab[] = agentProfiles.map((prof) => {
       const shortName =
         prof.id === "hermes"
           ? "Agente: Hermes"
           : prof.id === "agy"
-            ? "Agente: Agy"
+            ? "Agente: Gemini (Agy)"
             : `Agente: ${prof.label}`;
       return {
         id: `agent:${prof.id}`,
@@ -1458,7 +1458,7 @@ export const TerminalView: React.FC = () => {
         (targetProfile === "hermes"
           ? "Hermes Agent TUI"
           : targetProfile === "agy"
-            ? "Antigravity CLI (agy)"
+            ? "Gemini (Agy)"
             : "Bash Host (agy1)");
       void handleSpawnSession(targetProfile, defaultCwd, defaultLabel, false);
     }
@@ -1545,7 +1545,7 @@ export const TerminalView: React.FC = () => {
                             {prof.id === "hermes"
                               ? "Hermes Agent"
                               : prof.id === "agy"
-                                ? "Agy (Antigravity)"
+                                ? "Gemini (Agy)"
                                 : prof.label}
                           </span>
                           <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold text-primary">
@@ -1786,7 +1786,7 @@ export const TerminalView: React.FC = () => {
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconSparkles className="h-3.5 w-3.5 text-primary" />
-                    <span>Agy</span>
+                    <span>Gemini (Agy)</span>
                   </Button>
                   <Button
                     type="button"
@@ -1983,7 +1983,7 @@ export const TerminalView: React.FC = () => {
                               : snip.target_profile === "hermes"
                                 ? "Executar no Hermes"
                                 : snip.target_profile === "agy"
-                                  ? "Executar no Agy"
+                                  ? "Executar no Gemini (Agy)"
                                   : "Executar no Console"}
                           </Button>
                         </div>
@@ -2191,14 +2191,14 @@ export const TerminalView: React.FC = () => {
                                     void handleSpawnSession(
                                       "agy",
                                       item.path,
-                                      `Agy • ${item.path.split("/").pop() || "root"}`,
+                                      `Gemini (Agy) • ${item.path.split("/").pop() || "root"}`,
                                       true
                                     )
                                   }
                                   className="h-7 px-2.5 text-xs"
                                 >
                                   <IconSparkles className="mr-1 h-3.5 w-3.5 text-primary" />
-                                  Abrir Agy CLI
+                                  Abrir Gemini (Agy)
                                 </Button>
                               )}
                             </div>
@@ -2431,7 +2431,7 @@ export const TerminalView: React.FC = () => {
     activeSlice === "hermes"
       ? "Hermes"
       : activeSlice === "agy"
-        ? "Agy (Antigravity)"
+        ? "Gemini (Agy)"
         : "Console";
 
   const activeEmulatorSliceId =
@@ -2729,14 +2729,14 @@ export const TerminalView: React.FC = () => {
                       {activeSlice === "hermes"
                         ? "Hermes Agent TUI (hermes --tui)"
                         : activeSlice === "agy"
-                          ? "Antigravity CLI (agy)"
+                          ? "Gemini (Agy) — Antigravity CLI"
                           : "Console — Bash Host (agy1)"}
                     </h2>
                     <p className="text-xs text-muted-foreground">
                       {activeSlice === "hermes"
                         ? "Terminal interativo oficial do Hermes Agent conectado ao gateway local do servidor agy1."
                         : activeSlice === "agy"
-                          ? "Assistente de código Antigravity CLI no servidor agy1 com escolha de diretório de projeto."
+                          ? "Assistente de código Gemini (Agy) no servidor agy1 com escolha de diretório de projeto."
                           : "Shell Bash interativo no servidor agy1 com persistência de estado PTY."}
                     </p>
                   </div>

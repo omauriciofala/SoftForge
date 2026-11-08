@@ -398,8 +398,8 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
         ),
         TerminalProfileInfo(
             id="agy",
-            label="Antigravity CLI (agy)",
-            description="Assistente de código Antigravity CLI no servidor agy1 com suporte a ditado de voz (/voice).",
+            label="Gemini (Agy)",
+            description="Assistente de código Gemini / Antigravity CLI (agy) no servidor agy1 com suporte a ditado de voz (/voice).",
             default_cwd=default_root_cwd,
             badge="Agente IA",
             available=True,
