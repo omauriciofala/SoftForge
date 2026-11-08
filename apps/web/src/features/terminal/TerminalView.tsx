@@ -353,6 +353,7 @@ export const TerminalView: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState<boolean>(false);
   const [sliceDefaultCwds, setSliceDefaultCwds] = useState<Record<string, string>>({});
+  const [agySkipPermissions, setAgySkipPermissions] = useState<boolean>(true);
 
   // Modal / Drawer de Nova Sessão
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
@@ -467,11 +468,13 @@ export const TerminalView: React.FC = () => {
       const nextSliceCwds: Record<string, string> = {};
       settingsResults.forEach((res, idx) => {
         if (res.status === "fulfilled") {
-          const customCwd = String(
-            res.value.data?.custom_params?.default_cwd || ""
-          ).trim();
+          const params = res.value.data?.custom_params || {};
+          const customCwd = String(params.default_cwd || "").trim();
           if (customCwd) {
             nextSliceCwds[sliceIdsToLoad[idx]] = customCwd;
+          }
+          if (sliceIdsToLoad[idx] === "terminal_agy" && params.skip_permissions !== undefined) {
+            setAgySkipPermissions(Boolean(params.skip_permissions));
           }
         }
       });
@@ -511,6 +514,12 @@ export const TerminalView: React.FC = () => {
         ...prev,
         [detail.sliceId!]: nextCwd || getDefaultTerminalCwd(),
       }));
+      if (
+        detail.sliceId === "terminal_agy" &&
+        detail.customParams?.skip_permissions !== undefined
+      ) {
+        setAgySkipPermissions(Boolean(detail.customParams.skip_permissions));
+      }
     };
     window.addEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
     return () => {
@@ -555,6 +564,7 @@ export const TerminalView: React.FC = () => {
             title,
             cols,
             rows,
+            skip_permissions: prof === "agy" ? agySkipPermissions : true,
           }
         );
         const created = res.data;
@@ -576,7 +586,15 @@ export const TerminalView: React.FC = () => {
         setIsSpawning(false);
       }
     },
-    [workspaceId, selectedProfile, selectedCwd, customTitle, catalog, navigate]
+    [
+      workspaceId,
+      selectedProfile,
+      selectedCwd,
+      customTitle,
+      catalog,
+      navigate,
+      agySkipPermissions,
+    ]
   );
 
   const handleCloseSession = useCallback(
