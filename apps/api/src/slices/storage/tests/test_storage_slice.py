@@ -1,5 +1,7 @@
+import io
 import struct
 import uuid
+import zipfile
 import zlib
 
 import pytest
@@ -604,5 +606,167 @@ async def test_storage_file_person_links_nn_and_privacy_scope(
     assert del_resp.status_code == 200
     assert len(del_resp.json()["linked_persons"]) == 1
     assert del_resp.json()["linked_persons"][0]["person_id"] == p1_id
+
+
+def _make_sample_xlsx_bytes() -> bytes:
+    """Gera um arquivo .xlsx (OpenXML ZIP) válido com duas abas, sharedStrings, datas e números."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <sheets>
+                <sheet name="Inventario_B2B" sheetId="1" r:id="rId1"/>
+                <sheet name="Resumo" sheetId="2" r:id="rId2"/>
+              </sheets>
+            </workbook>""",
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>
+              <Relationship Id="rId2" Type="worksheet" Target="worksheets/sheet2.xml"/>
+            </Relationships>""",
+        )
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="5" uniqueCount="5">
+              <si><t>Codigo</t></si>
+              <si><t>Equipamento</t></si>
+              <si><t>Quantidade</t></si>
+              <si><t>Data Contagem</t></si>
+              <si><r><t>ONU </t></r><r><t>Fibra GPON</t></r></si>
+            </sst>""",
+        )
+        zf.writestr(
+            "xl/styles.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <cellXfs count="2">
+                <xf numFmtId="0"/>
+                <xf numFmtId="14"/>
+              </cellXfs>
+            </styleSheet>""",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="s"><v>0</v></c>
+                  <c r="B1" t="s"><v>1</v></c>
+                  <c r="C1" t="s"><v>2</v></c>
+                  <c r="D1" t="s"><v>3</v></c>
+                </row>
+                <row r="2">
+                  <c r="A2" t="inlineStr"><is><t>TEC32-P00306</t></is></c>
+                  <c r="B2" t="s"><v>4</v></c>
+                  <c r="C2" t="n"><v>42.0</v></c>
+                  <c r="D2" t="n" s="1"><v>46273</v></c>
+                </row>
+              </sheetData>
+            </worksheet>""",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet2.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="inlineStr"><is><t>Total Itens</t></is></c>
+                  <c r="B1" t="n"><v>42</v></c>
+                </row>
+              </sheetData>
+            </worksheet>""",
+        )
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_storage_spreadsheet_xlsx_preview_and_upload_preview(
+    client: AsyncClient,
+) -> None:
+    """Valida upload e preview tabular de arquivos .xlsx (salvos em Meus Arquivos e preview em memória)."""
+    email = f"xlsx_user_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Xlsx User"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Xlsx Workspace", "slug": f"xlsx-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    xlsx_bytes = _make_sample_xlsx_bytes()
+    mime_xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    # 1. Upload para Meus Arquivos (scope=personal)
+    up_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        files={"file": ("CONTAGEM_INVENTARIO_B2B.xlsx", xlsx_bytes, mime_xlsx)},
+        data={"scope": "personal"},
+        headers=headers,
+    )
+    assert up_resp.status_code == 201
+    up_data = up_resp.json()
+    file_id = up_data["id"]
+    assert up_data["is_spreadsheet_previewable"] is True
+    assert up_data["is_text_editable"] is False
+
+    # 2. Preview da planilha armazenada
+    prev_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/spreadsheet",
+        params={"max_rows": 500},
+        headers=headers,
+    )
+    assert prev_resp.status_code == 200
+    prev_data = prev_resp.json()
+    assert prev_data["file_id"] == file_id
+    assert len(prev_data["sheets"]) == 2
+
+    s1 = prev_data["sheets"][0]
+    assert s1["name"] == "Inventario_B2B"
+    assert s1["total_rows"] == 2
+    assert s1["total_cols"] == 4
+    assert s1["truncated"] is False
+    assert s1["rows"][0] == ["Codigo", "Equipamento", "Quantidade", "Data Contagem"]
+    assert s1["rows"][1] == ["TEC32-P00306", "ONU Fibra GPON", "42", "08/09/2026"]
+
+    s2 = prev_data["sheets"][1]
+    assert s2["name"] == "Resumo"
+    assert s2["rows"][0] == ["Total Itens", "42"]
+
+    # 3. Preview de truncamento (max_rows=1)
+    trunc_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/spreadsheet",
+        params={"max_rows": 1},
+        headers=headers,
+    )
+    assert trunc_resp.status_code == 200
+    assert trunc_resp.json()["sheets"][0]["truncated"] is True
+    assert len(trunc_resp.json()["sheets"][0]["rows"]) == 1
+
+    # 4. Preview em memória antes de salvar (POST .../spreadsheet/preview-upload)
+    mem_prev = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/spreadsheet/preview-upload",
+        files={"file": ("novo_inventario.xlsx", xlsx_bytes, mime_xlsx)},
+        headers=headers,
+    )
+    assert mem_prev.status_code == 200
+    assert mem_prev.json()["sheets"][0]["name"] == "Inventario_B2B"
+
 
 
