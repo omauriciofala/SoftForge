@@ -105,15 +105,16 @@ async def test_terminal_snippets_crud(
 ) -> None:
     ws_id = test_workspace["id"]
 
-    # 1. Listar snippets e validar biblioteca nativa pré-carregada
+    # 1. Listar snippets e validar biblioteca nativa pré-carregada (Agy, Hermes e Console Bash)
     res_list = await client.get(
         f"/api/v1/workspaces/{ws_id}/terminal/snippets",
         headers=auth_headers,
     )
     assert res_list.status_code == 200
     snippets = res_list.json()["items"]
-    assert any(s["id"] == "builtin-sf-audit-design" and s["is_builtin"] is True for s in snippets)
-    assert any(s["id"] == "builtin-sf-verify" and s["is_builtin"] is True for s in snippets)
+    assert any(s["id"] == "builtin-sf-audit-design" and s["target_profile"] == "host_bash" for s in snippets)
+    assert any(s["id"] == "builtin-agy-grill-me" and s["target_profile"] == "agy" for s in snippets)
+    assert any(s["id"] == "builtin-hermes-diagnostico" and s["target_profile"] == "hermes" for s in snippets)
 
     # 2. Criar snippet customizado no workspace
     res_create = await client.post(
@@ -136,39 +137,53 @@ async def test_terminal_snippets_crud(
     assert created["is_builtin"] is False
     assert created["auto_execute"] is True
 
-    # 3. Atualizar snippet customizado
+    # 3. Atualizar snippet customizado e também editar o agente/executor de um comando pré-cadastrado
     res_update = await client.put(
         f"/api/v1/workspaces/{ws_id}/terminal/snippets/{snippet_id}",
         headers=auth_headers,
         json={
             "title": "Testar Slice Terminal (Modo Rápido)",
+            "target_profile": "agy",
             "auto_execute": False,
         },
     )
     assert res_update.status_code == 200
     updated = res_update.json()
     assert updated["title"] == "Testar Slice Terminal (Modo Rápido)"
+    assert updated["target_profile"] == "agy"
     assert updated["auto_execute"] is False
 
-    # 4. Impedir exclusão de snippet builtin
+    res_update_builtin = await client.put(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-sf-verify",
+        headers=auth_headers,
+        json={
+            "title": "Verificação Completa via Agy",
+            "target_profile": "agy",
+        },
+    )
+    assert res_update_builtin.status_code == 200
+    assert res_update_builtin.json()["target_profile"] == "agy"
+
+    # 4. Excluir snippet pré-cadastrado e customizado
     res_del_builtin = await client.delete(
         f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-sf-verify",
         headers=auth_headers,
     )
-    assert res_del_builtin.status_code == 400
+    assert res_del_builtin.status_code == 204
 
-    # 5. Excluir snippet customizado
     res_del = await client.delete(
         f"/api/v1/workspaces/{ws_id}/terminal/snippets/{snippet_id}",
         headers=auth_headers,
     )
     assert res_del.status_code == 204
 
-    # 6. Confirmar remoção do snippet customizado
+    # 5. Confirmar remoção persistente de ambos
     res_after = await client.get(
         f"/api/v1/workspaces/{ws_id}/terminal/snippets",
         headers=auth_headers,
     )
     assert res_after.status_code == 200
-    assert all(s["id"] != snippet_id for s in res_after.json()["items"])
+    remaining_ids = {s["id"] for s in res_after.json()["items"]}
+    assert snippet_id not in remaining_ids
+    assert "builtin-sf-verify" not in remaining_ids
 
