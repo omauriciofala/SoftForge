@@ -1054,6 +1054,7 @@ async def replace_workspace_file_content(
     if not file:
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
 
+    old_checksum = file.checksum_sha256
     if file.thumbnail_path:
         delete_bytes(file.thumbnail_path)
 
@@ -1077,9 +1078,28 @@ async def replace_workspace_file_content(
     file.height = height
 
     session.add(file)
+
+    # Se houver outros registros no mesmo workspace com o mesmo hash/nome cujo arquivo físico esteja ausente no disco, restaura-os também
+    siblings_stmt = select(StoredFile).where(
+        StoredFile.workspace_id == workspace_id,
+        StoredFile.id != file.id,
+        or_(
+            StoredFile.checksum_sha256.in_([c for c in (old_checksum, checksum) if c]),
+            StoredFile.filename == file.filename,
+        ),
+    )
+    siblings_res = await session.execute(siblings_stmt)
+    storage_root = get_local_storage_root()
+    for sibling in siblings_res.scalars().all():
+        sibling_target = (storage_root / sibling.storage_path).resolve()
+        if sibling_target.is_relative_to(storage_root) and not sibling_target.exists():
+            save_bytes(sibling.storage_path, data)
+            sibling.file_size_bytes = len(data)
+            sibling.checksum_sha256 = checksum
+            session.add(sibling)
+
     await session.commit()
-    await session.refresh(file)
-    return file
+    return await get_stored_file(session, file.id)
 
 
 async def delete_workspace_file(

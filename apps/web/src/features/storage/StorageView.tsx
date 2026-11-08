@@ -695,7 +695,7 @@ export const StorageView: React.FC = () => {
     if (!activeWorkspace) return;
     let active = true;
     AXIOS_INSTANCE.get<{ persons?: WorkspacePersonSummary[] } | WorkspacePersonSummary[]>(
-      `/api/v1/workspaces/${activeWorkspace.id}/pessoas/items`
+      `/api/v1/workspaces/${activeWorkspace.id}/pessoas/list`
     )
       .then((res) => {
         if (!active) return;
