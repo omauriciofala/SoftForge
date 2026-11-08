@@ -83,6 +83,8 @@ interface CropRect {
   h: number;
 }
 
+const EMPTY_PERSON_LINKS: StorageFilePersonLinkInput[] = [];
+
 export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   open,
   onClose,
@@ -94,7 +96,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   defaultCategory = "evidencia",
   defaultFolderId = null,
   defaultScope = "shared",
-  defaultPersonLinks = [],
+  defaultPersonLinks = EMPTY_PERSON_LINKS,
   lockEntityBinding = false,
   onSaved,
   onDeleted,
@@ -147,6 +149,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const cropStageRef = useRef<HTMLDivElement | null>(null);
+  const lastInitKeyRef = useRef<string>("");
   const dragStateRef = useRef<{
     type: "move" | "nw" | "ne" | "sw" | "se" | null;
     startX: number;
@@ -187,7 +190,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     if (!open || !workspaceId) return;
     let active = true;
     AXIOS_INSTANCE.get<{ persons?: SimplePersonOption[] } | SimplePersonOption[]>(
-      `/api/v1/workspaces/${workspaceId}/pessoas/items`
+      `/api/v1/workspaces/${workspaceId}/pessoas/list`
     )
       .then((res) => {
         if (!active) return;
@@ -206,9 +209,20 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     };
   }, [open, workspaceId]);
 
-  // Inicialização ao abrir o modal
+  // Inicialização ao abrir o modal (apenas quando a sessão/arquivo alvo muda)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lastInitKeyRef.current = "";
+      return;
+    }
+    const sessionKey = `${initialFile?.id || "new"}:${
+      initialPastedFile ? `${initialPastedFile.name}_${initialPastedFile.size}` : "none"
+    }`;
+    if (lastInitKeyRef.current === sessionKey) {
+      return;
+    }
+    lastInitKeyRef.current = sessionKey;
+
     setStatusMessage("");
     setZoom(1);
     setRotation(0);
@@ -472,10 +486,34 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const handleFilesSelected = (filesList: FileList | null) => {
     if (!filesList || filesList.length === 0) return;
     const arr = Array.from(filesList);
-    loadNewFileIntoStage(arr[0]);
+    const chosen = arr[0];
+    const wasMissingPhysicalBinary = Boolean(isEditExisting && initialFile && spreadsheetError);
+    loadNewFileIntoStage(chosen);
     if (arr.length > 1) {
       setFileQueue(arr.slice(1));
       setStatusMessage(`${arr.length} arquivos selecionados (1/${arr.length} no palco).`);
+    } else if (wasMissingPhysicalBinary && initialFile && workspaceId) {
+      const contentForm = new FormData();
+      contentForm.append("file", chosen, chosen.name || initialFile.filename);
+      setStatusMessage("Restaurando binário físico da planilha no servidor...");
+      AXIOS_INSTANCE.put<StoredFileItem>(
+        `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/content`,
+        contentForm,
+        { headers: { "Content-Type": "multipart/form-data" } }
+      )
+        .then((res) => {
+          setWasCroppedOrEdited(false);
+          setEditedBlobForExisting(null);
+          onSaved?.(res.data);
+          setStatusMessage(
+            `Binário físico de ${getFileCode(initialFile)} restaurado e salvo permanentemente em /var/repo/!`
+          );
+        })
+        .catch(() => {
+          setStatusMessage(
+            "Planilha carregada no preview! Clique em 'Salvar Alterações' para persistir no servidor."
+          );
+        });
     }
   };
 
@@ -1091,12 +1129,27 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-md">
+                <div className="p-8 rounded-xl bg-zinc-900 border border-zinc-800 text-center space-y-3 max-w-lg">
                   <FileSpreadsheet className="h-14 w-14 text-emerald-400 mx-auto" />
                   <p className="font-semibold text-sm break-all">{filename}</p>
-                  <p className="text-xs text-amber-300">
-                    {spreadsheetError || "Não foi possível renderizar o preview desta planilha."}
-                  </p>
+                  {spreadsheetError.toLowerCase().includes("físico") ? (
+                    <div className="space-y-1.5 text-xs">
+                      <p className="text-amber-300 font-medium">
+                        Arquivo físico original ausente no disco do servidor (
+                        {initialFile ? getFileCode(initialFile) : "Storage"}).
+                      </p>
+                      <p className="text-zinc-400 leading-relaxed">
+                        Este registro foi salvo antes da montagem persistente de{" "}
+                        <code className="text-zinc-200">/var/repo/</code>. Selecione ou arraste a
+                        planilha <code className="text-emerald-300">.xlsx</code> abaixo para
+                        restaurar o binário automaticamente no servidor e abrir o preview na hora.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-amber-300">
+                      {spreadsheetError || "Não foi possível renderizar o preview desta planilha."}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                     <Button
                       type="button"
@@ -1106,19 +1159,23 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      Selecionar / Reenviar Planilha (.xlsx)
+                      {spreadsheetError.toLowerCase().includes("físico")
+                        ? "Restaurar / Reenviar Planilha (.xlsx)"
+                        : "Selecionar / Reenviar Planilha (.xlsx)"}
                     </Button>
-                    {isEditExisting && initialFile && (
-                      <a
-                        href={withAuthMediaUrl(initialFile.download_url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 text-zinc-200 text-xs font-medium hover:bg-zinc-700"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        Baixar Original
-                      </a>
-                    )}
+                    {isEditExisting &&
+                      initialFile &&
+                      !spreadsheetError.toLowerCase().includes("físico") && (
+                        <a
+                          href={withAuthMediaUrl(initialFile.download_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-800 text-zinc-200 text-xs font-medium hover:bg-zinc-700"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Baixar Original
+                        </a>
+                      )}
                   </div>
                 </div>
               )
