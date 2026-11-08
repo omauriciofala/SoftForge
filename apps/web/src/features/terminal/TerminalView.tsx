@@ -1809,7 +1809,6 @@ export const TerminalView: React.FC = () => {
               search={snippetSearch}
               onSearchChange={setSnippetSearch}
               searchPlaceholder="Filtrar por título, comando, prompt ou descrição..."
-              showColumnSelector={false}
               rightSlot={
                 <select
                   value={snippetCategoryFilter}

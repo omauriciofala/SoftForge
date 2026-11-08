@@ -138,9 +138,10 @@
    - Ao clicar no botão Kebab (`<ActionMenu />`) de qualquer linha, o `<ActionMenu />` marca automaticamente a `<tr>` com `data-row-active="true"`, destacando toda a linha em **amarelo suave** (`rgba(254, 243, 199, 0.85)` no modo claro / `rgba(120, 53, 15, 0.4)` no modo escuro) para posicionar o operador na leitura simples da tela.
 3. **Rodapé de Paginação Externo ao Card da Tabela:**
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
-4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`):**
-   - Na extremidade direita da barra de filtros (`<ListingFilters />`), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
-   - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo a coluna `Ações` travada, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
+4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`) — Obrigatório em Toda Grid:**
+   - **REGRA PÉTREA:** Toda grade/tabela de listagem em `apps/web/src/features/` **DEVE** ser encapsulada em `<DataTableCard />` e expor obrigatoriamente o `<ColumnSelector />` (via `<ListingFilters />` ou diretamente na barra de ações/filtros acima da tabela).
+   - Na extremidade direita da barra de filtros (`<ListingFilters />` ou barra de ferramentas da seção), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
+   - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo as colunas fixas (`Ações` / `Seleção`) travadas, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
 5. **Estado Vazio (`<EmptyState />`):**
    - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
 
@@ -152,7 +153,7 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Todos os botões, cards e inputs respeitam `--sf-radius` e `--sf-color-primary` sem cores hardcoded?
 - [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
-- [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
+- [ ] Listagens e grids utilizam obrigatoriamente `<DataTableCard />` + `<ColumnSelector />` (ou `<ListingFilters />`) para exibir e ordenar colunas, com paginação externa?
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?

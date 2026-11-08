@@ -12,6 +12,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
@@ -662,6 +663,7 @@ export const BrasilApiView: React.FC = () => {
                   <IconCalendarEvent className="mr-1.5 h-4 w-4" />
                   {loadingFeriados ? "Consultando..." : "Consultar Ano"}
                 </Button>
+                <ColumnSelector />
               </form>
             </CardContent>
           </Card>

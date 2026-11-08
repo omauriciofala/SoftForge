@@ -3,6 +3,8 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ColumnSelector } from "@/components/ui/column-selector";
+import { DataTableCard } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { PageHeader } from "@/components/ui/page-header";
@@ -239,85 +241,86 @@ export const KnowledgeView: React.FC = () => {
                 className="pl-9 h-9 text-xs"
               />
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchDocuments}
-              className="gap-1.5 h-9"
-              disabled={loading}
-            >
-              <IconRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Atualizar
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={fetchDocuments}
+                className="gap-1.5 h-9"
+                disabled={loading}
+              >
+                <IconRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Atualizar
+              </Button>
+              <ColumnSelector />
+            </div>
           </div>
 
-          <Card>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+          <DataTableCard>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-muted/50 border-b text-muted-foreground uppercase font-semibold text-[11px]">
+                  <tr>
+                    <th className="py-3 px-4">Título</th>
+                    <th className="py-3 px-4">Tipo</th>
+                    <th className="py-3 px-4">Segmentação (Chunks)</th>
+                    <th className="py-3 px-4">Tamanho</th>
+                    <th className="py-3 px-4">Data de Ingestão</th>
+                    <th className="py-3 px-4 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {loading ? (
                     <tr>
-                      <th className="py-3 px-4">Título</th>
-                      <th className="py-3 px-4">Tipo</th>
-                      <th className="py-3 px-4">Segmentação (Chunks)</th>
-                      <th className="py-3 px-4">Tamanho</th>
-                      <th className="py-3 px-4">Data de Ingestão</th>
-                      <th className="py-3 px-4 text-right">Ações</th>
+                      <td colSpan={6} className="text-center py-12">
+                        <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {loading ? (
-                      <tr>
-                        <td colSpan={6} className="text-center py-12">
-                          <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+                  ) : filteredDocs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                        Nenhum documento cadastrado na base de conhecimento. Clique em "Ingerir Documento".
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredDocs.map((doc) => (
+                      <tr key={doc.id} className="hover:bg-muted/20 transition-colors">
+                        <td className="py-3 px-4 font-semibold text-foreground">
+                          {doc.title}
+                        </td>
+                        <td className="py-3 px-4">
+                          <Badge variant="outline" className="font-mono text-[10px] uppercase">
+                            {doc.source_type}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="font-mono text-xs font-bold text-primary">
+                            {doc.chunks_count} vetores
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground font-mono">
+                          {doc.char_count.toLocaleString()} caracteres
+                        </td>
+                        <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
+                          {new Date(doc.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDelete(doc.id)}
+                            className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                          >
+                            <IconTrash className="h-3.5 w-3.5" />
+                          </Button>
                         </td>
                       </tr>
-                    ) : filteredDocs.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="text-center py-12 text-muted-foreground">
-                          Nenhum documento cadastrado na base de conhecimento. Clique em "Ingerir Documento".
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredDocs.map((doc) => (
-                        <tr key={doc.id} className="hover:bg-muted/20 transition-colors">
-                          <td className="py-3 px-4 font-semibold text-foreground">
-                            {doc.title}
-                          </td>
-                          <td className="py-3 px-4">
-                            <Badge variant="outline" className="font-mono text-[10px] uppercase">
-                              {doc.source_type}
-                            </Badge>
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className="font-mono text-xs font-bold text-primary">
-                              {doc.chunks_count} vetores
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-muted-foreground font-mono">
-                            {doc.char_count.toLocaleString()} caracteres
-                          </td>
-                          <td className="py-3 px-4 text-muted-foreground whitespace-nowrap">
-                            {new Date(doc.created_at).toLocaleDateString()}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleDelete(doc.id)}
-                              className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                            >
-                              <IconTrash className="h-3.5 w-3.5" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </DataTableCard>
         </div>
       )}
 

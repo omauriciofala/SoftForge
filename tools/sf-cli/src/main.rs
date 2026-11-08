@@ -693,6 +693,22 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                         rel
                     ));
                 }
+
+                // Regra Pétrea DESIGN.md Seção 6.4: Toda View que renderiza <table deve usar <DataTableCard /> e expor <ColumnSelector /> (ou <ListingFilters />)
+                if content.contains("<table") {
+                    if !content.contains("<DataTableCard") {
+                        violations.push(format!(
+                            "{}: View '{}' renderiza <table sem encapsular em <DataTableCard /> (Regra Pétrea DESIGN.md Seção 6).",
+                            rel, parent_folder
+                        ));
+                    }
+                    if !content.contains("<ColumnSelector") && !content.contains("<ListingFilters") {
+                        violations.push(format!(
+                            "{}: View '{}' possui grade/tabela sem <ColumnSelector /> ou <ListingFilters /> para exibir e ordenar colunas (Regra Pétrea DESIGN.md Seção 6.4).",
+                            rel, parent_folder
+                        ));
+                    }
+                }
             }
         }
     }
