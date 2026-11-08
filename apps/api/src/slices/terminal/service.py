@@ -787,6 +787,76 @@ async def _stream_host_bridge_pty(
 
 DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     {
+        "id": "builtin-agy-grill-me",
+        "title": "Entrevista de Requisitos (/grill-me)",
+        "command": "/grill-me ",
+        "description": "Inicia entrevista interativa com o Agy para alinhar decisões de design antes da implementação.",
+        "category": "guardrails",
+        "target_profile": "agy",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": False,
+    },
+    {
+        "id": "builtin-agy-plan",
+        "title": "Planejamento Estruturado (/plan)",
+        "command": "/plan ",
+        "description": "Solicita ao Agy um plano passo a passo detalhado antes de alterar o código.",
+        "category": "guardrails",
+        "target_profile": "agy",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": False,
+    },
+    {
+        "id": "builtin-agy-audit-fix",
+        "title": "Auditar Design System e Guardrails",
+        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
+        "description": "Comanda o Agy a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
+        "category": "guardrails",
+        "target_profile": "agy",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-agy-atualizar-producao",
+        "title": "Promover para Produção (/atualizar-produção)",
+        "command": "/atualizar-produção",
+        "description": "Dispara o fluxo oficial de promoção Dev -> Produção incrementando a versão SemVer.",
+        "category": "git",
+        "target_profile": "agy",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": False,
+    },
+    {
+        "id": "builtin-hermes-diagnostico",
+        "title": "Diagnóstico de Saúde do Servidor e Containers",
+        "command": "Faça um diagnóstico rápido de CPU, RAM, disco e saúde dos containers Docker no servidor agy1.",
+        "description": "Solicita ao Hermes Agent uma checagem operacional completa do host agy1.",
+        "category": "servidor",
+        "target_profile": "hermes",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-hermes-tarefas",
+        "title": "Verificar Fila de Tarefas (/tarefas/todas)",
+        "command": "Liste as tarefas pendentes em python3 tools/scripts/dev_tasks.py list e resuma o status atual.",
+        "description": "Pede ao Hermes para inspecionar a fila de tarefas técnicas do SoftForge.",
+        "category": "guardrails",
+        "target_profile": "hermes",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-hermes-obsidian",
+        "title": "Sincronizar e Resumir Segundo Cérebro (Obsidian)",
+        "command": "Sincronize o cofre Obsidian com /home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh e verifique o Change-log.md do projeto.",
+        "description": "Aciona o Hermes para sincronizar e auditar a documentação viva no Obsidian.",
+        "category": "obsidian",
+        "target_profile": "hermes",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
         "id": "builtin-sf-audit-design",
         "title": "Auditoria Estática de Design (sf audit-design)",
         "command": "./tools/sf-cli/target/release/sf audit-design",
@@ -899,48 +969,86 @@ def _snippets_file_for_workspace(workspace_id: uuid.UUID) -> Path:
     return base_dir / f"{workspace_id}.json"
 
 
-def _load_custom_snippets(workspace_id: uuid.UUID) -> list[TerminalSnippetItem]:
+def _load_workspace_snippets_state(
+    workspace_id: uuid.UUID,
+) -> tuple[list[TerminalSnippetItem], set[str]]:
     path = _snippets_file_for_workspace(workspace_id)
-    if not path.exists():
-        return []
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, list):
-            return []
-        return [TerminalSnippetItem(**item) for item in raw if isinstance(item, dict)]
-    except Exception as exc:
-        logger.warning("Falha ao ler snippets do terminal (%s): %s", path, exc)
-        return []
+    ws_str = str(workspace_id)
+    items: list[TerminalSnippetItem] = []
+    seeded_ids: set[str] = set()
+    dirty = False
+
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                items = [
+                    TerminalSnippetItem(**item)
+                    for item in raw
+                    if isinstance(item, dict)
+                ]
+                seeded_ids = {
+                    s.id for s in items if s.id.startswith("builtin-")
+                }
+                dirty = True
+            elif isinstance(raw, dict):
+                raw_items = raw.get("items", [])
+                if isinstance(raw_items, list):
+                    items = [
+                        TerminalSnippetItem(**item)
+                        for item in raw_items
+                        if isinstance(item, dict)
+                    ]
+                raw_seeded = raw.get("seeded_ids", [])
+                if isinstance(raw_seeded, list):
+                    seeded_ids = {str(x) for x in raw_seeded}
+        except Exception as exc:
+            logger.warning("Falha ao ler snippets do terminal (%s): %s", path, exc)
+
+    existing_ids = {s.id for s in items}
+    for idx, default_item in enumerate(DEFAULT_TERMINAL_SNIPPETS):
+        bid = str(default_item["id"])
+        if bid not in seeded_ids and bid not in existing_ids:
+            items.append(
+                TerminalSnippetItem(
+                    id=bid,
+                    workspace_id=ws_str,
+                    title=default_item["title"],
+                    command=default_item["command"],
+                    description=default_item.get("description", ""),
+                    category=default_item.get("category", "custom"),
+                    target_profile=default_item.get("target_profile", "host_bash"),
+                    cwd=default_item.get("cwd"),
+                    auto_execute=bool(default_item.get("auto_execute", True)),
+                    is_builtin=bool(bid.startswith("builtin-")),
+                    created_at=1700000000.0 + idx,
+                )
+            )
+            seeded_ids.add(bid)
+            dirty = True
+
+    if dirty:
+        _save_workspace_snippets_state(workspace_id, items, seeded_ids)
+
+    return items, seeded_ids
 
 
-def _save_custom_snippets(
-    workspace_id: uuid.UUID, items: list[TerminalSnippetItem]
+def _save_workspace_snippets_state(
+    workspace_id: uuid.UUID,
+    items: list[TerminalSnippetItem],
+    seeded_ids: set[str],
 ) -> None:
     path = _snippets_file_for_workspace(workspace_id)
-    payload = [item.model_dump(mode="json") for item in items]
+    payload = {
+        "items": [item.model_dump(mode="json") for item in items],
+        "seeded_ids": sorted(seeded_ids),
+    }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 async def list_terminal_snippets(workspace_id: uuid.UUID) -> list[TerminalSnippetItem]:
-    ws_str = str(workspace_id)
-    builtins = [
-        TerminalSnippetItem(
-            id=item["id"],
-            workspace_id=ws_str,
-            title=item["title"],
-            command=item["command"],
-            description=item.get("description", ""),
-            category=item.get("category", "custom"),
-            target_profile=item.get("target_profile", "host_bash"),
-            cwd=item.get("cwd"),
-            auto_execute=bool(item.get("auto_execute", True)),
-            is_builtin=True,
-            created_at=1700000000.0 + idx,
-        )
-        for idx, item in enumerate(DEFAULT_TERMINAL_SNIPPETS)
-    ]
-    custom = _load_custom_snippets(workspace_id)
-    return [*custom, *builtins]
+    items, _ = _load_workspace_snippets_state(workspace_id)
+    return items
 
 
 async def create_terminal_snippet(
@@ -948,7 +1056,7 @@ async def create_terminal_snippet(
     workspace_id: uuid.UUID,
     req: TerminalSnippetCreateRequest,
 ) -> TerminalSnippetItem:
-    custom = _load_custom_snippets(workspace_id)
+    items, seeded_ids = _load_workspace_snippets_state(workspace_id)
     item = TerminalSnippetItem(
         id=str(uuid.uuid4()),
         workspace_id=str(workspace_id),
@@ -962,8 +1070,8 @@ async def create_terminal_snippet(
         is_builtin=False,
         created_at=time.time(),
     )
-    custom.insert(0, item)
-    _save_custom_snippets(workspace_id, custom)
+    items.insert(0, item)
+    _save_workspace_snippets_state(workspace_id, items, seeded_ids)
     return item
 
 
@@ -973,20 +1081,15 @@ async def update_terminal_snippet(
     snippet_id: str,
     req: TerminalSnippetUpdateRequest,
 ) -> TerminalSnippetItem:
-    if snippet_id.startswith("builtin-"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Snippets nativos da biblioteca padrão não podem ser alterados.",
-        )
-    custom = _load_custom_snippets(workspace_id)
-    target_idx = next((i for i, s in enumerate(custom) if s.id == snippet_id), None)
+    items, seeded_ids = _load_workspace_snippets_state(workspace_id)
+    target_idx = next((i for i, s in enumerate(items) if s.id == snippet_id), None)
     if target_idx is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Snippet de comando não encontrado neste workspace.",
         )
 
-    current = custom[target_idx]
+    current = items[target_idx]
     updated = current.model_copy(
         update={
             "title": req.title.strip() if req.title is not None else current.title,
@@ -1012,8 +1115,8 @@ async def update_terminal_snippet(
             ),
         }
     )
-    custom[target_idx] = updated
-    _save_custom_snippets(workspace_id, custom)
+    items[target_idx] = updated
+    _save_workspace_snippets_state(workspace_id, items, seeded_ids)
     return updated
 
 
@@ -1022,19 +1125,15 @@ async def delete_terminal_snippet(
     workspace_id: uuid.UUID,
     snippet_id: str,
 ) -> None:
-    if snippet_id.startswith("builtin-"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Snippets nativos da biblioteca padrão não podem ser removidos.",
-        )
-    custom = _load_custom_snippets(workspace_id)
-    filtered = [s for s in custom if s.id != snippet_id]
-    if len(filtered) == len(custom):
+    items, seeded_ids = _load_workspace_snippets_state(workspace_id)
+    filtered = [s for s in items if s.id != snippet_id]
+    if len(filtered) == len(items):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Snippet de comando não encontrado neste workspace.",
         )
-    _save_custom_snippets(workspace_id, filtered)
+    seeded_ids.add(snippet_id)
+    _save_workspace_snippets_state(workspace_id, filtered, seeded_ids)
 
 
 async def send_terminal_session_input(
