@@ -720,8 +720,23 @@ export const StorageView: React.FC = () => {
   // Estado principal do Explorer
   const [explorer, setExplorer] = useState<StorageExplorerResponse | null>(null);
   const [shareLinks, setShareLinks] = useState<StorageShareLinkItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadedExplorerContextKey, setLoadedExplorerContextKey] = useState<string | null>(null);
+  const [loadedRepoContextKey, setLoadedRepoContextKey] = useState<string | null>(null);
+  const [loadedSharesWorkspaceId, setLoadedSharesWorkspaceId] = useState<string | null>(null);
+  const fetchSeqRef = useRef<number>(0);
   const [statusBanner, setStatusBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const targetExplorerContextKey = useMemo(
+    () =>
+      `${activeWorkspace?.id || ""}:${effectiveScope}:${currentFolderId || "root"}:${selectedModuleKey || ""}`,
+    [activeWorkspace?.id, effectiveScope, currentFolderId, selectedModuleKey]
+  );
+
+  const targetRepoContextKey = useMemo(
+    () => `${activeWorkspace?.id || ""}:${repoPath}`,
+    [activeWorkspace?.id, repoPath]
+  );
 
   // Filtros e modo de exibição (persistido entre trocas de abas)
   const [viewMode, setViewMode] = useState<"grid" | "table">(() => {
@@ -883,6 +898,7 @@ export const StorageView: React.FC = () => {
 
   const fetchExplorer = useCallback(async () => {
     if (!activeWorkspace) return;
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       if (activeSection === "repo") {
@@ -893,7 +909,9 @@ export const StorageView: React.FC = () => {
           `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/explorer`,
           { params: repoParams }
         );
+        if (seq !== fetchSeqRef.current) return;
         setRepoExplorer(repoRes.data);
+        setLoadedRepoContextKey(targetRepoContextKey);
         return;
       }
 
@@ -916,11 +934,15 @@ export const StorageView: React.FC = () => {
           : Promise.resolve({ data: [] as StorageShareLinkItem[] }),
       ]);
 
+      if (seq !== fetchSeqRef.current) return;
       setExplorer(expRes.data);
+      setLoadedExplorerContextKey(targetExplorerContextKey);
       if (activeSection === "links") {
         setShareLinks(Array.isArray(sharesRes.data) ? sharesRes.data : []);
+        setLoadedSharesWorkspaceId(activeWorkspace.id);
       }
     } catch (err: any) {
+      if (seq !== fetchSeqRef.current) return;
       const status = err?.response?.status;
       if (activeSection === "repo" && repoPath && (status === 404 || status === 400)) {
         setRepoPath("");
@@ -934,10 +956,14 @@ export const StorageView: React.FC = () => {
         setCurrentFolderId(null);
         return;
       }
+      setLoadedExplorerContextKey(targetExplorerContextKey);
+      setLoadedRepoContextKey(targetRepoContextKey);
       const detail = err?.response?.data?.message || err?.response?.data?.detail || "Falha ao carregar arquivos.";
       notifyStatus("err", String(detail));
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     activeWorkspace,
@@ -949,6 +975,8 @@ export const StorageView: React.FC = () => {
     personFilter,
     activeSection,
     repoPath,
+    targetExplorerContextKey,
+    targetRepoContextKey,
     notifyStatus,
   ]);
 
@@ -2001,6 +2029,25 @@ export const StorageView: React.FC = () => {
 
   const currentUploadDest = resolveUploadDestination();
 
+  const isExplorerContextLoading =
+    activeSection !== routeSliceSlug ||
+    !explorer ||
+    loadedExplorerContextKey !== targetExplorerContextKey ||
+    (loading && folders.length === 0 && displayedFiles.length === 0);
+
+  const isRepoContextLoading =
+    activeSection !== routeSliceSlug ||
+    !repoExplorer ||
+    loadedRepoContextKey !== targetRepoContextKey ||
+    (loading &&
+      (repoExplorer?.folders?.length || 0) === 0 &&
+      (repoExplorer?.files?.length || 0) === 0);
+
+  const isLinksContextLoading =
+    activeSection !== routeSliceSlug ||
+    loadedSharesWorkspaceId !== activeWorkspace?.id ||
+    (loading && shareLinks.length === 0);
+
   // Renderizador recursivo da árvore de pastas na Sub-Sidebar (estilo Obsidian)
   const renderFolderTreeNodes = (
     parentId: string | null,
@@ -2018,6 +2065,14 @@ export const StorageView: React.FC = () => {
 
     if (nodes.length === 0) {
       if (depth === 0) {
+        if (!explorer) {
+          return (
+            <div className="px-3 py-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <IconRefresh size={12} className="animate-spin text-primary shrink-0" />
+              <span>Carregando pastas...</span>
+            </div>
+          );
+        }
         return (
           <div className="px-3 py-1.5 text-[11px] text-muted-foreground italic">
             {q ? "Nenhuma pasta encontrada." : "Nenhuma pasta criada."}
@@ -2186,6 +2241,14 @@ export const StorageView: React.FC = () => {
 
     if (nodes.length === 0) {
       if (depth === 0) {
+        if (!repoExplorer) {
+          return (
+            <div className="px-3 py-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <IconRefresh size={12} className="animate-spin text-amber-500 shrink-0" />
+              <span>Carregando pastas...</span>
+            </div>
+          );
+        }
         return (
           <div className="px-3 py-1.5 text-[11px] text-muted-foreground italic">
             {q ? "Nenhuma pasta encontrada." : "Nenhuma subpasta em /var/repo/."}
@@ -2853,7 +2916,12 @@ export const StorageView: React.FC = () => {
                       </button>
                     </div>
 
-                    {personalFolders.length === 0 ? (
+                    {isExplorerContextLoading && personalFolders.length === 0 ? (
+                      <div className="rounded-lg border border-border/60 p-3.5 flex items-center justify-center gap-2 bg-background/60 text-xs text-muted-foreground">
+                        <IconRefresh size={14} className="animate-spin text-primary shrink-0" />
+                        <span>Carregando pastas...</span>
+                      </div>
+                    ) : personalFolders.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-border p-3.5 flex flex-wrap items-center justify-between gap-2 bg-background/60">
                         <div className="text-xs text-muted-foreground">
                           Você ainda não criou pastas em <strong>Meus Arquivos</strong>. Organize seus documentos privados em pastas e subpastas.
@@ -2918,7 +2986,12 @@ export const StorageView: React.FC = () => {
                       )}
                     </div>
 
-                    {personalRecentFiles.length === 0 ? (
+                    {isExplorerContextLoading && personalRecentFiles.length === 0 ? (
+                      <div className="rounded-lg border border-border/60 p-4 flex items-center justify-center gap-2 bg-background/60 text-xs text-muted-foreground">
+                        <IconRefresh size={14} className="animate-spin text-primary shrink-0" />
+                        <span>Carregando arquivos...</span>
+                      </div>
+                    ) : personalRecentFiles.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-border p-4 text-center space-y-2 bg-background/60">
                         <div className="text-xs text-muted-foreground">
                           Nenhum arquivo pessoal enviado ainda. Selecione arquivos ou arraste para cá para guardar direto em <strong>Meus Arquivos</strong>.
@@ -3512,7 +3585,16 @@ export const StorageView: React.FC = () => {
 
             {/* VISÃO 0: SERVIDOR (REPO) — /var/repo/ */}
             {activeSection === "repo" ? (
-              (repoExplorer?.folders?.length || 0) === 0 &&
+              isRepoContextLoading ? (
+                <Card className="border-border/60">
+                  <CardContent className="py-14 flex flex-col items-center justify-center gap-2.5 text-center">
+                    <IconRefresh size={20} className="animate-spin text-amber-500" />
+                    <p className="text-xs font-medium text-muted-foreground">
+                      Carregando arquivos...
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : (repoExplorer?.folders?.length || 0) === 0 &&
               (repoExplorer?.files?.length || 0) === 0 ? (
                 <Card className="border-dashed">
                   <CardContent className="py-12 text-center space-y-3">
@@ -4087,7 +4169,12 @@ export const StorageView: React.FC = () => {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {shareLinks.length === 0 ? (
+                  {isLinksContextLoading ? (
+                    <div className="py-12 flex flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+                      <IconRefresh size={18} className="animate-spin text-primary" />
+                      <span>Carregando links compartilhados...</span>
+                    </div>
+                  ) : shareLinks.length === 0 ? (
                     <div className="py-10 text-center text-sm text-muted-foreground">
                       Nenhum link externo criado ainda. No Explorador, abra o menu de qualquer pasta ou arquivo e clique em{" "}
                       <strong>Compartilhar Link</strong>.
@@ -4223,7 +4310,16 @@ export const StorageView: React.FC = () => {
                 )}
 
                 {/* VISÃO 3: LISTA DE ARQUIVOS NA ÁREA DE CONTEÚDO (GRADE OU TABELA) */}
-                {folders.length === 0 &&
+                {isExplorerContextLoading ? (
+                  <Card className="border-border/60">
+                    <CardContent className="py-14 flex flex-col items-center justify-center gap-2.5 text-center">
+                      <IconRefresh size={20} className="animate-spin text-primary" />
+                      <p className="text-xs font-medium text-muted-foreground">
+                        Carregando arquivos...
+                      </p>
+                    </CardContent>
+                  </Card>
+                ) : folders.length === 0 &&
                 displayedFiles.length === 0 &&
                 !(activeSection === "modulos" && !selectedModuleKey && (explorer?.module_buckets?.length || 0) > 0) ? (
                   <Card className="border-dashed">
