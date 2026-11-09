@@ -24,6 +24,7 @@ import { ListingHeader } from "@/components/ui/listing-header";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Switch } from "@/components/ui/switch";
 import {
   SuprimentosBootstrapResponse,
   SuprimentosInventory,
@@ -68,11 +69,12 @@ export function SuprimentosInventarioView() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Modal de Saldo do Inventário (Solicitante) em Tela Cheia
+  // Modal de 2. Saldo do Solicitante (Saldo do Inventário) em Tela Cheia
   const [reqBalanceInv, setReqBalanceInv] = useState<SuprimentosInventory | null>(null);
   const [reqBalanceRows, setReqBalanceRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
   const [reqModalSearch, setReqModalSearch] = useState("");
   const [reqModalItemFilter, setReqModalItemFilter] = useState<"ALL" | "WITH_BALANCE">("ALL");
+  const [hideZeroReqBalance, setHideZeroReqBalance] = useState(false);
 
   // Modal de 1. Contagem e fechamento (Tela Cheia)
   const [countingInv, setCountingInv] = useState<SuprimentosInventory | null>(null);
@@ -190,7 +192,7 @@ export function SuprimentosInventarioView() {
     const q = reqModalSearch.trim().toLowerCase();
     return reqBalanceRows.filter((r) => {
       if (
-        reqModalItemFilter === "WITH_BALANCE" &&
+        (hideZeroReqBalance || reqModalItemFilter === "WITH_BALANCE") &&
         Math.abs(Number(r.requester_qty || 0)) <= 1e-6
       ) {
         return false;
@@ -208,7 +210,7 @@ export function SuprimentosInventarioView() {
           .includes(q)
       );
     });
-  }, [reqBalanceRows, reqModalSearch, reqModalItemFilter]);
+  }, [reqBalanceRows, reqModalSearch, reqModalItemFilter, hideZeroReqBalance]);
 
   const handleCreateInventory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,6 +316,7 @@ export function SuprimentosInventarioView() {
     setReqBalanceRows(inv.items_snapshot || []);
     setReqModalSearch("");
     setReqModalItemFilter("ALL");
+    setHideZeroReqBalance(false);
   };
 
   const openCountingModal = (inv: SuprimentosInventory) => {
@@ -474,16 +477,16 @@ export function SuprimentosInventarioView() {
                     <td className="py-2 px-3 text-center">
                       <ActionMenu align="left">
                         <ActionMenuItem
-                          icon={<IconDatabaseImport size={14} />}
-                          onClick={() => openRequesterBalanceModal(inv)}
-                        >
-                          Saldo do Inventário
-                        </ActionMenuItem>
-                        <ActionMenuItem
                           icon={<IconEdit size={14} />}
                           onClick={() => openCountingModal(inv)}
                         >
                           {inv.status === "CLOSED" ? "1. Contagem (Conferência)" : "1. Contagem"}
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconDatabaseImport size={14} />}
+                          onClick={() => openRequesterBalanceModal(inv)}
+                        >
+                          2. Saldo do Solicitante
                         </ActionMenuItem>
                         <ActionMenuDivider />
                         <ActionMenuItem
@@ -684,19 +687,35 @@ export function SuprimentosInventarioView() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() =>
-                      setReqModalItemFilter(tab.id as "ALL" | "WITH_BALANCE")
-                    }
+                    onClick={() => {
+                      const nextTab = tab.id as "ALL" | "WITH_BALANCE";
+                      setReqModalItemFilter(nextTab);
+                      if (nextTab === "ALL") {
+                        setHideZeroReqBalance(false);
+                      }
+                    }}
                     className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                      reqModalItemFilter === tab.id
+                      reqModalItemFilter === tab.id && !hideZeroReqBalance
                         ? "bg-background text-primary shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground"
+                        : reqModalItemFilter === tab.id && tab.id === "WITH_BALANCE"
+                          ? "bg-background text-primary shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
                     {tab.label}
                   </button>
                 ))}
               </div>
+
+              <Switch
+                size="sm"
+                checked={hideZeroReqBalance}
+                onCheckedChange={(checked) => {
+                  setHideZeroReqBalance(checked);
+                }}
+                label="Ocultar saldo 0"
+                className="items-center rounded-md border border-border bg-muted/20 px-2.5 py-1.5"
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -770,6 +789,7 @@ export function SuprimentosInventarioView() {
               onClick={() => {
                 setReqModalSearch("");
                 setReqModalItemFilter("ALL");
+                setHideZeroReqBalance(false);
               }}
             >
               Limpar Filtro
