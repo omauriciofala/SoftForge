@@ -119,6 +119,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
   // Estado de visualização / recorte de imagem
   const [zoom, setZoom] = useState<number>(1);
+  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [isPanningImage, setIsPanningImage] = useState<boolean>(false);
+  const panStartRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const [rotation, setRotation] = useState<number>(0);
   const [cropMode, setCropMode] = useState<boolean>(false);
   const [cropRect, setCropRect] = useState<CropRect>({ x: 10, y: 10, w: 80, h: 80 });
@@ -173,6 +176,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setOriginalBlobBackup(file);
       setFilename(file.name);
       setZoom(1);
+      setPanOffset({ x: 0, y: 0 });
       setRotation(0);
       setCropMode(false);
       if (isEditExisting) {
@@ -230,6 +234,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
     setStatusMessage("");
     setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
     setRotation(0);
     setCropMode(false);
     setWasCroppedOrEdited(false);
@@ -542,22 +547,85 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     ctx.drawImage(imgEl, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
     ctx.restore();
 
+    const rawMime = (selectedFile?.type || initialFile?.content_type || "").toLowerCase();
+    const outputMime =
+      rawMime === "image/jpeg" || rawMime === "image/jpg"
+        ? "image/jpeg"
+        : rawMime === "image/webp"
+          ? "image/webp"
+          : "image/png";
+
     return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png", 0.95);
+      canvas.toBlob((blob) => resolve(blob), outputMime, 0.94);
     });
+  };
+
+  const handleRotateImage = (deltaDeg: number) => {
+    setRotation((prev) => {
+      const next = ((prev + deltaDeg) % 360 + 360) % 360;
+      setWasCroppedOrEdited(next !== 0 || Boolean(editedBlobForExisting));
+      return next;
+    });
+  };
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!isImage || !previewUrl || cropMode) return;
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 0.15 : -0.15;
+    setZoom((prev) => {
+      const next = Math.min(5, Math.max(0.25, Number((prev + step).toFixed(2))));
+      if (next <= 1) {
+        setPanOffset({ x: 0, y: 0 });
+      }
+      return next;
+    });
+  };
+
+  const handleImagePanMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isImage || !previewUrl || cropMode || zoom <= 1 || e.button !== 0) return;
+    e.preventDefault();
+    setIsPanningImage(true);
+    panStartRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: panOffset.x,
+      origY: panOffset.y,
+    };
+
+    const onMove = (moveEv: MouseEvent) => {
+      const st = panStartRef.current;
+      if (!st) return;
+      setPanOffset({
+        x: st.origX + (moveEv.clientX - st.startX),
+        y: st.origY + (moveEv.clientY - st.startY),
+      });
+    };
+
+    const onUp = () => {
+      setIsPanningImage(false);
+      panStartRef.current = null;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
   };
 
   const handleConfirmCrop = async () => {
     const blob = await applyCropOrRotationToCanvas(true);
     if (!blob) return;
+    const outMime = blob.type || "image/png";
     const croppedFile = new globalThis.File(
       [blob],
       filename || "imagem_recortada.png",
-      { type: "image/png" }
+      { type: outMime }
     );
     const newUrl = URL.createObjectURL(croppedFile);
     setPreviewUrl(newUrl);
     setRotation(0);
+    setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
     setCropMode(false);
     setWasCroppedOrEdited(true);
     if (isEditExisting) {
@@ -572,6 +640,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setCropMode(false);
     setRotation(0);
     setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
     setWasCroppedOrEdited(false);
     setEditedBlobForExisting(null);
     if (isEditExisting && initialFile) {
@@ -599,24 +668,28 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         if (rotatedBlob) {
           finalBlobToUpload = new globalThis.File(
             [rotatedBlob],
-            filename || "imagem_rotacionada.png",
-            { type: "image/png" }
+            filename || initialFile?.filename || "imagem_rotacionada.png",
+            { type: rotatedBlob.type || "image/png" }
           );
         }
       }
 
       if (isEditExisting && initialFile) {
         if (isRepoMode && repoFilePath) {
+          let updatedDownloadUrl = initialFile.download_url;
           if (finalBlobToUpload) {
             const contentForm = new FormData();
             contentForm.append("file", finalBlobToUpload, filename.trim() || initialFile.filename);
             contentForm.append("path", repoFilePath);
             contentForm.append("filename", filename.trim() || initialFile.filename);
-            await AXIOS_INSTANCE.put(
+            const repoPutRes = await AXIOS_INSTANCE.put<{ download_url?: string }>(
               `/api/v1/workspaces/${workspaceId}/storage/repo/content`,
               contentForm,
               { headers: { "Content-Type": "multipart/form-data" } }
             );
+            if (repoPutRes.data?.download_url) {
+              updatedDownloadUrl = repoPutRes.data.download_url;
+            }
           } else if (filename.trim() && filename.trim() !== initialFile.filename) {
             await AXIOS_INSTANCE.patch(`/api/v1/workspaces/${workspaceId}/storage/repo/item`, {
               path: repoFilePath,
@@ -626,6 +699,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           onSaved?.({
             ...initialFile,
             filename: filename.trim() || initialFile.filename,
+            download_url: updatedDownloadUrl,
           });
           onClose();
           return;
@@ -957,48 +1031,78 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
             {/* Ferramentas de Imagem */}
             {(selectedFile || isEditExisting) && isImage && (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {!cropMode ? (
                   <>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+                      onClick={() =>
+                        setZoom((z) => {
+                          const next = Math.max(0.25, Number((z - 0.25).toFixed(2)));
+                          if (next <= 1) setPanOffset({ x: 0, y: 0 });
+                          return next;
+                        })
+                      }
                       className="h-7 px-2 text-foreground hover:bg-muted"
-                      title="Diminuir Zoom"
+                      title="Diminuir Zoom (ou use o scroll do mouse)"
                     >
                       <ZoomOut className="h-3.5 w-3.5" />
                     </Button>
-                    <span className="font-mono text-[11px] text-muted-foreground w-11 text-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setZoom(1);
+                        setPanOffset({ x: 0, y: 0 });
+                      }}
+                      className="font-mono text-[11px] text-muted-foreground hover:text-foreground w-12 text-center rounded px-1 py-0.5 hover:bg-muted transition-colors"
+                      title="Clique para restaurar o zoom em 100% (ou use o scroll do mouse no palco)"
+                    >
                       {Math.round(zoom * 100)}%
-                    </span>
+                    </button>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                      onClick={() => setZoom((z) => Math.min(5, Number((z + 0.25).toFixed(2))))}
                       className="h-7 px-2 text-foreground hover:bg-muted"
-                      title="Aumentar Zoom"
+                      title="Aumentar Zoom (ou use o scroll do mouse)"
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
                     </Button>
+
+                    <div className="h-4 w-px bg-border mx-0.5" />
+
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setRotation((r) => (r + 90) % 360)}
+                      onClick={() => handleRotateImage(-90)}
                       className="h-7 px-2 text-foreground hover:bg-muted"
-                      title="Girar 90°"
+                      title="Girar 90° para a esquerda (-90°)"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleRotateImage(90)}
+                      className="h-7 px-2.5 gap-1.5 text-xs text-foreground hover:bg-muted"
+                      title="Girar 90° para a direita (+90°)"
                     >
                       <RotateCw className="h-3.5 w-3.5" />
+                      <span>Girar</span>
                     </Button>
+
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       onClick={() => {
                         setZoom(1);
+                        setPanOffset({ x: 0, y: 0 });
                         setCropRect({ x: 10, y: 10, w: 80, h: 80 });
                         setCropMode(true);
                       }}
@@ -1007,17 +1111,59 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       <Crop className="h-3.5 w-3.5" />
                       Recortar (Crop)
                     </Button>
-                    {wasCroppedOrEdited && (
+
+                    {(wasCroppedOrEdited || rotation !== 0) && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={saving}
+                          onClick={() => void handleSave(false)}
+                          className="h-7 px-2.5 gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                          title="Salvar a imagem com a rotação/recorte aplicados"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          <span>{saving ? "Salvando..." : "Salvar Imagem"}</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleRestoreOriginal}
+                          className="h-7 px-2 text-amber-600 dark:text-amber-300 hover:bg-muted gap-1 text-xs"
+                          title="Restaurar Original"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Original
+                        </Button>
+                      </>
+                    )}
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setStageExpanded((prev) => !prev)}
+                      className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      title={stageExpanded ? "Restaurar tamanho padrão" : "Tela cheia"}
+                      aria-label={stageExpanded ? "Restaurar tamanho padrão" : "Tela cheia"}
+                    >
+                      {stageExpanded ? (
+                        <IconMinimize className="h-4 w-4 text-primary" />
+                      ) : (
+                        <IconMaximize className="h-4 w-4" />
+                      )}
+                    </Button>
+                    {stageExpanded && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={handleRestoreOriginal}
-                        className="h-7 px-2 text-amber-600 dark:text-amber-300 hover:bg-muted gap-1 text-xs"
-                        title="Restaurar Original"
+                        onClick={onClose}
+                        className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
+                        title="Fechar modal"
                       >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Original
+                        <X className="h-4 w-4" />
                       </Button>
                     )}
                   </>
@@ -1054,6 +1200,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 ? "flex-col items-stretch justify-between p-0"
                 : "items-center justify-center p-6"
             } overflow-auto min-w-0 min-h-0`}
+            onWheel={handleStageWheel}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -1268,16 +1415,32 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               /* Visualizador Inteiro (object-contain) + Overlay de Crop */
               <div
                 ref={cropStageRef}
-                className="relative inline-flex items-center justify-center max-w-full max-h-full min-w-0 min-h-0"
+                onMouseDown={handleImagePanMouseDown}
+                onDoubleClick={() => {
+                  if (!cropMode) {
+                    setZoom(1);
+                    setPanOffset({ x: 0, y: 0 });
+                  }
+                }}
+                className={`relative inline-flex items-center justify-center max-w-full max-h-full min-w-0 min-h-0 ${
+                  !cropMode && zoom > 1
+                    ? isPanningImage
+                      ? "cursor-grabbing"
+                      : "cursor-grab"
+                    : ""
+                }`}
               >
                 <img
                   ref={imgRef}
                   src={previewUrl}
                   alt={filename}
                   crossOrigin="anonymous"
+                  draggable={false}
                   style={{
-                    transform: cropMode ? "none" : `scale(${zoom}) rotate(${rotation}deg)`,
-                    transition: cropMode ? "none" : "transform 150ms ease",
+                    transform: cropMode
+                      ? "none"
+                      : `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom}) rotate(${rotation}deg)`,
+                    transition: cropMode || isPanningImage ? "none" : "transform 120ms ease",
                   }}
                   className="max-w-full max-h-[72vh] w-auto h-auto object-contain select-none rounded shadow-lg"
                 />
