@@ -36,6 +36,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryCreate,
     SuprimentosInventoryRead,
     SuprimentosInventoryUpdateCount,
+    SuprimentosInventoryUpdateRequesterBalance,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
     SuprimentosMaterialUpdate,
@@ -260,6 +261,83 @@ class SuprimentosService:
         bal.applied_ram_qty = max(0.0, round(float(bal.applied_ram_qty or 0.0) + applied_ram_delta, 4))
         bal.updated_at = datetime.now(UTC)
         return bal
+
+    def _resolve_material_requester_code(
+        self,
+        material: SuprimentosMaterial | None,
+        depot_id: uuid.UUID,
+        depot_map: dict[uuid.UUID, SuprimentosDepot],
+        person_map: dict[uuid.UUID, PessoasPerson],
+    ) -> str:
+        if material is None or not material.requester_codes:
+            return ""
+        req_person_ids: set[str] = set()
+        req_names: set[str] = set()
+        visited: set[uuid.UUID] = set()
+        curr = depot_map.get(depot_id)
+        while curr is not None and curr.id not in visited:
+            visited.add(curr.id)
+            if curr.requester_person_id:
+                req_person_ids.add(str(curr.requester_person_id))
+                p_obj = person_map.get(curr.requester_person_id)
+                if p_obj and p_obj.name:
+                    req_names.add(p_obj.name.strip().lower())
+            if curr.position_level == 1 and curr.name:
+                req_names.add(curr.name.strip().lower())
+            curr = depot_map.get(curr.parent_id) if curr.parent_id else None
+
+        first_non_empty = ""
+        for rc in list(material.requester_codes or []):
+            if not isinstance(rc, dict):
+                continue
+            c_val = str(rc.get("code") or "").strip()
+            if not c_val:
+                continue
+            if not first_non_empty:
+                first_non_empty = c_val
+            rc_pid = str(rc.get("requester_person_id") or "").strip()
+            rc_name = str(rc.get("requester_name") or "").strip().lower()
+            if (rc_pid and rc_pid in req_person_ids) or (rc_name and rc_name in req_names):
+                return c_val
+        return first_non_empty
+
+    def _enrich_inventory_snapshot(
+        self,
+        inv: SuprimentosInventory,
+        mat_map: dict[uuid.UUID, SuprimentosMaterial],
+        depot_map: dict[uuid.UUID, SuprimentosDepot],
+        person_map: dict[uuid.UUID, PessoasPerson],
+    ) -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for row in list(inv.items_snapshot or []):
+            mat_id_str = str(row.get("material_id", ""))
+            mat_obj: SuprimentosMaterial | None = None
+            try:
+                mat_obj = mat_map.get(uuid.UUID(mat_id_str))
+            except ValueError:
+                mat_obj = None
+            req_code = str(row.get("requester_code") or "").strip()
+            if not req_code and mat_obj is not None:
+                req_code = self._resolve_material_requester_code(
+                    mat_obj, inv.depot_id, depot_map, person_map
+                )
+            expected = float(row.get("expected_qty", 0.0))
+            requester_qty = float(row.get("requester_qty", 0.0))
+            counted = float(row.get("counted_qty", 0.0))
+            diff_sys = round(counted - expected, 4)
+            diff_req = round(counted - requester_qty, 4)
+            enriched.append(
+                {
+                    **row,
+                    "requester_code": req_code,
+                    "expected_qty": expected,
+                    "requester_qty": requester_qty,
+                    "counted_qty": counted,
+                    "difference_qty": diff_sys,
+                    "requester_difference_qty": diff_req,
+                }
+            )
+        return enriched
 
     # =====================================================================
     # Bootstrap Consolidado
@@ -789,7 +867,9 @@ class SuprimentosService:
                 serial_total=inv.serial_total,
                 serial_counted=inv.serial_counted,
                 divergent_serials=inv.divergent_serials,
-                items_snapshot=list(inv.items_snapshot or []),
+                items_snapshot=self._enrich_inventory_snapshot(
+                    inv, mat_map, depot_map, person_map
+                ),
                 notes=inv.notes,
                 created_at=inv.created_at,
                 updated_at=inv.updated_at,
@@ -1841,8 +1921,10 @@ class SuprimentosService:
                     "name": m.name,
                     "has_serial_number": m.has_serial_number,
                     "expected_qty": expected_qty,
+                    "requester_qty": 0.0,
                     "counted_qty": 0.0,
                     "difference_qty": diff_qty,
+                    "requester_difference_qty": 0.0,
                 }
             )
 
@@ -1901,15 +1983,19 @@ class SuprimentosService:
         for row in list(inv.items_snapshot or []):
             mat_id_str = str(row.get("material_id", ""))
             expected = float(row.get("expected_qty", 0.0))
+            requester_qty = float(row.get("requester_qty", 0.0))
             counted = counted_map.get(mat_id_str, float(row.get("counted_qty", 0.0)))
             diff = round(counted - expected, 4)
-            if abs(diff) > 1e-6:
+            req_diff = round(counted - requester_qty, 4)
+            if abs(diff) > 1e-6 or abs(req_diff) > 1e-6:
                 divergent_count += 1
             updated_snapshot.append(
                 {
                     **row,
+                    "requester_qty": requester_qty,
                     "counted_qty": counted,
                     "difference_qty": diff,
+                    "requester_difference_qty": req_diff,
                 }
             )
             # Regra de Domínio: Inventário é exclusivamente uma contagem física.
@@ -1934,6 +2020,67 @@ class SuprimentosService:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erro ao atualizar inventário.",
+        )
+
+    async def update_inventory_requester_balance(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        inventory_id: uuid.UUID,
+        payload: SuprimentosInventoryUpdateRequesterBalance,
+    ) -> SuprimentosInventoryRead:
+        inv = (
+            await db.execute(
+                select(SuprimentosInventory).where(
+                    SuprimentosInventory.id == inventory_id,
+                    SuprimentosInventory.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not inv:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
+            )
+
+        req_map = {str(i.material_id): float(i.requester_qty) for i in payload.items}
+        updated_snapshot: list[dict[str, Any]] = []
+        divergent_count = 0
+
+        for row in list(inv.items_snapshot or []):
+            mat_id_str = str(row.get("material_id", ""))
+            expected = float(row.get("expected_qty", 0.0))
+            counted = float(row.get("counted_qty", 0.0))
+            requester_qty = req_map.get(mat_id_str, float(row.get("requester_qty", 0.0)))
+            diff = round(counted - expected, 4)
+            req_diff = round(counted - requester_qty, 4)
+            if abs(diff) > 1e-6 or abs(req_diff) > 1e-6:
+                divergent_count += 1
+            updated_snapshot.append(
+                {
+                    **row,
+                    "requester_qty": requester_qty,
+                    "counted_qty": counted,
+                    "difference_qty": diff,
+                    "requester_difference_qty": req_diff,
+                }
+            )
+            # Regra de Domínio: Saldo do Inventário (Solicitante) é 100% isolado
+            # no inventário e NUNCA altera o saldo dos Depósitos do Sistema.
+
+        inv.items_snapshot = updated_snapshot
+        inv.divergent_items = divergent_count
+        if payload.notes is not None:
+            inv.notes = payload.notes
+        inv.updated_at = datetime.now(UTC)
+
+        await db.commit()
+        boot = await self.get_bootstrap(db, workspace_id)
+        for inv_read in boot.inventories:
+            if inv_read.id == inv.id:
+                return inv_read
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erro ao atualizar saldo do solicitante no inventário.",
         )
 
     async def delete_inventory(

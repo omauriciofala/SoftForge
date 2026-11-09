@@ -227,11 +227,14 @@ export interface SuprimentosSerial {
 export interface SuprimentosInventorySnapshotRow {
   material_id: string;
   code: string;
+  requester_code?: string;
   name: string;
   has_serial_number: boolean;
   expected_qty: number;
+  requester_qty?: number;
   counted_qty: number;
   difference_qty: number;
+  requester_difference_qty?: number;
 }
 
 export interface SuprimentosInventory {

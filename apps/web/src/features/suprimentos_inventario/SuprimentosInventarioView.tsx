@@ -3,6 +3,7 @@ import {
   IconAlertTriangle,
   IconCheck,
   IconClipboardList,
+  IconDatabaseImport,
   IconEdit,
   IconPlus,
   IconRefresh,
@@ -67,7 +68,13 @@ export function SuprimentosInventarioView() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Modal de contagem e fechamento (Tela Cheia)
+  // Modal de Saldo do Inventário (Solicitante) em Tela Cheia
+  const [reqBalanceInv, setReqBalanceInv] = useState<SuprimentosInventory | null>(null);
+  const [reqBalanceRows, setReqBalanceRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
+  const [reqModalSearch, setReqModalSearch] = useState("");
+  const [reqModalItemFilter, setReqModalItemFilter] = useState<"ALL" | "WITH_BALANCE">("ALL");
+
+  // Modal de 1. Contagem e fechamento (Tela Cheia)
   const [countingInv, setCountingInv] = useState<SuprimentosInventory | null>(null);
   const [countedRows, setCountedRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
   const [modalSearch, setModalSearch] = useState("");
@@ -114,7 +121,10 @@ export function SuprimentosInventarioView() {
   const rowsWithBalanceCount = useMemo(
     () =>
       countedRows.filter(
-        (r) => Math.abs(Number(r.expected_qty || 0)) > 1e-6 || Math.abs(Number(r.counted_qty || 0)) > 1e-6
+        (r) =>
+          Math.abs(Number(r.expected_qty || 0)) > 1e-6 ||
+          Math.abs(Number(r.requester_qty || 0)) > 1e-6 ||
+          Math.abs(Number(r.counted_qty || 0)) > 1e-6
       ).length,
     [countedRows]
   );
@@ -122,7 +132,9 @@ export function SuprimentosInventarioView() {
   const divergentRowsCount = useMemo(
     () =>
       countedRows.filter(
-        (r) => Math.abs(Number(r.counted_qty || 0) - Number(r.expected_qty || 0)) > 1e-6
+        (r) =>
+          Math.abs(Number(r.counted_qty || 0) - Number(r.expected_qty || 0)) > 1e-6 ||
+          Math.abs(Number(r.counted_qty || 0) - Number(r.requester_qty || 0)) > 1e-6
       ).length,
     [countedRows]
   );
@@ -130,20 +142,29 @@ export function SuprimentosInventarioView() {
   const filteredCountedRows = useMemo(() => {
     const q = modalSearch.trim().toLowerCase();
     return countedRows.filter((r) => {
-      const diff = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
+      const diffSys = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
+      const diffReq = Number(r.counted_qty || 0) - Number(r.requester_qty || 0);
       if (
         modalItemFilter === "WITH_BALANCE" &&
         Math.abs(Number(r.expected_qty || 0)) <= 1e-6 &&
+        Math.abs(Number(r.requester_qty || 0)) <= 1e-6 &&
         Math.abs(Number(r.counted_qty || 0)) <= 1e-6
       ) {
         return false;
       }
-      if (modalItemFilter === "DIVERGENT" && Math.abs(diff) <= 1e-6) {
+      if (
+        modalItemFilter === "DIVERGENT" &&
+        Math.abs(diffSys) <= 1e-6 &&
+        Math.abs(diffReq) <= 1e-6
+      ) {
         return false;
       }
       if (!q) return true;
       return (
         String(r.code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.requester_code || "")
           .toLowerCase()
           .includes(q) ||
         String(r.name || "")
@@ -152,6 +173,36 @@ export function SuprimentosInventarioView() {
       );
     });
   }, [countedRows, modalSearch, modalItemFilter]);
+
+  const reqRowsWithBalanceCount = useMemo(
+    () =>
+      reqBalanceRows.filter((r) => Math.abs(Number(r.requester_qty || 0)) > 1e-6).length,
+    [reqBalanceRows]
+  );
+
+  const filteredReqBalanceRows = useMemo(() => {
+    const q = reqModalSearch.trim().toLowerCase();
+    return reqBalanceRows.filter((r) => {
+      if (
+        reqModalItemFilter === "WITH_BALANCE" &&
+        Math.abs(Number(r.requester_qty || 0)) <= 1e-6
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(r.code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.requester_code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.name || "")
+          .toLowerCase()
+          .includes(q)
+      );
+    });
+  }, [reqBalanceRows, reqModalSearch, reqModalItemFilter]);
 
   const handleCreateInventory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,12 +265,49 @@ export function SuprimentosInventarioView() {
     }
   };
 
+  const handleSaveRequesterBalance = async () => {
+    if (!activeWorkspace?.id || !reqBalanceInv) return;
+    setSaving(true);
+    try {
+      await AXIOS_INSTANCE.put(
+        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${reqBalanceInv.id}/requester-balance`,
+        {
+          items: reqBalanceRows.map((r) => ({
+            material_id: r.material_id,
+            requester_qty: Number(r.requester_qty || 0),
+          })),
+          notes: reqBalanceInv.notes,
+        }
+      );
+      setReqBalanceInv(null);
+      setFeedback({
+        type: "success",
+        text: "Saldo do Inventário (informado pelo Solicitante) salvo com sucesso.",
+      });
+      await loadData();
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "Erro ao salvar o Saldo do Inventário.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleDeleteInventory = async (inv: SuprimentosInventory) => {
     if (!activeWorkspace?.id) return;
     await AXIOS_INSTANCE.delete(
       `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${inv.id}`
     );
     await loadData();
+  };
+
+  const openRequesterBalanceModal = (inv: SuprimentosInventory) => {
+    setReqBalanceInv(inv);
+    setReqBalanceRows(inv.items_snapshot || []);
+    setReqModalSearch("");
+    setReqModalItemFilter("ALL");
   };
 
   const openCountingModal = (inv: SuprimentosInventory) => {
@@ -379,10 +467,16 @@ export function SuprimentosInventarioView() {
                     <td className="py-2 px-3 text-center">
                       <ActionMenu align="left">
                         <ActionMenuItem
+                          icon={<IconDatabaseImport size={14} />}
+                          onClick={() => openRequesterBalanceModal(inv)}
+                        >
+                          Saldo do Inventário
+                        </ActionMenuItem>
+                        <ActionMenuItem
                           icon={<IconEdit size={14} />}
                           onClick={() => openCountingModal(inv)}
                         >
-                          {inv.status === "CLOSED" ? "Ver Conferência" : "Lançar Contagem"}
+                          {inv.status === "CLOSED" ? "1. Contagem (Conferência)" : "1. Contagem"}
                         </ActionMenuItem>
                         <ActionMenuDivider />
                         <ActionMenuItem
@@ -522,7 +616,207 @@ export function SuprimentosInventarioView() {
         </form>
       </Modal>
 
-      {/* Modal de Contagem Física em Tela Cheia (100vw × 100vh) */}
+      {/* Modal de Saldo do Inventário (Solicitante) em Tela Cheia (100vw × 100vh) */}
+      <Modal
+        open={Boolean(reqBalanceInv)}
+        onClose={() => setReqBalanceInv(null)}
+        size="full"
+        allowFullscreenToggle
+        icon={<IconDatabaseImport size={18} />}
+        title={
+          reqBalanceInv
+            ? `Saldo do Inventário (Solicitante) — ${reqBalanceInv.protocol}`
+            : ""
+        }
+        subtitle={
+          reqBalanceInv
+            ? `${formatPhysicalDepotLabel({
+                code: reqBalanceInv.depot_code,
+                name: reqBalanceInv.depot_name,
+              })} • Data: ${isoToBrDate(
+                reqBalanceInv.inventory_date
+              )} • Alimente o saldo isolado informado pelo Solicitante`
+            : ""
+        }
+        subHeader={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-72 sm:w-80">
+                <ClearableInput
+                  value={reqModalSearch}
+                  onChange={(e) => setReqModalSearch(e.target.value)}
+                  onClear={() => setReqModalSearch("")}
+                  leftIcon={<IconSearch size={14} />}
+                  placeholder="Buscar por SKU, Cód. Solicitante ou nome..."
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+                {[
+                  { id: "ALL", label: `Todos (${reqBalanceRows.length})` },
+                  { id: "WITH_BALANCE", label: `Com Saldo (${reqRowsWithBalanceCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() =>
+                      setReqModalItemFilter(tab.id as "ALL" | "WITH_BALANCE")
+                    }
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      reqModalItemFilter === tab.id
+                        ? "bg-background text-primary shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Catálogo:</span>
+                <strong className="font-mono text-foreground">{reqBalanceRows.length}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Com Saldo:</span>
+                <strong className="font-mono text-foreground">{reqRowsWithBalanceCount}</strong>
+              </div>
+            </div>
+          </div>
+        }
+        bodyClassName="p-0"
+        footer={
+          reqBalanceInv ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Exibindo{" "}
+                <strong className="font-mono text-foreground">
+                  {filteredReqBalanceRows.length}
+                </strong>{" "}
+                de{" "}
+                <strong className="font-mono text-foreground">
+                  {reqBalanceRows.length}
+                </strong>{" "}
+                materiais •{" "}
+                <strong className="font-mono text-foreground">
+                  {reqRowsWithBalanceCount}
+                </strong>{" "}
+                item(ns) com saldo informado pelo Solicitante
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setReqBalanceInv(null)}
+                >
+                  Fechar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving}
+                  onClick={handleSaveRequesterBalance}
+                >
+                  <IconCheck size={15} />
+                  <span>Salvar Saldo do Inventário</span>
+                </Button>
+              </div>
+            </>
+          ) : null
+        }
+      >
+        {reqBalanceRows.length === 0 ? (
+          <div className="p-10 text-center text-muted-foreground">
+            Nenhum material ativo encontrado no catálogo no momento da abertura.
+          </div>
+        ) : filteredReqBalanceRows.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <p className="text-muted-foreground">
+              Nenhum material corresponde ao filtro ou busca atual.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setReqModalSearch("");
+                setReqModalItemFilter("ALL");
+              }}
+            >
+              Limpar Filtro
+            </Button>
+          </div>
+        ) : (
+          <table className="w-full text-xs border-collapse sf-canonical-table">
+            <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código SKU</th>
+                <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
+                  Cód. Solicitante
+                </th>
+                <th className="py-2.5 px-4 text-left whitespace-nowrap">Material</th>
+                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">Controle</th>
+                <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">
+                  Saldo Solicitante
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredReqBalanceRows.map((r) => (
+                <tr
+                  key={r.material_id}
+                  className="hover:bg-muted/40 transition-colors"
+                >
+                  <td className="py-2 px-4 font-mono font-semibold text-primary whitespace-nowrap">
+                    {r.code}
+                  </td>
+                  <td className="py-2 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                    {r.requester_code || "—"}
+                  </td>
+                  <td className="py-2 px-4 font-medium text-foreground whitespace-nowrap">
+                    {r.name}
+                  </td>
+                  <td className="py-2 px-4 text-center text-muted-foreground whitespace-nowrap">
+                    {r.has_serial_number ? "Serializado" : "Quantidade"}
+                  </td>
+                  <td className="py-2 px-4 text-right whitespace-nowrap">
+                    <div className="inline-block w-36">
+                      <ClearableInput
+                        type="number"
+                        step="0.01"
+                        value={String(r.requester_qty ?? 0)}
+                        onChange={(e) => {
+                          const val = Number(e.target.value || 0);
+                          setReqBalanceRows((prev) =>
+                            prev.map((item) =>
+                              item.material_id === r.material_id
+                                ? {
+                                    ...item,
+                                    requester_qty: val,
+                                    requester_difference_qty:
+                                      Number(item.counted_qty || 0) - val,
+                                  }
+                                : item
+                            )
+                          );
+                        }}
+                        className="h-7 text-right font-mono"
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Modal>
+
+      {/* Modal de 1. Contagem Física em Tela Cheia (100vw × 100vh) */}
       <Modal
         open={Boolean(countingInv)}
         onClose={() => setCountingInv(null)}
@@ -533,8 +827,8 @@ export function SuprimentosInventarioView() {
           countingInv
             ? `${
                 countingInv.status === "CLOSED"
-                  ? "Conferência de Inventário"
-                  : "Lançar Contagem de Inventário"
+                  ? "1. Contagem (Conferência)"
+                  : "1. Contagem de Inventário"
               } — ${countingInv.protocol}`
             : ""
         }
@@ -559,7 +853,7 @@ export function SuprimentosInventarioView() {
                   onChange={(e) => setModalSearch(e.target.value)}
                   onClear={() => setModalSearch("")}
                   leftIcon={<IconSearch size={14} />}
-                  placeholder="Buscar por código ou nome do material..."
+                  placeholder="Buscar por código, Cód. Solicitante ou nome..."
                   className="h-8 text-xs"
                 />
               </div>
@@ -694,14 +988,22 @@ export function SuprimentosInventarioView() {
                 <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código</th>
                 <th className="py-2.5 px-4 text-left whitespace-nowrap">Material</th>
                 <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">Controle</th>
-                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">Saldo Sistema</th>
+                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">Saldo Sistema</th>
+                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
+                  Saldo Solicitante
+                </th>
                 <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">Contagem Física</th>
-                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">Divergência</th>
+                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">Dif. Sistema</th>
+                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
+                  Dif. Solicitante
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {filteredCountedRows.map((r) => {
-                const diff = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
+                const reqQty = Number(r.requester_qty || 0);
+                const diffSys = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
+                const diffReq = Number(r.counted_qty || 0) - reqQty;
                 return (
                   <tr
                     key={r.material_id}
@@ -719,6 +1021,9 @@ export function SuprimentosInventarioView() {
                     <td className="py-2 px-4 text-right font-mono whitespace-nowrap">
                       {formatQty(r.expected_qty)}
                     </td>
+                    <td className="py-2 px-4 text-right font-mono whitespace-nowrap">
+                      {formatQty(reqQty)}
+                    </td>
                     <td className="py-2 px-4 text-right whitespace-nowrap">
                       <div className="inline-block w-36">
                         <ClearableInput
@@ -735,6 +1040,8 @@ export function SuprimentosInventarioView() {
                                       ...item,
                                       counted_qty: val,
                                       difference_qty: val - item.expected_qty,
+                                      requester_difference_qty:
+                                        val - Number(item.requester_qty || 0),
                                     }
                                   : item
                               )
@@ -746,14 +1053,25 @@ export function SuprimentosInventarioView() {
                     </td>
                     <td
                       className={`py-2 px-4 text-right font-mono font-bold whitespace-nowrap ${
-                        Math.abs(diff) <= 1e-6
+                        Math.abs(diffSys) <= 1e-6
                           ? "text-muted-foreground"
-                          : diff > 0
+                          : diffSys > 0
                             ? "text-emerald-600 dark:text-emerald-400"
                             : "text-destructive"
                       }`}
                     >
-                      {diff > 0 ? `+${formatQty(diff)}` : formatQty(diff)}
+                      {diffSys > 0 ? `+${formatQty(diffSys)}` : formatQty(diffSys)}
+                    </td>
+                    <td
+                      className={`py-2 px-4 text-right font-mono font-bold whitespace-nowrap ${
+                        Math.abs(diffReq) <= 1e-6
+                          ? "text-muted-foreground"
+                          : diffReq > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-destructive"
+                      }`}
+                    >
+                      {diffReq > 0 ? `+${formatQty(diffReq)}` : formatQty(diffReq)}
                     </td>
                   </tr>
                 );
