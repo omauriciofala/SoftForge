@@ -174,6 +174,15 @@ describe("SuprimentosMateriaisView — Código Principal por Solicitante", () =>
       screen.getByRole("button", { name: /Restaurar janela/i })
     ).toBeInTheDocument();
 
+    // Verifica que Descrição Completa do Material * é o 1º campo de texto do formulário no modal
+    const modalForm = document.getElementById("material-catalog-form");
+    expect(modalForm).not.toBeNull();
+    const formLabels = Array.from(modalForm!.querySelectorAll("label")).map((el) =>
+      el.textContent?.trim()
+    );
+    expect(formLabels[0]).toBe("Descrição Completa do Material *");
+    expect(formLabels[1]).toBe("Código SKU");
+
     // Verifica que ATFX200100 está como principal (1º) e ATFX200999 como secundário (2º)
     expect(
       screen.getByRole("button", {

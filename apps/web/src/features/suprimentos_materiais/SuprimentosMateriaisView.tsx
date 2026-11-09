@@ -605,8 +605,21 @@ export function SuprimentosMateriaisView() {
                   Identificação e Classificação do Material
                 </h4>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Códigos internos, descrição técnica completa, unidade e parâmetros de estoque.
+                  Descrição técnica completa, códigos internos, unidade e parâmetros de estoque.
                 </p>
+              </div>
+
+              <div>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
+                  Descrição Completa do Material *
+                </label>
+                <ClearableInput
+                  autoFocus
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onClear={() => setName("")}
+                  placeholder="Ex.: ONU GPON Dual Band AX3000 Gigabit"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -643,18 +656,6 @@ export function SuprimentosMateriaisView() {
                     placeholder="Ex.: ONU Wi-Fi 6"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">
-                  Descrição Completa do Material *
-                </label>
-                <ClearableInput
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onClear={() => setName("")}
-                  placeholder="Ex.: ONU GPON Dual Band AX3000 Gigabit"
-                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
