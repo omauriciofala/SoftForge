@@ -126,16 +126,22 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
         });
       }
 
-      const loginRes = await AXIOS_INSTANCE.post<{ access_token: string }>(
-        "/api/v1/auth/login",
-        {
-          email,
-          password,
-        }
-      );
+      const loginRes = await AXIOS_INSTANCE.post<{
+        access_token: string;
+        refresh_token?: string;
+      }>("/api/v1/auth/login", {
+        email,
+        password,
+      });
 
       const token = loginRes.data.access_token;
       localStorage.setItem("softforge_access_token", token);
+      if (loginRes.data.refresh_token) {
+        localStorage.setItem(
+          "softforge_refresh_token",
+          loginRes.data.refresh_token
+        );
+      }
 
       const meRes = await AXIOS_INSTANCE.get<User>("/api/v1/auth/me", {
         headers: { Authorization: `Bearer ${token}` },

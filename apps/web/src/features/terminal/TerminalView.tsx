@@ -33,6 +33,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, type FilterShortcutTab } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
+import { Modal } from "@/components/ui/modal";
 import {
   getDefaultTerminalCwd,
   SliceSettingsDrawer,
@@ -42,7 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
@@ -646,6 +647,57 @@ export const TerminalView: React.FC = () => {
     [updateSessionActivityState]
   );
 
+  // Confirmação ao fechar aba com bolinha Amarela (working) ou Vermelha (waiting_input)
+  const [pendingCloseSession, setPendingCloseSession] = useState<{
+    id: string;
+    label: string;
+    state: TerminalActivityState;
+    pid: number;
+  } | null>(null);
+
+  // Detecta se existe qualquer aba viva com bolinha diferente de Verde (Amarela = trabalhando ou Vermelha = aguardando interação)
+  const hasNonGreenTabs = useMemo(() => {
+    return sessions.some((s) => {
+      if (!s.is_alive) return false;
+      const st = sessionActivityStates[s.id] || s.activity_state || "idle";
+      return st === "working" || st === "waiting_input";
+    });
+  }, [sessions, sessionActivityStates]);
+
+  // Trava de sessão ocupada + Keep-Alive proativo de JWT + Proteção contra fechamento acidental da guia
+  useEffect(() => {
+    try {
+      if (hasNonGreenTabs) {
+        localStorage.setItem("softforge_terminal_busy_lock", "1");
+      } else {
+        localStorage.removeItem("softforge_terminal_busy_lock");
+      }
+    } catch {
+      // Ignora
+    }
+
+    if (!hasNonGreenTabs) {
+      return;
+    }
+
+    // Renova preventivamente o token JWT assim que entra em estado ocupado/aguardando e a cada 10 minutos
+    void refreshAccessTokenSilently();
+    const keepAliveTimer = window.setInterval(() => {
+      void refreshAccessTokenSilently();
+    }, 10 * 60 * 1000);
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    return () => {
+      window.clearInterval(keepAliveTimer);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [hasNonGreenTabs]);
+
   // Sessões visíveis de acordo com a fatia ativa (Hermes = hermes, Agy = agy, Console = host_bash/container_shell)
   const visibleSessions = useMemo(() => {
     if (activeSlice === "hermes") {
@@ -941,6 +993,7 @@ export const TerminalView: React.FC = () => {
       } catch {
         // Ignora erro caso já encerrada
       }
+      setPendingCloseSession(null);
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== sessionId);
         if (activeSessionId === sessionId) {
@@ -952,6 +1005,26 @@ export const TerminalView: React.FC = () => {
       });
     },
     [workspaceId, activeSessionId]
+  );
+
+  const requestCloseSession = useCallback(
+    (sess: TerminalSessionItem, fallbackIdx: number, e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      const effectiveState: TerminalActivityState = !sess.is_alive
+        ? "idle"
+        : sessionActivityStates[sess.id] || sess.activity_state || "idle";
+      if (effectiveState === "working" || effectiveState === "waiting_input") {
+        setPendingCloseSession({
+          id: sess.id,
+          label: formatDisplayTabLabel(sess, fallbackIdx),
+          state: effectiveState,
+          pid: sess.pid,
+        });
+        return;
+      }
+      void handleCloseSession(sess.id);
+    },
+    [sessionActivityStates, handleCloseSession]
   );
 
   const handleTriggerSnippet = useCallback(
@@ -1356,6 +1429,9 @@ export const TerminalView: React.FC = () => {
     };
 
     let isReplaying = false;
+    let sessionExitedNormally = false;
+    let isEffectDisposed = false;
+    let autoReconnectTimer: number | null = null;
     // eslint-disable-next-line no-control-regex
     const REPLAY_QUERY_RE = /\x1b\[>0?q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\]7501;\?(?:\x07|\x1b\\)|\x1b\[\?\d+\$p|\x1b\[0?c|\x1b\[\?u|\x1b\[6n|\x1b\[\?2026[hl]/g;
 
@@ -1431,6 +1507,7 @@ export const TerminalView: React.FC = () => {
             scheduleOutputSettleCheck(950);
           }
         } else if (msg.type === "exit") {
+          sessionExitedNormally = true;
           term.writeln(
             `\r\n\x1b[33m[Processo encerrado com código ${msg.exit_code ?? 0}]\x1b[0m`
           );
@@ -1451,6 +1528,20 @@ export const TerminalView: React.FC = () => {
 
     ws.onclose = () => {
       setWsStatus("disconnected");
+      if (!isEffectDisposed && !sessionExitedNormally) {
+        reconnectCounterRef.current += 1;
+        const delayMs = Math.min(5000, 1200 * reconnectCounterRef.current);
+        autoReconnectTimer = window.setTimeout(() => {
+          autoReconnectTimer = null;
+          if (isEffectDisposed || sessionExitedNormally) return;
+          void (async () => {
+            await refreshAccessTokenSilently();
+            if (!isEffectDisposed && !sessionExitedNormally) {
+              setReconnectTrigger((n) => n + 1);
+            }
+          })();
+        }, delayMs);
+      }
     };
 
     ws.onerror = () => {
@@ -1539,8 +1630,12 @@ export const TerminalView: React.FC = () => {
     }, 20000);
 
     return () => {
+      isEffectDisposed = true;
       window.clearInterval(pingTimer);
       window.removeEventListener("focus", onWindowFocus);
+      if (autoReconnectTimer !== null) {
+        window.clearTimeout(autoReconnectTimer);
+      }
       if (resizeRaf !== null) {
         window.cancelAnimationFrame(resizeRaf);
       }
@@ -2117,6 +2212,76 @@ export const TerminalView: React.FC = () => {
     );
   };
 
+  const renderCloseSessionConfirmModal = () => {
+    if (!pendingCloseSession) return null;
+    const isWorking = pendingCloseSession.state === "working";
+    const statusBadgeClass = isWorking
+      ? "border-amber-500/40 bg-amber-500/12 text-amber-600 dark:text-amber-400"
+      : "border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400";
+    const statusDotClass = isWorking ? "bg-amber-400" : "bg-rose-500";
+    const statusLabel = isWorking
+      ? "Trabalhando (Amarelo)"
+      : "Aguardando Interação (Vermelho)";
+
+    return (
+      <Modal
+        open={Boolean(pendingCloseSession)}
+        onClose={() => setPendingCloseSession(null)}
+        title={`Encerrar aba ${pendingCloseSession.label}?`}
+        subtitle="Sessão ativa com atividade pendente no terminal."
+        size="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPendingCloseSession(null)}
+              className="text-xs"
+            >
+              Manter Sessão Aberta
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                const targetId = pendingCloseSession.id;
+                setPendingCloseSession(null);
+                void handleCloseSession(targetId);
+              }}
+              className="text-xs"
+            >
+              Encerrar Mesmo Assim
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium",
+                statusBadgeClass
+              )}
+            >
+              <span className={cn("h-2 w-2 rounded-full animate-pulse", statusDotClass)} />
+              {statusLabel}
+            </span>
+            <span className="font-mono font-semibold text-foreground">
+              {pendingCloseSession.label}
+            </span>
+          </div>
+          <p className="text-muted-foreground leading-relaxed">
+            {isWorking
+              ? "O agente ou processo nesta aba ainda está executando comandos em tempo real. Encerrar agora interromperá imediatamente a execução em andamento."
+              : "Esta aba está aguardando uma resposta ou revisão sua no terminal. Encerrar agora descartará o estado atual da sessão."}
+          </p>
+        </div>
+      </Modal>
+    );
+  };
+
   // =========================================================================
   // RENDERIZAÇÃO DAS FATIAS 4 (`comandos`) e 5 (`perfis`)
   // =========================================================================
@@ -2672,7 +2837,7 @@ export const TerminalView: React.FC = () => {
                                     type="button"
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() => void handleCloseSession(sess.id)}
+                                    onClick={(e) => requestCloseSession(sess, idx, e)}
                                     className="h-7 px-2 text-xs text-destructive hover:bg-destructive/15"
                                   >
                                     <IconPower className="h-3.5 w-3.5" />
@@ -2693,6 +2858,7 @@ export const TerminalView: React.FC = () => {
 
         {/* Modal de Criação / Edição de Comando Rápido */}
         {renderSnippetModal()}
+        {renderCloseSessionConfirmModal()}
       </div>
     );
   }
@@ -2799,7 +2965,7 @@ export const TerminalView: React.FC = () => {
                 <span className="font-mono font-semibold">{tabLabel}</span>
                 <button
                   type="button"
-                  onClick={(e) => void handleCloseSession(sess.id, e)}
+                  onClick={(e) => requestCloseSession(sess, idx, e)}
                   className="ml-0.5 rounded p-0.5 text-muted-foreground opacity-70 hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
                   title={`Encerrar e fechar aba ${tabLabel}`}
                 >
@@ -2969,7 +3135,16 @@ export const TerminalView: React.FC = () => {
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => void handleCloseSession(activeSession.id)}
+              onClick={(e) =>
+                requestCloseSession(
+                  activeSession,
+                  Math.max(
+                    0,
+                    visibleSessions.findIndex((s) => s.id === activeSession.id)
+                  ),
+                  e
+                )
+              }
               className="h-7 w-7 p-0 text-destructive hover:bg-destructive/15 hover:text-destructive"
               title="Encerrar sessão"
               aria-label="Encerrar sessão"
@@ -3284,6 +3459,7 @@ export const TerminalView: React.FC = () => {
 
       {/* Modal de Criação / Edição de Comando Rápido também acessível direto do Emulador */}
       {renderSnippetModal()}
+      {renderCloseSessionConfirmModal()}
     </div>
   );
 };
