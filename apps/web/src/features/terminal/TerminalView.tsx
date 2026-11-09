@@ -71,6 +71,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
 };
 
 type TerminalProfileType = "hermes" | "agy" | "host_bash" | "container_shell";
+type TerminalActivityState = "idle" | "working" | "waiting_input";
 type TerminalSnippetCategory =
   | "guardrails"
   | "docker"
@@ -117,6 +118,7 @@ interface TerminalSessionItem {
   last_activity_at: number;
   attached_clients: number;
   execution_target: "host" | "container";
+  activity_state?: TerminalActivityState;
 }
 
 interface TerminalSnippetItem {
@@ -255,6 +257,90 @@ function formatDisplayTabLabel(
 ): string {
   const extracted = extractTabNumber(sess.title);
   return formatTabNumber(extracted ?? fallbackIndex + 1);
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_CLEAN_RE = /\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)/g;
+const WAITING_FOR_INTERACTION_RE =
+  /(?:\(Recommended\)|Select an option|Enter to select|Enter to confirm|Use arrow keys|Type your answer|Escolha uma op[çc][ãa]o|\[(?:y\/n|Y\/n|y\/N|s\/n|S\/n|s\/N)\]|\((?:y\/n|Y\/n|y\/N|s\/n|S\/n|s\/N)\)|(?:Allow|Approve|Confirm|Proceed)\b[^.\n]{0,60}\?|(?:Deseja continuar|Confirma)\b[^.\n]{0,60}\??|\[sudo\] password|Password:|Enter passphrase|passphrase for|Press Enter to continue|Pressione Enter)/i;
+const ACTIVE_SPINNER_RE =
+  /(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|(?:Thinking|Working|Executing|Generating|Running)\.{0,3}|Esc to interrupt|ctrl\+c to interrupt)/i;
+
+function stripAnsiForActivity(raw: string): string {
+  return (raw || "").replace(ANSI_ESCAPE_CLEAN_RE, "");
+}
+
+function detectWaitingForInteraction(
+  cleanTail: string,
+  profile: TerminalProfileType
+): boolean {
+  if (!cleanTail) return false;
+  const tail = cleanTail.slice(-1400);
+  if (WAITING_FOR_INTERACTION_RE.test(tail)) {
+    return true;
+  }
+  if (profile === "agy" || profile === "hermes") {
+    const meaningfulLines: string[] = [];
+    for (const rawLine of tail.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^[─━│┃╭╮╰╯┌┐└┘═║╔╗╚╝>•❯*>\s]+$/.test(line)) continue;
+      const lower = line.toLowerCase();
+      if (
+        lower.includes("shift+tab") ||
+        lower.includes("ctrl+c") ||
+        lower.includes("alt+") ||
+        lower.includes("/help") ||
+        lower.includes("type a message") ||
+        lower.includes("digite") ||
+        lower.includes("tokens") ||
+        lower.includes("context")
+      ) {
+        continue;
+      }
+      meaningfulLines.push(line);
+    }
+    const lastThree = meaningfulLines.slice(-3);
+    for (const candidate of lastThree) {
+      if (candidate.endsWith("?") && candidate.length > 8) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getTabStatusIndicatorProps(
+  isAlive: boolean,
+  activityState: TerminalActivityState,
+  pid: number
+): { dotClassName: string; statusTitle: string; statusShortLabel: string } {
+  if (!isAlive) {
+    return {
+      dotClassName: "bg-muted-foreground/50",
+      statusTitle: "Processo encerrado",
+      statusShortLabel: "Encerrado",
+    };
+  }
+  if (activityState === "working") {
+    return {
+      dotClassName: "bg-amber-500 animate-pulse ring-2 ring-amber-500/30",
+      statusTitle: `Trabalhando... (PID ${pid})`,
+      statusShortLabel: "Trabalhando",
+    };
+  }
+  if (activityState === "waiting_input") {
+    return {
+      dotClassName: "bg-red-500 animate-pulse ring-2 ring-red-500/35",
+      statusTitle: `Aguardando interação (PID ${pid})`,
+      statusShortLabel: "Aguardando interação",
+    };
+  }
+  return {
+    dotClassName: "bg-emerald-500",
+    statusTitle: `Liberado para usar (PID ${pid})`,
+    statusShortLabel: "Liberado para usar",
+  };
 }
 
 function decodeBase64Utf8(b64: string): Uint8Array {
@@ -499,6 +585,67 @@ export const TerminalView: React.FC = () => {
   const reconnectCounterRef = useRef<number>(0);
   const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
 
+  // Estado operacional dinâmico das bolinhas de cada aba:
+  // "idle" (Verde = liberado), "working" (Amarelo = trabalhando), "waiting_input" (Vermelho = aguardando interação)
+  const [sessionActivityStates, setSessionActivityStates] = useState<
+    Record<string, TerminalActivityState>
+  >({});
+  const sessionActivityMetaRef = useRef<
+    Record<
+      string,
+      {
+        lastEnterAt: number;
+        lastOutputAt: number;
+        lastBackendActivityAt: number;
+        tailSinceEnter: string;
+        wasWorkingInBackground: boolean;
+        latchedWaiting: boolean;
+      }
+    >
+  >({});
+  const activeSessionIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  const getOrInitActivityMeta = useCallback((sessionId: string) => {
+    let meta = sessionActivityMetaRef.current[sessionId];
+    if (!meta) {
+      meta = {
+        lastEnterAt: 0,
+        lastOutputAt: 0,
+        lastBackendActivityAt: 0,
+        tailSinceEnter: "",
+        wasWorkingInBackground: false,
+        latchedWaiting: false,
+      };
+      sessionActivityMetaRef.current[sessionId] = meta;
+    }
+    return meta;
+  }, []);
+
+  const updateSessionActivityState = useCallback(
+    (sessionId: string, nextState: TerminalActivityState) => {
+      setSessionActivityStates((prev) =>
+        prev[sessionId] === nextState ? prev : { ...prev, [sessionId]: nextState }
+      );
+    },
+    []
+  );
+
+  const acknowledgeTabSelection = useCallback(
+    (sessionId: string) => {
+      const meta = sessionActivityMetaRef.current[sessionId];
+      if (meta && meta.wasWorkingInBackground) {
+        meta.wasWorkingInBackground = false;
+        if (!meta.latchedWaiting) {
+          updateSessionActivityState(sessionId, "idle");
+        }
+      }
+    },
+    [updateSessionActivityState]
+  );
+
   // Sessões visíveis de acordo com a fatia ativa (Hermes = hermes, Agy = agy, Console = host_bash/container_shell)
   const visibleSessions = useMemo(() => {
     if (activeSlice === "hermes") {
@@ -595,6 +742,78 @@ export const TerminalView: React.FC = () => {
   useEffect(() => {
     void fetchCatalogSessionsAndSnippets();
   }, [fetchCatalogSessionsAndSnippets]);
+
+  // Polling leve em background para sincronizar o status (Verde / Amarelo / Vermelho) de todas as abas
+  useEffect(() => {
+    if (!workspaceId) return;
+    const pollTimer = window.setInterval(async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{ items: TerminalSessionItem[] }>(
+          `/api/v1/workspaces/${workspaceId}/terminal/sessions`
+        );
+        const list = normalizeSessionsSequentialTitles(res.data.items || []);
+        setSessions(list);
+        const currentActiveId = activeSessionIdRef.current;
+        setSessionActivityStates((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const sess of list) {
+            const meta = getOrInitActivityMeta(sess.id);
+            const isBg = sess.id !== currentActiveId;
+            const backendDelta =
+              meta.lastBackendActivityAt > 0 &&
+              sess.last_activity_at > meta.lastBackendActivityAt + 0.15;
+            meta.lastBackendActivityAt = Math.max(
+              meta.lastBackendActivityAt,
+              sess.last_activity_at
+            );
+
+            if (!sess.is_alive) {
+              if (next[sess.id] !== "idle") {
+                next[sess.id] = "idle";
+                changed = true;
+              }
+              continue;
+            }
+
+            if (isBg) {
+              if (sess.activity_state === "working" || backendDelta) {
+                meta.wasWorkingInBackground = true;
+                if (next[sess.id] !== "working") {
+                  next[sess.id] = "working";
+                  changed = true;
+                }
+              } else if (
+                sess.activity_state === "waiting_input" ||
+                meta.wasWorkingInBackground ||
+                meta.latchedWaiting
+              ) {
+                if (sess.activity_state === "waiting_input") {
+                  meta.latchedWaiting = true;
+                }
+                if (next[sess.id] !== "waiting_input") {
+                  next[sess.id] = "waiting_input";
+                  changed = true;
+                }
+              } else if (!next[sess.id]) {
+                next[sess.id] = "idle";
+                changed = true;
+              }
+            } else if (!next[sess.id]) {
+              next[sess.id] = sess.activity_state || "idle";
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      } catch {
+        // Ignora falhas transitórias de rede no polling silencioso
+      }
+    }, 2200);
+    return () => {
+      window.clearInterval(pollTimer);
+    };
+  }, [workspaceId, getOrInitActivityMeta]);
 
   useEffect(() => {
     const onSliceSettingsUpdated = (e: Event) => {
@@ -781,6 +1000,15 @@ export const TerminalView: React.FC = () => {
           }
         );
 
+        if (executeImmediately) {
+          const meta = getOrInitActivityMeta(targetSession.id);
+          meta.lastEnterAt = Date.now();
+          meta.tailSinceEnter = "";
+          meta.latchedWaiting = false;
+          meta.wasWorkingInBackground = false;
+          updateSessionActivityState(targetSession.id, "working");
+        }
+
         setActiveSessionId(targetSession.id);
         navigate(getSliceRouteForProfile(targetSession.profile));
       } catch (err: unknown) {
@@ -792,7 +1020,16 @@ export const TerminalView: React.FC = () => {
         setIsRunningSnippetId(null);
       }
     },
-    [workspaceId, activeSessionId, sessions, handleSpawnSession, navigate]
+    [
+      workspaceId,
+      activeSessionId,
+      sessions,
+      handleSpawnSession,
+      navigate,
+      resolveDefaultCwdForProfile,
+      getOrInitActivityMeta,
+      updateSessionActivityState,
+    ]
   );
 
   const openCreateSnippetModal = useCallback(
@@ -1022,8 +1259,51 @@ export const TerminalView: React.FC = () => {
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
+    let outputSettleTimer: number | null = null;
+    let currentSessionProfile: TerminalProfileType =
+      getDefaultProfileForSlice(activeSlice);
+
+    const scheduleOutputSettleCheck = (delayMs = 950) => {
+      if (outputSettleTimer !== null) {
+        window.clearTimeout(outputSettleTimer);
+      }
+      outputSettleTimer = window.setTimeout(() => {
+        outputSettleTimer = null;
+        const meta = getOrInitActivityMeta(activeSessionId);
+        const elapsedSinceOutput = Date.now() - meta.lastOutputAt;
+        if (detectWaitingForInteraction(meta.tailSinceEnter, currentSessionProfile)) {
+          meta.latchedWaiting = true;
+          updateSessionActivityState(activeSessionId, "waiting_input");
+          return;
+        }
+        if (
+          ACTIVE_SPINNER_RE.test(meta.tailSinceEnter.slice(-400)) &&
+          elapsedSinceOutput < 8000
+        ) {
+          updateSessionActivityState(activeSessionId, "working");
+          scheduleOutputSettleCheck(1100);
+          return;
+        }
+        meta.latchedWaiting = false;
+        updateSessionActivityState(activeSessionId, "idle");
+      }, delayMs);
+    };
+
     const sendInputOverWs = (text: string) => {
       if (!text || ws.readyState !== WebSocket.OPEN) return;
+      const meta = getOrInitActivityMeta(activeSessionId);
+      meta.wasWorkingInBackground = false;
+      if (text.includes("\r") || text.includes("\n")) {
+        meta.lastEnterAt = Date.now();
+        meta.tailSinceEnter = "";
+        meta.latchedWaiting = false;
+        updateSessionActivityState(activeSessionId, "working");
+        scheduleOutputSettleCheck(2200);
+      } else if (meta.latchedWaiting) {
+        meta.latchedWaiting = false;
+        updateSessionActivityState(activeSessionId, "working");
+        scheduleOutputSettleCheck(1400);
+      }
       ws.send(
         JSON.stringify({
           type: "input",
@@ -1104,6 +1384,7 @@ export const TerminalView: React.FC = () => {
           }
           if (msg.session) {
             const updatedSession = msg.session;
+            currentSessionProfile = updatedSession.profile;
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === updatedSession.id
@@ -1118,11 +1399,36 @@ export const TerminalView: React.FC = () => {
               )
             );
           }
+          const replayClean = stripAnsiForActivity(rawReplay);
+          const meta = getOrInitActivityMeta(activeSessionId);
+          meta.wasWorkingInBackground = false;
+          meta.tailSinceEnter = replayClean.slice(-1400);
+          if (detectWaitingForInteraction(meta.tailSinceEnter, currentSessionProfile)) {
+            meta.latchedWaiting = true;
+            updateSessionActivityState(activeSessionId, "waiting_input");
+          } else {
+            meta.latchedWaiting = false;
+            updateSessionActivityState(activeSessionId, "idle");
+          }
         } else if (msg.type === "output") {
+          let decodedChunk = "";
           if (msg.data_b64) {
-            term.write(decodeBase64Utf8(msg.data_b64));
+            const bytes = decodeBase64Utf8(msg.data_b64);
+            term.write(bytes);
+            decodedChunk = new TextDecoder("utf-8").decode(bytes);
           } else if (msg.data) {
             term.write(msg.data);
+            decodedChunk = msg.data;
+          }
+          const cleanChunk = stripAnsiForActivity(decodedChunk);
+          if (cleanChunk.trim().length > 0) {
+            const meta = getOrInitActivityMeta(activeSessionId);
+            meta.lastOutputAt = Date.now();
+            meta.tailSinceEnter = (meta.tailSinceEnter + "\n" + cleanChunk).slice(
+              -1800
+            );
+            updateSessionActivityState(activeSessionId, "working");
+            scheduleOutputSettleCheck(950);
           }
         } else if (msg.type === "exit") {
           term.writeln(
@@ -1241,6 +1547,9 @@ export const TerminalView: React.FC = () => {
       if (compositionTimer !== null) {
         window.clearTimeout(compositionTimer);
       }
+      if (outputSettleTimer !== null) {
+        window.clearTimeout(outputSettleTimer);
+      }
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       container.removeEventListener("keydown", imeCompositionGuard, true);
       themeMutationObserver.disconnect();
@@ -1257,20 +1566,44 @@ export const TerminalView: React.FC = () => {
       fitAddonRef.current = null;
       wsRef.current = null;
     };
-  }, [isEmulatorSlice, workspaceId, activeSessionId, reconnectTrigger]);
+  }, [
+    isEmulatorSlice,
+    workspaceId,
+    activeSessionId,
+    reconnectTrigger,
+    activeSlice,
+    getOrInitActivityMeta,
+    updateSessionActivityState,
+  ]);
 
-  const sendRawInput = useCallback((raw: string) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: "input",
-          data_b64: encodeUtf8Base64(raw),
-        })
-      );
-      xtermRef.current?.focus();
-    }
-  }, []);
+  const sendRawInput = useCallback(
+    (raw: string) => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        if (activeSessionId) {
+          const meta = getOrInitActivityMeta(activeSessionId);
+          meta.wasWorkingInBackground = false;
+          if (raw.includes("\r") || raw.includes("\n")) {
+            meta.lastEnterAt = Date.now();
+            meta.tailSinceEnter = "";
+            meta.latchedWaiting = false;
+            updateSessionActivityState(activeSessionId, "working");
+          } else if (meta.latchedWaiting) {
+            meta.latchedWaiting = false;
+            updateSessionActivityState(activeSessionId, "working");
+          }
+        }
+        ws.send(
+          JSON.stringify({
+            type: "input",
+            data_b64: encodeUtf8Base64(raw),
+          })
+        );
+        xtermRef.current?.focus();
+      }
+    },
+    [activeSessionId, getOrInitActivityMeta, updateSessionActivityState]
+  );
 
   const handleCopySelection = useCallback(async () => {
     const sel = xtermRef.current?.getSelection() || "";
@@ -2282,17 +2615,26 @@ export const TerminalView: React.FC = () => {
                         {sessions.map((sess, idx) => {
                           const IconComp = getProfileIcon(sess.profile);
                           const tabLabel = formatDisplayTabLabel(sess, idx);
+                          const effectiveState: TerminalActivityState =
+                            sessionActivityStates[sess.id] ||
+                            sess.activity_state ||
+                            "idle";
+                          const { dotClassName, statusTitle } =
+                            getTabStatusIndicatorProps(
+                              sess.is_alive,
+                              effectiveState,
+                              sess.pid
+                            );
                           return (
                             <tr key={sess.id} className="hover:bg-muted/30">
                               <td className="px-4 py-2.5 font-semibold text-foreground">
                                 <span className="inline-flex items-center gap-2 font-mono">
                                   <span
                                     className={cn(
-                                      "h-2 w-2 rounded-full",
-                                      sess.is_alive
-                                        ? "bg-emerald-500"
-                                        : "bg-muted-foreground/50"
+                                      "h-2 w-2 rounded-full transition-colors",
+                                      dotClassName
                                     )}
+                                    title={statusTitle}
                                   />
                                   {tabLabel}
                                 </span>
@@ -2411,12 +2753,20 @@ export const TerminalView: React.FC = () => {
           {visibleSessions.map((sess, idx) => {
             const isSelected = sess.id === activeSessionId;
             const tabLabel = formatDisplayTabLabel(sess, idx);
+            const effectiveState: TerminalActivityState =
+              sessionActivityStates[sess.id] || sess.activity_state || "idle";
+            const { dotClassName, statusTitle } = getTabStatusIndicatorProps(
+              sess.is_alive,
+              effectiveState,
+              sess.pid
+            );
             return (
               <div
                 key={sess.id}
                 role="button"
                 tabIndex={0}
                 onClick={() => {
+                  acknowledgeTabSelection(sess.id);
                   setActiveSessionId(sess.id);
                   window.requestAnimationFrame(() => {
                     xtermRef.current?.focus();
@@ -2425,6 +2775,7 @@ export const TerminalView: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
+                    acknowledgeTabSelection(sess.id);
                     setActiveSessionId(sess.id);
                     window.requestAnimationFrame(() => {
                       xtermRef.current?.focus();
@@ -2440,10 +2791,10 @@ export const TerminalView: React.FC = () => {
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full",
-                    sess.is_alive ? "bg-emerald-500" : "bg-muted-foreground/50"
+                    "h-2 w-2 rounded-full transition-colors",
+                    dotClassName
                   )}
-                  title={sess.is_alive ? `Ativo (PID ${sess.pid})` : "Processo encerrado"}
+                  title={statusTitle}
                 />
                 <span className="font-mono font-semibold">{tabLabel}</span>
                 <button

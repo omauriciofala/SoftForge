@@ -23,6 +23,7 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect, status
 
 from src.config import settings
 from src.slices.terminal.schemas import (
+    TerminalActivityState,
     TerminalAllowedCwd,
     TerminalCatalogResponse,
     TerminalProfileInfo,
@@ -122,6 +123,183 @@ def _set_winsize(fd: int, rows: int, cols: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, winsize)
 
 
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)"
+)
+_WAITING_INPUT_RE = re.compile(
+    r"(?:"
+    r"\(Recommended\)|"
+    r"Select an option|Enter to select|Enter to confirm|Use arrow keys|Type your answer|Escolha uma op[çc][ãa]o|"
+    r"\[(?:y/n|Y/n|y/N|s/n|S/n|s/N)\]|\((?:y/n|Y/n|y/N|s/n|S/n|s/N)\)|"
+    r"(?:Allow|Approve|Confirm|Proceed)\b[^.\n]{0,60}\?|"
+    r"(?:Deseja continuar|Confirma)\b[^.\n]{0,60}\??|"
+    r"\[sudo\] password|Password:|Enter passphrase|passphrase for|"
+    r"Press Enter to continue|Pressione Enter"
+    r")",
+    re.IGNORECASE,
+)
+_SPINNER_RE = re.compile(
+    r"(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|(?:Thinking|Working|Executing|Generating|Running)\.{0,3}|Esc to interrupt|ctrl\+c to interrupt)",
+    re.IGNORECASE,
+)
+
+
+def strip_ansi_sequences(raw_text: str) -> str:
+    return _ANSI_ESCAPE_RE.sub("", raw_text or "")
+
+
+def detect_waiting_for_interaction(clean_tail: str, profile: str = "host_bash") -> bool:
+    if not clean_tail:
+        return False
+    tail = clean_tail[-1400:]
+    if _WAITING_INPUT_RE.search(tail):
+        return True
+    if profile in ("agy", "hermes"):
+        meaningful_lines: list[str] = []
+        for raw_line in tail.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            # Ignora bordas de caixa TUI, linhas de status ou prompt vazio
+            if all(ch in "─━│┃╭╮╰╯┌┐└┘═║╔╗╚╝>•❯*> " for ch in line):
+                continue
+            lower = line.lower()
+            if any(
+                tok in lower
+                for tok in (
+                    "shift+tab",
+                    "ctrl+c",
+                    "alt+",
+                    "/help",
+                    "type a message",
+                    "digite",
+                    "tokens",
+                    "context",
+                )
+            ):
+                continue
+            meaningful_lines.append(line)
+        for candidate in meaningful_lines[-3:]:
+            if candidate.endswith("?") and len(candidate) > 8:
+                return True
+    return False
+
+
+@dataclass
+class SessionActivityTracker:
+    last_enter_at: float = 0.0
+    last_output_at: float = 0.0
+    last_seen_bridge_activity: float = 0.0
+    tail_since_enter: str = ""
+    latched_waiting: bool = False
+
+
+_session_activity_trackers: dict[str, SessionActivityTracker] = {}
+
+
+def _get_activity_tracker(session_id: str) -> SessionActivityTracker:
+    tracker = _session_activity_trackers.get(session_id)
+    if tracker is None:
+        tracker = SessionActivityTracker()
+        _session_activity_trackers[session_id] = tracker
+    return tracker
+
+
+def _record_session_input(session_id: str, raw_bytes: bytes) -> None:
+    if not raw_bytes:
+        return
+    tracker = _get_activity_tracker(session_id)
+    now = time.time()
+    if b"\r" in raw_bytes or b"\n" in raw_bytes:
+        tracker.last_enter_at = now
+        tracker.tail_since_enter = ""
+        tracker.latched_waiting = False
+    elif tracker.latched_waiting:
+        tracker.latched_waiting = False
+        tracker.last_enter_at = now
+
+
+def _record_session_output(session_id: str, raw_bytes: bytes, profile: str) -> None:
+    if not raw_bytes:
+        return
+    tracker = _get_activity_tracker(session_id)
+    tracker.last_output_at = time.time()
+    cleaned = strip_ansi_sequences(raw_bytes.decode("utf-8", errors="replace"))
+    if cleaned.strip():
+        combined = (tracker.tail_since_enter + "\n" + cleaned)[-2000:]
+        tracker.tail_since_enter = combined
+        tracker.latched_waiting = detect_waiting_for_interaction(combined, profile)
+
+
+def compute_session_activity_state(
+    *,
+    session_id: str,
+    profile: str,
+    is_alive: bool,
+    last_activity_at: float,
+    created_at: float,
+    master_fd: int | None = None,
+    pid: int | None = None,
+    bridge_state: str | None = None,
+) -> TerminalActivityState:
+    if not is_alive:
+        return "idle"
+
+    tracker = _get_activity_tracker(session_id)
+    now = time.time()
+
+    if (
+        tracker.last_seen_bridge_activity > 0
+        and last_activity_at > tracker.last_seen_bridge_activity + 0.05
+    ):
+        tracker.last_output_at = max(tracker.last_output_at, last_activity_at)
+    tracker.last_seen_bridge_activity = max(
+        tracker.last_seen_bridge_activity, last_activity_at
+    )
+
+    # Verifica se há subprocesso em foreground no PTY local (ex.: comando rodando no bash)
+    has_fg_subproc = False
+    if master_fd is not None and pid is not None:
+        try:
+            fg_pgid = os.tcgetpgrp(master_fd)
+            if fg_pgid > 0 and fg_pgid != pid:
+                has_fg_subproc = True
+        except OSError:
+            pass
+
+    recent_output = (now - tracker.last_output_at) < 1.8 or (
+        now - last_activity_at < 1.8 and (now - created_at) > 2.5
+    )
+    recent_enter = (
+        tracker.last_enter_at > 0
+        and (now - tracker.last_enter_at) < 6.0
+        and tracker.last_output_at <= tracker.last_enter_at + 0.2
+    )
+    has_active_spinner = (
+        bool(tracker.tail_since_enter)
+        and bool(_SPINNER_RE.search(tracker.tail_since_enter[-400:]))
+        and (now - tracker.last_output_at) < 8.0
+    )
+
+    if bridge_state in ("working", "waiting_input"):
+        if bridge_state == "waiting_input" and not recent_enter:
+            return "waiting_input"
+        if bridge_state == "working":
+            return "working"
+
+    if tracker.latched_waiting and (now - tracker.last_output_at) >= 0.6:
+        return "waiting_input"
+
+    if recent_output or recent_enter or has_active_spinner or has_fg_subproc:
+        return "working"
+
+    if detect_waiting_for_interaction(tracker.tail_since_enter, profile):
+        tracker.latched_waiting = True
+        return "waiting_input"
+
+    return "idle"
+
+
 @dataclass
 class LocalPtySession:
     session_id: str
@@ -158,6 +336,16 @@ class LocalPtySession:
             return False
 
     def to_response(self) -> TerminalSessionResponse:
+        alive = self.is_alive
+        state = compute_session_activity_state(
+            session_id=self.session_id,
+            profile=self.profile,
+            is_alive=alive,
+            last_activity_at=self.last_activity_at,
+            created_at=self.created_at,
+            master_fd=self.master_fd if not self.closed else None,
+            pid=self.pid,
+        )
         return TerminalSessionResponse(
             id=self.session_id,
             workspace_id=self.workspace_id,
@@ -169,12 +357,13 @@ class LocalPtySession:
             cols=self.cols,
             rows=self.rows,
             pid=self.pid,
-            is_alive=self.is_alive,
+            is_alive=alive,
             exit_code=self.exit_code,
             created_at=self.created_at,
             last_activity_at=self.last_activity_at,
             attached_clients=len(self.subscribers),
             execution_target="container",
+            activity_state=state,
         )
 
 
@@ -319,6 +508,7 @@ class LocalPtyManager:
         if chunk:
             sess.last_activity_at = time.time()
             sess.buffer.append(chunk)
+            _record_session_output(sess.session_id, chunk, sess.profile)
             frame = {
                 "type": "output",
                 "data": chunk.decode("utf-8", errors="replace"),
@@ -350,6 +540,7 @@ class LocalPtyManager:
     async def write_all(self, sess: LocalPtySession, data: bytes) -> None:
         if not data or sess.closed or not sess.is_alive:
             return
+        _record_session_input(sess.session_id, data)
         view = memoryview(data)
         offset = 0
         retries = 0
@@ -471,10 +662,26 @@ async def list_terminal_sessions(workspace_id: uuid.UUID) -> list[TerminalSessio
     bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=2.0)
     if bridge_res and bridge_res.get("ok"):
         for raw in bridge_res.get("sessions", []):
+            raw_copy = dict(raw)
+            sid = str(raw_copy.get("id", ""))
+            prof = str(raw_copy.get("profile", "host_bash"))
+            alive = bool(raw_copy.get("is_alive", True))
+            last_act = float(raw_copy.get("last_activity_at", 0.0))
+            created = float(raw_copy.get("created_at", 0.0))
+            bridge_state = raw_copy.pop("activity_state", None)
+            state = compute_session_activity_state(
+                session_id=sid,
+                profile=prof,
+                is_alive=alive,
+                last_activity_at=last_act,
+                created_at=created,
+                bridge_state=bridge_state,
+            )
             results.append(
                 TerminalSessionResponse(
-                    **raw,
+                    **raw_copy,
                     execution_target="host",
+                    activity_state=state,
                 )
             )
 
@@ -740,7 +947,10 @@ async def _stream_host_bridge_pty(
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
+    session_profile = str(first_msg.get("session", {}).get("profile", "host_bash"))
     raw_replay = base64.b64decode(first_msg.get("data_b64", ""))
+    if raw_replay:
+        _record_session_output(session_id, raw_replay[-2048:], session_profile)
     await websocket.send_json(
         {
             "type": "replay",
@@ -760,6 +970,7 @@ async def _stream_host_bridge_pty(
             if ftype == "output":
                 b64 = frame.get("data_b64", "")
                 raw = base64.b64decode(b64)
+                _record_session_output(session_id, raw, session_profile)
                 await websocket.send_json(
                     {
                         "type": "output",
@@ -780,10 +991,11 @@ async def _stream_host_bridge_pty(
             if mtype == "input":
                 if "data_b64" in msg:
                     b64 = msg["data_b64"]
+                    raw_in = base64.b64decode(b64)
                 else:
-                    b64 = base64.b64encode(
-                        str(msg.get("data", "")).encode("utf-8")
-                    ).decode("ascii")
+                    raw_in = str(msg.get("data", "")).encode("utf-8")
+                    b64 = base64.b64encode(raw_in).decode("ascii")
+                _record_session_input(session_id, raw_in)
                 writer.write(
                     (json.dumps({"type": "input", "data_b64": b64}) + "\n").encode("utf-8")
                 )
@@ -1208,6 +1420,7 @@ async def send_terminal_session_input(
             if first_line:
                 first_msg = json.loads(first_line.decode("utf-8"))
                 if first_msg.get("ok"):
+                    _record_session_input(session_id, raw_bytes)
                     b64 = base64.b64encode(raw_bytes).decode("ascii")
                     writer.write(
                         (json.dumps({"type": "input", "data_b64": b64}) + "\n").encode(
