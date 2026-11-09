@@ -4,7 +4,7 @@ import {
   hydrateUserTableColumnsConfig,
   type StoredColumnState,
 } from "@/components/ui/column-selector";
-import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 
 export interface User {
   id: string;
@@ -36,8 +36,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const applyUserSession = (userData: User | null) => {
     setUser(userData);
     if (userData) {
+      try {
+        sessionStorage.setItem("softforge_cached_user", JSON.stringify(userData));
+      } catch {
+        // Ignora
+      }
       hydrateUserTableColumnsConfig(userData.id, userData.table_columns_config);
     } else {
+      try {
+        sessionStorage.removeItem("softforge_cached_user");
+      } catch {
+        // Ignora
+      }
       clearUserTableColumnsConfig();
     }
   };
@@ -47,6 +57,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await AXIOS_INSTANCE.get<User>("/api/v1/auth/me");
       applyUserSession(res.data);
     } catch {
+      const isTerminalBusy =
+        localStorage.getItem("softforge_terminal_busy_lock") === "1";
+      if (isTerminalBusy) {
+        const refreshed = await refreshAccessTokenSilently();
+        if (refreshed) {
+          try {
+            const retryRes = await AXIOS_INSTANCE.get<User>("/api/v1/auth/me", {
+              headers: { Authorization: `Bearer ${refreshed}` },
+            });
+            applyUserSession(retryRes.data);
+            return;
+          } catch {
+            // Mantém sessão em cache abaixo enquanto terminal estiver trabalhando/aguardando
+          }
+        }
+        try {
+          const cachedRaw = sessionStorage.getItem("softforge_cached_user");
+          if (cachedRaw) {
+            const cachedUser = JSON.parse(cachedRaw) as User;
+            if (cachedUser?.id) {
+              setUser((prev) => prev || cachedUser);
+              return;
+            }
+          }
+        } catch {
+          // Ignora
+        }
+      }
       localStorage.removeItem("softforge_access_token");
       applyUserSession(null);
     } finally {
@@ -68,6 +106,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await AXIOS_INSTANCE.post("/api/v1/auth/logout");
     } finally {
       localStorage.removeItem("softforge_access_token");
+      localStorage.removeItem("softforge_refresh_token");
+      localStorage.removeItem("softforge_terminal_busy_lock");
       applyUserSession(null);
     }
   };

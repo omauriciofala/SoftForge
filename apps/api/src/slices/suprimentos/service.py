@@ -36,6 +36,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryCreate,
     SuprimentosInventoryRead,
     SuprimentosInventoryUpdateCount,
+    SuprimentosInventoryUpdateRequesterBalance,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
     SuprimentosMaterialUpdate,
@@ -222,6 +223,33 @@ class SuprimentosService:
                 d_item.code = ""
             await db.commit()
 
+        # Propaga automaticamente requester_person_id na árvore P1 -> P2 -> P3 quando ausente nos filhos
+        all_ws_depots = list(
+            (
+                await db.execute(
+                    select(SuprimentosDepot).where(
+                        SuprimentosDepot.workspace_id == workspace_id
+                    )
+                )
+            ).scalars()
+        )
+        if all_ws_depots:
+            ws_depot_map = {d.id: d for d in all_ws_depots}
+            inherited_changed = False
+            for d_item in all_ws_depots:
+                if d_item.requester_person_id is None and d_item.parent_id:
+                    curr = ws_depot_map.get(d_item.parent_id)
+                    visited: set[uuid.UUID] = {d_item.id}
+                    while curr is not None and curr.id not in visited:
+                        visited.add(curr.id)
+                        if curr.requester_person_id is not None:
+                            d_item.requester_person_id = curr.requester_person_id
+                            inherited_changed = True
+                            break
+                        curr = ws_depot_map.get(curr.parent_id) if curr.parent_id else None
+            if inherited_changed:
+                await db.commit()
+
     # =====================================================================
     # Helpers internos de saldo por depósito
     # =====================================================================
@@ -260,6 +288,135 @@ class SuprimentosService:
         bal.applied_ram_qty = max(0.0, round(float(bal.applied_ram_qty or 0.0) + applied_ram_delta, 4))
         bal.updated_at = datetime.now(UTC)
         return bal
+
+    def _resolve_depot_requester_info(
+        self,
+        depot_id: uuid.UUID,
+        depot_map: dict[uuid.UUID, SuprimentosDepot],
+        person_map: dict[uuid.UUID, PessoasPerson],
+    ) -> tuple[uuid.UUID | None, str | None]:
+        visited: set[uuid.UUID] = set()
+        curr = depot_map.get(depot_id)
+        p1_fallback_name: str | None = None
+        while curr is not None and curr.id not in visited:
+            visited.add(curr.id)
+            if curr.position_level == 1 and curr.name:
+                p1_fallback_name = curr.name
+            if curr.requester_person_id and curr.requester_person_id in person_map:
+                p_obj = person_map[curr.requester_person_id]
+                return curr.requester_person_id, (p_obj.profile_name or p_obj.name)
+            curr = depot_map.get(curr.parent_id) if curr.parent_id else None
+        return None, p1_fallback_name
+
+    def _resolve_material_requester_code(
+        self,
+        material: SuprimentosMaterial | None,
+        depot_id: uuid.UUID,
+        depot_map: dict[uuid.UUID, SuprimentosDepot],
+        person_map: dict[uuid.UUID, PessoasPerson],
+        strict_for_depot_requester: bool = False,
+    ) -> str:
+        if material is None or not material.requester_codes:
+            return ""
+        req_person_ids: set[str] = set()
+        req_names: set[str] = set()
+        visited: set[uuid.UUID] = set()
+        curr = depot_map.get(depot_id)
+        while curr is not None and curr.id not in visited:
+            visited.add(curr.id)
+            if curr.requester_person_id:
+                req_person_ids.add(str(curr.requester_person_id))
+                p_obj = person_map.get(curr.requester_person_id)
+                if p_obj:
+                    if p_obj.name:
+                        req_names.add(p_obj.name.strip().lower())
+                    if p_obj.profile_name:
+                        req_names.add(p_obj.profile_name.strip().lower())
+            if curr.position_level == 1 and curr.name:
+                req_names.add(curr.name.strip().lower())
+            curr = depot_map.get(curr.parent_id) if curr.parent_id else None
+
+        first_non_empty = ""
+        for rc in list(material.requester_codes or []):
+            if not isinstance(rc, dict):
+                continue
+            c_val = str(rc.get("code") or "").strip()
+            if not c_val:
+                continue
+            if not first_non_empty:
+                first_non_empty = c_val
+            rc_pid = str(rc.get("requester_person_id") or "").strip()
+            rc_name = str(rc.get("requester_name") or "").strip().lower()
+            if (rc_pid and rc_pid in req_person_ids) or (rc_name and rc_name in req_names):
+                return c_val
+        if strict_for_depot_requester and (req_person_ids or req_names):
+            return ""
+        return first_non_empty
+
+    def _enrich_inventory_snapshot(
+        self,
+        inv: SuprimentosInventory,
+        mat_map: dict[uuid.UUID, SuprimentosMaterial],
+        depot_map: dict[uuid.UUID, SuprimentosDepot],
+        person_map: dict[uuid.UUID, PessoasPerson],
+    ) -> list[dict[str, Any]]:
+        req_id, _ = self._resolve_depot_requester_info(inv.depot_id, depot_map, person_map)
+        has_requester_bound_materials = False
+        if req_id is not None:
+            for m_item in mat_map.values():
+                if self._resolve_material_requester_code(
+                    m_item,
+                    inv.depot_id,
+                    depot_map,
+                    person_map,
+                    strict_for_depot_requester=True,
+                ):
+                    has_requester_bound_materials = True
+                    break
+
+        enriched: list[dict[str, Any]] = []
+        for row in list(inv.items_snapshot or []):
+            mat_id_str = str(row.get("material_id", ""))
+            mat_obj: SuprimentosMaterial | None = None
+            try:
+                mat_obj = mat_map.get(uuid.UUID(mat_id_str))
+            except ValueError:
+                mat_obj = None
+            req_code = str(row.get("requester_code") or "").strip()
+            if not req_code and mat_obj is not None:
+                req_code = self._resolve_material_requester_code(
+                    mat_obj,
+                    inv.depot_id,
+                    depot_map,
+                    person_map,
+                    strict_for_depot_requester=has_requester_bound_materials,
+                )
+            if has_requester_bound_materials and not req_code:
+                continue
+            expected = float(row.get("expected_qty", 0.0))
+            requester_qty = float(row.get("requester_qty", 0.0))
+            counted = float(row.get("counted_qty", 0.0))
+            diff_sys = round(counted - expected, 4)
+            diff_req = round(counted - requester_qty, 4)
+            enriched.append(
+                {
+                    **row,
+                    "requester_code": req_code,
+                    "expected_qty": expected,
+                    "requester_qty": requester_qty,
+                    "counted_qty": counted,
+                    "difference_qty": diff_sys,
+                    "requester_difference_qty": diff_req,
+                }
+            )
+        enriched.sort(
+            key=lambda item: (
+                0 if str(item.get("requester_code") or "").strip() else 1,
+                str(item.get("requester_code") or "").strip().upper(),
+                str(item.get("code") or "").strip().upper(),
+            )
+        )
+        return enriched
 
     # =====================================================================
     # Bootstrap Consolidado
@@ -525,13 +682,12 @@ class SuprimentosService:
                 responsible_person_name=person_map[d.responsible_person_id].name
                 if d.responsible_person_id in person_map
                 else None,
-                requester_person_id=d.requester_person_id,
-                requester_person_name=(
-                    person_map[d.requester_person_id].profile_name
-                    or person_map[d.requester_person_id].name
-                )
-                if d.requester_person_id in person_map
-                else None,
+                requester_person_id=self._resolve_depot_requester_info(
+                    d.id, depot_map, person_map
+                )[0],
+                requester_person_name=self._resolve_depot_requester_info(
+                    d.id, depot_map, person_map
+                )[1],
                 owner_type=d.owner_type,
                 zip_code=d.zip_code,
                 street=d.street,
@@ -765,37 +921,46 @@ class SuprimentosService:
             for sr in serials
         ]
 
-        inventories_read = [
-            SuprimentosInventoryRead(
-                id=inv.id,
-                workspace_id=inv.workspace_id,
-                protocol=inv.protocol,
-                depot_id=inv.depot_id,
-                depot_code=depot_map[inv.depot_id].code if inv.depot_id in depot_map else "DEP",
-                depot_name=depot_map[inv.depot_id].name
-                if inv.depot_id in depot_map
-                else "Depósito",
-                responsible_person_id=inv.responsible_person_id,
-                responsible_person_name=person_map[inv.responsible_person_id].name
-                if inv.responsible_person_id in person_map
-                else None,
-                inventory_date=inv.inventory_date,
-                closed_at=inv.closed_at,
-                status=inv.status,
-                is_unified=inv.is_unified,
-                material_total=inv.material_total,
-                material_counted=inv.material_counted,
-                divergent_items=inv.divergent_items,
-                serial_total=inv.serial_total,
-                serial_counted=inv.serial_counted,
-                divergent_serials=inv.divergent_serials,
-                items_snapshot=list(inv.items_snapshot or []),
-                notes=inv.notes,
-                created_at=inv.created_at,
-                updated_at=inv.updated_at,
+        inventories_read: list[SuprimentosInventoryRead] = []
+        for inv in inventories:
+            inv_req_id, inv_req_name = self._resolve_depot_requester_info(
+                inv.depot_id, depot_map, person_map
             )
-            for inv in inventories
-        ]
+            enriched_snap = self._enrich_inventory_snapshot(
+                inv, mat_map, depot_map, person_map
+            )
+            inventories_read.append(
+                SuprimentosInventoryRead(
+                    id=inv.id,
+                    workspace_id=inv.workspace_id,
+                    protocol=inv.protocol,
+                    depot_id=inv.depot_id,
+                    depot_code=depot_map[inv.depot_id].code if inv.depot_id in depot_map else "DEP",
+                    depot_name=depot_map[inv.depot_id].name
+                    if inv.depot_id in depot_map
+                    else "Depósito",
+                    requester_person_id=inv_req_id,
+                    requester_person_name=inv_req_name,
+                    responsible_person_id=inv.responsible_person_id,
+                    responsible_person_name=person_map[inv.responsible_person_id].name
+                    if inv.responsible_person_id in person_map
+                    else None,
+                    inventory_date=inv.inventory_date,
+                    closed_at=inv.closed_at,
+                    status=inv.status,
+                    is_unified=inv.is_unified,
+                    material_total=len(enriched_snap),
+                    material_counted=min(inv.material_counted, len(enriched_snap)),
+                    divergent_items=inv.divergent_items,
+                    serial_total=inv.serial_total,
+                    serial_counted=inv.serial_counted,
+                    divergent_serials=inv.divergent_serials,
+                    items_snapshot=enriched_snap,
+                    notes=inv.notes,
+                    created_at=inv.created_at,
+                    updated_at=inv.updated_at,
+                )
+            )
 
         rfo_read = [
             SuprimentosRfoCheckRead(
@@ -1153,6 +1318,27 @@ class SuprimentosService:
                 if payload.code and payload.code.strip()
                 else f"DEP-{int(count_p3) + 1:02d}"
             )
+        resolved_req_id = payload.requester_person_id
+        if resolved_req_id is None and payload.parent_id is not None:
+            all_ws_depots = list(
+                (
+                    await db.execute(
+                        select(SuprimentosDepot).where(
+                            SuprimentosDepot.workspace_id == workspace_id
+                        )
+                    )
+                ).scalars()
+            )
+            ws_depot_map = {d.id: d for d in all_ws_depots}
+            curr = ws_depot_map.get(payload.parent_id)
+            visited: set[uuid.UUID] = set()
+            while curr is not None and curr.id not in visited:
+                visited.add(curr.id)
+                if curr.requester_person_id is not None:
+                    resolved_req_id = curr.requester_person_id
+                    break
+                curr = ws_depot_map.get(curr.parent_id) if curr.parent_id else None
+
         depot = SuprimentosDepot(
             workspace_id=workspace_id,
             code=code,
@@ -1161,7 +1347,7 @@ class SuprimentosService:
             parent_id=payload.parent_id,
             department_id=payload.department_id,
             responsible_person_id=payload.responsible_person_id,
-            requester_person_id=payload.requester_person_id,
+            requester_person_id=resolved_req_id,
             owner_type=payload.owner_type,
             zip_code=payload.zip_code,
             street=payload.street,
@@ -1177,7 +1363,21 @@ class SuprimentosService:
         db.add(depot)
         await db.commit()
         await db.refresh(depot)
-        return SuprimentosDepotRead.model_validate(depot)
+        res = SuprimentosDepotRead.model_validate(depot)
+        if depot.requester_person_id is not None:
+            req_person = (
+                await db.execute(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == depot.requester_person_id,
+                        PessoasPerson.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if req_person is not None:
+                res.requester_person_name = (
+                    (req_person.profile_name or "").strip() or req_person.name
+                )
+        return res
 
     async def update_depot(
         self,
@@ -1204,10 +1404,43 @@ class SuprimentosService:
             depot.code = ""
         elif depot.code is None:
             depot.code = ""
+        if depot.requester_person_id is None and depot.parent_id is not None:
+            all_ws_depots = list(
+                (
+                    await db.execute(
+                        select(SuprimentosDepot).where(
+                            SuprimentosDepot.workspace_id == workspace_id
+                        )
+                    )
+                ).scalars()
+            )
+            ws_depot_map = {d.id: d for d in all_ws_depots}
+            curr = ws_depot_map.get(depot.parent_id)
+            visited: set[uuid.UUID] = {depot.id}
+            while curr is not None and curr.id not in visited:
+                visited.add(curr.id)
+                if curr.requester_person_id is not None:
+                    depot.requester_person_id = curr.requester_person_id
+                    break
+                curr = ws_depot_map.get(curr.parent_id) if curr.parent_id else None
         depot.updated_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(depot)
-        return SuprimentosDepotRead.model_validate(depot)
+        res = SuprimentosDepotRead.model_validate(depot)
+        if depot.requester_person_id is not None:
+            req_person = (
+                await db.execute(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == depot.requester_person_id,
+                        PessoasPerson.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if req_person is not None:
+                res.requester_person_name = (
+                    (req_person.profile_name or "").strip() or req_person.name
+                )
+        return res
 
     async def delete_depot(
         self, db: AsyncSession, workspace_id: uuid.UUID, depot_id: uuid.UUID
@@ -1789,6 +2022,28 @@ class SuprimentosService:
         ).scalar_one()
         protocol = f"INV-{int(count) + 1:04d}"
 
+        # Captura depósitos e pessoas do workspace para resolver o Solicitante do depósito
+        all_depots = list(
+            (
+                await db.execute(
+                    select(SuprimentosDepot).where(
+                        SuprimentosDepot.workspace_id == workspace_id
+                    )
+                )
+            ).scalars()
+        )
+        all_persons = list(
+            (
+                await db.execute(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id
+                    )
+                )
+            ).scalars()
+        )
+        depot_map = {d.id: d for d in all_depots}
+        person_map = {p.id: p for p in all_persons}
+
         # Captura o snapshot atual de materiais e saldos do depósito
         materials = list(
             (
@@ -1802,6 +2057,22 @@ class SuprimentosService:
                 )
             ).scalars()
         )
+        req_id, _ = self._resolve_depot_requester_info(
+            payload.depot_id, depot_map, person_map
+        )
+        has_requester_bound_materials = False
+        if req_id is not None:
+            for m_item in materials:
+                if self._resolve_material_requester_code(
+                    m_item,
+                    payload.depot_id,
+                    depot_map,
+                    person_map,
+                    strict_for_depot_requester=True,
+                ):
+                    has_requester_bound_materials = True
+                    break
+
         depot_bals = {
             b.material_id: b
             for b in (
@@ -1826,21 +2097,44 @@ class SuprimentosService:
         )
 
         snapshot: list[dict[str, Any]] = []
+        initial_divergent = 0
         for m in materials:
+            req_code = self._resolve_material_requester_code(
+                m,
+                payload.depot_id,
+                depot_map,
+                person_map,
+                strict_for_depot_requester=has_requester_bound_materials,
+            )
+            if has_requester_bound_materials and not req_code:
+                continue
             expected_qty = (
                 float(depot_bals[m.id].balance_qty) if m.id in depot_bals else 0.0
             )
+            diff_qty = round(0.0 - expected_qty, 4)
+            if abs(diff_qty) > 1e-6:
+                initial_divergent += 1
             snapshot.append(
                 {
                     "material_id": str(m.id),
                     "code": m.code,
+                    "requester_code": req_code,
                     "name": m.name,
                     "has_serial_number": m.has_serial_number,
                     "expected_qty": expected_qty,
-                    "counted_qty": expected_qty,
-                    "difference_qty": 0.0,
+                    "requester_qty": 0.0,
+                    "counted_qty": 0.0,
+                    "difference_qty": diff_qty,
+                    "requester_difference_qty": 0.0,
                 }
             )
+        snapshot.sort(
+            key=lambda item: (
+                0 if str(item.get("requester_code") or "").strip() else 1,
+                str(item.get("requester_code") or "").strip().upper(),
+                str(item.get("code") or "").strip().upper(),
+            )
+        )
 
         inv = SuprimentosInventory(
             workspace_id=workspace_id,
@@ -1851,10 +2145,10 @@ class SuprimentosService:
             status="IN_PROGRESS",
             is_unified=False,
             material_total=len(snapshot),
-            material_counted=len(snapshot),
-            divergent_items=0,
+            material_counted=0,
+            divergent_items=initial_divergent,
             serial_total=len(depot_serials),
-            serial_counted=len(depot_serials),
+            serial_counted=0,
             divergent_serials=0,
             items_snapshot=snapshot,
             notes=payload.notes,
@@ -1897,27 +2191,24 @@ class SuprimentosService:
         for row in list(inv.items_snapshot or []):
             mat_id_str = str(row.get("material_id", ""))
             expected = float(row.get("expected_qty", 0.0))
-            counted = counted_map.get(mat_id_str, float(row.get("counted_qty", expected)))
+            requester_qty = float(row.get("requester_qty", 0.0))
+            counted = counted_map.get(mat_id_str, float(row.get("counted_qty", 0.0)))
             diff = round(counted - expected, 4)
-            if abs(diff) > 1e-6:
+            req_diff = round(counted - requester_qty, 4)
+            if abs(diff) > 1e-6 or abs(req_diff) > 1e-6:
                 divergent_count += 1
             updated_snapshot.append(
                 {
                     **row,
+                    "requester_qty": requester_qty,
                     "counted_qty": counted,
                     "difference_qty": diff,
+                    "requester_difference_qty": req_diff,
                 }
             )
-            if payload.close_and_adjust and abs(diff) > 1e-6 and mat_id_str:
-                mat_uuid = uuid.UUID(mat_id_str)
-                if diff > 0:
-                    await self._adjust_depot_balance(
-                        db, workspace_id, mat_uuid, inv.depot_id, entries_delta=diff
-                    )
-                else:
-                    await self._adjust_depot_balance(
-                        db, workspace_id, mat_uuid, inv.depot_id, exits_delta=abs(diff)
-                    )
+            # Regra de Domínio: Inventário é exclusivamente uma contagem física.
+            # NUNCA altera o saldo do depósito (SuprimentosBalance); qualquer
+            # procedimento a partir da contagem ocorre em rotina separada.
 
         inv.items_snapshot = updated_snapshot
         inv.material_counted = len(updated_snapshot)
@@ -1937,6 +2228,67 @@ class SuprimentosService:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erro ao atualizar inventário.",
+        )
+
+    async def update_inventory_requester_balance(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        inventory_id: uuid.UUID,
+        payload: SuprimentosInventoryUpdateRequesterBalance,
+    ) -> SuprimentosInventoryRead:
+        inv = (
+            await db.execute(
+                select(SuprimentosInventory).where(
+                    SuprimentosInventory.id == inventory_id,
+                    SuprimentosInventory.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not inv:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
+            )
+
+        req_map = {str(i.material_id): float(i.requester_qty) for i in payload.items}
+        updated_snapshot: list[dict[str, Any]] = []
+        divergent_count = 0
+
+        for row in list(inv.items_snapshot or []):
+            mat_id_str = str(row.get("material_id", ""))
+            expected = float(row.get("expected_qty", 0.0))
+            counted = float(row.get("counted_qty", 0.0))
+            requester_qty = req_map.get(mat_id_str, float(row.get("requester_qty", 0.0)))
+            diff = round(counted - expected, 4)
+            req_diff = round(counted - requester_qty, 4)
+            if abs(diff) > 1e-6 or abs(req_diff) > 1e-6:
+                divergent_count += 1
+            updated_snapshot.append(
+                {
+                    **row,
+                    "requester_qty": requester_qty,
+                    "counted_qty": counted,
+                    "difference_qty": diff,
+                    "requester_difference_qty": req_diff,
+                }
+            )
+            # Regra de Domínio: Saldo do Inventário (Solicitante) é 100% isolado
+            # no inventário e NUNCA altera o saldo dos Depósitos do Sistema.
+
+        inv.items_snapshot = updated_snapshot
+        inv.divergent_items = divergent_count
+        if payload.notes is not None:
+            inv.notes = payload.notes
+        inv.updated_at = datetime.now(UTC)
+
+        await db.commit()
+        boot = await self.get_bootstrap(db, workspace_id)
+        for inv_read in boot.inventories:
+            if inv_read.id == inv.id:
+                return inv_read
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erro ao atualizar saldo do solicitante no inventário.",
         )
 
     async def delete_inventory(

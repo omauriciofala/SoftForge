@@ -11,6 +11,7 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
+import { Modal } from "@/components/ui/modal";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { getRegisteredFeatures, type FeatureMetadata } from "@/features/registry";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -371,6 +372,7 @@ export const DesignSystemView: React.FC = () => {
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [showEmptyDemo, setShowEmptyDemo] = useState(false);
   const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [demoFullscreenModalOpen, setDemoFullscreenModalOpen] = useState(false);
   const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
 
   const filteredIcons = useMemo(() => {
@@ -1600,10 +1602,10 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Alertas Contextuais Fixos & Modais de Confirmação
+                    Alertas Contextuais Fixos & Modais Canônicos (Padrão & Tela Cheia 100vw × 100vh)
                   </CardTitle>
                   <CardDescription className="text-xs">
-                    Avisos permanentes de tela utilizam caixas contextuais fixas sem botões de fechar desalinhados; confirmações críticas utilizam modais acessíveis.
+                    Avisos permanentes utilizam caixas contextuais fixas; janelas modais utilizam o componente canônico <code>&lt;Modal /&gt;</code> (<code>@/components/ui/modal</code>) via React Portal com suporte nativo a Tela Cheia (<code>size=&quot;full&quot;</code>) e alternância Expandir/Restaurar.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -1621,54 +1623,112 @@ export const DesignSystemView: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="pt-2">
-                    <Button size="sm" onClick={() => setDemoModalOpen(true)}>
-                      Abrir Modal Canônico de Demonstração
+                  <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                    <Button size="sm" variant="outline" onClick={() => setDemoModalOpen(true)}>
+                      Abrir Modal Padrão (size=&quot;md&quot;)
+                    </Button>
+                    <Button size="sm" onClick={() => setDemoFullscreenModalOpen(true)}>
+                      Abrir Modal de Tela Cheia (size=&quot;full&quot; • 100vw × 100vh)
                     </Button>
                   </div>
                 </CardContent>
               </Card>
 
-              {demoModalOpen && (
-                <div className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/60 p-4 animate-in fade-in duration-150">
-                  <Card className="w-full max-w-md border-border shadow-xl">
-                    <CardHeader className="flex flex-row items-center justify-between border-b border-border pb-3">
-                      <div className="flex items-center gap-2">
-                        <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary">
-                          <IconSparkles size={16} />
-                        </div>
-                        <CardTitle className="text-sm font-bold uppercase tracking-wide">
-                          Confirmação de Operação Canônica
-                        </CardTitle>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setDemoModalOpen(false)}
-                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              <Modal
+                open={demoModalOpen}
+                onClose={() => setDemoModalOpen(false)}
+                size="md"
+                icon={<IconSparkles size={16} />}
+                title="Confirmação de Operação Canônica"
+                subtitle="Modal padrão centralizado renderizado via React Portal"
+                footer={
+                  <div className="flex w-full justify-end gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDemoModalOpen(false)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button size="sm" onClick={() => setDemoModalOpen(false)}>
+                      Confirmar
+                    </Button>
+                  </div>
+                }
+              >
+                <p className="text-muted-foreground">
+                  Este modal herda automaticamente o <code>border-radius: {currentRadius}</code> e a cor primária <code>{currentPrimaryColor}</code> definidos em <code>/temas</code>.
+                </p>
+              </Modal>
+
+              <Modal
+                open={demoFullscreenModalOpen}
+                onClose={() => setDemoFullscreenModalOpen(false)}
+                size="full"
+                allowFullscreenToggle
+                icon={<IconLayout size={18} />}
+                title="Conferência Operacional em Tela Cheia (100vw × 100vh)"
+                subtitle="Expande por toda a área do navegador (100vw × 100vh)"
+                subHeader={
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="text-muted-foreground">
+                      Sub-barra fixa (<code>subHeader</code>) ideal para busca rápida, abas de filtro e indicadores de progresso.
+                    </span>
+                    <span className="font-mono font-semibold text-primary">
+                      Largura 100vw • Sem quebra de linha em nomes extensos
+                    </span>
+                  </div>
+                }
+                bodyClassName="p-0"
+                footer={
+                  <>
+                    <span className="text-xs text-muted-foreground">
+                      Rodapé fixo (<code>footer</code>) com resumo operacional à esquerda e ações à direita.
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDemoFullscreenModalOpen(false)}
                       >
-                        <IconX size={15} />
-                      </button>
-                    </CardHeader>
-                    <CardContent className="pt-4 space-y-4 text-xs">
-                      <p className="text-muted-foreground">
-                        Este modal herda automaticamente o <code>border-radius: {currentRadius}</code> e a cor primária <code>{currentPrimaryColor}</code> definidos em <code>/temas</code>.
-                      </p>
-                      <div className="flex justify-end gap-2 pt-2 border-t border-border">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setDemoModalOpen(false)}
-                        >
-                          Cancelar
-                        </Button>
-                        <Button size="sm" onClick={() => setDemoModalOpen(false)}>
-                          Confirmar Ação
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </div>
-              )}
+                        Fechar
+                      </Button>
+                      <Button size="sm" onClick={() => setDemoFullscreenModalOpen(false)}>
+                        Salvar
+                      </Button>
+                    </div>
+                  </>
+                }
+              >
+                <table className="w-full text-xs border-collapse sf-canonical-table">
+                  <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código</th>
+                      <th className="py-2.5 px-4 text-left whitespace-nowrap">Material (Linha Única Sem Quebra)</th>
+                      <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">Saldo Sistema</th>
+                      <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">Contagem Física</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    <tr className="hover:bg-muted/40">
+                      <td className="py-2.5 px-4 font-mono font-semibold text-primary whitespace-nowrap">MAT-00104</td>
+                      <td className="py-2.5 px-4 font-medium text-foreground whitespace-nowrap">
+                        CABO ÓPTICO DIELÉTRICO AUTO-SUSTENTADO CFOA-SM-AS80-G 36 FIBRAS VÃO 80M ABNT
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono whitespace-nowrap">1.250,00</td>
+                      <td className="py-2.5 px-4 text-right font-mono font-semibold whitespace-nowrap">1.250,00</td>
+                    </tr>
+                    <tr className="hover:bg-muted/40">
+                      <td className="py-2.5 px-4 font-mono font-semibold text-primary whitespace-nowrap">MAT-00219</td>
+                      <td className="py-2.5 px-4 font-medium text-foreground whitespace-nowrap">
+                        CAIXA DE EMENDA ÓPTICA SUBTERRÂNEA SELADA MECÂNICA 144FO COM BANDEJAS DE FUSÃO
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono whitespace-nowrap">48,00</td>
+                      <td className="py-2.5 px-4 text-right font-mono font-semibold whitespace-nowrap">48,00</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </Modal>
             </div>
           )}
 

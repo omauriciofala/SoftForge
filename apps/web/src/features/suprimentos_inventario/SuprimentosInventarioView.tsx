@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconAlertTriangle,
+  IconArrowsSort,
   IconCheck,
   IconClipboardList,
+  IconDatabaseImport,
   IconEdit,
   IconPlus,
   IconRefresh,
+  IconSearch,
+  IconSortAscending,
+  IconSortDescending,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
@@ -20,7 +25,9 @@ import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
 import { MaskedInput } from "@/components/ui/masked-input";
+import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { Switch } from "@/components/ui/switch";
 import {
   SuprimentosBootstrapResponse,
   SuprimentosInventory,
@@ -65,9 +72,36 @@ export function SuprimentosInventarioView() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Modal de contagem e fechamento
+  // Modal de 2. Saldo do Solicitante (Saldo do Inventário) em Tela Cheia
+  const [reqBalanceInv, setReqBalanceInv] = useState<SuprimentosInventory | null>(null);
+  const [reqBalanceRows, setReqBalanceRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
+  const [reqModalSearch, setReqModalSearch] = useState("");
+  const [reqModalItemFilter, setReqModalItemFilter] = useState<"ALL" | "WITH_BALANCE">("ALL");
+  const [hideZeroReqBalance, setHideZeroReqBalance] = useState(false);
+  const [reqSortField, setReqSortField] = useState<
+    "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
+  >("requester_code");
+  const [reqSortDir, setReqSortDir] = useState<"asc" | "desc">("asc");
+
+  // Modal de 1. Contagem e fechamento (Tela Cheia)
   const [countingInv, setCountingInv] = useState<SuprimentosInventory | null>(null);
   const [countedRows, setCountedRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
+  const [modalSearch, setModalSearch] = useState("");
+  const [modalItemFilter, setModalItemFilter] = useState<"ALL" | "WITH_BALANCE" | "DIVERGENT">(
+    "ALL"
+  );
+  const [countSortField, setCountSortField] = useState<
+    | "requester_code"
+    | "code"
+    | "name"
+    | "has_serial_number"
+    | "expected_qty"
+    | "requester_qty"
+    | "counted_qty"
+    | "difference_qty"
+    | "requester_difference_qty"
+  >("requester_code");
+  const [countSortDir, setCountSortDir] = useState<"asc" | "desc">("asc");
 
   const loadData = useCallback(async () => {
     if (!activeWorkspace?.id) return;
@@ -92,6 +126,11 @@ export function SuprimentosInventarioView() {
   );
   const persons = data?.persons || [];
 
+  const selectedPhysicalDepot = useMemo(
+    () => physicalDepots.find((d) => d.id === depotId) || null,
+    [physicalDepots, depotId]
+  );
+
   const filteredInventories = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inventories.filter((inv) => {
@@ -100,10 +139,182 @@ export function SuprimentosInventarioView() {
       return (
         inv.protocol.toLowerCase().includes(q) ||
         inv.depot_name.toLowerCase().includes(q) ||
+        (inv.requester_person_name || "").toLowerCase().includes(q) ||
         (inv.responsible_person_name || "").toLowerCase().includes(q)
       );
     });
   }, [inventories, statusFilter, search]);
+
+  const rowsWithBalanceCount = useMemo(
+    () =>
+      countedRows.filter(
+        (r) =>
+          Math.abs(Number(r.expected_qty || 0)) > 1e-6 ||
+          Math.abs(Number(r.requester_qty || 0)) > 1e-6 ||
+          Math.abs(Number(r.counted_qty || 0)) > 1e-6
+      ).length,
+    [countedRows]
+  );
+
+  const divergentRowsCount = useMemo(
+    () =>
+      countedRows.filter(
+        (r) =>
+          Math.abs(Number(r.counted_qty || 0) - Number(r.expected_qty || 0)) > 1e-6 ||
+          Math.abs(Number(r.counted_qty || 0) - Number(r.requester_qty || 0)) > 1e-6
+      ).length,
+    [countedRows]
+  );
+
+  const filteredCountedRows = useMemo(() => {
+    const q = modalSearch.trim().toLowerCase();
+    const filtered = countedRows.filter((r) => {
+      const diffSys = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
+      const diffReq = Number(r.counted_qty || 0) - Number(r.requester_qty || 0);
+      if (
+        modalItemFilter === "WITH_BALANCE" &&
+        Math.abs(Number(r.expected_qty || 0)) <= 1e-6 &&
+        Math.abs(Number(r.requester_qty || 0)) <= 1e-6 &&
+        Math.abs(Number(r.counted_qty || 0)) <= 1e-6
+      ) {
+        return false;
+      }
+      if (
+        modalItemFilter === "DIVERGENT" &&
+        Math.abs(diffSys) <= 1e-6 &&
+        Math.abs(diffReq) <= 1e-6
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(r.code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.requester_code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.name || "")
+          .toLowerCase()
+          .includes(q)
+      );
+    });
+    const dir = countSortDir === "asc" ? 1 : -1;
+    const compareReqCode = (a: SuprimentosInventorySnapshotRow, b: SuprimentosInventorySnapshotRow) => {
+      const aCode = String(a.requester_code || "").trim();
+      const bCode = String(b.requester_code || "").trim();
+      if (!aCode && bCode) return 1;
+      if (aCode && !bCode) return -1;
+      const cmp = aCode.localeCompare(bCode, "pt-BR", { numeric: true, sensitivity: "base" });
+      if (cmp !== 0) return cmp;
+      return String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    };
+    return [...filtered].sort((a, b) => {
+      if (countSortField === "requester_code") {
+        return compareReqCode(a, b) * dir;
+      }
+      if (countSortField === "code") {
+        const cmp = String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (countSortField === "name") {
+        const cmp = String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (countSortField === "has_serial_number") {
+        const cmp = Number(Boolean(a.has_serial_number)) - Number(Boolean(b.has_serial_number));
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      const getNum = (row: SuprimentosInventorySnapshotRow) => {
+        if (countSortField === "expected_qty") return Number(row.expected_qty || 0);
+        if (countSortField === "requester_qty") return Number(row.requester_qty || 0);
+        if (countSortField === "counted_qty") return Number(row.counted_qty || 0);
+        if (countSortField === "difference_qty") {
+          return Number(row.counted_qty || 0) - Number(row.expected_qty || 0);
+        }
+        return Number(row.counted_qty || 0) - Number(row.requester_qty || 0);
+      };
+      const diff = getNum(a) - getNum(b);
+      return Math.abs(diff) > 1e-6 ? diff * dir : compareReqCode(a, b);
+    });
+  }, [countedRows, modalSearch, modalItemFilter, countSortField, countSortDir]);
+
+  const reqRowsWithBalanceCount = useMemo(
+    () =>
+      reqBalanceRows.filter((r) => Math.abs(Number(r.requester_qty || 0)) > 1e-6).length,
+    [reqBalanceRows]
+  );
+
+  const filteredReqBalanceRows = useMemo(() => {
+    const q = reqModalSearch.trim().toLowerCase();
+    const filtered = reqBalanceRows.filter((r) => {
+      if (
+        (hideZeroReqBalance || reqModalItemFilter === "WITH_BALANCE") &&
+        Math.abs(Number(r.requester_qty || 0)) <= 1e-6
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(r.code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.requester_code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.name || "")
+          .toLowerCase()
+          .includes(q)
+      );
+    });
+    const dir = reqSortDir === "asc" ? 1 : -1;
+    const compareReqCode = (a: SuprimentosInventorySnapshotRow, b: SuprimentosInventorySnapshotRow) => {
+      const aCode = String(a.requester_code || "").trim();
+      const bCode = String(b.requester_code || "").trim();
+      if (!aCode && bCode) return 1;
+      if (aCode && !bCode) return -1;
+      const cmp = aCode.localeCompare(bCode, "pt-BR", { numeric: true, sensitivity: "base" });
+      if (cmp !== 0) return cmp;
+      return String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    };
+    return [...filtered].sort((a, b) => {
+      if (reqSortField === "requester_code") {
+        return compareReqCode(a, b) * dir;
+      }
+      if (reqSortField === "code") {
+        const cmp = String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (reqSortField === "name") {
+        const cmp = String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (reqSortField === "has_serial_number") {
+        const cmp = Number(Boolean(a.has_serial_number)) - Number(Boolean(b.has_serial_number));
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      const diff = Number(a.requester_qty || 0) - Number(b.requester_qty || 0);
+      return Math.abs(diff) > 1e-6 ? diff * dir : compareReqCode(a, b);
+    });
+  }, [reqBalanceRows, reqModalSearch, reqModalItemFilter, hideZeroReqBalance, reqSortField, reqSortDir]);
 
   const handleCreateInventory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -136,7 +347,7 @@ export function SuprimentosInventarioView() {
     }
   };
 
-  const handleSaveCount = async (closeAndAdjust: boolean) => {
+  const handleSaveCount = async (closeInventory: boolean) => {
     if (!activeWorkspace?.id || !countingInv) return;
     setSaving(true);
     try {
@@ -147,20 +358,50 @@ export function SuprimentosInventarioView() {
             material_id: r.material_id,
             counted_qty: Number(r.counted_qty || 0),
           })),
-          close_and_adjust: closeAndAdjust,
+          close_and_adjust: closeInventory,
           notes: countingInv.notes,
         }
       );
       setCountingInv(null);
       setFeedback({
         type: "success",
-        text: closeAndAdjust
-          ? "Inventário encerrado e divergências ajustadas no saldo do depósito."
+        text: closeInventory
+          ? "Contagem de inventário concluída e registrada com sucesso."
           : "Contagem parcial salva com sucesso.",
       });
       await loadData();
     } catch {
       setFeedback({ type: "error", text: "Erro ao salvar contagem do inventário." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveRequesterBalance = async () => {
+    if (!activeWorkspace?.id || !reqBalanceInv) return;
+    setSaving(true);
+    try {
+      await AXIOS_INSTANCE.put(
+        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${reqBalanceInv.id}/requester-balance`,
+        {
+          items: reqBalanceRows.map((r) => ({
+            material_id: r.material_id,
+            requester_qty: Number(r.requester_qty || 0),
+          })),
+          notes: reqBalanceInv.notes,
+        }
+      );
+      setReqBalanceInv(null);
+      setFeedback({
+        type: "success",
+        text: "Saldo do Inventário (informado pelo Solicitante) salvo com sucesso.",
+      });
+      await loadData();
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "Erro ao salvar o Saldo do Inventário.",
+      });
     } finally {
       setSaving(false);
     }
@@ -174,11 +415,61 @@ export function SuprimentosInventarioView() {
     await loadData();
   };
 
+  const openRequesterBalanceModal = (inv: SuprimentosInventory) => {
+    setReqBalanceInv(inv);
+    setReqBalanceRows(inv.items_snapshot || []);
+    setReqModalSearch("");
+    setReqModalItemFilter("ALL");
+    setHideZeroReqBalance(false);
+    setReqSortField("requester_code");
+    setReqSortDir("asc");
+  };
+
+  const openCountingModal = (inv: SuprimentosInventory) => {
+    setCountingInv(inv);
+    setCountedRows(inv.items_snapshot || []);
+    setModalSearch("");
+    setModalItemFilter("ALL");
+    setCountSortField("requester_code");
+    setCountSortDir("asc");
+  };
+
+  const toggleReqSort = (
+    field: "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
+  ) => {
+    if (reqSortField === field) {
+      setReqSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setReqSortField(field);
+      setReqSortDir("asc");
+    }
+  };
+
+  const toggleCountSort = (
+    field:
+      | "requester_code"
+      | "code"
+      | "name"
+      | "has_serial_number"
+      | "expected_qty"
+      | "requester_qty"
+      | "counted_qty"
+      | "difference_qty"
+      | "requester_difference_qty"
+  ) => {
+    if (countSortField === field) {
+      setCountSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setCountSortField(field);
+      setCountSortDir("asc");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <ListingHeader
         title="Inventários"
-        subtitle="Balanço físico, contagem cega e ajuste de divergências."
+        subtitle="Registro de contagem física de materiais por depósito."
         count={filteredInventories.length}
         countLabel="inventários"
         actions={
@@ -239,7 +530,7 @@ export function SuprimentosInventarioView() {
           variant="info"
         />
         <KpiCard
-          label="Encerrados / Conciliados"
+          label="Contagens Concluídas"
           value={inventories.filter((i) => i.status === "CLOSED").length}
           icon={<IconCheck size={18} />}
           variant="success"
@@ -255,7 +546,7 @@ export function SuprimentosInventarioView() {
       <ListingFilters
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Buscar por protocolo, depósito ou responsável..."
+        searchPlaceholder="Buscar por protocolo, depósito, solicitante ou responsável..."
         onReset={() => {
           setSearch("");
           setStatusFilter("ALL");
@@ -312,6 +603,7 @@ export function SuprimentosInventarioView() {
                   <th className="py-2.5 px-3 w-28">Protocolo</th>
                   <th className="py-2.5 px-3 w-28">Data</th>
                   <th className="py-2.5 px-3">Depósito Inventariado</th>
+                  <th className="py-2.5 px-3">Solicitante</th>
                   <th className="py-2.5 px-3">Responsável</th>
                   <th className="py-2.5 px-3 w-28 text-center">Itens Contados</th>
                   <th className="py-2.5 px-3 w-28 text-center">Divergências</th>
@@ -325,12 +617,15 @@ export function SuprimentosInventarioView() {
                       <ActionMenu align="left">
                         <ActionMenuItem
                           icon={<IconEdit size={14} />}
-                          onClick={() => {
-                            setCountingInv(inv);
-                            setCountedRows(inv.items_snapshot || []);
-                          }}
+                          onClick={() => openCountingModal(inv)}
                         >
-                          {inv.status === "CLOSED" ? "Ver Conferência" : "Lançar Contagem"}
+                          {inv.status === "CLOSED" ? "1. Contagem (Conferência)" : "1. Contagem"}
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconDatabaseImport size={14} />}
+                          onClick={() => openRequesterBalanceModal(inv)}
+                        >
+                          2. Saldo do Solicitante
                         </ActionMenuItem>
                         <ActionMenuDivider />
                         <ActionMenuItem
@@ -349,6 +644,9 @@ export function SuprimentosInventarioView() {
                         code: inv.depot_code,
                         name: inv.depot_name,
                       })}
+                    </td>
+                    <td className="py-2 px-3 font-medium text-foreground">
+                      {inv.requester_person_name || "—"}
                     </td>
                     <td className="py-2 px-3 text-muted-foreground">
                       {inv.responsible_person_name || "—"}
@@ -386,223 +684,823 @@ export function SuprimentosInventarioView() {
       </DataTableCard>
 
       {/* Modal Abrir Inventário */}
-      {createOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-          <form
-            onSubmit={handleCreateInventory}
-            className="w-full max-w-md rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">
-              <h3 className="text-sm font-bold">Abrir Novo Inventário</h3>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setCreateOpen(false)}
-                className="h-7 w-7 p-0"
-              >
-                <IconX size={15} />
-              </Button>
-            </div>
-            <div className="p-5 space-y-3.5 text-xs">
-              <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Físico (P3) *</label>
-                <SearchableSelect
-                  value={depotId}
-                  onChange={setDepotId}
-                  placeholder="Selecione o depósito físico..."
-                  options={physicalDepots.map((d) => ({
-                    value: d.id,
-                    label: formatPhysicalDepotLabel(d),
-                  }))}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Responsável pela Conferência</label>
-                <SearchableSelect
-                  value={responsibleId}
-                  onChange={setResponsibleId}
-                  placeholder="Opcional..."
-                  options={[
-                    { value: "", label: "— Nenhum —" },
-                    ...persons.map((p) => ({
-                      value: p.id,
-                      label: `#${p.code} ${p.name}`,
-                    })),
-                  ]}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Data do Balanço (DD/MM/AAAA)</label>
-                <MaskedInput
-                  mask="date"
-                  value={invDateBr}
-                  onChange={(e) => setInvDateBr(e.target.value)}
-                  placeholder="DD/MM/AAAA"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Observações</label>
-                <ClearableInput
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  onClear={() => setNotes("")}
-                  placeholder="Motivo ou escopo do inventário..."
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-border px-5 py-3 bg-muted/20">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setCreateOpen(false)}
-              >
-                Cancelar
-              </Button>
-              <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Abrindo..." : "Iniciar Contagem"}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        size="md"
+        title="Abrir Novo Inventário"
+        subtitle="Gera snapshot dos saldos atuais do depósito físico selecionado."
+        footer={
+          <div className="flex w-full justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCreateOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="create-inventory-form"
+              size="sm"
+              disabled={saving}
+            >
+              {saving ? "Abrindo..." : "Iniciar Contagem"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="create-inventory-form" onSubmit={handleCreateInventory} className="space-y-3.5">
+          <div>
+            <label className="text-xs font-normal text-muted-foreground block mb-1">
+              Depósito Físico (P3) *
+            </label>
+            <SearchableSelect
+              value={depotId}
+              onChange={setDepotId}
+              placeholder="Selecione o depósito físico..."
+              options={physicalDepots.map((d) => ({
+                value: d.id,
+                label: d.requester_person_name
+                  ? `${formatPhysicalDepotLabel(d)} • ${d.requester_person_name}`
+                  : formatPhysicalDepotLabel(d),
+              }))}
+            />
+            {selectedPhysicalDepot?.requester_person_name && (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Solicitante vinculado ao depósito:{" "}
+                <strong className="font-semibold text-foreground">
+                  {selectedPhysicalDepot.requester_person_name}
+                </strong>
+              </p>
+            )}
+          </div>
+          <div>
+            <label className="text-xs font-normal text-muted-foreground block mb-1">
+              Responsável pela Conferência
+            </label>
+            <SearchableSelect
+              value={responsibleId}
+              onChange={setResponsibleId}
+              placeholder="Opcional..."
+              options={[
+                { value: "", label: "— Nenhum —" },
+                ...persons.map((p) => ({
+                  value: p.id,
+                  label: `#${p.code} ${p.name}`,
+                })),
+              ]}
+            />
+          </div>
+          <div>
+            <label className="text-xs font-normal text-muted-foreground block mb-1">
+              Data do Balanço (DD/MM/AAAA)
+            </label>
+            <MaskedInput
+              mask="date"
+              value={invDateBr}
+              onChange={(e) => setInvDateBr(e.target.value)}
+              placeholder="DD/MM/AAAA"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-normal text-muted-foreground block mb-1">
+              Observações
+            </label>
+            <ClearableInput
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              onClear={() => setNotes("")}
+              placeholder="Motivo ou escopo do inventário..."
+            />
+          </div>
+        </form>
+      </Modal>
 
-      {/* Modal de Contagem Física */}
-      {countingInv && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-          <div className="w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">
-              <div>
-                <h3 className="text-sm font-bold">
-                  Contagem de Inventário — {countingInv.protocol}
-                </h3>
-                <p className="text-[11px] text-muted-foreground">
-                  {formatPhysicalDepotLabel({
-                    code: countingInv.depot_code,
-                    name: countingInv.depot_name,
-                  })}
-                </p>
+      {/* Modal de Saldo do Inventário (Solicitante) em Tela Cheia (100vw × 100vh) */}
+      <Modal
+        open={Boolean(reqBalanceInv)}
+        onClose={() => setReqBalanceInv(null)}
+        size="full"
+        allowFullscreenToggle
+        icon={<IconDatabaseImport size={18} />}
+        title={
+          reqBalanceInv
+            ? `Saldo do Inventário (Solicitante) — ${reqBalanceInv.protocol}`
+            : ""
+        }
+        subtitle={
+          reqBalanceInv
+            ? `${formatPhysicalDepotLabel({
+                code: reqBalanceInv.depot_code,
+                name: reqBalanceInv.depot_name,
+              })}${
+                reqBalanceInv.requester_person_name
+                  ? ` • Solicitante: ${reqBalanceInv.requester_person_name}`
+                  : ""
+              } • Data: ${isoToBrDate(
+                reqBalanceInv.inventory_date
+              )} • Alimente o saldo isolado informado pelo Solicitante`
+            : ""
+        }
+        subHeader={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-72 sm:w-80">
+                <ClearableInput
+                  value={reqModalSearch}
+                  onChange={(e) => setReqModalSearch(e.target.value)}
+                  onClear={() => setReqModalSearch("")}
+                  leftIcon={<IconSearch size={14} />}
+                  placeholder="Buscar por SKU, Cód. Solicitante ou nome..."
+                  className="h-8 text-xs"
+                />
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setCountingInv(null)}
-                className="h-7 w-7 p-0"
-              >
-                <IconX size={15} />
-              </Button>
-            </div>
-            <div className="p-5 max-h-[65vh] overflow-y-auto text-xs">
-              {countedRows.length === 0 ? (
-                <p className="text-muted-foreground text-center py-6">
-                  Nenhum material ativo encontrado no catálogo no momento da abertura.
-                </p>
-              ) : (
-                <table className="w-full text-xs border-collapse">
-                  <thead className="border-b border-border text-muted-foreground">
-                    <tr>
-                      <th className="py-2 text-left">Material</th>
-                      <th className="py-2 text-right w-28">Saldo Sistema</th>
-                      <th className="py-2 text-right w-32">Contagem Física</th>
-                      <th className="py-2 text-right w-28">Divergência</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {countedRows.map((r, idx) => {
-                      const diff = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
-                      return (
-                        <tr key={r.material_id}>
-                          <td className="py-2 font-medium">
-                            {r.code} — {r.name}
-                          </td>
-                          <td className="py-2 text-right font-mono">
-                            {formatQty(r.expected_qty)}
-                          </td>
-                          <td className="py-2 text-right">
-                            <ClearableInput
-                              type="number"
-                              step="0.01"
-                              disabled={countingInv.status === "CLOSED"}
-                              value={String(r.counted_qty)}
-                              onChange={(e) => {
-                                const val = Number(e.target.value || 0);
-                                setCountedRows((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                          ...item,
-                                          counted_qty: val,
-                                          difference_qty: val - item.expected_qty,
-                                        }
-                                      : item
-                                  )
-                                );
-                              }}
-                              className="h-7 text-right font-mono"
-                            />
-                          </td>
-                          <td
-                            className={`py-2 text-right font-mono font-bold ${
-                              diff === 0
-                                ? "text-muted-foreground"
-                                : diff > 0
-                                  ? "text-emerald-600"
-                                  : "text-destructive"
-                            }`}
-                          >
-                            {diff > 0 ? `+${formatQty(diff)}` : formatQty(diff)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3 bg-muted/20">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setCountingInv(null)}
-              >
-                Fechar
-              </Button>
-              {countingInv.status !== "CLOSED" && (
-                <>
-                  <Button
+
+              <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+                {[
+                  { id: "ALL", label: `Todos (${reqBalanceRows.length})` },
+                  { id: "WITH_BALANCE", label: `Com Saldo (${reqRowsWithBalanceCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => handleSaveCount(false)}
+                    onClick={() => {
+                      const nextTab = tab.id as "ALL" | "WITH_BALANCE";
+                      setReqModalItemFilter(nextTab);
+                      if (nextTab === "ALL") {
+                        setHideZeroReqBalance(false);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      reqModalItemFilter === tab.id && !hideZeroReqBalance
+                        ? "bg-background text-primary shadow-2xs"
+                        : reqModalItemFilter === tab.id && tab.id === "WITH_BALANCE"
+                          ? "bg-background text-primary shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                    }`}
                   >
-                    Salvar Parcial
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => handleSaveCount(true)}
-                  >
-                    Encerrar e Ajustar Saldos
-                  </Button>
-                </>
-              )}
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <Switch
+                size="sm"
+                checked={hideZeroReqBalance}
+                onCheckedChange={(checked) => {
+                  setHideZeroReqBalance(checked);
+                }}
+                label="Ocultar saldo 0"
+                className="items-center rounded-md border border-border bg-muted/20 px-2.5 py-1.5"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Catálogo:</span>
+                <strong className="font-mono text-foreground">{reqBalanceRows.length}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Com Saldo:</span>
+                <strong className="font-mono text-foreground">{reqRowsWithBalanceCount}</strong>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        }
+        bodyClassName="p-0"
+        footer={
+          reqBalanceInv ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Exibindo{" "}
+                <strong className="font-mono text-foreground">
+                  {filteredReqBalanceRows.length}
+                </strong>{" "}
+                de{" "}
+                <strong className="font-mono text-foreground">
+                  {reqBalanceRows.length}
+                </strong>{" "}
+                materiais •{" "}
+                <strong className="font-mono text-foreground">
+                  {reqRowsWithBalanceCount}
+                </strong>{" "}
+                item(ns) com saldo informado pelo Solicitante
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setReqBalanceInv(null)}
+                >
+                  Fechar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving}
+                  onClick={handleSaveRequesterBalance}
+                >
+                  <IconCheck size={15} />
+                  <span>Salvar Saldo do Inventário</span>
+                </Button>
+              </div>
+            </>
+          ) : null
+        }
+      >
+        {reqBalanceRows.length === 0 ? (
+          <div className="p-10 text-center text-muted-foreground">
+            Nenhum material ativo encontrado no catálogo no momento da abertura.
+          </div>
+        ) : filteredReqBalanceRows.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <p className="text-muted-foreground">
+              Nenhum material corresponde ao filtro ou busca atual.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setReqModalSearch("");
+                setReqModalItemFilter("ALL");
+                setHideZeroReqBalance(false);
+              }}
+            >
+              Limpar Filtro
+            </Button>
+          </div>
+        ) : (
+          <table className="w-full text-xs border-collapse sf-canonical-table">
+            <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>SKU</span>
+                    {reqSortField === "code" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("requester_code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Cód. Solicitante</span>
+                    {reqSortField === "requester_code" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-left whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("name")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Material</span>
+                    {reqSortField === "name" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("has_serial_number")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Controle</span>
+                    {reqSortField === "has_serial_number" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("requester_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Saldo Solicitante</span>
+                    {reqSortField === "requester_qty" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredReqBalanceRows.map((r) => (
+                <tr
+                  key={r.material_id}
+                  className="hover:bg-muted/40 transition-colors"
+                >
+                  <td className="py-2 px-4 font-mono font-semibold text-primary whitespace-nowrap">
+                    {r.code}
+                  </td>
+                  <td className="py-2 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                    {r.requester_code || "—"}
+                  </td>
+                  <td className="py-2 px-4 font-medium text-foreground whitespace-nowrap">
+                    {r.name}
+                  </td>
+                  <td className="py-2 px-4 text-center text-muted-foreground whitespace-nowrap">
+                    {r.has_serial_number ? "Serializado" : "Quantidade"}
+                  </td>
+                  <td className="py-2 px-4 text-right whitespace-nowrap">
+                    <div className="inline-block w-36">
+                      <ClearableInput
+                        type="number"
+                        step="0.01"
+                        value={String(r.requester_qty ?? 0)}
+                        onChange={(e) => {
+                          const val = Number(e.target.value || 0);
+                          setReqBalanceRows((prev) =>
+                            prev.map((item) =>
+                              item.material_id === r.material_id
+                                ? {
+                                    ...item,
+                                    requester_qty: val,
+                                    requester_difference_qty:
+                                      Number(item.counted_qty || 0) - val,
+                                  }
+                                : item
+                            )
+                          );
+                        }}
+                        className="h-7 text-right font-mono"
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Modal>
+
+      {/* Modal de 1. Contagem Física em Tela Cheia (100vw × 100vh) */}
+      <Modal
+        open={Boolean(countingInv)}
+        onClose={() => setCountingInv(null)}
+        size="full"
+        allowFullscreenToggle
+        icon={<IconClipboardList size={18} />}
+        title={
+          countingInv
+            ? `${
+                countingInv.status === "CLOSED"
+                  ? "1. Contagem (Conferência)"
+                  : "1. Contagem de Inventário"
+              } — ${countingInv.protocol}`
+            : ""
+        }
+        subtitle={
+          countingInv
+            ? `${formatPhysicalDepotLabel({
+                code: countingInv.depot_code,
+                name: countingInv.depot_name,
+              })}${
+                countingInv.requester_person_name
+                  ? ` • Solicitante: ${countingInv.requester_person_name}`
+                  : ""
+              } • Data: ${isoToBrDate(countingInv.inventory_date)}${
+                countingInv.responsible_person_name
+                  ? ` • Responsável: ${countingInv.responsible_person_name}`
+                  : ""
+              }`
+            : ""
+        }
+        subHeader={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-72 sm:w-80">
+                <ClearableInput
+                  value={modalSearch}
+                  onChange={(e) => setModalSearch(e.target.value)}
+                  onClear={() => setModalSearch("")}
+                  leftIcon={<IconSearch size={14} />}
+                  placeholder="Buscar por código, Cód. Solicitante ou nome..."
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+                {[
+                  { id: "ALL", label: `Todos (${countedRows.length})` },
+                  { id: "WITH_BALANCE", label: `Com Saldo (${rowsWithBalanceCount})` },
+                  { id: "DIVERGENT", label: `Divergentes (${divergentRowsCount})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() =>
+                      setModalItemFilter(tab.id as "ALL" | "WITH_BALANCE" | "DIVERGENT")
+                    }
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      modalItemFilter === tab.id
+                        ? "bg-background text-primary shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Catálogo:</span>
+                <strong className="font-mono text-foreground">{countedRows.length}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Com Saldo:</span>
+                <strong className="font-mono text-foreground">{rowsWithBalanceCount}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Divergências:</span>
+                <strong
+                  className={`font-mono ${
+                    divergentRowsCount > 0
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {divergentRowsCount}
+                </strong>
+              </div>
+            </div>
+          </div>
+        }
+        bodyClassName="p-0"
+        footer={
+          countingInv ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Exibindo <strong className="font-mono text-foreground">{filteredCountedRows.length}</strong> de{" "}
+                <strong className="font-mono text-foreground">{countedRows.length}</strong> materiais
+                {divergentRowsCount > 0 ? (
+                  <span className="ml-2 text-destructive font-medium">
+                    • {divergentRowsCount} item(ns) com divergência de saldo
+                  </span>
+                ) : (
+                  <span className="ml-2 text-emerald-600 dark:text-emerald-400 font-medium">
+                    • Sem divergências pendentes
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCountingInv(null)}
+                >
+                  Fechar
+                </Button>
+                {countingInv.status !== "CLOSED" && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() => handleSaveCount(false)}
+                    >
+                      Salvar Parcial
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() => handleSaveCount(true)}
+                    >
+                      <IconCheck size={15} />
+                      <span>Concluir Contagem</span>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </>
+          ) : null
+        }
+      >
+        {countedRows.length === 0 ? (
+          <div className="p-10 text-center text-muted-foreground">
+            Nenhum material ativo encontrado no catálogo no momento da abertura.
+          </div>
+        ) : filteredCountedRows.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <p className="text-muted-foreground">
+              Nenhum material corresponde ao filtro ou busca atual.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setModalSearch("");
+                setModalItemFilter("ALL");
+              }}
+            >
+              Limpar Filtro
+            </Button>
+          </div>
+        ) : (
+          <table className="w-full text-xs border-collapse sf-canonical-table">
+            <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>SKU</span>
+                    {countSortField === "code" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("requester_code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Cód. Solicitante</span>
+                    {countSortField === "requester_code" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-left whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("name")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Material</span>
+                    {countSortField === "name" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("has_serial_number")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Controle</span>
+                    {countSortField === "has_serial_number" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("expected_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Saldo Sistema</span>
+                    {countSortField === "expected_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("requester_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Saldo Solicitante</span>
+                    {countSortField === "requester_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("counted_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Contagem Física</span>
+                    {countSortField === "counted_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("difference_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Dif. Sistema</span>
+                    {countSortField === "difference_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("requester_difference_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Dif. Solicitante</span>
+                    {countSortField === "requester_difference_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredCountedRows.map((r) => {
+                const reqQty = Number(r.requester_qty || 0);
+                const diffSys = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
+                const diffReq = Number(r.counted_qty || 0) - reqQty;
+                return (
+                  <tr
+                    key={r.material_id}
+                    className="hover:bg-muted/40 transition-colors"
+                  >
+                    <td className="py-2 px-4 font-mono font-semibold text-primary whitespace-nowrap">
+                      {r.code}
+                    </td>
+                    <td className="py-2 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                      {r.requester_code || "—"}
+                    </td>
+                    <td className="py-2 px-4 font-medium text-foreground whitespace-nowrap">
+                      {r.name}
+                    </td>
+                    <td className="py-2 px-4 text-center text-muted-foreground whitespace-nowrap">
+                      {r.has_serial_number ? "Serializado" : "Quantidade"}
+                    </td>
+                    <td className="py-2 px-4 text-right font-mono whitespace-nowrap">
+                      {formatQty(r.expected_qty)}
+                    </td>
+                    <td className="py-2 px-4 text-right font-mono whitespace-nowrap">
+                      {formatQty(reqQty)}
+                    </td>
+                    <td className="py-2 px-4 text-right whitespace-nowrap">
+                      <div className="inline-block w-36">
+                        <ClearableInput
+                          type="number"
+                          step="0.01"
+                          disabled={countingInv?.status === "CLOSED"}
+                          value={String(r.counted_qty)}
+                          onChange={(e) => {
+                            const val = Number(e.target.value || 0);
+                            setCountedRows((prev) =>
+                              prev.map((item) =>
+                                item.material_id === r.material_id
+                                  ? {
+                                      ...item,
+                                      counted_qty: val,
+                                      difference_qty: val - item.expected_qty,
+                                      requester_difference_qty:
+                                        val - Number(item.requester_qty || 0),
+                                    }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="h-7 text-right font-mono"
+                        />
+                      </div>
+                    </td>
+                    <td
+                      className={`py-2 px-4 text-right font-mono font-bold whitespace-nowrap ${
+                        Math.abs(diffSys) <= 1e-6
+                          ? "text-muted-foreground"
+                          : diffSys > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-destructive"
+                      }`}
+                    >
+                      {diffSys > 0 ? `+${formatQty(diffSys)}` : formatQty(diffSys)}
+                    </td>
+                    <td
+                      className={`py-2 px-4 text-right font-mono font-bold whitespace-nowrap ${
+                        Math.abs(diffReq) <= 1e-6
+                          ? "text-muted-foreground"
+                          : diffReq > 0
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-destructive"
+                      }`}
+                    >
+                      {diffReq > 0 ? `+${formatQty(diffReq)}` : formatQty(diffReq)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Modal>
     </div>
   );
 }

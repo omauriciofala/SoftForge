@@ -11,6 +11,7 @@ import {
   IconCopy,
   IconEdit,
   IconFolder,
+  IconInfoCircle,
   IconMaximize,
   IconMinimize,
   IconPlayerPlay,
@@ -32,6 +33,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, type FilterShortcutTab } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
+import { Modal } from "@/components/ui/modal";
 import {
   getDefaultTerminalCwd,
   SliceSettingsDrawer,
@@ -41,7 +43,7 @@ import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
@@ -70,6 +72,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
 };
 
 type TerminalProfileType = "hermes" | "agy" | "host_bash" | "container_shell";
+type TerminalActivityState = "idle" | "working" | "waiting_input";
 type TerminalSnippetCategory =
   | "guardrails"
   | "docker"
@@ -116,6 +119,7 @@ interface TerminalSessionItem {
   last_activity_at: number;
   attached_clients: number;
   execution_target: "host" | "container";
+  activity_state?: TerminalActivityState;
 }
 
 interface TerminalSnippetItem {
@@ -169,6 +173,175 @@ function getSliceRouteForProfile(profile: TerminalProfileType): string {
   if (profile === "hermes") return "/app/terminal/hermes";
   if (profile === "agy") return "/app/terminal/agy";
   return "/app/terminal/console";
+}
+
+function getDefaultProfileForSlice(slice: TerminalAppSlice): TerminalProfileType {
+  if (slice === "hermes") return "hermes";
+  if (slice === "agy") return "agy";
+  return "host_bash";
+}
+
+function getSliceSettingsKeyForProfile(profile: TerminalProfileType): string {
+  if (profile === "hermes") return "terminal_hermes";
+  if (profile === "agy") return "terminal_agy";
+  return "terminal";
+}
+
+function isSameProfileGroup(a: TerminalProfileType, b: TerminalProfileType): boolean {
+  if (a === "host_bash" || a === "container_shell") {
+    return b === "host_bash" || b === "container_shell";
+  }
+  return a === b;
+}
+
+function formatTabNumber(num: number): string {
+  return `#${String(Math.max(1, num)).padStart(2, "0")}`;
+}
+
+function extractTabNumber(rawTitle?: string | null): number | null {
+  if (!rawTitle) return null;
+  const match = rawTitle.match(/#(\d+)/);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeSessionsSequentialTitles(
+  rawList: TerminalSessionItem[]
+): TerminalSessionItem[] {
+  const counters: Record<string, number> = {};
+  const sorted = [...rawList].sort((a, b) => a.created_at - b.created_at);
+  return sorted.map((sess) => {
+    const groupKey =
+      sess.profile === "host_bash" || sess.profile === "container_shell"
+        ? "console"
+        : sess.profile;
+    const existingNum = extractTabNumber(sess.title);
+    if (existingNum !== null) {
+      counters[groupKey] = Math.max(counters[groupKey] || 0, existingNum);
+      return {
+        ...sess,
+        title: formatTabNumber(existingNum),
+      };
+    }
+    const nextNum = (counters[groupKey] || 0) + 1;
+    counters[groupKey] = nextNum;
+    return {
+      ...sess,
+      title: formatTabNumber(nextNum),
+    };
+  });
+}
+
+function getNextSequentialTabTitle(
+  allSessions: TerminalSessionItem[],
+  targetProfile: TerminalProfileType
+): string {
+  const matching = allSessions
+    .filter((s) => isSameProfileGroup(s.profile, targetProfile))
+    .slice()
+    .sort((a, b) => a.created_at - b.created_at);
+  let maxNum = 0;
+  matching.forEach((sess, idx) => {
+    const extracted = extractTabNumber(sess.title);
+    const num = extracted ?? idx + 1;
+    if (num > maxNum) {
+      maxNum = num;
+    }
+  });
+  return formatTabNumber(maxNum + 1);
+}
+
+function formatDisplayTabLabel(
+  sess: TerminalSessionItem,
+  fallbackIndex: number
+): string {
+  const extracted = extractTabNumber(sess.title);
+  return formatTabNumber(extracted ?? fallbackIndex + 1);
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_CLEAN_RE = /\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)/g;
+const WAITING_FOR_INTERACTION_RE =
+  /(?:\(Recommended\)|Select an option|Enter to select|Enter to confirm|Use arrow keys|Type your answer|Escolha uma op[çc][ãa]o|\[(?:y\/n|Y\/n|y\/N|s\/n|S\/n|s\/N)\]|\((?:y\/n|Y\/n|y\/N|s\/n|S\/n|s\/N)\)|(?:Allow|Approve|Confirm|Proceed)\b[^.\n]{0,60}\?|(?:Deseja continuar|Confirma)\b[^.\n]{0,60}\??|\[sudo\] password|Password:|Enter passphrase|passphrase for|Press Enter to continue|Pressione Enter)/i;
+const ACTIVE_SPINNER_RE =
+  /(?:[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|(?:Thinking|Working|Executing|Generating|Running)\.{0,3}|Esc to interrupt|ctrl\+c to interrupt)/i;
+
+function stripAnsiForActivity(raw: string): string {
+  return (raw || "").replace(ANSI_ESCAPE_CLEAN_RE, "");
+}
+
+function detectWaitingForInteraction(
+  cleanTail: string,
+  profile: TerminalProfileType
+): boolean {
+  if (!cleanTail) return false;
+  const tail = cleanTail.slice(-1400);
+  if (WAITING_FOR_INTERACTION_RE.test(tail)) {
+    return true;
+  }
+  if (profile === "agy" || profile === "hermes") {
+    const meaningfulLines: string[] = [];
+    for (const rawLine of tail.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^[─━│┃╭╮╰╯┌┐└┘═║╔╗╚╝>•❯*>\s]+$/.test(line)) continue;
+      const lower = line.toLowerCase();
+      if (
+        lower.includes("shift+tab") ||
+        lower.includes("ctrl+c") ||
+        lower.includes("alt+") ||
+        lower.includes("/help") ||
+        lower.includes("type a message") ||
+        lower.includes("digite") ||
+        lower.includes("tokens") ||
+        lower.includes("context")
+      ) {
+        continue;
+      }
+      meaningfulLines.push(line);
+    }
+    const lastThree = meaningfulLines.slice(-3);
+    for (const candidate of lastThree) {
+      if (candidate.endsWith("?") && candidate.length > 8) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getTabStatusIndicatorProps(
+  isAlive: boolean,
+  activityState: TerminalActivityState,
+  pid: number
+): { dotClassName: string; statusTitle: string; statusShortLabel: string } {
+  if (!isAlive) {
+    return {
+      dotClassName: "bg-muted-foreground/50",
+      statusTitle: "Processo encerrado",
+      statusShortLabel: "Encerrado",
+    };
+  }
+  if (activityState === "working") {
+    return {
+      dotClassName: "bg-amber-500 animate-pulse ring-2 ring-amber-500/30",
+      statusTitle: `Trabalhando... (PID ${pid})`,
+      statusShortLabel: "Trabalhando",
+    };
+  }
+  if (activityState === "waiting_input") {
+    return {
+      dotClassName: "bg-red-500 animate-pulse ring-2 ring-red-500/35",
+      statusTitle: `Aguardando interação (PID ${pid})`,
+      statusShortLabel: "Aguardando interação",
+    };
+  }
+  return {
+    dotClassName: "bg-emerald-500",
+    statusTitle: `Liberado para usar (PID ${pid})`,
+    statusShortLabel: "Liberado para usar",
+  };
 }
 
 function decodeBase64Utf8(b64: string): Uint8Array {
@@ -380,12 +553,6 @@ export const TerminalView: React.FC = () => {
   const [sliceDefaultCwds, setSliceDefaultCwds] = useState<Record<string, string>>({});
   const [agySkipPermissions, setAgySkipPermissions] = useState<boolean>(true);
 
-  // Modal / Drawer de Nova Sessão
-  const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
-  const [selectedProfile, setSelectedProfile] = useState<TerminalProfileType>("hermes");
-  const [selectedCwd, setSelectedCwd] = useState<string>(() => getDefaultTerminalCwd());
-  const [customTitle, setCustomTitle] = useState<string>("");
-
   // Filtros e Modal de Snippets (`/app/terminal/comandos` + Drawer Rápido em Tela)
   const [snippetExecutorFilter, setSnippetExecutorFilter] = useState<string>("all");
   const [snippetCategoryFilter, setSnippetCategoryFilter] = useState<string>("all");
@@ -419,6 +586,118 @@ export const TerminalView: React.FC = () => {
   const reconnectCounterRef = useRef<number>(0);
   const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
 
+  // Estado operacional dinâmico das bolinhas de cada aba:
+  // "idle" (Verde = liberado), "working" (Amarelo = trabalhando), "waiting_input" (Vermelho = aguardando interação)
+  const [sessionActivityStates, setSessionActivityStates] = useState<
+    Record<string, TerminalActivityState>
+  >({});
+  const sessionActivityMetaRef = useRef<
+    Record<
+      string,
+      {
+        lastEnterAt: number;
+        lastOutputAt: number;
+        lastBackendActivityAt: number;
+        tailSinceEnter: string;
+        wasWorkingInBackground: boolean;
+        latchedWaiting: boolean;
+      }
+    >
+  >({});
+  const activeSessionIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  const getOrInitActivityMeta = useCallback((sessionId: string) => {
+    let meta = sessionActivityMetaRef.current[sessionId];
+    if (!meta) {
+      meta = {
+        lastEnterAt: 0,
+        lastOutputAt: 0,
+        lastBackendActivityAt: 0,
+        tailSinceEnter: "",
+        wasWorkingInBackground: false,
+        latchedWaiting: false,
+      };
+      sessionActivityMetaRef.current[sessionId] = meta;
+    }
+    return meta;
+  }, []);
+
+  const updateSessionActivityState = useCallback(
+    (sessionId: string, nextState: TerminalActivityState) => {
+      setSessionActivityStates((prev) =>
+        prev[sessionId] === nextState ? prev : { ...prev, [sessionId]: nextState }
+      );
+    },
+    []
+  );
+
+  const acknowledgeTabSelection = useCallback(
+    (sessionId: string) => {
+      const meta = sessionActivityMetaRef.current[sessionId];
+      if (meta && meta.wasWorkingInBackground) {
+        meta.wasWorkingInBackground = false;
+        if (!meta.latchedWaiting) {
+          updateSessionActivityState(sessionId, "idle");
+        }
+      }
+    },
+    [updateSessionActivityState]
+  );
+
+  // Confirmação ao fechar aba com bolinha Amarela (working) ou Vermelha (waiting_input)
+  const [pendingCloseSession, setPendingCloseSession] = useState<{
+    id: string;
+    label: string;
+    state: TerminalActivityState;
+    pid: number;
+  } | null>(null);
+
+  // Detecta se existe qualquer aba viva com bolinha diferente de Verde (Amarela = trabalhando ou Vermelha = aguardando interação)
+  const hasNonGreenTabs = useMemo(() => {
+    return sessions.some((s) => {
+      if (!s.is_alive) return false;
+      const st = sessionActivityStates[s.id] || s.activity_state || "idle";
+      return st === "working" || st === "waiting_input";
+    });
+  }, [sessions, sessionActivityStates]);
+
+  // Trava de sessão ocupada + Keep-Alive proativo de JWT + Proteção contra fechamento acidental da guia
+  useEffect(() => {
+    try {
+      if (hasNonGreenTabs) {
+        localStorage.setItem("softforge_terminal_busy_lock", "1");
+      } else {
+        localStorage.removeItem("softforge_terminal_busy_lock");
+      }
+    } catch {
+      // Ignora
+    }
+
+    if (!hasNonGreenTabs) {
+      return;
+    }
+
+    // Renova preventivamente o token JWT assim que entra em estado ocupado/aguardando e a cada 10 minutos
+    void refreshAccessTokenSilently();
+    const keepAliveTimer = window.setInterval(() => {
+      void refreshAccessTokenSilently();
+    }, 10 * 60 * 1000);
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    return () => {
+      window.clearInterval(keepAliveTimer);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [hasNonGreenTabs]);
+
   // Sessões visíveis de acordo com a fatia ativa (Hermes = hermes, Agy = agy, Console = host_bash/container_shell)
   const visibleSessions = useMemo(() => {
     if (activeSlice === "hermes") {
@@ -434,21 +713,6 @@ export const TerminalView: React.FC = () => {
     }
     return sessions;
   }, [sessions, activeSlice]);
-
-  // Perfis exibidos no Launchpad de acordo com a fatia ativa
-  const visibleProfiles = useMemo(() => {
-    const all = catalog?.profiles || [];
-    if (activeSlice === "hermes") {
-      return all.filter((p) => p.id === "hermes");
-    }
-    if (activeSlice === "agy") {
-      return all.filter((p) => p.id === "agy");
-    }
-    if (activeSlice === "console") {
-      return all.filter((p) => p.id === "host_bash" || p.id === "container_shell");
-    }
-    return all;
-  }, [catalog, activeSlice]);
 
   // Garante que activeSessionId pertença às sessões visíveis da fatia atual
   useEffect(() => {
@@ -483,7 +747,7 @@ export const TerminalView: React.FC = () => {
         ),
       ]);
       setCatalog(catRes.data);
-      const list = sessRes.data.items || [];
+      const list = normalizeSessionsSequentialTitles(sessRes.data.items || []);
       setSessions(list);
       setSnippets(snipRes.data.items || []);
 
@@ -531,6 +795,78 @@ export const TerminalView: React.FC = () => {
     void fetchCatalogSessionsAndSnippets();
   }, [fetchCatalogSessionsAndSnippets]);
 
+  // Polling leve em background para sincronizar o status (Verde / Amarelo / Vermelho) de todas as abas
+  useEffect(() => {
+    if (!workspaceId) return;
+    const pollTimer = window.setInterval(async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{ items: TerminalSessionItem[] }>(
+          `/api/v1/workspaces/${workspaceId}/terminal/sessions`
+        );
+        const list = normalizeSessionsSequentialTitles(res.data.items || []);
+        setSessions(list);
+        const currentActiveId = activeSessionIdRef.current;
+        setSessionActivityStates((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const sess of list) {
+            const meta = getOrInitActivityMeta(sess.id);
+            const isBg = sess.id !== currentActiveId;
+            const backendDelta =
+              meta.lastBackendActivityAt > 0 &&
+              sess.last_activity_at > meta.lastBackendActivityAt + 0.15;
+            meta.lastBackendActivityAt = Math.max(
+              meta.lastBackendActivityAt,
+              sess.last_activity_at
+            );
+
+            if (!sess.is_alive) {
+              if (next[sess.id] !== "idle") {
+                next[sess.id] = "idle";
+                changed = true;
+              }
+              continue;
+            }
+
+            if (isBg) {
+              if (sess.activity_state === "working" || backendDelta) {
+                meta.wasWorkingInBackground = true;
+                if (next[sess.id] !== "working") {
+                  next[sess.id] = "working";
+                  changed = true;
+                }
+              } else if (
+                sess.activity_state === "waiting_input" ||
+                meta.wasWorkingInBackground ||
+                meta.latchedWaiting
+              ) {
+                if (sess.activity_state === "waiting_input") {
+                  meta.latchedWaiting = true;
+                }
+                if (next[sess.id] !== "waiting_input") {
+                  next[sess.id] = "waiting_input";
+                  changed = true;
+                }
+              } else if (!next[sess.id]) {
+                next[sess.id] = "idle";
+                changed = true;
+              }
+            } else if (!next[sess.id]) {
+              next[sess.id] = sess.activity_state || "idle";
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      } catch {
+        // Ignora falhas transitórias de rede no polling silencioso
+      }
+    }, 2200);
+    return () => {
+      window.clearInterval(pollTimer);
+    };
+  }, [workspaceId, getOrInitActivityMeta]);
+
   useEffect(() => {
     const onSliceSettingsUpdated = (e: Event) => {
       const detail = (
@@ -558,6 +894,20 @@ export const TerminalView: React.FC = () => {
     };
   }, []);
 
+  const resolveDefaultCwdForProfile = useCallback(
+    (prof: TerminalProfileType): string => {
+      if (prof === "container_shell") return "/app";
+      const sliceKey = getSliceSettingsKeyForProfile(prof);
+      const profileMeta = catalog?.profiles.find((p) => p.id === prof);
+      return (
+        sliceDefaultCwds[sliceKey] ||
+        profileMeta?.default_cwd ||
+        getDefaultTerminalCwd()
+      );
+    },
+    [catalog, sliceDefaultCwds]
+  );
+
   const handleSpawnSession = useCallback(
     async (
       profileOverride?: TerminalProfileType,
@@ -566,12 +916,13 @@ export const TerminalView: React.FC = () => {
       redirectToConsole?: boolean
     ): Promise<TerminalSessionItem | null> => {
       if (!workspaceId) return null;
-      const prof = profileOverride ?? selectedProfile;
-      const profileMeta = catalog?.profiles.find((p) => p.id === prof);
-      const cwd =
-        cwdOverride ??
-        (selectedCwd || profileMeta?.default_cwd || getDefaultTerminalCwd());
-      const title = (titleOverride ?? customTitle).trim() || undefined;
+      const prof = profileOverride ?? getDefaultProfileForSlice(activeSlice);
+      const cwd = cwdOverride || resolveDefaultCwdForProfile(prof);
+      const sequentialTitle = getNextSequentialTabTitle(sessions, prof);
+      const rawTitle = (titleOverride || "").trim();
+      const extractedNum = extractTabNumber(rawTitle);
+      const title =
+        extractedNum !== null ? formatTabNumber(extractedNum) : sequentialTitle;
 
       const estimatedCols =
         typeof window !== "undefined"
@@ -598,11 +949,15 @@ export const TerminalView: React.FC = () => {
             skip_permissions: prof === "agy" ? agySkipPermissions : true,
           }
         );
-        const created = res.data;
+        const created: TerminalSessionItem = {
+          ...res.data,
+          title:
+            extractTabNumber(res.data.title) !== null
+              ? formatTabNumber(extractTabNumber(res.data.title)!)
+              : title,
+        };
         setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
         setActiveSessionId(created.id);
-        setIsNewModalOpen(false);
-        setCustomTitle("");
         if (redirectToConsole) {
           navigate(getSliceRouteForProfile(prof));
         }
@@ -619,10 +974,9 @@ export const TerminalView: React.FC = () => {
     },
     [
       workspaceId,
-      selectedProfile,
-      selectedCwd,
-      customTitle,
-      catalog,
+      activeSlice,
+      resolveDefaultCwdForProfile,
+      sessions,
       navigate,
       agySkipPermissions,
     ]
@@ -639,6 +993,7 @@ export const TerminalView: React.FC = () => {
       } catch {
         // Ignora erro caso já encerrada
       }
+      setPendingCloseSession(null);
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== sessionId);
         if (activeSessionId === sessionId) {
@@ -650,6 +1005,26 @@ export const TerminalView: React.FC = () => {
       });
     },
     [workspaceId, activeSessionId]
+  );
+
+  const requestCloseSession = useCallback(
+    (sess: TerminalSessionItem, fallbackIdx: number, e?: React.MouseEvent) => {
+      e?.stopPropagation();
+      const effectiveState: TerminalActivityState = !sess.is_alive
+        ? "idle"
+        : sessionActivityStates[sess.id] || sess.activity_state || "idle";
+      if (effectiveState === "working" || effectiveState === "waiting_input") {
+        setPendingCloseSession({
+          id: sess.id,
+          label: formatDisplayTabLabel(sess, fallbackIdx),
+          state: effectiveState,
+          pid: sess.pid,
+        });
+        return;
+      }
+      void handleCloseSession(sess.id);
+    },
+    [sessionActivityStates, handleCloseSession]
   );
 
   const handleTriggerSnippet = useCallback(
@@ -680,8 +1055,8 @@ export const TerminalView: React.FC = () => {
         if (!targetSession) {
           targetSession = await handleSpawnSession(
             snippet.target_profile,
-            snippet.cwd || getDefaultTerminalCwd(),
-            `${getProfileLabel(snippet.target_profile)} • ${snippet.title}`,
+            snippet.cwd || resolveDefaultCwdForProfile(snippet.target_profile),
+            undefined,
             false
           );
         }
@@ -698,6 +1073,15 @@ export const TerminalView: React.FC = () => {
           }
         );
 
+        if (executeImmediately) {
+          const meta = getOrInitActivityMeta(targetSession.id);
+          meta.lastEnterAt = Date.now();
+          meta.tailSinceEnter = "";
+          meta.latchedWaiting = false;
+          meta.wasWorkingInBackground = false;
+          updateSessionActivityState(targetSession.id, "working");
+        }
+
         setActiveSessionId(targetSession.id);
         navigate(getSliceRouteForProfile(targetSession.profile));
       } catch (err: unknown) {
@@ -709,7 +1093,16 @@ export const TerminalView: React.FC = () => {
         setIsRunningSnippetId(null);
       }
     },
-    [workspaceId, activeSessionId, sessions, handleSpawnSession, navigate]
+    [
+      workspaceId,
+      activeSessionId,
+      sessions,
+      handleSpawnSession,
+      navigate,
+      resolveDefaultCwdForProfile,
+      getOrInitActivityMeta,
+      updateSessionActivityState,
+    ]
   );
 
   const openCreateSnippetModal = useCallback(
@@ -939,8 +1332,51 @@ export const TerminalView: React.FC = () => {
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
+    let outputSettleTimer: number | null = null;
+    let currentSessionProfile: TerminalProfileType =
+      getDefaultProfileForSlice(activeSlice);
+
+    const scheduleOutputSettleCheck = (delayMs = 950) => {
+      if (outputSettleTimer !== null) {
+        window.clearTimeout(outputSettleTimer);
+      }
+      outputSettleTimer = window.setTimeout(() => {
+        outputSettleTimer = null;
+        const meta = getOrInitActivityMeta(activeSessionId);
+        const elapsedSinceOutput = Date.now() - meta.lastOutputAt;
+        if (detectWaitingForInteraction(meta.tailSinceEnter, currentSessionProfile)) {
+          meta.latchedWaiting = true;
+          updateSessionActivityState(activeSessionId, "waiting_input");
+          return;
+        }
+        if (
+          ACTIVE_SPINNER_RE.test(meta.tailSinceEnter.slice(-400)) &&
+          elapsedSinceOutput < 8000
+        ) {
+          updateSessionActivityState(activeSessionId, "working");
+          scheduleOutputSettleCheck(1100);
+          return;
+        }
+        meta.latchedWaiting = false;
+        updateSessionActivityState(activeSessionId, "idle");
+      }, delayMs);
+    };
+
     const sendInputOverWs = (text: string) => {
       if (!text || ws.readyState !== WebSocket.OPEN) return;
+      const meta = getOrInitActivityMeta(activeSessionId);
+      meta.wasWorkingInBackground = false;
+      if (text.includes("\r") || text.includes("\n")) {
+        meta.lastEnterAt = Date.now();
+        meta.tailSinceEnter = "";
+        meta.latchedWaiting = false;
+        updateSessionActivityState(activeSessionId, "working");
+        scheduleOutputSettleCheck(2200);
+      } else if (meta.latchedWaiting) {
+        meta.latchedWaiting = false;
+        updateSessionActivityState(activeSessionId, "working");
+        scheduleOutputSettleCheck(1400);
+      }
       ws.send(
         JSON.stringify({
           type: "input",
@@ -993,6 +1429,9 @@ export const TerminalView: React.FC = () => {
     };
 
     let isReplaying = false;
+    let sessionExitedNormally = false;
+    let isEffectDisposed = false;
+    let autoReconnectTimer: number | null = null;
     // eslint-disable-next-line no-control-regex
     const REPLAY_QUERY_RE = /\x1b\[>0?q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\]7501;\?(?:\x07|\x1b\\)|\x1b\[\?\d+\$p|\x1b\[0?c|\x1b\[\?u|\x1b\[6n|\x1b\[\?2026[hl]/g;
 
@@ -1021,17 +1460,54 @@ export const TerminalView: React.FC = () => {
           }
           if (msg.session) {
             const updatedSession = msg.session;
+            currentSessionProfile = updatedSession.profile;
             setSessions((prev) =>
-              prev.map((s) => (s.id === updatedSession.id ? updatedSession : s))
+              prev.map((s) =>
+                s.id === updatedSession.id
+                  ? {
+                      ...updatedSession,
+                      title:
+                        extractTabNumber(updatedSession.title) !== null
+                          ? formatTabNumber(extractTabNumber(updatedSession.title)!)
+                          : s.title,
+                    }
+                  : s
+              )
             );
           }
+          const replayClean = stripAnsiForActivity(rawReplay);
+          const meta = getOrInitActivityMeta(activeSessionId);
+          meta.wasWorkingInBackground = false;
+          meta.tailSinceEnter = replayClean.slice(-1400);
+          if (detectWaitingForInteraction(meta.tailSinceEnter, currentSessionProfile)) {
+            meta.latchedWaiting = true;
+            updateSessionActivityState(activeSessionId, "waiting_input");
+          } else {
+            meta.latchedWaiting = false;
+            updateSessionActivityState(activeSessionId, "idle");
+          }
         } else if (msg.type === "output") {
+          let decodedChunk = "";
           if (msg.data_b64) {
-            term.write(decodeBase64Utf8(msg.data_b64));
+            const bytes = decodeBase64Utf8(msg.data_b64);
+            term.write(bytes);
+            decodedChunk = new TextDecoder("utf-8").decode(bytes);
           } else if (msg.data) {
             term.write(msg.data);
+            decodedChunk = msg.data;
+          }
+          const cleanChunk = stripAnsiForActivity(decodedChunk);
+          if (cleanChunk.trim().length > 0) {
+            const meta = getOrInitActivityMeta(activeSessionId);
+            meta.lastOutputAt = Date.now();
+            meta.tailSinceEnter = (meta.tailSinceEnter + "\n" + cleanChunk).slice(
+              -1800
+            );
+            updateSessionActivityState(activeSessionId, "working");
+            scheduleOutputSettleCheck(950);
           }
         } else if (msg.type === "exit") {
+          sessionExitedNormally = true;
           term.writeln(
             `\r\n\x1b[33m[Processo encerrado com código ${msg.exit_code ?? 0}]\x1b[0m`
           );
@@ -1052,6 +1528,20 @@ export const TerminalView: React.FC = () => {
 
     ws.onclose = () => {
       setWsStatus("disconnected");
+      if (!isEffectDisposed && !sessionExitedNormally) {
+        reconnectCounterRef.current += 1;
+        const delayMs = Math.min(5000, 1200 * reconnectCounterRef.current);
+        autoReconnectTimer = window.setTimeout(() => {
+          autoReconnectTimer = null;
+          if (isEffectDisposed || sessionExitedNormally) return;
+          void (async () => {
+            await refreshAccessTokenSilently();
+            if (!isEffectDisposed && !sessionExitedNormally) {
+              setReconnectTrigger((n) => n + 1);
+            }
+          })();
+        }, delayMs);
+      }
     };
 
     ws.onerror = () => {
@@ -1140,13 +1630,20 @@ export const TerminalView: React.FC = () => {
     }, 20000);
 
     return () => {
+      isEffectDisposed = true;
       window.clearInterval(pingTimer);
       window.removeEventListener("focus", onWindowFocus);
+      if (autoReconnectTimer !== null) {
+        window.clearTimeout(autoReconnectTimer);
+      }
       if (resizeRaf !== null) {
         window.cancelAnimationFrame(resizeRaf);
       }
       if (compositionTimer !== null) {
         window.clearTimeout(compositionTimer);
+      }
+      if (outputSettleTimer !== null) {
+        window.clearTimeout(outputSettleTimer);
       }
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       container.removeEventListener("keydown", imeCompositionGuard, true);
@@ -1164,20 +1661,44 @@ export const TerminalView: React.FC = () => {
       fitAddonRef.current = null;
       wsRef.current = null;
     };
-  }, [isEmulatorSlice, workspaceId, activeSessionId, reconnectTrigger]);
+  }, [
+    isEmulatorSlice,
+    workspaceId,
+    activeSessionId,
+    reconnectTrigger,
+    activeSlice,
+    getOrInitActivityMeta,
+    updateSessionActivityState,
+  ]);
 
-  const sendRawInput = useCallback((raw: string) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: "input",
-          data_b64: encodeUtf8Base64(raw),
-        })
-      );
-      xtermRef.current?.focus();
-    }
-  }, []);
+  const sendRawInput = useCallback(
+    (raw: string) => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        if (activeSessionId) {
+          const meta = getOrInitActivityMeta(activeSessionId);
+          meta.wasWorkingInBackground = false;
+          if (raw.includes("\r") || raw.includes("\n")) {
+            meta.lastEnterAt = Date.now();
+            meta.tailSinceEnter = "";
+            meta.latchedWaiting = false;
+            updateSessionActivityState(activeSessionId, "working");
+          } else if (meta.latchedWaiting) {
+            meta.latchedWaiting = false;
+            updateSessionActivityState(activeSessionId, "working");
+          }
+        }
+        ws.send(
+          JSON.stringify({
+            type: "input",
+            data_b64: encodeUtf8Base64(raw),
+          })
+        );
+        xtermRef.current?.focus();
+      }
+    },
+    [activeSessionId, getOrInitActivityMeta, updateSessionActivityState]
+  );
 
   const handleCopySelection = useCallback(async () => {
     const sel = xtermRef.current?.getSelection() || "";
@@ -1394,31 +1915,6 @@ export const TerminalView: React.FC = () => {
     );
   }, [catalog, cwdSearch]);
 
-  const openModalWithPreset = useCallback(
-    (defaultProfile?: TerminalProfileType) => {
-      const targetProf =
-        defaultProfile ||
-        (activeSlice === "hermes"
-          ? "hermes"
-          : activeSlice === "agy"
-            ? "agy"
-            : "host_bash");
-      const sliceKey =
-        targetProf === "hermes"
-          ? "terminal_hermes"
-          : targetProf === "agy"
-            ? "terminal_agy"
-            : "terminal";
-      const meta = catalog?.profiles.find((p) => p.id === targetProf);
-      setSelectedProfile(targetProf);
-      setSelectedCwd(
-        sliceDefaultCwds[sliceKey] || meta?.default_cwd || getDefaultTerminalCwd()
-      );
-      setIsNewModalOpen(true);
-    },
-    [activeSlice, catalog, sliceDefaultCwds]
-  );
-
   // Reinicia guarda de auto-spawn sempre que o usuário troca de menu na sidebar
   useEffect(() => {
     autoSpawnedSliceRef.current = null;
@@ -1436,31 +1932,9 @@ export const TerminalView: React.FC = () => {
     }
     if (visibleSessions.length === 0 && autoSpawnedSliceRef.current !== activeSlice) {
       autoSpawnedSliceRef.current = activeSlice;
-      const targetProfile: TerminalProfileType =
-        activeSlice === "hermes"
-          ? "hermes"
-          : activeSlice === "agy"
-            ? "agy"
-            : "host_bash";
-      const sliceKey =
-        activeSlice === "hermes"
-          ? "terminal_hermes"
-          : activeSlice === "agy"
-            ? "terminal_agy"
-            : "terminal";
-      const profileMeta = catalog?.profiles.find((p) => p.id === targetProfile);
-      const defaultCwd =
-        sliceDefaultCwds[sliceKey] ||
-        getDefaultTerminalCwd() ||
-        profileMeta?.default_cwd;
-      const defaultLabel =
-        profileMeta?.label ||
-        (targetProfile === "hermes"
-          ? "Hermes Agent TUI"
-          : targetProfile === "agy"
-            ? "Gemini (Agy)"
-            : "Bash Host (agy1)");
-      void handleSpawnSession(targetProfile, defaultCwd, defaultLabel, false);
+      const targetProfile = getDefaultProfileForSlice(activeSlice);
+      const defaultCwd = resolveDefaultCwdForProfile(targetProfile);
+      void handleSpawnSession(targetProfile, defaultCwd, undefined, false);
     }
   }, [
     hasLoadedCatalog,
@@ -1468,8 +1942,7 @@ export const TerminalView: React.FC = () => {
     isSpawning,
     activeSlice,
     visibleSessions.length,
-    catalog,
-    sliceDefaultCwds,
+    resolveDefaultCwdForProfile,
     handleSpawnSession,
   ]);
 
@@ -1739,6 +2212,76 @@ export const TerminalView: React.FC = () => {
     );
   };
 
+  const renderCloseSessionConfirmModal = () => {
+    if (!pendingCloseSession) return null;
+    const isWorking = pendingCloseSession.state === "working";
+    const statusBadgeClass = isWorking
+      ? "border-amber-500/40 bg-amber-500/12 text-amber-600 dark:text-amber-400"
+      : "border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400";
+    const statusDotClass = isWorking ? "bg-amber-400" : "bg-rose-500";
+    const statusLabel = isWorking
+      ? "Trabalhando (Amarelo)"
+      : "Aguardando Interação (Vermelho)";
+
+    return (
+      <Modal
+        open={Boolean(pendingCloseSession)}
+        onClose={() => setPendingCloseSession(null)}
+        title={`Encerrar aba ${pendingCloseSession.label}?`}
+        subtitle="Sessão ativa com atividade pendente no terminal."
+        size="sm"
+        footer={
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPendingCloseSession(null)}
+              className="text-xs"
+            >
+              Manter Sessão Aberta
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                const targetId = pendingCloseSession.id;
+                setPendingCloseSession(null);
+                void handleCloseSession(targetId);
+              }}
+              className="text-xs"
+            >
+              Encerrar Mesmo Assim
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium",
+                statusBadgeClass
+              )}
+            >
+              <span className={cn("h-2 w-2 rounded-full animate-pulse", statusDotClass)} />
+              {statusLabel}
+            </span>
+            <span className="font-mono font-semibold text-foreground">
+              {pendingCloseSession.label}
+            </span>
+          </div>
+          <p className="text-muted-foreground leading-relaxed">
+            {isWorking
+              ? "O agente ou processo nesta aba ainda está executando comandos em tempo real. Encerrar agora interromperá imediatamente a execução em andamento."
+              : "Esta aba está aguardando uma resposta ou revisão sua no terminal. Encerrar agora descartará o estado atual da sessão."}
+          </p>
+        </div>
+      </Modal>
+    );
+  };
+
   // =========================================================================
   // RENDERIZAÇÃO DAS FATIAS 4 (`comandos`) e 5 (`perfis`)
   // =========================================================================
@@ -2000,8 +2543,6 @@ export const TerminalView: React.FC = () => {
               title="Perfis de Execução & Diretórios Homologados"
               subtitle="Ponte PTY (agy1), perfis, diretórios e sessões ativas."
               sliceId="terminal_perfis"
-              primaryActionLabel="Nova Sessão PTY"
-              onPrimaryAction={() => openModalWithPreset("hermes")}
               actions={
                 <Button
                   type="button"
@@ -2236,21 +2777,31 @@ export const TerminalView: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border">
-                        {sessions.map((sess) => {
+                        {sessions.map((sess, idx) => {
                           const IconComp = getProfileIcon(sess.profile);
+                          const tabLabel = formatDisplayTabLabel(sess, idx);
+                          const effectiveState: TerminalActivityState =
+                            sessionActivityStates[sess.id] ||
+                            sess.activity_state ||
+                            "idle";
+                          const { dotClassName, statusTitle } =
+                            getTabStatusIndicatorProps(
+                              sess.is_alive,
+                              effectiveState,
+                              sess.pid
+                            );
                           return (
                             <tr key={sess.id} className="hover:bg-muted/30">
                               <td className="px-4 py-2.5 font-semibold text-foreground">
-                                <span className="inline-flex items-center gap-2">
+                                <span className="inline-flex items-center gap-2 font-mono">
                                   <span
                                     className={cn(
-                                      "h-2 w-2 rounded-full",
-                                      sess.is_alive
-                                        ? "bg-emerald-500"
-                                        : "bg-muted-foreground/50"
+                                      "h-2 w-2 rounded-full transition-colors",
+                                      dotClassName
                                     )}
+                                    title={statusTitle}
                                   />
-                                  {sess.title}
+                                  {tabLabel}
                                 </span>
                               </td>
                               <td className="px-4 py-2.5">
@@ -2286,7 +2837,7 @@ export const TerminalView: React.FC = () => {
                                     type="button"
                                     size="sm"
                                     variant="ghost"
-                                    onClick={() => void handleCloseSession(sess.id)}
+                                    onClick={(e) => requestCloseSession(sess, idx, e)}
                                     className="h-7 px-2 text-xs text-destructive hover:bg-destructive/15"
                                   >
                                     <IconPower className="h-3.5 w-3.5" />
@@ -2307,118 +2858,7 @@ export const TerminalView: React.FC = () => {
 
         {/* Modal de Criação / Edição de Comando Rápido */}
         {renderSnippetModal()}
-
-        {/* Modal de Nova Sessão também disponível na aba Perfis */}
-        {isNewModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-            <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl">
-              <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-                <div className="flex items-center gap-2">
-                  <IconBolt className="h-4 w-4 text-primary" />
-                  <h3 className="text-sm font-semibold">Nova Sessão de Terminal PTY</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsNewModalOpen(false)}
-                  className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <IconX className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                    Perfil de Execução
-                  </label>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {(catalog?.profiles || []).map((prof) => {
-                      const IconComp = getProfileIcon(prof.id);
-                      const active = selectedProfile === prof.id;
-                      return (
-                        <button
-                          key={prof.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedProfile(prof.id);
-                            setSelectedCwd(prof.default_cwd);
-                          }}
-                          className={cn(
-                            "flex flex-col items-start rounded-lg border p-2.5 text-left transition",
-                            active
-                              ? "border-primary bg-primary/10 text-foreground"
-                              : "border-border bg-muted/30 text-foreground/85 hover:border-primary/40"
-                          )}
-                        >
-                          <span className="flex items-center gap-1.5 text-xs font-semibold">
-                            <IconComp className="h-3.5 w-3.5 text-primary" />
-                            {prof.label}
-                          </span>
-                          <span className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-                            {prof.description}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                    <IconFolder className="h-3.5 w-3.5 text-primary" />
-                    Diretório de Trabalho Inicial (`cwd`)
-                  </label>
-                  <select
-                    value={selectedCwd}
-                    onChange={(e) => setSelectedCwd(e.target.value)}
-                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-hidden"
-                  >
-                    {(catalog?.allowed_cwds || []).map((c) => (
-                      <option key={c.path} value={c.path}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                    Título da Aba (opcional)
-                  </label>
-                  <ClearableInput
-                    value={customTitle}
-                    onChange={(e) => setCustomTitle(e.target.value)}
-                    onClear={() => setCustomTitle("")}
-                    placeholder="Ex.: Hermes Principal, Deploy CoreDebian..."
-                    className="h-8 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="mt-5 flex items-center justify-end gap-2 border-t border-border pt-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setIsNewModalOpen(false)}
-                  className="text-xs"
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={isSpawning}
-                  onClick={() => void handleSpawnSession(undefined, undefined, undefined, true)}
-                  className="text-xs"
-                >
-                  <IconPlayerPlay className="mr-1.5 h-3.5 w-3.5" />
-                  {isSpawning ? "Iniciando..." : "Abrir Terminal"}
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
+        {renderCloseSessionConfirmModal()}
       </div>
     );
   }
@@ -2476,15 +2916,23 @@ export const TerminalView: React.FC = () => {
             </div>
           </div>
 
-          {visibleSessions.map((sess) => {
-            const IconComp = getProfileIcon(sess.profile);
+          {visibleSessions.map((sess, idx) => {
             const isSelected = sess.id === activeSessionId;
+            const tabLabel = formatDisplayTabLabel(sess, idx);
+            const effectiveState: TerminalActivityState =
+              sessionActivityStates[sess.id] || sess.activity_state || "idle";
+            const { dotClassName, statusTitle } = getTabStatusIndicatorProps(
+              sess.is_alive,
+              effectiveState,
+              sess.pid
+            );
             return (
               <div
                 key={sess.id}
                 role="button"
                 tabIndex={0}
                 onClick={() => {
+                  acknowledgeTabSelection(sess.id);
                   setActiveSessionId(sess.id);
                   window.requestAnimationFrame(() => {
                     xtermRef.current?.focus();
@@ -2493,6 +2941,7 @@ export const TerminalView: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
+                    acknowledgeTabSelection(sess.id);
                     setActiveSessionId(sess.id);
                     window.requestAnimationFrame(() => {
                       xtermRef.current?.focus();
@@ -2500,7 +2949,7 @@ export const TerminalView: React.FC = () => {
                   }
                 }}
                 className={cn(
-                  "group flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
+                  "group flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs transition-colors",
                   isSelected
                     ? "border-primary/50 bg-primary/12 text-primary font-semibold shadow-2xs"
                     : "border-border bg-muted/40 text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
@@ -2508,18 +2957,17 @@ export const TerminalView: React.FC = () => {
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full",
-                    sess.is_alive ? "bg-emerald-500" : "bg-muted-foreground/50"
+                    "h-2 w-2 rounded-full transition-colors",
+                    dotClassName
                   )}
-                  title={sess.is_alive ? `Ativo (PID ${sess.pid})` : "Processo encerrado"}
+                  title={statusTitle}
                 />
-                <IconComp className="h-3.5 w-3.5 shrink-0 text-primary" />
-                <span className="max-w-[150px] truncate font-medium">{sess.title}</span>
+                <span className="font-mono font-semibold">{tabLabel}</span>
                 <button
                   type="button"
-                  onClick={(e) => void handleCloseSession(sess.id, e)}
-                  className="ml-1 rounded p-0.5 text-muted-foreground opacity-70 hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
-                  title="Encerrar e fechar aba"
+                  onClick={(e) => requestCloseSession(sess, idx, e)}
+                  className="ml-0.5 rounded p-0.5 text-muted-foreground opacity-70 hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
+                  title={`Encerrar e fechar aba ${tabLabel}`}
                 >
                   <IconX className="h-3 w-3" />
                 </button>
@@ -2531,11 +2979,18 @@ export const TerminalView: React.FC = () => {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => openModalWithPreset()}
+            disabled={isSpawning}
+            onClick={() =>
+              void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
+            }
             className="h-7 px-2.5 text-xs"
+            title={`Abrir nova aba ${getNextSequentialTabTitle(
+              sessions,
+              getDefaultProfileForSlice(activeSlice)
+            )} de ${sliceHeaderLabel}`}
           >
             <IconPlus className="mr-1 h-3.5 w-3.5" />
-            Nova Aba
+            {isSpawning ? "Abrindo..." : "Nova Aba"}
           </Button>
         </div>
 
@@ -2543,32 +2998,49 @@ export const TerminalView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1">
           {activeSession && (
             <>
-              <span
-                className={cn(
-                  "mr-1.5 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium md:inline-flex",
+              <div
+                className="group relative inline-flex"
+                title={
                   wsStatus === "connected"
-                    ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                    ? `PID ${activeSession.pid} • ${activeSession.cwd}`
                     : wsStatus === "connecting"
-                      ? "bg-amber-500/12 text-amber-600 dark:text-amber-400"
-                      : "bg-destructive/12 text-destructive"
-                )}
+                      ? `Conectando... • PID ${activeSession.pid} • ${activeSession.cwd}`
+                      : `Desconectado • PID ${activeSession.pid} • ${activeSession.cwd}`
+                }
               >
-                <span
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
                   className={cn(
-                    "h-1.5 w-1.5 rounded-full",
+                    "h-7 w-7 p-0",
                     wsStatus === "connected"
-                      ? "bg-emerald-500"
+                      ? "text-emerald-600 hover:bg-emerald-500/12 hover:text-emerald-600 dark:text-emerald-400"
                       : wsStatus === "connecting"
-                        ? "bg-amber-500 animate-pulse"
-                        : "bg-destructive"
+                        ? "text-amber-600 hover:bg-amber-500/12 hover:text-amber-600 dark:text-amber-400"
+                        : "text-destructive hover:bg-destructive/12 hover:text-destructive"
                   )}
-                />
-                {wsStatus === "connected"
-                  ? `PID ${activeSession.pid} • ${activeSession.cwd}`
-                  : wsStatus === "connecting"
-                    ? "Conectando..."
-                    : "Desconectado"}
-              </span>
+                  aria-label={
+                    wsStatus === "connected"
+                      ? `PID ${activeSession.pid} • ${activeSession.cwd}`
+                      : wsStatus === "connecting"
+                        ? `Conectando... • PID ${activeSession.pid} • ${activeSession.cwd}`
+                        : `Desconectado • PID ${activeSession.pid} • ${activeSession.cwd}`
+                  }
+                >
+                  <IconInfoCircle className="h-4 w-4" />
+                </Button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
+                >
+                  {wsStatus === "connected"
+                    ? `PID ${activeSession.pid} • ${activeSession.cwd}`
+                    : wsStatus === "connecting"
+                      ? `Conectando... • PID ${activeSession.pid} • ${activeSession.cwd}`
+                      : `Desconectado • PID ${activeSession.pid} • ${activeSession.cwd}`}
+                </div>
+              </div>
 
               <Button
                 type="button"
@@ -2616,17 +3088,31 @@ export const TerminalView: React.FC = () => {
             </>
           )}
 
-          <Button
-            type="button"
-            size="sm"
-            variant={isQuickCommandsOpen ? "default" : "outline"}
-            onClick={() => setIsQuickCommandsOpen((prev) => !prev)}
-            className="h-7 px-2.5 text-xs"
-            title={`Abrir painel de Comandos Rápidos para ${sliceHeaderLabel} em tela`}
+          <div
+            className="group relative inline-flex"
+            title={`Comandos Rápidos (${currentScreenSnippetsCount}) — ${sliceHeaderLabel}`}
           >
-            <IconBolt className="mr-1 h-3.5 w-3.5" />
-            <span>Comandos Rápidos ({currentScreenSnippetsCount})</span>
-          </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={isQuickCommandsOpen ? "default" : "ghost"}
+              onClick={() => setIsQuickCommandsOpen((prev) => !prev)}
+              className={cn(
+                "h-7 w-7 p-0",
+                !isQuickCommandsOpen &&
+                  "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
+              aria-label={`Comandos Rápidos (${currentScreenSnippetsCount})`}
+            >
+              <IconBolt className="h-4 w-4" />
+            </Button>
+            <div
+              role="tooltip"
+              className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
+            >
+              Comandos Rápidos ({currentScreenSnippetsCount})
+            </div>
+          </div>
 
           <Button
             type="button"
@@ -2649,7 +3135,16 @@ export const TerminalView: React.FC = () => {
               type="button"
               size="sm"
               variant="ghost"
-              onClick={() => void handleCloseSession(activeSession.id)}
+              onClick={(e) =>
+                requestCloseSession(
+                  activeSession,
+                  Math.max(
+                    0,
+                    visibleSessions.findIndex((s) => s.id === activeSession.id)
+                  ),
+                  e
+                )
+              }
               className="h-7 w-7 p-0 text-destructive hover:bg-destructive/15 hover:text-destructive"
               title="Encerrar sessão"
               aria-label="Encerrar sessão"
@@ -2711,111 +3206,46 @@ export const TerminalView: React.FC = () => {
           </div>
         ) : (
           <div className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto p-6">
-            <div className="w-full max-w-3xl rounded-xl border border-border bg-card p-6 shadow-sm">
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/15 text-primary">
-                    {activeSlice === "hermes" ? (
-                      <IconRobot className="h-6 w-6" />
-                    ) : activeSlice === "agy" ? (
-                      <IconSparkles className="h-6 w-6" />
-                    ) : (
-                      <IconTerminal2 className="h-6 w-6" />
-                    )}
-                  </div>
-                  <div>
-                    <h2 className="text-base font-semibold text-foreground">
-                      {activeSlice === "hermes"
-                        ? "Hermes Agent TUI (hermes --tui)"
-                        : activeSlice === "agy"
-                          ? "Gemini (Agy) — Antigravity CLI"
-                          : "Console — Bash Host (agy1)"}
-                    </h2>
-                    <p className="text-xs text-muted-foreground">
-                      {activeSlice === "hermes"
-                        ? "Terminal interativo oficial do Hermes Agent conectado ao gateway local do servidor agy1."
-                        : activeSlice === "agy"
-                          ? "Assistente de código Gemini (Agy) no servidor agy1 com escolha de diretório de projeto."
-                          : "Shell Bash interativo no servidor agy1 com persistência de estado PTY."}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Seletor Rápido de Diretório para o Launchpad */}
-                {(catalog?.allowed_cwds || []).length > 0 && (
-                  <div className="flex items-center gap-2">
-                    <IconFolder className="h-4 w-4 text-primary" />
-                    <select
-                      value={selectedCwd}
-                      onChange={(e) => setSelectedCwd(e.target.value)}
-                      className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground focus:border-primary focus:outline-hidden"
-                      title="Diretório de trabalho inicial (cwd)"
-                    >
-                      {(catalog?.allowed_cwds || []).map((c) => (
-                        <option key={c.path} value={c.path}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+            <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-center shadow-sm space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                {activeSlice === "hermes" ? (
+                  <IconRobot className="h-6 w-6" />
+                ) : activeSlice === "agy" ? (
+                  <IconSparkles className="h-6 w-6" />
+                ) : (
+                  <IconTerminal2 className="h-6 w-6" />
                 )}
               </div>
-
-              {isLoading ? (
-                <div className="py-8 text-center text-xs text-muted-foreground">
-                  Carregando catálogo de terminais...
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {visibleProfiles.map((prof) => {
-                    const IconComp = getProfileIcon(prof.id);
-                    const launchCwd =
-                      prof.id === "container_shell"
-                        ? "/app"
-                        : selectedCwd || prof.default_cwd;
-                    return (
-                      <div
-                        key={prof.id}
-                        className="flex flex-col justify-between rounded-lg border border-border bg-muted/20 p-4 transition hover:border-primary/50"
-                      >
-                        <div>
-                          <div className="mb-2 flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <IconComp className="h-4 w-4 text-primary" />
-                              <span className="text-sm font-semibold text-foreground">
-                                {prof.label}
-                              </span>
-                            </div>
-                            <span className="rounded bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                              {prof.badge}
-                            </span>
-                          </div>
-                          <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-                            {prof.description}
-                          </p>
-                        </div>
-                        <div className="flex items-center justify-between border-t border-border pt-3">
-                          <span className="truncate font-mono text-[11px] text-muted-foreground">
-                            {launchCwd}
-                          </span>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={isSpawning}
-                            onClick={() =>
-                              void handleSpawnSession(prof.id, launchCwd, prof.label)
-                            }
-                            className="h-7 px-3 text-xs"
-                          >
-                            <IconPlayerPlay className="mr-1 h-3.5 w-3.5" />
-                            Iniciar
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <div className="space-y-1">
+                <h2 className="text-sm font-semibold text-foreground">
+                  {sliceHeaderLabel}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {isLoading || isSpawning
+                    ? `Iniciando sessão #01 de ${sliceHeaderLabel}...`
+                    : `Nenhuma aba aberta em ${sliceHeaderLabel}.`}
+                </p>
+                <p className="font-mono text-[11px] text-muted-foreground">
+                  cwd:{" "}
+                  {resolveDefaultCwdForProfile(
+                    getDefaultProfileForSlice(activeSlice)
+                  )}
+                </p>
+              </div>
+              <div className="pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isSpawning || isLoading}
+                  onClick={() =>
+                    void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
+                  }
+                  className="h-8 px-4 text-xs"
+                >
+                  <IconPlus className="mr-1.5 h-3.5 w-3.5" />
+                  {isSpawning ? "Abrindo #01..." : "Nova Aba (#01)"}
+                </Button>
+              </div>
             </div>
           </div>
         )}
@@ -3029,120 +3459,7 @@ export const TerminalView: React.FC = () => {
 
       {/* Modal de Criação / Edição de Comando Rápido também acessível direto do Emulador */}
       {renderSnippetModal()}
-
-      {/* Modal de Criação de Nova Aba com Escolha de Perfil e Diretório */}
-      {isNewModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 text-card-foreground shadow-2xl">
-            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <IconBolt className="h-4 w-4 text-primary" />
-                <h3 className="text-sm font-semibold">Nova Sessão de Terminal PTY</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsNewModalOpen(false)}
-                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <IconX className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                  Perfil de Execução
-                </label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(catalog?.profiles || []).map((prof) => {
-                    const IconComp = getProfileIcon(prof.id);
-                    const active = selectedProfile === prof.id;
-                    return (
-                      <button
-                        key={prof.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedProfile(prof.id);
-                          setSelectedCwd(prof.default_cwd);
-                        }}
-                        className={cn(
-                          "flex flex-col items-start rounded-lg border p-2.5 text-left transition",
-                          active
-                            ? "border-primary bg-primary/10 text-foreground"
-                            : "border-border bg-muted/30 text-foreground/85 hover:border-primary/40"
-                        )}
-                      >
-                        <div className="flex w-full items-center justify-between">
-                          <span className="flex items-center gap-1.5 text-xs font-semibold">
-                            <IconComp className="h-3.5 w-3.5 text-primary" />
-                            {prof.label}
-                          </span>
-                        </div>
-                        <span className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-                          {prof.description}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  <IconFolder className="h-3.5 w-3.5 text-primary" />
-                  Diretório de Trabalho Inicial (`cwd`)
-                </label>
-                <select
-                  value={selectedCwd}
-                  onChange={(e) => setSelectedCwd(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-hidden"
-                >
-                  {(catalog?.allowed_cwds || []).map((c) => (
-                    <option key={c.path} value={c.path}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
-                  Título da Aba (opcional)
-                </label>
-                <ClearableInput
-                  value={customTitle}
-                  onChange={(e) => setCustomTitle(e.target.value)}
-                  onClear={() => setCustomTitle("")}
-                  placeholder="Ex.: Hermes Principal, Deploy CoreDebian..."
-                  className="h-8 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="mt-5 flex items-center justify-end gap-2 border-t border-border pt-3">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setIsNewModalOpen(false)}
-                className="text-xs"
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={isSpawning}
-                onClick={() => void handleSpawnSession()}
-                className="text-xs"
-              >
-                <IconPlayerPlay className="mr-1.5 h-3.5 w-3.5" />
-                {isSpawning ? "Iniciando..." : "Abrir Terminal"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      {renderCloseSessionConfirmModal()}
     </div>
   );
 };

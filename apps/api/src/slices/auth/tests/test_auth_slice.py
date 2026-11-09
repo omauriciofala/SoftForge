@@ -267,4 +267,33 @@ async def test_update_profile_and_change_password(client: AsyncClient) -> None:
     assert new_login.status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_refresh_keep_alive_without_body_token(client: AsyncClient) -> None:
+    """Valida que POST /api/v1/auth/refresh aceita renovação keep-alive sem refresh_token no JSON body."""
+    email = "keepalive@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Keep Alive User"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    access_token = login_resp.json()["access_token"]
+
+    # Renovação enviando body vazio {} e Bearer access_token (keep-alive de abas ocupadas no terminal)
+    client.cookies.clear()
+    keep_alive_resp = await client.post(
+        "/api/v1/auth/refresh",
+        headers={"Authorization": f"Bearer {access_token}"},
+        json={},
+    )
+    assert keep_alive_resp.status_code == 200
+    refreshed = keep_alive_resp.json()
+    assert "access_token" in refreshed
+    assert "refresh_token" in refreshed
+
+
+
 

@@ -156,6 +156,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Select com Busca (\`<SearchableSelect />\`):** Exibe ícone de lupa (\`🔍\`), filtro instantâneo por digitação, botão \`×\` para limpar seleção e suporte a subtítulo por opção (sem badges).
 - **Alternador Booleano (\`<Switch />\`):** Switch moderno acessível (\`role="switch"\`, \`aria-checked\`) com suporte a rótulo e descrição lateral.
 - **Anexos, Imagens e Paste (\`<EntityAttachments />\` / \`AttachmentModal\`):** Suporte nativo a colagem da área de transferência (\`Ctrl+V\`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado.
+- **Janelas Modais & Modal de Tela Cheia (\`<Modal />\` — \`@/components/ui/modal\`):** Renderizado via React Portal (\`createPortal(..., document.body)\`) com bloqueio de scroll de fundo, fechamento via tecla \`Esc\` e tamanhos \`sm | md | lg | xl | full\`. O modo \`size="full"\` expande por toda a área do navegador (\`100vw × 100vh\`) com botão opcional de Restaurar/Maximizar no cabeçalho, \`subHeader\` fixo e \`footer\` fixo, ideal para conferências amplas (como Lançar Contagem em \`/app/suprimentos/inventario\`) mantendo nomes extensos de materiais em uma única linha sem quebra.
 
 ---
 

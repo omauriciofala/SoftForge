@@ -80,8 +80,10 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AttachmentModal } from "./AttachmentModal";
 import {
   brDateToIso,
+  type FileAgentReferenceInput,
   type FolderAclGrant,
   type FolderAclRules,
+  formatFileAgentReference,
   formatFileSize,
   getFileCode,
   isImageContentType,
@@ -720,8 +722,23 @@ export const StorageView: React.FC = () => {
   // Estado principal do Explorer
   const [explorer, setExplorer] = useState<StorageExplorerResponse | null>(null);
   const [shareLinks, setShareLinks] = useState<StorageShareLinkItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadedExplorerContextKey, setLoadedExplorerContextKey] = useState<string | null>(null);
+  const [loadedRepoContextKey, setLoadedRepoContextKey] = useState<string | null>(null);
+  const [loadedSharesWorkspaceId, setLoadedSharesWorkspaceId] = useState<string | null>(null);
+  const fetchSeqRef = useRef<number>(0);
   const [statusBanner, setStatusBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const targetExplorerContextKey = useMemo(
+    () =>
+      `${activeWorkspace?.id || ""}:${effectiveScope}:${currentFolderId || "root"}:${selectedModuleKey || ""}`,
+    [activeWorkspace?.id, effectiveScope, currentFolderId, selectedModuleKey]
+  );
+
+  const targetRepoContextKey = useMemo(
+    () => `${activeWorkspace?.id || ""}:${repoPath}`,
+    [activeWorkspace?.id, repoPath]
+  );
 
   // Filtros e modo de exibição (persistido entre trocas de abas)
   const [viewMode, setViewMode] = useState<"grid" | "table">(() => {
@@ -849,11 +866,15 @@ export const StorageView: React.FC = () => {
   const [textModalOpen, setTextModalOpen] = useState<boolean>(false);
   const [editingTextFileId, setEditingTextFileId] = useState<string | null>(null);
   const [editingTextFileCode, setEditingTextFileCode] = useState<string>("");
+  const [editingTextFileHostPath, setEditingTextFileHostPath] = useState<string>("");
+  const [editingTextFileDownloadUrl, setEditingTextFileDownloadUrl] = useState<string>("");
   const [textFilename, setTextFilename] = useState<string>("documento.md");
   const [textContent, setTextContent] = useState<string>("");
   const [textPreviewMd, setTextPreviewMd] = useState<boolean>(false);
   const [savingTextFile, setSavingTextFile] = useState<boolean>(false);
+  const [textLastSavedAt, setTextLastSavedAt] = useState<string | null>(null);
   const [copiedCodeFileId, setCopiedCodeFileId] = useState<string | null>(null);
+  const saveTextFileRef = useRef<(keepOpen: boolean) => Promise<void>>(async () => {});
 
   // Modal Criar Link de Compartilhamento
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
@@ -881,6 +902,7 @@ export const StorageView: React.FC = () => {
 
   const fetchExplorer = useCallback(async () => {
     if (!activeWorkspace) return;
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       if (activeSection === "repo") {
@@ -891,7 +913,9 @@ export const StorageView: React.FC = () => {
           `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/explorer`,
           { params: repoParams }
         );
+        if (seq !== fetchSeqRef.current) return;
         setRepoExplorer(repoRes.data);
+        setLoadedRepoContextKey(targetRepoContextKey);
         return;
       }
 
@@ -914,11 +938,15 @@ export const StorageView: React.FC = () => {
           : Promise.resolve({ data: [] as StorageShareLinkItem[] }),
       ]);
 
+      if (seq !== fetchSeqRef.current) return;
       setExplorer(expRes.data);
+      setLoadedExplorerContextKey(targetExplorerContextKey);
       if (activeSection === "links") {
         setShareLinks(Array.isArray(sharesRes.data) ? sharesRes.data : []);
+        setLoadedSharesWorkspaceId(activeWorkspace.id);
       }
     } catch (err: any) {
+      if (seq !== fetchSeqRef.current) return;
       const status = err?.response?.status;
       if (activeSection === "repo" && repoPath && (status === 404 || status === 400)) {
         setRepoPath("");
@@ -932,10 +960,14 @@ export const StorageView: React.FC = () => {
         setCurrentFolderId(null);
         return;
       }
+      setLoadedExplorerContextKey(targetExplorerContextKey);
+      setLoadedRepoContextKey(targetRepoContextKey);
       const detail = err?.response?.data?.message || err?.response?.data?.detail || "Falha ao carregar arquivos.";
       notifyStatus("err", String(detail));
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [
     activeWorkspace,
@@ -947,6 +979,8 @@ export const StorageView: React.FC = () => {
     personFilter,
     activeSection,
     repoPath,
+    targetExplorerContextKey,
+    targetRepoContextKey,
     notifyStatus,
   ]);
 
@@ -1513,6 +1547,7 @@ export const StorageView: React.FC = () => {
     setTextFilename("notas.md");
     setTextContent("# Novo Documento\n\nEscreva seu conteúdo aqui...\n");
     setTextPreviewMd(false);
+    setTextLastSavedAt(null);
     setTextModalOpen(true);
   };
 
@@ -1525,9 +1560,12 @@ export const StorageView: React.FC = () => {
       setEditingTextFileId(file.id);
       setEditingRepoTextPath(null);
       setEditingTextFileCode(res.data.code || getFileCode(file));
+      setEditingTextFileHostPath(res.data.host_file_path || file.host_file_path || "");
+      setEditingTextFileDownloadUrl(file.download_url || "");
       setTextFilename(res.data.filename);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
+      setTextLastSavedAt(null);
       setTextModalOpen(true);
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
@@ -1544,22 +1582,29 @@ export const StorageView: React.FC = () => {
       setEditingTextFileId(null);
       setEditingRepoTextPath(rf.path);
       setEditingTextFileCode(rf.code);
+      setEditingTextFileHostPath(res.data.host_path || rf.host_path || `/var/repo/${rf.path}`);
+      setEditingTextFileDownloadUrl(rf.download_url || "");
       setTextFilename(res.data.name);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
+      setTextLastSavedAt(null);
       setTextModalOpen(true);
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
     }
   };
 
-  const copyFileCode = async (file: { id: string; code?: string | null }, e?: React.MouseEvent) => {
+  const copyFileCode = async (file: FileAgentReferenceInput, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const code = getFileCode(file);
+    const formatted = formatFileAgentReference(file);
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(formatted);
       setCopiedCodeFileId(file.id);
-      notifyStatus("ok", `Código ${code} copiado! Aponte este código para o Agente.`);
+      notifyStatus(
+        "ok",
+        `Código ${code} + Link + Caminho no Servidor copiados! Cole direto para o Agente.`
+      );
       window.setTimeout(() => {
         setCopiedCodeFileId((prev) => (prev === file.id ? null : prev));
       }, 2000);
@@ -1568,16 +1613,16 @@ export const StorageView: React.FC = () => {
     }
   };
 
-  const handleSaveTextFile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !textFilename.trim()) return;
+  const performSaveTextFile = async (keepOpen: boolean) => {
+    if (!activeWorkspace || !textFilename.trim() || savingTextFile) return;
     setSavingTextFile(true);
     try {
+      const nowTime = new Date().toLocaleTimeString("pt-BR");
       if (activeSection === "repo" || editingRepoTextPath !== null) {
         const targetRelPath =
           editingRepoTextPath ||
           (repoPath ? `${repoPath}/${textFilename.trim()}` : textFilename.trim());
-        await AXIOS_INSTANCE.put(
+        const repoRes = await AXIOS_INSTANCE.put<StorageRepoTextResponse>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/text`,
           {
             path: targetRelPath,
@@ -1586,14 +1631,22 @@ export const StorageView: React.FC = () => {
           }
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo em /var/repo/.`);
-        setEditingRepoTextPath(null);
-        setTextModalOpen(false);
+        if (keepOpen) {
+          setEditingRepoTextPath(repoRes.data?.path || targetRelPath);
+          if (repoRes.data?.code) setEditingTextFileCode(repoRes.data.code);
+          if (repoRes.data?.host_path) setEditingTextFileHostPath(repoRes.data.host_path);
+          if (repoRes.data?.name) setTextFilename(repoRes.data.name);
+          setTextLastSavedAt(nowTime);
+        } else {
+          setEditingRepoTextPath(null);
+          setTextModalOpen(false);
+        }
         await fetchExplorer();
         return;
       }
 
       if (editingTextFileId) {
-        await AXIOS_INSTANCE.put(
+        const updatedRes = await AXIOS_INSTANCE.put<StoredFileItem>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${editingTextFileId}/text`,
           {
             filename: textFilename.trim(),
@@ -1601,9 +1654,19 @@ export const StorageView: React.FC = () => {
           }
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo.`);
+        if (keepOpen) {
+          if (updatedRes.data?.filename) setTextFilename(updatedRes.data.filename);
+          if (updatedRes.data?.host_file_path) {
+            setEditingTextFileHostPath(updatedRes.data.host_file_path);
+          }
+          if (updatedRes.data?.download_url) {
+            setEditingTextFileDownloadUrl(updatedRes.data.download_url);
+          }
+          setTextLastSavedAt(nowTime);
+        }
       } else {
         const dest = resolveUploadDestination();
-        await AXIOS_INSTANCE.post(
+        const createdRes = await AXIOS_INSTANCE.post<StoredFileItem>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/files/text`,
           {
             filename: textFilename.trim(),
@@ -1613,8 +1676,18 @@ export const StorageView: React.FC = () => {
           }
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" criado em ${dest.label}.`);
+        if (keepOpen && createdRes.data?.id) {
+          setEditingTextFileId(createdRes.data.id);
+          setEditingTextFileCode(getFileCode(createdRes.data));
+          setEditingTextFileHostPath(createdRes.data.host_file_path || "");
+          setEditingTextFileDownloadUrl(createdRes.data.download_url || "");
+          if (createdRes.data.filename) setTextFilename(createdRes.data.filename);
+          setTextLastSavedAt(nowTime);
+        }
       }
-      setTextModalOpen(false);
+      if (!keepOpen) {
+        setTextModalOpen(false);
+      }
       await fetchExplorer();
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Falha ao salvar arquivo de texto.");
@@ -1622,6 +1695,26 @@ export const StorageView: React.FC = () => {
       setSavingTextFile(false);
     }
   };
+  saveTextFileRef.current = performSaveTextFile;
+
+  const handleSaveTextFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSaveTextFile(false);
+  };
+
+  // Atalho Ctrl+S / Cmd+S no Editor Integrado de Texto / Markdown (salva e mantém aberto)
+  useEffect(() => {
+    if (!textModalOpen) return;
+    const handleTextEditorKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        void saveTextFileRef.current(true);
+      }
+    };
+    window.addEventListener("keydown", handleTextEditorKeyDown);
+    return () => window.removeEventListener("keydown", handleTextEditorKeyDown);
+  }, [textModalOpen]);
 
   const handleDeleteRepoItems = async (paths: string[]) => {
     if (!activeWorkspace || paths.length === 0) return;
@@ -1957,6 +2050,25 @@ export const StorageView: React.FC = () => {
 
   const currentUploadDest = resolveUploadDestination();
 
+  const isExplorerContextLoading =
+    activeSection !== routeSliceSlug ||
+    !explorer ||
+    loadedExplorerContextKey !== targetExplorerContextKey ||
+    (loading && folders.length === 0 && displayedFiles.length === 0);
+
+  const isRepoContextLoading =
+    activeSection !== routeSliceSlug ||
+    !repoExplorer ||
+    loadedRepoContextKey !== targetRepoContextKey ||
+    (loading &&
+      (repoExplorer?.folders?.length || 0) === 0 &&
+      (repoExplorer?.files?.length || 0) === 0);
+
+  const isLinksContextLoading =
+    activeSection !== routeSliceSlug ||
+    loadedSharesWorkspaceId !== activeWorkspace?.id ||
+    (loading && shareLinks.length === 0);
+
   // Renderizador recursivo da árvore de pastas na Sub-Sidebar (estilo Obsidian)
   const renderFolderTreeNodes = (
     parentId: string | null,
@@ -1974,6 +2086,14 @@ export const StorageView: React.FC = () => {
 
     if (nodes.length === 0) {
       if (depth === 0) {
+        if (!explorer) {
+          return (
+            <div className="px-3 py-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <IconRefresh size={12} className="animate-spin text-primary shrink-0" />
+              <span>Carregando pastas...</span>
+            </div>
+          );
+        }
         return (
           <div className="px-3 py-1.5 text-[11px] text-muted-foreground italic">
             {q ? "Nenhuma pasta encontrada." : "Nenhuma pasta criada."}
@@ -2142,6 +2262,14 @@ export const StorageView: React.FC = () => {
 
     if (nodes.length === 0) {
       if (depth === 0) {
+        if (!repoExplorer) {
+          return (
+            <div className="px-3 py-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <IconRefresh size={12} className="animate-spin text-amber-500 shrink-0" />
+              <span>Carregando pastas...</span>
+            </div>
+          );
+        }
         return (
           <div className="px-3 py-1.5 text-[11px] text-muted-foreground italic">
             {q ? "Nenhuma pasta encontrada." : "Nenhuma subpasta em /var/repo/."}
@@ -2809,7 +2937,12 @@ export const StorageView: React.FC = () => {
                       </button>
                     </div>
 
-                    {personalFolders.length === 0 ? (
+                    {isExplorerContextLoading && personalFolders.length === 0 ? (
+                      <div className="rounded-lg border border-border/60 p-3.5 flex items-center justify-center gap-2 bg-background/60 text-xs text-muted-foreground">
+                        <IconRefresh size={14} className="animate-spin text-primary shrink-0" />
+                        <span>Carregando pastas...</span>
+                      </div>
+                    ) : personalFolders.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-border p-3.5 flex flex-wrap items-center justify-between gap-2 bg-background/60">
                         <div className="text-xs text-muted-foreground">
                           Você ainda não criou pastas em <strong>Meus Arquivos</strong>. Organize seus documentos privados em pastas e subpastas.
@@ -2874,7 +3007,12 @@ export const StorageView: React.FC = () => {
                       )}
                     </div>
 
-                    {personalRecentFiles.length === 0 ? (
+                    {isExplorerContextLoading && personalRecentFiles.length === 0 ? (
+                      <div className="rounded-lg border border-border/60 p-4 flex items-center justify-center gap-2 bg-background/60 text-xs text-muted-foreground">
+                        <IconRefresh size={14} className="animate-spin text-primary shrink-0" />
+                        <span>Carregando arquivos...</span>
+                      </div>
+                    ) : personalRecentFiles.length === 0 ? (
                       <div className="rounded-lg border border-dashed border-border p-4 text-center space-y-2 bg-background/60">
                         <div className="text-xs text-muted-foreground">
                           Nenhum arquivo pessoal enviado ainda. Selecione arquivos ou arraste para cá para guardar direto em <strong>Meus Arquivos</strong>.
@@ -3468,7 +3606,16 @@ export const StorageView: React.FC = () => {
 
             {/* VISÃO 0: SERVIDOR (REPO) — /var/repo/ */}
             {activeSection === "repo" ? (
-              (repoExplorer?.folders?.length || 0) === 0 &&
+              isRepoContextLoading ? (
+                <Card className="border-border/60">
+                  <CardContent className="py-14 flex flex-col items-center justify-center gap-2.5 text-center">
+                    <IconRefresh size={20} className="animate-spin text-amber-500" />
+                    <p className="text-xs font-medium text-muted-foreground">
+                      Carregando arquivos...
+                    </p>
+                  </CardContent>
+                </Card>
+              ) : (repoExplorer?.folders?.length || 0) === 0 &&
               (repoExplorer?.files?.length || 0) === 0 ? (
                 <Card className="border-dashed">
                   <CardContent className="py-12 text-center space-y-3">
@@ -3694,10 +3841,10 @@ export const StorageView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={(e) =>
-                                        void copyFileCode({ id: rf.path, code: rf.code }, e)
+                                        void copyFileCode(storedEquivalent, e)
                                       }
                                       className="inline-flex items-center gap-1 font-mono font-semibold text-primary hover:underline shrink-0"
-                                      title="Clique para copiar o código deste arquivo"
+                                      title="Clique para copiar Código + Link + Caminho no Servidor"
                                     >
                                       {copiedCodeFileId === rf.path ? (
                                         <>
@@ -3720,7 +3867,7 @@ export const StorageView: React.FC = () => {
                                   <ActionMenuItem
                                     icon={<IconCopy size={14} />}
                                     onClick={() =>
-                                      void copyFileCode({ id: rf.path, code: rf.code })
+                                      void copyFileCode(storedEquivalent)
                                     }
                                   >
                                     Copiar
@@ -3912,9 +4059,9 @@ export const StorageView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={(e) =>
-                                  void copyFileCode({ id: rf.path, code: rf.code }, e)
+                                  void copyFileCode(storedEquivalent, e)
                                 }
-                                title="Clique para copiar o código deste arquivo"
+                                title="Clique para copiar Código + Link + Caminho no Servidor"
                                 className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary transition-colors"
                               >
                                 {copiedCodeFileId === rf.path ? (
@@ -4043,7 +4190,12 @@ export const StorageView: React.FC = () => {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {shareLinks.length === 0 ? (
+                  {isLinksContextLoading ? (
+                    <div className="py-12 flex flex-col items-center justify-center gap-2 text-center text-xs text-muted-foreground">
+                      <IconRefresh size={18} className="animate-spin text-primary" />
+                      <span>Carregando links compartilhados...</span>
+                    </div>
+                  ) : shareLinks.length === 0 ? (
                     <div className="py-10 text-center text-sm text-muted-foreground">
                       Nenhum link externo criado ainda. No Explorador, abra o menu de qualquer pasta ou arquivo e clique em{" "}
                       <strong>Compartilhar Link</strong>.
@@ -4179,7 +4331,16 @@ export const StorageView: React.FC = () => {
                 )}
 
                 {/* VISÃO 3: LISTA DE ARQUIVOS NA ÁREA DE CONTEÚDO (GRADE OU TABELA) */}
-                {folders.length === 0 &&
+                {isExplorerContextLoading ? (
+                  <Card className="border-border/60">
+                    <CardContent className="py-14 flex flex-col items-center justify-center gap-2.5 text-center">
+                      <IconRefresh size={20} className="animate-spin text-primary" />
+                      <p className="text-xs font-medium text-muted-foreground">
+                        Carregando arquivos...
+                      </p>
+                    </CardContent>
+                  </Card>
+                ) : folders.length === 0 &&
                 displayedFiles.length === 0 &&
                 !(activeSection === "modulos" && !selectedModuleKey && (explorer?.module_buckets?.length || 0) > 0) ? (
                   <Card className="border-dashed">
@@ -5096,11 +5257,14 @@ export const StorageView: React.FC = () => {
                           {
                             id: editingTextFileId || editingRepoTextPath || "",
                             code: editingTextFileCode,
+                            filename: textFilename,
+                            download_url: editingTextFileDownloadUrl,
+                            host_file_path: editingTextFileHostPath,
                           },
                           e
                         )
                       }
-                      title="Copiar código para usar com o Agente"
+                      title="Copiar Código + Link + Caminho no Servidor para o Agente"
                       className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 hover:bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary"
                     >
                       {copiedCodeFileId === (editingTextFileId || editingRepoTextPath) ? (
@@ -5163,13 +5327,31 @@ export const StorageView: React.FC = () => {
                   />
                 )}
 
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setTextModalOpen(false)}>
-                    Cancelar
-                  </Button>
-                  <Button type="submit" size="sm" disabled={savingTextFile}>
-                    {savingTextFile ? "Salvando..." : "Salvar"}
-                  </Button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-muted-foreground flex items-center gap-2">
+                    <span>
+                      Atalho: pressione <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted font-mono text-[10px] text-foreground">Ctrl + S</kbd> para salvar mantendo o editor aberto.
+                    </span>
+                    {textLastSavedAt && (
+                      <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        <IconCheck size={12} />
+                        Salvo às {textLastSavedAt}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setTextModalOpen(false)}>
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={savingTextFile}
+                      title="Salvar e fechar (ou pressione Ctrl + S para salvar mantendo o editor aberto)"
+                    >
+                      {savingTextFile ? "Salvando..." : "Salvar"}
+                    </Button>
+                  </div>
                 </div>
               </form>
             </CardContent>
@@ -5516,7 +5698,13 @@ export const StorageView: React.FC = () => {
         defaultScope={currentUploadDest.scope}
         repoFilePath={activeRepoFilePathForModal}
         repoUploadFolderPath={activeSection === "repo" ? repoPath : null}
-        onSaved={() => {
+        onSaved={(savedFile) => {
+          if (activeFileForModal) {
+            notifyStatus(
+              "ok",
+              `Alterações em "${savedFile?.filename || activeFileForModal.filename}" salvas com sucesso.`
+            );
+          }
           void fetchExplorer();
         }}
         onDeleted={() => {

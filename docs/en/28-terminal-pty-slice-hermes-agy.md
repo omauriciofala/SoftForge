@@ -16,3 +16,4 @@ The **`terminal`** slice (`/:workspace/terminal`) provides a multi-session web t
 - **`agy` (Antigravity CLI):** Runs `~/.local/bin/agy` on host `agy1` with instant visual feedback and `< 1ms` local capability probe responses (`_intercept_terminal_probes`) so `/dev/tty` probes (`XTVERSION`, `DA1`, `DECRQM`, `OSC 10/11`) never time out over WebSockets.
 - **`host_bash` (Host Linux Bash):** Full operator shell on `agy1`.
 - **`container_shell` (Container Shell):** Fallback shell inside the API container.
+- **Sequential Numbered Tabs (`#01`, `#02`...) & Zero-Modal `+ Nova Aba`:** Each terminal slice in the Sidebar (`/app/terminal/agy`, `/app/terminal/hermes`, `/app/terminal/console`) displays sequential 2-digit tab labels (`#01`, `#02`, `#03`...) and spawns new tabs immediately upon clicking `+ Nova Aba` without a redundant profile selection modal.
