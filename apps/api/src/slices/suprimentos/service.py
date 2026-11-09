@@ -1826,10 +1826,14 @@ class SuprimentosService:
         )
 
         snapshot: list[dict[str, Any]] = []
+        initial_divergent = 0
         for m in materials:
             expected_qty = (
                 float(depot_bals[m.id].balance_qty) if m.id in depot_bals else 0.0
             )
+            diff_qty = round(0.0 - expected_qty, 4)
+            if abs(diff_qty) > 1e-6:
+                initial_divergent += 1
             snapshot.append(
                 {
                     "material_id": str(m.id),
@@ -1837,8 +1841,8 @@ class SuprimentosService:
                     "name": m.name,
                     "has_serial_number": m.has_serial_number,
                     "expected_qty": expected_qty,
-                    "counted_qty": expected_qty,
-                    "difference_qty": 0.0,
+                    "counted_qty": 0.0,
+                    "difference_qty": diff_qty,
                 }
             )
 
@@ -1851,10 +1855,10 @@ class SuprimentosService:
             status="IN_PROGRESS",
             is_unified=False,
             material_total=len(snapshot),
-            material_counted=len(snapshot),
-            divergent_items=0,
+            material_counted=0,
+            divergent_items=initial_divergent,
             serial_total=len(depot_serials),
-            serial_counted=len(depot_serials),
+            serial_counted=0,
             divergent_serials=0,
             items_snapshot=snapshot,
             notes=payload.notes,
@@ -1897,7 +1901,7 @@ class SuprimentosService:
         for row in list(inv.items_snapshot or []):
             mat_id_str = str(row.get("material_id", ""))
             expected = float(row.get("expected_qty", 0.0))
-            counted = counted_map.get(mat_id_str, float(row.get("counted_qty", expected)))
+            counted = counted_map.get(mat_id_str, float(row.get("counted_qty", 0.0)))
             diff = round(counted - expected, 4)
             if abs(diff) > 1e-6:
                 divergent_count += 1
@@ -1908,16 +1912,9 @@ class SuprimentosService:
                     "difference_qty": diff,
                 }
             )
-            if payload.close_and_adjust and abs(diff) > 1e-6 and mat_id_str:
-                mat_uuid = uuid.UUID(mat_id_str)
-                if diff > 0:
-                    await self._adjust_depot_balance(
-                        db, workspace_id, mat_uuid, inv.depot_id, entries_delta=diff
-                    )
-                else:
-                    await self._adjust_depot_balance(
-                        db, workspace_id, mat_uuid, inv.depot_id, exits_delta=abs(diff)
-                    )
+            # Regra de Domínio: Inventário é exclusivamente uma contagem física.
+            # NUNCA altera o saldo do depósito (SuprimentosBalance); qualquer
+            # procedimento a partir da contagem ocorre em rotina separada.
 
         inv.items_snapshot = updated_snapshot
         inv.material_counted = len(updated_snapshot)
