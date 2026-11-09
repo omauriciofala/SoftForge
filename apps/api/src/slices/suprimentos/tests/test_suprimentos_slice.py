@@ -374,7 +374,7 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     rows = sheets[0].rows
     assert rows[0][:8] == [
         "DESCRIÇÃO DE MATERIAL",
-        "CÓDIGO MATERIAL",
+        "CÓDIGO",
         "Nº SERIE (ONUS)",
         "QTD",
         "PROTOCOLO",
