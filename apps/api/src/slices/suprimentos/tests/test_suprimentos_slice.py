@@ -98,3 +98,41 @@ async def test_suprimentos_bootstrap_and_atomic_operations_flow(client: AsyncCli
     ).json()
     assert boot2["kpis"]["total_balance"] == 2.0
     assert boot2["kpis"]["serials_available_count"] == 2
+
+    # 5. Inventory is strictly a physical count: starts counted_qty at 0 and NEVER alters depot balance
+    inv_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories",
+        headers=headers,
+        json={"depot_id": depot_id, "notes": "Contagem física mensal"},
+    )
+    assert inv_resp.status_code == 200
+    inv_data = inv_resp.json()
+    inv_id = inv_data["id"]
+    assert inv_data["status"] == "IN_PROGRESS"
+    assert inv_data["items_snapshot"][0]["expected_qty"] == 2.0
+    assert inv_data["items_snapshot"][0]["counted_qty"] == 0.0
+    assert inv_data["items_snapshot"][0]["difference_qty"] == -2.0
+
+    count_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv_id}/count",
+        headers=headers,
+        json={
+            "items": [{"material_id": mat_id, "counted_qty": 5.0}],
+            "close_and_adjust": True,
+        },
+    )
+    assert count_resp.status_code == 200
+    closed_inv = count_resp.json()
+    assert closed_inv["status"] == "CLOSED"
+    assert closed_inv["items_snapshot"][0]["counted_qty"] == 5.0
+    assert closed_inv["items_snapshot"][0]["difference_qty"] == 3.0
+
+    # Verify depot balance remains 2.0 (untouched by inventory counting)
+    boot3 = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/suprimentos/bootstrap",
+            headers=headers,
+        )
+    ).json()
+    assert boot3["kpis"]["total_balance"] == 2.0
+

@@ -184,7 +184,7 @@ export function SuprimentosInventarioView() {
     }
   };
 
-  const handleSaveCount = async (closeAndAdjust: boolean) => {
+  const handleSaveCount = async (closeInventory: boolean) => {
     if (!activeWorkspace?.id || !countingInv) return;
     setSaving(true);
     try {
@@ -195,15 +195,15 @@ export function SuprimentosInventarioView() {
             material_id: r.material_id,
             counted_qty: Number(r.counted_qty || 0),
           })),
-          close_and_adjust: closeAndAdjust,
+          close_and_adjust: closeInventory,
           notes: countingInv.notes,
         }
       );
       setCountingInv(null);
       setFeedback({
         type: "success",
-        text: closeAndAdjust
-          ? "Inventário encerrado e divergências ajustadas no saldo do depósito."
+        text: closeInventory
+          ? "Contagem de inventário concluída e registrada com sucesso."
           : "Contagem parcial salva com sucesso.",
       });
       await loadData();
@@ -233,7 +233,7 @@ export function SuprimentosInventarioView() {
     <div className="space-y-6">
       <ListingHeader
         title="Inventários"
-        subtitle="Balanço físico, contagem cega e ajuste de divergências."
+        subtitle="Registro de contagem física de materiais por depósito."
         count={filteredInventories.length}
         countLabel="inventários"
         actions={
@@ -294,7 +294,7 @@ export function SuprimentosInventarioView() {
           variant="info"
         />
         <KpiCard
-          label="Encerrados / Conciliados"
+          label="Contagens Concluídas"
           value={inventories.filter((i) => i.status === "CLOSED").length}
           icon={<IconCheck size={18} />}
           variant="success"
@@ -657,7 +657,7 @@ export function SuprimentosInventarioView() {
                       onClick={() => handleSaveCount(true)}
                     >
                       <IconCheck size={15} />
-                      <span>Encerrar e Ajustar Saldos</span>
+                      <span>Concluir Contagem</span>
                     </Button>
                   </>
                 )}
