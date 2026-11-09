@@ -303,3 +303,75 @@ export function brDateToIso(br?: string | null): string | null {
   return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
 }
 
+export interface StorageRepoBreadcrumbItem {
+  name: string;
+  path: string;
+}
+
+export interface StorageRepoTreeNode {
+  name: string;
+  path: string;
+  parent_path?: string | null;
+  subfolders_count: number;
+  files_count: number;
+  is_symlink: boolean;
+}
+
+export interface StorageRepoFolderItem {
+  name: string;
+  path: string;
+  parent_path?: string | null;
+  host_path: string;
+  subfolders_count: number;
+  files_count: number;
+  total_bytes: number;
+  is_symlink: boolean;
+  updated_at?: string | null;
+}
+
+export interface StorageRepoFileItem {
+  code: string;
+  name: string;
+  path: string;
+  parent_path: string;
+  host_path: string;
+  content_type: string;
+  file_size_bytes: number;
+  is_text_editable: boolean;
+  is_spreadsheet_previewable: boolean;
+  download_url: string;
+  updated_at?: string | null;
+}
+
+export interface StorageRepoStats {
+  root_path: string;
+  top_folders_count: number;
+  current_folders_count: number;
+  current_files_count: number;
+  current_total_bytes: number;
+}
+
+export interface StorageRepoExplorerResponse {
+  root_path: string;
+  current_path: string;
+  current_name: string;
+  breadcrumbs: StorageRepoBreadcrumbItem[];
+  effective_permissions: FolderEffectivePermissions;
+  folder_tree: StorageRepoTreeNode[];
+  folders: StorageRepoFolderItem[];
+  files: StorageRepoFileItem[];
+  stats: StorageRepoStats;
+}
+
+export interface StorageRepoTextResponse {
+  code: string;
+  name: string;
+  path: string;
+  host_path: string;
+  content_type: string;
+  file_size_bytes: number;
+  content: string;
+  updated_at?: string | null;
+}
+
+

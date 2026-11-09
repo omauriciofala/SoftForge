@@ -76,6 +76,8 @@ interface AttachmentModalProps {
   defaultScope?: string;
   defaultPersonLinks?: StorageFilePersonLinkInput[];
   lockEntityBinding?: boolean;
+  repoFilePath?: string | null;
+  repoUploadFolderPath?: string | null;
   onSaved?: (file: StoredFileItem) => void;
   onDeleted?: (fileId: string) => void;
 }
@@ -101,10 +103,13 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   defaultFolderId = null,
   defaultScope = "shared",
   defaultPersonLinks = EMPTY_PERSON_LINKS,
+  repoFilePath = null,
+  repoUploadFolderPath = null,
   onSaved,
   onDeleted,
 }) => {
   const isEditExisting = Boolean(initialFile);
+  const isRepoMode = Boolean(repoFilePath) || repoUploadFolderPath !== null;
 
   // Fila de arquivos quando em modo de novo arquivo
   const [selectedFile, setSelectedFile] = useState<globalThis.File | null>(null);
@@ -405,9 +410,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           setActiveSheetIndex(0);
           setSheetSearchQuery("");
         } else if (isEditExisting && initialFile) {
-          const res = await AXIOS_INSTANCE.get<StorageSpreadsheetPreviewResponse>(
-            `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/spreadsheet?max_rows=500`
-          );
+          const endpointUrl = repoFilePath
+            ? `/api/v1/workspaces/${workspaceId}/storage/repo/spreadsheet?path=${encodeURIComponent(repoFilePath)}&max_rows=500`
+            : `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/spreadsheet?max_rows=500`;
+          const res = await AXIOS_INSTANCE.get<StorageSpreadsheetPreviewResponse>(endpointUrl);
           if (!active) return;
           setSpreadsheetData(res.data);
           setActiveSheetIndex(0);
@@ -430,7 +436,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     return () => {
       active = false;
     };
-  }, [open, workspaceId, isSpreadsheet, selectedFile, isEditExisting, initialFile]);
+  }, [open, workspaceId, isSpreadsheet, selectedFile, isEditExisting, initialFile, repoFilePath]);
 
   if (!open) return null;
 
@@ -600,6 +606,31 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       }
 
       if (isEditExisting && initialFile) {
+        if (isRepoMode && repoFilePath) {
+          if (finalBlobToUpload) {
+            const contentForm = new FormData();
+            contentForm.append("file", finalBlobToUpload, filename.trim() || initialFile.filename);
+            contentForm.append("path", repoFilePath);
+            contentForm.append("filename", filename.trim() || initialFile.filename);
+            await AXIOS_INSTANCE.put(
+              `/api/v1/workspaces/${workspaceId}/storage/repo/content`,
+              contentForm,
+              { headers: { "Content-Type": "multipart/form-data" } }
+            );
+          } else if (filename.trim() && filename.trim() !== initialFile.filename) {
+            await AXIOS_INSTANCE.patch(`/api/v1/workspaces/${workspaceId}/storage/repo/item`, {
+              path: repoFilePath,
+              new_name: filename.trim(),
+            });
+          }
+          onSaved?.({
+            ...initialFile,
+            filename: filename.trim() || initialFile.filename,
+          });
+          onClose();
+          return;
+        }
+
         let latestFile: StoredFileItem = initialFile;
 
         // 1. Se a imagem foi recortada/girada/substituída, envia PUT .../content
@@ -643,6 +674,63 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
       // Modo Novo Upload
       if (!finalBlobToUpload) return;
+
+      if (isRepoMode && repoUploadFolderPath !== null) {
+        const repoForm = new FormData();
+        repoForm.append("file", finalBlobToUpload, filename.trim() || "arquivo");
+        repoForm.append("path", repoUploadFolderPath);
+        repoForm.append("filename", filename.trim() || "arquivo");
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${workspaceId}/storage/repo/upload`,
+          repoForm,
+          { headers: { "Content-Type": "multipart/form-data" } }
+        );
+        onSaved?.({
+          id: repoUploadFolderPath || "repo-upload",
+          workspace_id: workspaceId,
+          uploaded_by_user_id: "",
+          folder_id: null,
+          scope: "shared",
+          entity_type: null,
+          entity_id: null,
+          category: null,
+          filename: filename.trim() || "arquivo",
+          storage_backend: "local",
+          host_file_path: `/var/repo/${repoUploadFolderPath || ""}`,
+          content_type: currentContentType || "application/octet-stream",
+          file_size_bytes: finalBlobToUpload.size || 0,
+          checksum_sha256: null,
+          width: null,
+          height: null,
+          is_public: false,
+          description: null,
+          tags: [],
+          metadata_json: {},
+          download_url: "",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        });
+
+        if (keepOpenForNext) {
+          if (fileQueue.length > 0) {
+            const [nextFile, ...rest] = fileQueue;
+            setFileQueue(rest);
+            loadNewFileIntoStage(nextFile);
+            setStatusMessage(`Salvo em /var/repo/! Próximo arquivo da fila carregado (${rest.length} restante(s)).`);
+          } else {
+            setSelectedFile(null);
+            setOriginalBlobBackup(null);
+            setPreviewUrl("");
+            setFilename("");
+            setWasCroppedOrEdited(false);
+            setRotation(0);
+            setStatusMessage("Salvo em /var/repo/! Pronto para colar o próximo arquivo com Ctrl + V.");
+          }
+        } else {
+          onClose();
+        }
+        return;
+      }
       const formData = new FormData();
       formData.append("file", finalBlobToUpload, filename || "arquivo");
       formData.append("is_public", String(isPublic));
@@ -718,9 +806,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     if (!initialFile || !workspaceId) return;
     if (!window.confirm("Tem certeza que deseja excluir permanentemente este arquivo?")) return;
     try {
-      await AXIOS_INSTANCE.delete(
-        `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`
-      );
+      if (isRepoMode && repoFilePath) {
+        await AXIOS_INSTANCE.delete(`/api/v1/workspaces/${workspaceId}/storage/repo/item`, {
+          params: { path: repoFilePath },
+        });
+      } else {
+        await AXIOS_INSTANCE.delete(
+          `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`
+        );
+      }
       onDeleted?.(initialFile.id);
       onClose();
     } catch (err) {
@@ -1360,158 +1454,171 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               />
             </div>
 
-            {/* VÍNCULO N:N COM PESSOAS (Meus Arquivos / Compartilhados ↔ Pessoas) */}
-            <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Users className="h-3.5 w-3.5 text-primary" />
-                  <span>Pessoas Vinculadas ({personLinks.length})</span>
+            {isRepoMode ? (
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-1.5">
+                <div className="text-[11px] text-muted-foreground font-medium">
+                  Caminho Físico no Servidor (repo)
                 </div>
-                <span className="text-[10px] text-muted-foreground">Vínculo N:N bidirecional</span>
+                <div className="font-mono text-xs text-foreground break-all">
+                  /var/repo/{repoFilePath || repoUploadFolderPath || ""}
+                </div>
               </div>
+            ) : (
+              <>
+                {/* VÍNCULO N:N COM PESSOAS (Meus Arquivos / Compartilhados ↔ Pessoas) */}
+                <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <Users className="h-3.5 w-3.5 text-primary" />
+                      <span>Pessoas Vinculadas ({personLinks.length})</span>
+                    </div>
+                    <span className="text-[10px] text-muted-foreground">Vínculo N:N bidirecional</span>
+                  </div>
 
-              <div className="flex items-center gap-1.5">
-                <div className="flex-1 min-w-0">
-                  <SearchableSelect
-                    value={selectedPersonToAdd}
-                    onChange={(val) => {
-                      if (!val) return;
-                      if (personLinks.some((pl) => pl.person_id === val)) {
-                        setSelectedPersonToAdd("");
-                        return;
-                      }
-                      const found = availablePersons.find((p) => p.id === val);
-                      setPersonLinks((prev) => [
-                        ...prev,
-                        {
-                          person_id: val,
-                          person_name: found?.name || val,
-                          role_label: "Titular",
-                          expires_at_br: "",
-                          notes: "",
-                        },
-                      ]);
-                      setSelectedPersonToAdd("");
-                    }}
-                    placeholder="+ Selecionar pessoa para vincular..."
-                    options={[
-                      { value: "", label: "Selecionar pessoa do diretório..." },
-                      ...availablePersons
-                        .filter((p) => !personLinks.some((pl) => pl.person_id === p.id))
-                        .map((p) => ({
-                          value: p.id,
-                          label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
-                        })),
-                    ]}
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex-1 min-w-0">
+                      <SearchableSelect
+                        value={selectedPersonToAdd}
+                        onChange={(val) => {
+                          if (!val) return;
+                          if (personLinks.some((pl) => pl.person_id === val)) {
+                            setSelectedPersonToAdd("");
+                            return;
+                          }
+                          const found = availablePersons.find((p) => p.id === val);
+                          setPersonLinks((prev) => [
+                            ...prev,
+                            {
+                              person_id: val,
+                              person_name: found?.name || val,
+                              role_label: "Titular",
+                              expires_at_br: "",
+                              notes: "",
+                            },
+                          ]);
+                          setSelectedPersonToAdd("");
+                        }}
+                        placeholder="+ Selecionar pessoa para vincular..."
+                        options={[
+                          { value: "", label: "Selecionar pessoa do diretório..." },
+                          ...availablePersons
+                            .filter((p) => !personLinks.some((pl) => pl.person_id === p.id))
+                            .map((p) => ({
+                              value: p.id,
+                              label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
+                            })),
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  {personLinks.length > 0 && (
+                    <div className="space-y-2 pt-1 max-h-44 overflow-y-auto pr-0.5">
+                      {personLinks.map((pl, idx) => {
+                        const personObj = availablePersons.find((p) => p.id === pl.person_id);
+                        const displayName = personObj?.name || pl.person_name;
+                        return (
+                          <div
+                            key={pl.person_id}
+                            className="rounded-md border border-border bg-card p-2 space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-foreground truncate">
+                                {displayName}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPersonLinks((prev) =>
+                                    prev.filter((item) => item.person_id !== pl.person_id)
+                                  )
+                                }
+                                className="text-muted-foreground hover:text-destructive p-0.5"
+                                title="Remover vínculo desta pessoa"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <div>
+                                <select
+                                  value={pl.role_label}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setPersonLinks((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, role_label: val } : item
+                                      )
+                                    );
+                                  }}
+                                  className="w-full h-7 rounded border border-input bg-background px-2 text-[11px]"
+                                >
+                                  {PERSON_DOCUMENT_ROLE_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <MaskedInput
+                                  mask="date"
+                                  value={pl.expires_at_br}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setPersonLinks((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, expires_at_br: val } : item
+                                      )
+                                    );
+                                  }}
+                                  placeholder="Validade DD/MM/AAAA"
+                                  className="h-7 text-[11px]"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-normal text-muted-foreground">Descrição / Observação Técnica</label>
+                  <textarea
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    rows={3}
+                    placeholder="Descreva o contexto deste arquivo, planilha ou documento..."
+                    className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
                   />
                 </div>
-              </div>
 
-              {personLinks.length > 0 && (
-                <div className="space-y-2 pt-1 max-h-44 overflow-y-auto pr-0.5">
-                  {personLinks.map((pl, idx) => {
-                    const personObj = availablePersons.find((p) => p.id === pl.person_id);
-                    const displayName = personObj?.name || pl.person_name;
-                    return (
-                      <div
-                        key={pl.person_id}
-                        className="rounded-md border border-border bg-card p-2 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-foreground truncate">
-                            {displayName}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPersonLinks((prev) =>
-                                prev.filter((item) => item.person_id !== pl.person_id)
-                              )
-                            }
-                            className="text-muted-foreground hover:text-destructive p-0.5"
-                            title="Remover vínculo desta pessoa"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <div>
-                            <select
-                              value={pl.role_label}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPersonLinks((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, role_label: val } : item
-                                  )
-                                );
-                              }}
-                              className="w-full h-7 rounded border border-input bg-background px-2 text-[11px]"
-                            >
-                              {PERSON_DOCUMENT_ROLE_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <MaskedInput
-                              mask="date"
-                              value={pl.expires_at_br}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setPersonLinks((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, expires_at_br: val } : item
-                                  )
-                                );
-                              }}
-                              placeholder="Validade DD/MM/AAAA"
-                              className="h-7 text-[11px]"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-normal text-muted-foreground">Tags (separadas por vírgula)</label>
+                  <Input
+                    value={tagsInput}
+                    onChange={(e) => setTagsInput(e.target.value)}
+                    placeholder="ex: inventario, b2b, contrato, aprovado"
+                    className="h-8 text-xs"
+                  />
                 </div>
-              )}
-            </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-normal text-muted-foreground">Descrição / Observação Técnica</label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-                placeholder="Descreva o contexto deste arquivo, planilha ou documento..."
-                className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-normal text-muted-foreground">Tags (separadas por vírgula)</label>
-              <Input
-                value={tagsInput}
-                onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="ex: inventario, b2b, contrato, aprovado"
-                className="h-8 text-xs"
-              />
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <label className="text-xs font-normal text-muted-foreground flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={isPublic}
-                  onChange={(e) => setIsPublic(e.target.checked)}
-                  className="rounded border-input text-primary focus:ring-primary"
-                />
-                <span className="font-medium">Acesso Público (dispensa token no link direto)</span>
-              </label>
-            </div>
+                <div className="flex items-center justify-between pt-1">
+                  <label className="text-xs font-normal text-muted-foreground flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isPublic}
+                      onChange={(e) => setIsPublic(e.target.checked)}
+                      className="rounded border-input text-primary focus:ring-primary"
+                    />
+                    <span className="font-medium">Acesso Público (dispensa token no link direto)</span>
+                  </label>
+                </div>
+              </>
+            )}
 
             {isEditExisting && initialFile && (
               <div className="pt-2 border-t border-border flex items-center justify-between gap-2">

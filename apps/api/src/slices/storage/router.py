@@ -23,6 +23,14 @@ from src.slices.storage.schemas import (
     StorageFolderResponse,
     StorageFolderUpdateRequest,
     StoragePublicShareInfoResponse,
+    StorageRepoCreateFolderRequest,
+    StorageRepoExplorerResponse,
+    StorageRepoFileItem,
+    StorageRepoFolderItem,
+    StorageRepoRenameItemRequest,
+    StorageRepoTextResponse,
+    StorageRepoTextSaveRequest,
+    StorageRepoZipRequest,
     StorageShareAccessRequest,
     StorageShareLinkCreateRequest,
     StorageShareLinkResponse,
@@ -36,16 +44,20 @@ from src.slices.storage.schemas import (
     StoredFileUpdateRequest,
 )
 from src.slices.storage.service import (
+    build_server_repo_zip_bytes,
     build_zip_archive_bytes,
     copy_workspace_file,
     count_workspace_files,
+    create_server_repo_folder,
     create_share_link,
     create_storage_folder,
     create_text_file,
+    delete_server_repo_item,
     delete_workspace_file,
     empty_storage_trash,
     execute_storage_batch_action,
     get_public_share_info,
+    get_server_repo_explorer,
     get_storage_explorer,
     get_stored_file,
     get_workspace_file_by_code,
@@ -55,16 +67,23 @@ from src.slices.storage.service import (
     map_file_to_response,
     parse_spreadsheet_bytes,
     read_bytes,
+    read_server_repo_spreadsheet,
+    read_server_repo_text,
     read_spreadsheet_preview,
     read_text_file_content,
     remove_workspace_file_person_link,
+    rename_server_repo_item,
+    replace_server_repo_file_content,
     replace_workspace_file_content,
     resolve_public_share_download,
+    resolve_server_repo_target,
     revoke_share_link,
+    save_server_repo_text,
     set_workspace_file_persons,
     update_storage_folder,
     update_text_file_content,
     update_workspace_file_metadata,
+    upload_server_repo_file,
     upload_user_avatar,
     upload_workspace_file,
     upsert_workspace_file_person_link,
@@ -1147,3 +1166,304 @@ async def upload_avatar(
     )
 
     return AvatarUploadResponse(avatar_url=avatar_url, file_id=stored_file.id)
+
+
+# =============================================================================
+# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE /var/repo/ (ADMIN / OWNER)
+# =============================================================================
+
+
+async def _authorize_repo_admin(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    current_user: User | None,
+) -> None:
+    if not current_user:
+        raise ForbiddenException(message="Autenticação obrigatória para acessar /var/repo/.")
+    if current_user.is_superuser:
+        return
+    stmt = select(WorkspaceMember).where(
+        WorkspaceMember.workspace_id == workspace_id,
+        WorkspaceMember.user_id == current_user.id,
+    )
+    res = await session.execute(stmt)
+    member = res.scalar_one_or_none()
+    if not member or member.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN):
+        raise ForbiddenException(
+            message="Acesso a Servidor (/var/repo/) é restrito a Administradores e Proprietários do Workspace."
+        )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/repo/explorer",
+    response_model=StorageRepoExplorerResponse,
+    summary="Navegador de Diretórios e Arquivos de /var/repo/ (Servidor)",
+    description=(
+        "Lista a árvore de pastas de `/var/repo/`, breadcrumbs, subpastas e arquivos do diretório selecionado. "
+        "Restrito a Administradores e Proprietários do Workspace."
+    ),
+)
+async def get_repo_explorer_endpoint(
+    workspace_id: uuid.UUID,
+    path: str = Query(default="", description="Caminho relativo dentro de /var/repo/"),
+    search: str | None = Query(default=None, description="Filtro de busca em pastas e arquivos"),
+    media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+) -> StorageRepoExplorerResponse:
+    _ = current_user, membership
+    return get_server_repo_explorer(
+        workspace_id=workspace_id,
+        path=path,
+        search=search,
+        media_group=media_group,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/repo/download",
+    summary="Baixar ou visualizar arquivo físico de /var/repo/",
+    description="Faz streaming do arquivo físico localizado em `/var/repo/{path}` para Administradores/Owners.",
+)
+async def download_repo_file_endpoint(
+    workspace_id: uuid.UUID,
+    path: str = Query(..., description="Caminho relativo do arquivo dentro de /var/repo/"),
+    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+) -> Response:
+    await _authorize_repo_admin(session, workspace_id, current_user)
+    import mimetypes
+
+    _, target_file, _ = resolve_server_repo_target(path, must_exist=True)
+    if not target_file.is_file():
+        raise ForbiddenException(message="O caminho solicitado não é um arquivo.")
+    media_type = mimetypes.guess_type(target_file.name)[0] or "application/octet-stream"
+    return Response(
+        content=target_file.read_bytes(),
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{target_file.name}"'},
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/repo/text",
+    response_model=StorageRepoTextResponse,
+    summary="Ler arquivo de texto ou código em /var/repo/",
+)
+async def read_repo_text_endpoint(
+    workspace_id: uuid.UUID,
+    path: str = Query(..., description="Caminho relativo do arquivo em /var/repo/"),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+) -> StorageRepoTextResponse:
+    _ = workspace_id, current_user, membership
+    return read_server_repo_text(path=path)
+
+
+@router.put(
+    "/workspaces/{workspace_id}/storage/repo/text",
+    response_model=StorageRepoTextResponse,
+    summary="Criar ou atualizar arquivo de texto/código em /var/repo/",
+)
+async def save_repo_text_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageRepoTextSaveRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    request: Request = None,
+) -> StorageRepoTextResponse:
+    _ = membership
+    saved = save_server_repo_text(req=req)
+    await log_audit_event(
+        action="storage.repo_text_saved",
+        resource_type="server_repo_file",
+        resource_id=saved.path,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return saved
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/repo/spreadsheet",
+    response_model=StorageSpreadsheetPreviewResponse,
+    summary="Preview tabular de planilha (.xlsx, .xlsm, .ods, .xls) em /var/repo/",
+)
+async def read_repo_spreadsheet_endpoint(
+    workspace_id: uuid.UUID,
+    path: str = Query(..., description="Caminho relativo da planilha em /var/repo/"),
+    max_rows: int = Query(default=500, ge=1, le=2000),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+) -> StorageSpreadsheetPreviewResponse:
+    _ = workspace_id, current_user, membership
+    return read_server_repo_spreadsheet(path=path, max_rows=max_rows)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/repo/folders",
+    response_model=StorageRepoFolderItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar nova pasta física em /var/repo/",
+)
+async def create_repo_folder_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageRepoCreateFolderRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    request: Request = None,
+) -> StorageRepoFolderItem:
+    _ = membership
+    created = create_server_repo_folder(req=req)
+    await log_audit_event(
+        action="storage.repo_folder_created",
+        resource_type="server_repo_folder",
+        resource_id=created.path,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return created
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/repo/upload",
+    response_model=StorageRepoFileItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="Fazer upload de arquivo diretamente para /var/repo/",
+)
+async def upload_repo_file_endpoint(
+    workspace_id: uuid.UUID,
+    file: UploadFile = File(...),
+    path: str = Form(default=""),
+    filename: str | None = Form(default=None),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    request: Request = None,
+) -> StorageRepoFileItem:
+    _ = membership
+    data = await file.read()
+    effective_name = (filename or "").strip() or file.filename or "arquivo"
+    uploaded = upload_server_repo_file(
+        workspace_id=workspace_id,
+        folder_path=path,
+        filename=effective_name,
+        data=data,
+    )
+    await log_audit_event(
+        action="storage.repo_file_uploaded",
+        resource_type="server_repo_file",
+        resource_id=uploaded.path,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return uploaded
+
+
+@router.put(
+    "/workspaces/{workspace_id}/storage/repo/content",
+    response_model=StorageRepoFileItem,
+    summary="Substituir conteúdo binário de arquivo em /var/repo/",
+)
+async def replace_repo_file_content_endpoint(
+    workspace_id: uuid.UUID,
+    file: UploadFile = File(...),
+    path: str = Form(...),
+    filename: str | None = Form(default=None),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    request: Request = None,
+) -> StorageRepoFileItem:
+    _ = membership
+    data = await file.read()
+    updated = replace_server_repo_file_content(
+        workspace_id=workspace_id,
+        file_path=path,
+        data=data,
+        new_filename=filename or file.filename,
+    )
+    await log_audit_event(
+        action="storage.repo_file_replaced",
+        resource_type="server_repo_file",
+        resource_id=updated.path,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return updated
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/storage/repo/item",
+    summary="Renomear arquivo ou pasta em /var/repo/",
+)
+async def rename_repo_item_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageRepoRenameItemRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    request: Request = None,
+) -> dict[str, str]:
+    _ = membership
+    result = rename_server_repo_item(req=req)
+    await log_audit_event(
+        action="storage.repo_item_renamed",
+        resource_type="server_repo_item",
+        resource_id=result["new_path"],
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return result
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/storage/repo/item",
+    summary="Excluir arquivo ou pasta física em /var/repo/",
+)
+async def delete_repo_item_endpoint(
+    workspace_id: uuid.UUID,
+    path: str = Query(..., description="Caminho relativo em /var/repo/ a ser excluído"),
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    request: Request = None,
+) -> dict[str, str]:
+    _ = membership
+    result = delete_server_repo_item(path=path)
+    await log_audit_event(
+        action="storage.repo_item_deleted",
+        resource_type="server_repo_item",
+        resource_id=result["deleted_path"],
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return result
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/repo/zip",
+    summary="Baixar arquivos e pastas de /var/repo/ compactados em .ZIP",
+)
+async def download_repo_zip_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageRepoZipRequest,
+    current_user: Annotated[User, Depends(get_current_user)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+) -> Response:
+    _ = workspace_id, current_user, membership
+    zip_bytes, archive_name = build_server_repo_zip_bytes(req=req)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{archive_name}"'},
+    )
+

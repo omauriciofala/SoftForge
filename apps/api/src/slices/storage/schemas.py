@@ -351,3 +351,101 @@ class StoragePublicShareInfoResponse(BaseModel):
 class StorageShareAccessRequest(BaseModel):
     password: str | None = None
 
+
+# =============================================================================
+# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE /var/repo/
+# =============================================================================
+
+
+class StorageRepoBreadcrumbItem(BaseModel):
+    name: str
+    path: str
+
+
+class StorageRepoTreeNode(BaseModel):
+    name: str
+    path: str
+    parent_path: str | None = None
+    subfolders_count: int = 0
+    files_count: int = 0
+    is_symlink: bool = False
+
+
+class StorageRepoFolderItem(BaseModel):
+    name: str
+    path: str
+    parent_path: str | None = None
+    host_path: str
+    subfolders_count: int = 0
+    files_count: int = 0
+    total_bytes: int = 0
+    is_symlink: bool = False
+    updated_at: datetime | None = None
+
+
+class StorageRepoFileItem(BaseModel):
+    code: str = Field(default="", description="Código curto determinístico do arquivo em /var/repo/ (ex: REPO-4A8F)")
+    name: str
+    path: str
+    parent_path: str = ""
+    host_path: str
+    content_type: str
+    file_size_bytes: int
+    is_text_editable: bool = False
+    is_spreadsheet_previewable: bool = False
+    download_url: str
+    updated_at: datetime | None = None
+
+
+class StorageRepoStats(BaseModel):
+    root_path: str = "/var/repo"
+    top_folders_count: int = 0
+    current_folders_count: int = 0
+    current_files_count: int = 0
+    current_total_bytes: int = 0
+
+
+class StorageRepoExplorerResponse(BaseModel):
+    root_path: str = "/var/repo"
+    current_path: str = ""
+    current_name: str = "Servidor (/var/repo)"
+    breadcrumbs: list[StorageRepoBreadcrumbItem] = Field(default_factory=list)
+    effective_permissions: FolderEffectivePermissions = Field(default_factory=FolderEffectivePermissions)
+    folder_tree: list[StorageRepoTreeNode] = Field(default_factory=list)
+    folders: list[StorageRepoFolderItem] = Field(default_factory=list)
+    files: list[StorageRepoFileItem] = Field(default_factory=list)
+    stats: StorageRepoStats = Field(default_factory=StorageRepoStats)
+
+
+class StorageRepoCreateFolderRequest(BaseModel):
+    parent_path: str = Field(default="", max_length=1000)
+    name: str = Field(..., min_length=1, max_length=255)
+
+
+class StorageRepoRenameItemRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1000)
+    new_name: str = Field(..., min_length=1, max_length=255)
+
+
+class StorageRepoTextSaveRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1000, description="Caminho relativo em /var/repo/ (ou diretório + filename ao criar)")
+    content: str = Field(default="")
+    new_name: str | None = Field(default=None, max_length=255)
+
+
+class StorageRepoTextResponse(BaseModel):
+    code: str
+    name: str
+    path: str
+    host_path: str
+    content_type: str
+    file_size_bytes: int
+    content: str
+    updated_at: datetime | None = None
+
+
+class StorageRepoZipRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+    archive_name: str | None = Field(default="servidor-repo.zip")
+
+
