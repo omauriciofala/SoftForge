@@ -265,8 +265,19 @@ function inspectAndTransformNode(
         const secEl = section as React.ReactElement<{
           children?: React.ReactNode;
         }>;
-        const rows = React.Children.toArray(secEl.props.children).map((row) => {
-          if (!React.isValidElement(row) || row.type !== "tr") {
+        const transformRowNode = (row: React.ReactNode): React.ReactNode => {
+          if (!React.isValidElement(row)) {
+            return row;
+          }
+          if (row.type === React.Fragment) {
+            const fragProps = row.props as { children?: React.ReactNode };
+            return React.cloneElement(
+              row,
+              fragProps,
+              React.Children.map(fragProps.children, transformRowNode)
+            );
+          }
+          if (row.type !== "tr") {
             return row;
           }
           const trEl = row as React.ReactElement<{
@@ -297,7 +308,8 @@ function inspectAndTransformNode(
             );
           }
           return row;
-        });
+        };
+        const rows = React.Children.toArray(secEl.props.children).map(transformRowNode);
         return React.cloneElement(secEl, secEl.props, rows);
       }
       return section;
@@ -324,6 +336,37 @@ function inspectAndTransformNode(
 
   return node;
 }
+
+export interface ConfigurableTableProps {
+  children: React.ReactNode;
+  tableKey?: string;
+}
+
+export const ConfigurableTable: React.FC<ConfigurableTableProps> = ({
+  children,
+  tableKey,
+}) => {
+  const { tableKey: resolvedKey, columns } = useTableColumns(tableKey);
+  const discoveredRef = React.useRef<TableColumnConfig[] | null>(null);
+
+  const handleDiscover = React.useCallback((cols: TableColumnConfig[]) => {
+    discoveredRef.current = cols;
+  }, []);
+
+  const transformedChildren = inspectAndTransformNode(
+    children,
+    columns,
+    handleDiscover
+  );
+
+  React.useEffect(() => {
+    if (discoveredRef.current && discoveredRef.current.length > 0) {
+      registerTableBaseColumns(resolvedKey, discoveredRef.current);
+    }
+  });
+
+  return <>{transformedChildren}</>;
+};
 
 export const DataTableCard: React.FC<DataTableCardProps> = ({
   children,

@@ -21,7 +21,8 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import { DataTableCard } from "@/components/ui/data-table-card";
+import { ColumnSelector, registerTableBaseColumns } from "@/components/ui/column-selector";
+import { ConfigurableTable, DataTableCard } from "@/components/ui/data-table-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters } from "@/components/ui/listing-filters";
@@ -56,8 +57,44 @@ export const FEATURE_META = {
   showInSidebar: true,
 };
 
+const INV_COUNT_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-contagem";
+const INV_REQ_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-saldo-solicitante";
+const INV_JUST_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-justificar-faltas";
+
 export function SuprimentosInventarioView() {
   const { activeWorkspace } = useWorkspaces();
+
+  useEffect(() => {
+    registerTableBaseColumns(INV_REQ_MODAL_TABLE_KEY, [
+      { id: "sku", label: "SKU", visible: true },
+      { id: "cod-solicitante", label: "Cód. Solicitante", visible: true },
+      { id: "material", label: "Material", visible: true },
+      { id: "controle", label: "Controle", visible: true },
+      { id: "saldo-solicitante", label: "Saldo Solicitante", visible: true },
+    ]);
+    registerTableBaseColumns(INV_COUNT_MODAL_TABLE_KEY, [
+      { id: "sku", label: "SKU", visible: true },
+      { id: "cod-solicitante", label: "Cód. Solicitante", visible: true },
+      { id: "material", label: "Material", visible: true },
+      { id: "controle", label: "Controle", visible: true },
+      { id: "saldo-sistema", label: "Saldo Sistema", visible: true },
+      { id: "saldo-solicitante", label: "Saldo Solicitante", visible: true },
+      { id: "contagem-fisica", label: "Contagem Física", visible: true },
+      { id: "dif-sistema", label: "Dif. Sistema", visible: true },
+      { id: "dif-solicitante", label: "Dif. Solicitante", visible: true },
+    ]);
+    registerTableBaseColumns(INV_JUST_MODAL_TABLE_KEY, [
+      { id: "codigo", label: "CÓDIGO", visible: true },
+      { id: "descricao-de-material", label: "Descrição de Material", visible: true },
+      { id: "serial", label: "Serial", visible: true },
+      { id: "qtd-a-justificar", label: "Qtd / A Justificar", visible: true },
+      { id: "protocolo", label: "Protocolo", visible: true },
+      { id: "os", label: "OS", visible: true },
+      { id: "tipo-da-ocorrencia", label: "Tipo da Ocorrência", visible: true },
+      { id: "observacao", label: "Observação", visible: true },
+      { id: "acao", label: "Ação", visible: true, locked: true },
+    ]);
+  }, []);
 
   const [data, setData] = useState<SuprimentosBootstrapResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1102,6 +1139,7 @@ export function SuprimentosInventarioView() {
                 <span>Com Saldo:</span>
                 <strong className="font-mono text-foreground">{reqRowsWithBalanceCount}</strong>
               </div>
+              <ColumnSelector tableKey={INV_REQ_MODAL_TABLE_KEY} />
             </div>
           </div>
         }
@@ -1171,7 +1209,8 @@ export function SuprimentosInventarioView() {
             </Button>
           </div>
         ) : (
-          <table className="w-full text-xs border-collapse sf-canonical-table">
+          <ConfigurableTable tableKey={INV_REQ_MODAL_TABLE_KEY}>
+            <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
@@ -1313,6 +1352,7 @@ export function SuprimentosInventarioView() {
               ))}
             </tbody>
           </table>
+          </ConfigurableTable>
         )}
       </Modal>
 
@@ -1407,6 +1447,7 @@ export function SuprimentosInventarioView() {
                   {divergentRowsCount}
                 </strong>
               </div>
+              <ColumnSelector tableKey={INV_COUNT_MODAL_TABLE_KEY} />
             </div>
           </div>
         }
@@ -1486,7 +1527,8 @@ export function SuprimentosInventarioView() {
             </Button>
           </div>
         ) : (
-          <table className="w-full text-xs border-collapse sf-canonical-table">
+          <ConfigurableTable tableKey={INV_COUNT_MODAL_TABLE_KEY}>
+            <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
@@ -1735,6 +1777,7 @@ export function SuprimentosInventarioView() {
               })}
             </tbody>
           </table>
+          </ConfigurableTable>
         )}
       </Modal>
 
@@ -1771,7 +1814,7 @@ export function SuprimentosInventarioView() {
                   onChange={(e) => setJustModalSearch(e.target.value)}
                   onClear={() => setJustModalSearch("")}
                   leftIcon={<IconSearch size={14} />}
-                  placeholder="Buscar por Cód. Solicitante, material, Nº série, protocolo ou OT..."
+                  placeholder="Buscar por código, material, serial, protocolo ou OS..."
                   className="h-8 text-xs"
                 />
               </div>
@@ -1835,6 +1878,7 @@ export function SuprimentosInventarioView() {
                   {formatQty(justificationStats.totalRemaining)}
                 </strong>
               </div>
+              <ColumnSelector tableKey={INV_JUST_MODAL_TABLE_KEY} />
             </div>
           </div>
         }
@@ -1925,38 +1969,42 @@ export function SuprimentosInventarioView() {
             </Button>
           </div>
         ) : (
-          <table className="w-full text-xs border-collapse sf-canonical-table">
-            <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="py-2.5 px-3 text-left w-36 whitespace-nowrap">
-                  CÓDIGO
-                </th>
-                <th className="py-2.5 px-3 text-left min-w-[260px]">
-                  Descrição de Material
-                </th>
-                <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
-                  Nº Série (ONUs)
-                </th>
-                <th className="py-2.5 px-3 text-center w-40 whitespace-nowrap">
-                  Qtd / A Justificar
-                </th>
-                <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
-                  Protocolo
-                </th>
-                <th className="py-2.5 px-3 text-left w-40 whitespace-nowrap">
-                  OT/BDESK/OFS
-                </th>
-                <th className="py-2.5 px-3 text-left w-64 whitespace-nowrap">
-                  Tipo da Ocorrência
-                </th>
-                <th className="py-2.5 px-3 text-left min-w-[240px]">
-                  Observação
-                </th>
-                <th className="py-2.5 px-3 text-center w-24 whitespace-nowrap">
-                  Ação
-                </th>
-              </tr>
-            </thead>
+          <ConfigurableTable tableKey={INV_JUST_MODAL_TABLE_KEY}>
+            <table className="w-full text-xs border-collapse sf-canonical-table">
+              <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="py-2.5 px-3 text-left w-36 whitespace-nowrap">
+                    CÓDIGO
+                  </th>
+                  <th className="py-2.5 px-3 text-left min-w-[260px]">
+                    Descrição de Material
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
+                    Serial
+                  </th>
+                  <th className="py-2.5 px-3 text-center w-40 whitespace-nowrap">
+                    Qtd / A Justificar
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
+                    Protocolo
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-40 whitespace-nowrap">
+                    OS
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-64 whitespace-nowrap">
+                    Tipo da Ocorrência
+                  </th>
+                  <th className="py-2.5 px-3 text-left min-w-[240px]">
+                    Observação
+                  </th>
+                  <th
+                    data-col-locked={true}
+                    className="py-2.5 px-3 text-center w-24 whitespace-nowrap"
+                  >
+                    Ação
+                  </th>
+                </tr>
+              </thead>
             <tbody className="divide-y divide-border">
               {filteredJustRows.map((r) => {
                 const shortageInitial = getInventoryRowShortageInitialQty(r);
@@ -2055,7 +2103,7 @@ export function SuprimentosInventarioView() {
                                 serial_number: "",
                               })
                             }
-                            placeholder="Nº Série / ONU..."
+                            placeholder="Serial..."
                             className="h-7 text-xs font-mono"
                           />
                         </td>
@@ -2163,6 +2211,7 @@ export function SuprimentosInventarioView() {
               })}
             </tbody>
           </table>
+          </ConfigurableTable>
         )}
       </Modal>
     </div>
