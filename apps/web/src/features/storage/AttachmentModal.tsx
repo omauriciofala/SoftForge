@@ -722,9 +722,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           let updatedDownloadUrl = initialFile.download_url;
           if (finalBlobToUpload) {
             const contentForm = new FormData();
-            contentForm.append("file", finalBlobToUpload, filename.trim() || initialFile.filename);
+            contentForm.append("file", finalBlobToUpload, initialFile.filename);
             contentForm.append("path", repoFilePath);
-            contentForm.append("filename", filename.trim() || initialFile.filename);
+            contentForm.append("filename", initialFile.filename);
             const repoPutRes = await AXIOS_INSTANCE.put<{ download_url?: string }>(
               `/api/v1/workspaces/${workspaceId}/storage/repo/content`,
               contentForm,
@@ -733,15 +733,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             if (repoPutRes.data?.download_url) {
               updatedDownloadUrl = repoPutRes.data.download_url;
             }
-          } else if (filename.trim() && filename.trim() !== initialFile.filename) {
-            await AXIOS_INSTANCE.patch(`/api/v1/workspaces/${workspaceId}/storage/repo/item`, {
-              path: repoFilePath,
-              new_name: filename.trim(),
-            });
           }
           onSaved?.({
             ...initialFile,
-            filename: filename.trim() || initialFile.filename,
             download_url: updatedDownloadUrl,
           });
           onClose();
@@ -753,7 +747,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         // 1. Se a imagem foi recortada/girada/substituída, envia PUT .../content
         if (finalBlobToUpload) {
           const contentForm = new FormData();
-          contentForm.append("file", finalBlobToUpload, filename || initialFile.filename);
+          contentForm.append("file", finalBlobToUpload, initialFile.filename);
           const contentRes = await AXIOS_INSTANCE.put<StoredFileItem>(
             `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/content`,
             contentForm,
@@ -762,7 +756,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           latestFile = contentRes.data;
         }
 
-        // 2. Atualiza metadados via PATCH
+        // 2. Atualiza metadados via PATCH (sem renomear pelo palco)
         const tagsList = tagsInput
           .split(",")
           .map((t) => t.trim())
@@ -776,7 +770,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         const patchRes = await AXIOS_INSTANCE.patch<StoredFileItem>(
           `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`,
           {
-            filename: filename.trim() || initialFile.filename,
             is_public: isPublic,
             description: description.trim() || null,
             tags: tagsList,
@@ -1636,16 +1629,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 </Button>
               </div>
             )}
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-normal text-muted-foreground">Nome do Arquivo</label>
-              <Input
-                value={filename}
-                onChange={(e) => setFilename(e.target.value)}
-                placeholder="ex: inventario_b2b.xlsx"
-                className="h-8 text-xs"
-              />
-            </div>
 
             {isRepoMode ? (
               <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-1.5">
