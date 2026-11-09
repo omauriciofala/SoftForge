@@ -382,15 +382,16 @@ class SuprimentosService:
                 mat_obj = mat_map.get(uuid.UUID(mat_id_str))
             except ValueError:
                 mat_obj = None
-            req_code = str(row.get("requester_code") or "").strip()
-            if not req_code and mat_obj is not None:
-                req_code = self._resolve_material_requester_code(
+            live_req_code = ""
+            if mat_obj is not None:
+                live_req_code = self._resolve_material_requester_code(
                     mat_obj,
                     inv.depot_id,
                     depot_map,
                     person_map,
                     strict_for_depot_requester=has_requester_bound_materials,
                 )
+            req_code = live_req_code or str(row.get("requester_code") or "").strip()
             if has_requester_bound_materials and not req_code:
                 continue
             expected = float(row.get("expected_qty", 0.0))

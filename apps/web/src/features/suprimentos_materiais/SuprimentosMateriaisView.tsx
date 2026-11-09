@@ -7,8 +7,9 @@ import {
   IconPackages,
   IconPlus,
   IconRefresh,
+  IconStar,
+  IconStarFilled,
   IconTrash,
-  IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -20,6 +21,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
+import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -158,6 +160,42 @@ export function SuprimentosMateriaisView() {
     });
   }, [materials, tabFilter, search, selectedRequester, getMaterialRequesterCodes]);
 
+  const getRequesterCodeKey = useCallback(
+    (rc: SuprimentosRequesterCode): string => {
+      if (rc.requester_person_id) {
+        return `id:${rc.requester_person_id}`;
+      }
+      const nameLower = (rc.requester_name || "").trim().toLowerCase();
+      if (nameLower) {
+        const matched = persons.find((p) => p.name.trim().toLowerCase() === nameLower);
+        if (matched) return `id:${matched.id}`;
+        return `name:${nameLower}`;
+      }
+      return "";
+    },
+    [persons]
+  );
+
+  const promoteRequesterCodeToPrimary = useCallback(
+    (idx: number) => {
+      setRequesterCodes((prev) => {
+        if (idx <= 0 || idx >= prev.length) return prev;
+        const target = prev[idx];
+        const targetKey = getRequesterCodeKey(target);
+        const firstIdx = targetKey
+          ? prev.findIndex((item) => getRequesterCodeKey(item) === targetKey)
+          : 0;
+        const insertAt = firstIdx >= 0 && firstIdx < idx ? firstIdx : 0;
+        if (insertAt === idx) return prev;
+        const withoutTarget = prev.filter((_, i) => i !== idx);
+        const next = [...withoutTarget];
+        next.splice(insertAt, 0, target);
+        return next;
+      });
+    },
+    [getRequesterCodeKey]
+  );
+
   const openModal = (mat?: SuprimentosMaterial) => {
     if (mat) {
       setEditingMat(mat);
@@ -173,7 +211,21 @@ export function SuprimentosMateriaisView() {
       setIsBlocked(mat.is_blocked);
       setMinStock(String(mat.min_stock || 0));
       setUnitCost(String(mat.unit_cost || 0));
-      setRequesterCodes(mat.requester_codes || []);
+      const normalizedCodes = (mat.requester_codes || []).map((rc) => {
+        if (rc.requester_person_id) return rc;
+        const nameLower = (rc.requester_name || "").trim().toLowerCase();
+        const matchedPerson = nameLower
+          ? persons.find((p) => p.name.trim().toLowerCase() === nameLower)
+          : undefined;
+        return matchedPerson
+          ? {
+              ...rc,
+              requester_person_id: matchedPerson.id,
+              requester_name: matchedPerson.name,
+            }
+          : rc;
+      });
+      setRequesterCodes(normalizedCodes);
       setNotes(mat.notes || "");
     } else {
       setEditingMat(null);
@@ -422,12 +474,21 @@ export function SuprimentosMateriaisView() {
                               <div className="font-semibold text-foreground">
                                 {reqCodes[0].code}
                               </div>
-                              <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
-                                {selectedRequester.name}
-                                {reqCodes.length > 1
-                                  ? ` (+${reqCodes.length - 1})`
-                                  : ""}
-                              </div>
+                              {reqCodes.length > 1 ? (
+                                <div
+                                  className="text-[10px] text-muted-foreground truncate max-w-[180px]"
+                                  title={`Equiv. (${selectedRequester.name}): ${reqCodes
+                                    .slice(1)
+                                    .map((c) => c.code)
+                                    .join(", ")}`}
+                                >
+                                  Equiv.: {reqCodes.slice(1).map((c) => c.code).join(", ")}
+                                </div>
+                              ) : (
+                                <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                                  {selectedRequester.name}
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <span className="text-muted-foreground">—</span>
@@ -477,44 +538,93 @@ export function SuprimentosMateriaisView() {
         )}
       </DataTableCard>
 
-      {modalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 m-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-          <form
-            onSubmit={handleSave}
-            className="w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/20">
-              <h3 className="text-sm font-bold">
-                {editingMat ? "Editar Material" : "Novo Material no Catálogo"}
-              </h3>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        size="full"
+        icon={<IconPackages size={18} />}
+        title={
+          editingMat
+            ? `Editar Material — ${editingMat.code}`
+            : "Novo Material no Catálogo"
+        }
+        subtitle={
+          editingMat
+            ? editingMat.name
+            : "Cadastro de SKU, especificações técnicas, controle operacional e códigos equivalentes por solicitante."
+        }
+        bodyClassName="p-5 sm:p-6 bg-muted/10"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <div className="text-xs text-muted-foreground">
+              <span>
+                SKU:{" "}
+                <strong className="font-mono font-semibold text-foreground">
+                  {code.trim() || "Automático"}
+                </strong>
+              </span>
+              <span className="mx-2">•</span>
+              <span>
+                Códigos de Solicitante:{" "}
+                <strong className="font-mono font-semibold text-foreground">
+                  {requesterCodes.filter((rc) => rc.code.trim()).length}
+                </strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
                 onClick={() => setModalOpen(false)}
-                className="h-7 w-7 p-0"
               >
-                <IconX size={15} />
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                form="material-catalog-form"
+                size="sm"
+                disabled={saving}
+              >
+                {saving ? "Salvando..." : "Salvar Material"}
               </Button>
             </div>
+          </div>
+        }
+      >
+        <form
+          id="material-catalog-form"
+          onSubmit={handleSave}
+          className="mx-auto max-w-7xl grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs"
+        >
+          {/* Coluna Esquerda: Identificação, Especificação e Parâmetros de Controle */}
+          <div className="lg:col-span-7 space-y-5">
+            <div className="rounded-xl border border-border bg-card p-5 space-y-4">
+              <div className="border-b border-border pb-3">
+                <h4 className="text-sm font-bold text-foreground">
+                  Identificação e Classificação do Material
+                </h4>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Códigos internos, descrição técnica completa, unidade e parâmetros de estoque.
+                </p>
+              </div>
 
-            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código SKU</label>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div className="sm:col-span-3">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Código SKU
+                  </label>
                   <ClearableInput
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                     onClear={() => setCode("")}
-                    placeholder="Auto (ex.: MAT-0001)"
+                    placeholder="Auto (MAT-0001)"
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Código Interno / Próprio</label>
+                <div className="sm:col-span-3">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Código Interno / Próprio
+                  </label>
                   <ClearableInput
                     value={codeOwn}
                     onChange={(e) => setCodeOwn(e.target.value)}
@@ -522,8 +632,10 @@ export function SuprimentosMateriaisView() {
                     placeholder="Opcional"
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Nome Curto / Apelido</label>
+                <div className="sm:col-span-6">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Nome Curto / Apelido
+                  </label>
                   <ClearableInput
                     value={shortName}
                     onChange={(e) => setShortName(e.target.value)}
@@ -534,7 +646,9 @@ export function SuprimentosMateriaisView() {
               </div>
 
               <div>
-                <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição Completa do Material *</label>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
+                  Descrição Completa do Material *
+                </label>
                 <ClearableInput
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -545,7 +659,9 @@ export function SuprimentosMateriaisView() {
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Unidade de Medida</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Unidade de Medida
+                  </label>
                   <SearchableSelect
                     value={unitId}
                     onChange={setUnitId}
@@ -556,7 +672,9 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Departamento / Setor</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Departamento / Setor
+                  </label>
                   <SearchableSelect
                     value={departmentId}
                     onChange={setDepartmentId}
@@ -567,7 +685,9 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Estoque Mínimo</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Estoque Mínimo
+                  </label>
                   <ClearableInput
                     type="number"
                     step="0.01"
@@ -577,7 +697,9 @@ export function SuprimentosMateriaisView() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-normal text-muted-foreground block mb-1">Custo Unitário (R$)</label>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Custo Unitário (R$)
+                  </label>
                   <ClearableInput
                     type="number"
                     step="0.01"
@@ -588,37 +710,64 @@ export function SuprimentosMateriaisView() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
-                  <div>
-                    <div className="font-semibold">Exige Número de Série (S/N)</div>
+              <div>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
+                  Observações Técnicas / Notas Internas
+                </label>
+                <ClearableInput
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  onClear={() => setNotes("")}
+                  placeholder="Especificações complementares, fabricante homologado ou instruções de manuseio..."
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card p-5 space-y-3.5">
+              <div className="border-b border-border pb-3">
+                <h4 className="text-sm font-bold text-foreground">
+                  Rastreabilidade e Controle Operacional
+                </h4>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Regras de validação de seriais, lotes, visibilidade no aplicativo de campo e bloqueio.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/10 p-3">
+                  <div className="pr-3">
+                    <div className="font-semibold text-foreground">
+                      Exige Número de Série (S/N)
+                    </div>
                     <div className="text-[11px] text-muted-foreground">
                       Rastreabilidade unitária no Estoque Serializado
                     </div>
                   </div>
                   <Switch checked={hasSerial} onCheckedChange={setHasSerial} />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
-                  <div>
-                    <div className="font-semibold">Controla Lote</div>
+                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/10 p-3">
+                  <div className="pr-3">
+                    <div className="font-semibold text-foreground">Controla Lote</div>
                     <div className="text-[11px] text-muted-foreground">
                       Identificação por lote/bobina
                     </div>
                   </div>
                   <Switch checked={hasBatch} onCheckedChange={setHasBatch} />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
-                  <div>
-                    <div className="font-semibold">Disponível para Aplicação no App</div>
+                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/10 p-3">
+                  <div className="pr-3">
+                    <div className="font-semibold text-foreground">
+                      Disponível para Aplicação no App
+                    </div>
                     <div className="text-[11px] text-muted-foreground">
                       Exibir nas baixas em campo / RFO
                     </div>
                   </div>
                   <Switch checked={appControl} onCheckedChange={setAppControl} />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border p-2.5">
-                  <div>
-                    <div className="font-semibold">Bloquear Material</div>
+                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/10 p-3">
+                  <div className="pr-3">
+                    <div className="font-semibold text-foreground">Bloquear Material</div>
                     <div className="text-[11px] text-muted-foreground">
                       Impede novas saídas e requisições
                     </div>
@@ -626,110 +775,169 @@ export function SuprimentosMateriaisView() {
                   <Switch checked={isBlocked} onCheckedChange={setIsBlocked} />
                 </div>
               </div>
+            </div>
+          </div>
 
-              {/* Códigos por Solicitante / Operadora */}
-              <div className="space-y-2 pt-2 border-t border-border">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold">Códigos Equivalentes por Solicitante / Cliente</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      setRequesterCodes((prev) => [
-                        ...prev,
-                        {
-                          requester_person_id: persons[0]?.id || null,
-                          requester_name: persons[0]?.name || "",
-                          code: "",
-                        },
-                      ])
-                    }
-                  >
-                    <IconPlus size={14} />
-                    <span>Adicionar Código</span>
-                  </Button>
+          {/* Coluna Direita: Códigos Equivalentes por Solicitante / Cliente */}
+          <div className="lg:col-span-5">
+            <div className="rounded-xl border border-border bg-card p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3">
+                <div>
+                  <h4 className="text-sm font-bold text-foreground">
+                    Códigos Equivalentes por Solicitante / Cliente
+                  </h4>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Clique na estrela (★) para definir o código principal do solicitante (1º da lista).
+                  </p>
                 </div>
-                {requesterCodes.map((rc, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <div className="col-span-6">
-                      <SearchableSelect
-                        value={rc.requester_person_id || ""}
-                        onChange={(val) => {
-                          const p = persons.find((x) => x.id === val);
-                          setRequesterCodes((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? {
-                                    ...item,
-                                    requester_person_id: val || null,
-                                    requester_name: p?.name || "",
-                                  }
-                                : item
-                            )
-                          );
-                        }}
-                        options={[
-                          { value: "", label: "Selecione o solicitante..." },
-                          ...persons.map((p) => ({
-                            value: p.id,
-                            label: `#${p.code} ${p.name}`,
-                          })),
-                        ]}
-                      />
-                    </div>
-                    <div className="col-span-5">
-                      <ClearableInput
-                        value={rc.code}
-                        onChange={(e) =>
-                          setRequesterCodes((prev) =>
-                            prev.map((item, i) =>
-                              i === idx ? { ...item, code: e.target.value } : item
-                            )
-                          )
-                        }
-                        onClear={() =>
-                          setRequesterCodes((prev) =>
-                            prev.map((item, i) => (i === idx ? { ...item, code: "" } : item))
-                          )
-                        }
-                        placeholder="Código SAP / Solicitante"
-                      />
-                    </div>
-                    <div className="col-span-1 flex justify-end">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          setRequesterCodes((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="h-7 w-7 p-0 text-destructive"
-                      >
-                        <IconTrash size={14} />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const defaultPerson = selectedRequester || persons[0];
+                    setRequesterCodes((prev) => [
+                      ...prev,
+                      {
+                        requester_person_id: defaultPerson?.id || null,
+                        requester_name: defaultPerson?.name || "",
+                        code: "",
+                      },
+                    ]);
+                  }}
+                >
+                  <IconPlus size={14} />
+                  <span>Adicionar</span>
+                </Button>
               </div>
-            </div>
 
-            <div className="flex justify-end gap-2 border-t border-border px-5 py-3 bg-muted/20">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setModalOpen(false)}
-              >
-                Cancelar
-              </Button>
-              <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Material"}
-              </Button>
+              {requesterCodes.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border bg-muted/10 px-4 py-8 text-center space-y-2">
+                  <p className="text-xs font-medium text-foreground">
+                    Nenhum código equivalente vinculado a este material
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Vincule os códigos SAP / ERP de cada Solicitante para conciliação automática nos Inventários.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {requesterCodes.map((rc, idx) => {
+                    const reqKey = getRequesterCodeKey(rc);
+                    const firstIdxForRequester = reqKey
+                      ? requesterCodes.findIndex((item) => getRequesterCodeKey(item) === reqKey)
+                      : idx;
+                    const isPrimaryForRequester = firstIdxForRequester === idx;
+
+                    return (
+                      <div
+                        key={idx}
+                        data-testid={`requester-code-row-${idx}`}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                          isPrimaryForRequester
+                            ? "border-primary/40 bg-primary/5"
+                            : "border-border bg-muted/10"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => promoteRequesterCodeToPrimary(idx)}
+                          disabled={isPrimaryForRequester && idx === 0}
+                          title={
+                            isPrimaryForRequester
+                              ? "Código principal deste solicitante"
+                              : "Definir como código principal do solicitante"
+                          }
+                          aria-label={
+                            isPrimaryForRequester
+                              ? `Código principal do solicitante: ${rc.code || idx + 1}`
+                              : `Definir ${rc.code || `código ${idx + 1}`} como principal do solicitante`
+                          }
+                          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            isPrimaryForRequester
+                              ? "border-primary/40 bg-primary/10 text-primary cursor-default"
+                              : "border-border bg-background text-muted-foreground hover:text-primary hover:border-primary/40 cursor-pointer"
+                          }`}
+                        >
+                          {isPrimaryForRequester ? (
+                            <IconStarFilled size={15} />
+                          ) : (
+                            <IconStar size={15} />
+                          )}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          <SearchableSelect
+                            value={rc.requester_person_id || ""}
+                            onChange={(val) => {
+                              const p = persons.find((x) => x.id === val);
+                              setRequesterCodes((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx
+                                    ? {
+                                        ...item,
+                                        requester_person_id: val || null,
+                                        requester_name: p?.name || "",
+                                      }
+                                    : item
+                                )
+                              );
+                            }}
+                            options={[
+                              { value: "", label: "Selecione o solicitante..." },
+                              ...persons.map((p) => ({
+                                value: p.id,
+                                label: `#${p.code} ${p.name}`,
+                              })),
+                            ]}
+                          />
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <ClearableInput
+                            value={rc.code}
+                            onChange={(e) =>
+                              setRequesterCodes((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, code: e.target.value } : item
+                                )
+                              )
+                            }
+                            onClear={() =>
+                              setRequesterCodes((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, code: "" } : item))
+                              )
+                            }
+                            placeholder={
+                              isPrimaryForRequester
+                                ? "Código Principal SAP / Solicitante"
+                                : "Código Equivalente SAP / Solicitante"
+                            }
+                          />
+                        </div>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setRequesterCodes((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="h-8 w-8 shrink-0 p-0 text-destructive"
+                          title="Remover código"
+                          aria-label={`Remover código ${rc.code || idx + 1}`}
+                        >
+                          <IconTrash size={14} />
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
