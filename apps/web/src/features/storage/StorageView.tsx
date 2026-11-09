@@ -853,7 +853,9 @@ export const StorageView: React.FC = () => {
   const [textContent, setTextContent] = useState<string>("");
   const [textPreviewMd, setTextPreviewMd] = useState<boolean>(false);
   const [savingTextFile, setSavingTextFile] = useState<boolean>(false);
+  const [textLastSavedAt, setTextLastSavedAt] = useState<string | null>(null);
   const [copiedCodeFileId, setCopiedCodeFileId] = useState<string | null>(null);
+  const saveTextFileRef = useRef<(keepOpen: boolean) => Promise<void>>(async () => {});
 
   // Modal Criar Link de Compartilhamento
   const [shareModalOpen, setShareModalOpen] = useState<boolean>(false);
@@ -1513,6 +1515,7 @@ export const StorageView: React.FC = () => {
     setTextFilename("notas.md");
     setTextContent("# Novo Documento\n\nEscreva seu conteúdo aqui...\n");
     setTextPreviewMd(false);
+    setTextLastSavedAt(null);
     setTextModalOpen(true);
   };
 
@@ -1528,6 +1531,7 @@ export const StorageView: React.FC = () => {
       setTextFilename(res.data.filename);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
+      setTextLastSavedAt(null);
       setTextModalOpen(true);
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
@@ -1547,6 +1551,7 @@ export const StorageView: React.FC = () => {
       setTextFilename(res.data.name);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
+      setTextLastSavedAt(null);
       setTextModalOpen(true);
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
@@ -1568,16 +1573,16 @@ export const StorageView: React.FC = () => {
     }
   };
 
-  const handleSaveTextFile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !textFilename.trim()) return;
+  const performSaveTextFile = async (keepOpen: boolean) => {
+    if (!activeWorkspace || !textFilename.trim() || savingTextFile) return;
     setSavingTextFile(true);
     try {
+      const nowTime = new Date().toLocaleTimeString("pt-BR");
       if (activeSection === "repo" || editingRepoTextPath !== null) {
         const targetRelPath =
           editingRepoTextPath ||
           (repoPath ? `${repoPath}/${textFilename.trim()}` : textFilename.trim());
-        await AXIOS_INSTANCE.put(
+        const repoRes = await AXIOS_INSTANCE.put<StorageRepoTextResponse>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/text`,
           {
             path: targetRelPath,
@@ -1586,14 +1591,21 @@ export const StorageView: React.FC = () => {
           }
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo em /var/repo/.`);
-        setEditingRepoTextPath(null);
-        setTextModalOpen(false);
+        if (keepOpen) {
+          setEditingRepoTextPath(repoRes.data?.path || targetRelPath);
+          if (repoRes.data?.code) setEditingTextFileCode(repoRes.data.code);
+          if (repoRes.data?.name) setTextFilename(repoRes.data.name);
+          setTextLastSavedAt(nowTime);
+        } else {
+          setEditingRepoTextPath(null);
+          setTextModalOpen(false);
+        }
         await fetchExplorer();
         return;
       }
 
       if (editingTextFileId) {
-        await AXIOS_INSTANCE.put(
+        const updatedRes = await AXIOS_INSTANCE.put<StoredFileItem>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${editingTextFileId}/text`,
           {
             filename: textFilename.trim(),
@@ -1601,9 +1613,13 @@ export const StorageView: React.FC = () => {
           }
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo.`);
+        if (keepOpen) {
+          if (updatedRes.data?.filename) setTextFilename(updatedRes.data.filename);
+          setTextLastSavedAt(nowTime);
+        }
       } else {
         const dest = resolveUploadDestination();
-        await AXIOS_INSTANCE.post(
+        const createdRes = await AXIOS_INSTANCE.post<StoredFileItem>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/files/text`,
           {
             filename: textFilename.trim(),
@@ -1613,8 +1629,16 @@ export const StorageView: React.FC = () => {
           }
         );
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" criado em ${dest.label}.`);
+        if (keepOpen && createdRes.data?.id) {
+          setEditingTextFileId(createdRes.data.id);
+          setEditingTextFileCode(getFileCode(createdRes.data));
+          if (createdRes.data.filename) setTextFilename(createdRes.data.filename);
+          setTextLastSavedAt(nowTime);
+        }
       }
-      setTextModalOpen(false);
+      if (!keepOpen) {
+        setTextModalOpen(false);
+      }
       await fetchExplorer();
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Falha ao salvar arquivo de texto.");
@@ -1622,6 +1646,26 @@ export const StorageView: React.FC = () => {
       setSavingTextFile(false);
     }
   };
+  saveTextFileRef.current = performSaveTextFile;
+
+  const handleSaveTextFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await performSaveTextFile(false);
+  };
+
+  // Atalho Ctrl+S / Cmd+S no Editor Integrado de Texto / Markdown (salva e mantém aberto)
+  useEffect(() => {
+    if (!textModalOpen) return;
+    const handleTextEditorKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        void saveTextFileRef.current(true);
+      }
+    };
+    window.addEventListener("keydown", handleTextEditorKeyDown);
+    return () => window.removeEventListener("keydown", handleTextEditorKeyDown);
+  }, [textModalOpen]);
 
   const handleDeleteRepoItems = async (paths: string[]) => {
     if (!activeWorkspace || paths.length === 0) return;
@@ -5163,13 +5207,31 @@ export const StorageView: React.FC = () => {
                   />
                 )}
 
-                <div className="flex justify-end gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setTextModalOpen(false)}>
-                    Cancelar
-                  </Button>
-                  <Button type="submit" size="sm" disabled={savingTextFile}>
-                    {savingTextFile ? "Salvando..." : "Salvar"}
-                  </Button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] text-muted-foreground flex items-center gap-2">
+                    <span>
+                      Atalho: pressione <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted font-mono text-[10px] text-foreground">Ctrl + S</kbd> para salvar mantendo o editor aberto.
+                    </span>
+                    {textLastSavedAt && (
+                      <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        <IconCheck size={12} />
+                        Salvo às {textLastSavedAt}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setTextModalOpen(false)}>
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={savingTextFile}
+                      title="Salvar e fechar (ou pressione Ctrl + S para salvar mantendo o editor aberto)"
+                    >
+                      {savingTextFile ? "Salvando..." : "Salvar"}
+                    </Button>
+                  </div>
                 </div>
               </form>
             </CardContent>
@@ -5516,7 +5578,13 @@ export const StorageView: React.FC = () => {
         defaultScope={currentUploadDest.scope}
         repoFilePath={activeRepoFilePathForModal}
         repoUploadFolderPath={activeSection === "repo" ? repoPath : null}
-        onSaved={() => {
+        onSaved={(savedFile) => {
+          if (activeFileForModal) {
+            notifyStatus(
+              "ok",
+              `Alterações em "${savedFile?.filename || activeFileForModal.filename}" salvas com sucesso.`
+            );
+          }
           void fetchExplorer();
         }}
         onDeleted={() => {
