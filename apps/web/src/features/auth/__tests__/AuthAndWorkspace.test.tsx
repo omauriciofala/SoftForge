@@ -236,4 +236,68 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     expect(waFeature?.appId).toBe("conversa");
     expect(getFeatureBasePath(waFeature!)).toBe("/app/conversa/canais");
   });
+
+  it("exibe skeleton neutro no /login sem cache local e aplica a cor configurada em --primary, --ring e --accent-foreground", async () => {
+    localStorage.removeItem("softforge_public_branding_cache_v1");
+    let resolveBranding!: (value: any) => void;
+    const fetchSpy = vi.spyOn(window, "fetch").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveBranding = resolve;
+        }) as any
+    );
+
+    const { unmount } = render(
+      <AuthProvider>
+        <AuthForms />
+      </AuthProvider>
+    );
+
+    // Enquanto /public-branding não retorna e não há cache, exibe o skeleton neutro (sem flash azul)
+    expect(screen.getByTestId("login-branding-skeleton")).toBeInTheDocument();
+
+    resolveBranding({
+      ok: true,
+      json: async () => ({
+        trade_name: "Rede Pronta",
+        legal_name: "Rede Pronta",
+        primary_color: "#ea580c",
+        border_radius: "4px",
+        login_headline: "Gestão Integrada",
+        login_subtitle: "Acesse sua conta corporativa.",
+        allow_public_register: false,
+        show_docs_link: false,
+      }),
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("login-branding-skeleton")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Entrar na Plataforma/i })).toHaveStyle({
+        backgroundColor: "#ea580c",
+      });
+    });
+
+    const rootStyle = document.documentElement.style;
+    expect(rootStyle.getPropertyValue("--sf-color-primary")).toBe("#ea580c");
+    expect(rootStyle.getPropertyValue("--primary")).toBeTruthy();
+    expect(rootStyle.getPropertyValue("--ring")).toBe(rootStyle.getPropertyValue("--primary"));
+    expect(rootStyle.getPropertyValue("--accent-foreground")).toBe(
+      rootStyle.getPropertyValue("--primary")
+    );
+
+    unmount();
+
+    // No 2º acesso (com cache em localStorage), renderiza direto na cor configurada sem exibir skeleton
+    render(
+      <AuthProvider>
+        <AuthForms />
+      </AuthProvider>
+    );
+    expect(screen.queryByTestId("login-branding-skeleton")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Entrar na Plataforma/i })).toHaveStyle({
+      backgroundColor: "#ea580c",
+    });
+
+    fetchSpy.mockRestore();
+  });
 });
