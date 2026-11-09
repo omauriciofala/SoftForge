@@ -155,3 +155,110 @@ async def test_suprimentos_bootstrap_and_atomic_operations_flow(client: AsyncCli
     ).json()
     assert boot3["kpis"]["total_balance"] == 2.0
 
+
+@pytest.mark.asyncio
+async def test_suprimentos_depot_requester_inheritance_and_inventory_material_filtering(
+    client: AsyncClient,
+) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    # 1. Create a Requester Person with corporate name + trade/profile name (e.g., ALLOHA FIBRA)
+    person_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "DB3 SERVICOS DE TELECOMUNICACOES S.A",
+            "profile_name": "ALLOHA FIBRA",
+            "person_type": "PJ",
+            "is_requester": True,
+        },
+    )
+    assert person_resp.status_code in (200, 201)
+    requester_id = person_resp.json()["id"]
+
+    # 2. Create P1 (with requester_person_id) -> P2 (inherits) -> P3 (inherits)
+    p1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "name": "CGM ALLOHA",
+            "position_level": 1,
+            "requester_person_id": requester_id,
+        },
+    )
+    assert p1_resp.status_code == 200
+    p1_id = p1_resp.json()["id"]
+
+    p2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "name": "PR-PA-BELEM",
+            "position_level": 2,
+            "parent_id": p1_id,
+        },
+    )
+    assert p2_resp.status_code == 200
+    p2_data = p2_resp.json()
+    assert p2_data["requester_person_id"] == requester_id
+
+    p3_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "name": "PARAUAPEBAS - B2B",
+            "code": "20408",
+            "position_level": 3,
+            "parent_id": p2_data["id"],
+        },
+    )
+    assert p3_resp.status_code == 200
+    p3_data = p3_resp.json()
+    assert p3_data["requester_person_id"] == requester_id
+    assert p3_data["requester_person_name"] == "ALLOHA FIBRA"
+
+    # 3. Create 1 material linked to ALLOHA FIBRA and 1 material NOT linked to ALLOHA FIBRA
+    mat_linked_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/materials",
+        headers=headers,
+        json={
+            "name": "CABO OPTICO ASU 80 12FO",
+            "code": "MAT-ALLOHA-01",
+            "requester_codes": [
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX200237",
+                }
+            ],
+        },
+    )
+    assert mat_linked_resp.status_code == 200
+
+    mat_unlinked_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/materials",
+        headers=headers,
+        json={
+            "name": "MATERIAL AVULSO SEM VINCULO",
+            "code": "MAT-OTHER-99",
+            "requester_codes": [],
+        },
+    )
+    assert mat_unlinked_resp.status_code == 200
+
+    # 4. Open inventory on P3 depot -> must link ALLOHA FIBRA and include only linked material
+    inv_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories",
+        headers=headers,
+        json={"depot_id": p3_data["id"], "notes": "Inventário Alloha"},
+    )
+    assert inv_resp.status_code == 200
+    inv = inv_resp.json()
+    assert inv["requester_person_id"] == requester_id
+    assert inv["requester_person_name"] == "ALLOHA FIBRA"
+    assert inv["material_total"] == 1
+    assert len(inv["items_snapshot"]) == 1
+    assert inv["items_snapshot"][0]["code"] == "MAT-ALLOHA-01"
+    assert inv["items_snapshot"][0]["requester_code"] == "ATFX200237"
+
+

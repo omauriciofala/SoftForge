@@ -105,6 +105,11 @@ export function SuprimentosInventarioView() {
   );
   const persons = data?.persons || [];
 
+  const selectedPhysicalDepot = useMemo(
+    () => physicalDepots.find((d) => d.id === depotId) || null,
+    [physicalDepots, depotId]
+  );
+
   const filteredInventories = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inventories.filter((inv) => {
@@ -113,6 +118,7 @@ export function SuprimentosInventarioView() {
       return (
         inv.protocol.toLowerCase().includes(q) ||
         inv.depot_name.toLowerCase().includes(q) ||
+        (inv.requester_person_name || "").toLowerCase().includes(q) ||
         (inv.responsible_person_name || "").toLowerCase().includes(q)
       );
     });
@@ -398,7 +404,7 @@ export function SuprimentosInventarioView() {
       <ListingFilters
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Buscar por protocolo, depósito ou responsável..."
+        searchPlaceholder="Buscar por protocolo, depósito, solicitante ou responsável..."
         onReset={() => {
           setSearch("");
           setStatusFilter("ALL");
@@ -455,6 +461,7 @@ export function SuprimentosInventarioView() {
                   <th className="py-2.5 px-3 w-28">Protocolo</th>
                   <th className="py-2.5 px-3 w-28">Data</th>
                   <th className="py-2.5 px-3">Depósito Inventariado</th>
+                  <th className="py-2.5 px-3">Solicitante</th>
                   <th className="py-2.5 px-3">Responsável</th>
                   <th className="py-2.5 px-3 w-28 text-center">Itens Contados</th>
                   <th className="py-2.5 px-3 w-28 text-center">Divergências</th>
@@ -495,6 +502,9 @@ export function SuprimentosInventarioView() {
                         code: inv.depot_code,
                         name: inv.depot_name,
                       })}
+                    </td>
+                    <td className="py-2 px-3 font-medium text-foreground">
+                      {inv.requester_person_name || "—"}
                     </td>
                     <td className="py-2 px-3 text-muted-foreground">
                       {inv.responsible_person_name || "—"}
@@ -570,9 +580,19 @@ export function SuprimentosInventarioView() {
               placeholder="Selecione o depósito físico..."
               options={physicalDepots.map((d) => ({
                 value: d.id,
-                label: formatPhysicalDepotLabel(d),
+                label: d.requester_person_name
+                  ? `${formatPhysicalDepotLabel(d)} • ${d.requester_person_name}`
+                  : formatPhysicalDepotLabel(d),
               }))}
             />
+            {selectedPhysicalDepot?.requester_person_name && (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Solicitante vinculado ao depósito:{" "}
+                <strong className="font-semibold text-foreground">
+                  {selectedPhysicalDepot.requester_person_name}
+                </strong>
+              </p>
+            )}
           </div>
           <div>
             <label className="text-xs font-normal text-muted-foreground block mb-1">
@@ -633,7 +653,11 @@ export function SuprimentosInventarioView() {
             ? `${formatPhysicalDepotLabel({
                 code: reqBalanceInv.depot_code,
                 name: reqBalanceInv.depot_name,
-              })} • Data: ${isoToBrDate(
+              })}${
+                reqBalanceInv.requester_person_name
+                  ? ` • Solicitante: ${reqBalanceInv.requester_person_name}`
+                  : ""
+              } • Data: ${isoToBrDate(
                 reqBalanceInv.inventory_date
               )} • Alimente o saldo isolado informado pelo Solicitante`
             : ""
@@ -837,7 +861,11 @@ export function SuprimentosInventarioView() {
             ? `${formatPhysicalDepotLabel({
                 code: countingInv.depot_code,
                 name: countingInv.depot_name,
-              })} • Data: ${isoToBrDate(countingInv.inventory_date)}${
+              })}${
+                countingInv.requester_person_name
+                  ? ` • Solicitante: ${countingInv.requester_person_name}`
+                  : ""
+              } • Data: ${isoToBrDate(countingInv.inventory_date)}${
                 countingInv.responsible_person_name
                   ? ` • Responsável: ${countingInv.responsible_person_name}`
                   : ""
@@ -985,7 +1013,10 @@ export function SuprimentosInventarioView() {
           <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código</th>
+                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código SKU</th>
+                <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
+                  Cód. Solicitante
+                </th>
                 <th className="py-2.5 px-4 text-left whitespace-nowrap">Material</th>
                 <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">Controle</th>
                 <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">Saldo Sistema</th>
@@ -1011,6 +1042,9 @@ export function SuprimentosInventarioView() {
                   >
                     <td className="py-2 px-4 font-mono font-semibold text-primary whitespace-nowrap">
                       {r.code}
+                    </td>
+                    <td className="py-2 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                      {r.requester_code || "—"}
                     </td>
                     <td className="py-2 px-4 font-medium text-foreground whitespace-nowrap">
                       {r.name}
