@@ -20,6 +20,11 @@ export interface SecondarySidebarProps {
  * Sem cabeçalho redundante de título/ícone/slug, sem botão de recolher e sem rodapé de rota:
  * exibe apenas a busca rápida no topo e a lista de sub-rotas agrupadas.
  */
+const SECONDARY_SIDEBAR_STORAGE_KEY = "softforge_secondary_sidebar_width";
+const SECONDARY_SIDEBAR_DEFAULT_WIDTH = 224;
+const SECONDARY_SIDEBAR_MIN_WIDTH = 180;
+const SECONDARY_SIDEBAR_MAX_WIDTH = 480;
+
 export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
   title,
   featureSlug,
@@ -30,6 +35,67 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
   className,
 }) => {
   const [query, setQuery] = React.useState("");
+  const sidebarRef = React.useRef<HTMLElement | null>(null);
+  const [width, setWidth] = React.useState<number>(() => {
+    if (typeof window === "undefined") return SECONDARY_SIDEBAR_DEFAULT_WIDTH;
+    const saved = Number(window.localStorage.getItem(SECONDARY_SIDEBAR_STORAGE_KEY));
+    if (
+      Number.isFinite(saved) &&
+      saved >= SECONDARY_SIDEBAR_MIN_WIDTH &&
+      saved <= SECONDARY_SIDEBAR_MAX_WIDTH
+    ) {
+      return saved;
+    }
+    return SECONDARY_SIDEBAR_DEFAULT_WIDTH;
+  });
+  const [isResizing, setIsResizing] = React.useState(false);
+
+  const handleStartResize = React.useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const el = sidebarRef.current;
+    if (!el) return;
+
+    const startLeft = el.getBoundingClientRect().left;
+    setIsResizing(true);
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.min(
+        SECONDARY_SIDEBAR_MAX_WIDTH,
+        Math.max(SECONDARY_SIDEBAR_MIN_WIDTH, Math.round(moveEvent.clientX - startLeft))
+      );
+      setWidth(nextWidth);
+      try {
+        window.localStorage.setItem(SECONDARY_SIDEBAR_STORAGE_KEY, String(nextWidth));
+      } catch {
+        // ignore
+      }
+    };
+
+    const onMouseUp = () => {
+      setIsResizing(false);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+  }, []);
+
+  const handleResetWidth = React.useCallback(() => {
+    setWidth(SECONDARY_SIDEBAR_DEFAULT_WIDTH);
+    try {
+      window.localStorage.removeItem(SECONDARY_SIDEBAR_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const filteredGroups = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -49,9 +115,11 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
 
   return (
     <aside
+      ref={sidebarRef}
+      style={{ width: `${width}px` }}
       aria-label={`Sub-navegação de ${title}`}
       className={cn(
-        "w-56 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
+        "relative sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
         className
       )}
     >
@@ -129,6 +197,27 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
           </div>
         ))}
       </nav>
+
+      {/* Alça de Redimensionamento na Borda Direita (Drag Handle) */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Arraste para redimensionar a largura da sub-sidebar (duplo clique para restaurar)"
+        title="Arraste para ajustar a largura (duplo clique para restaurar)"
+        onMouseDown={handleStartResize}
+        onDoubleClick={handleResetWidth}
+        className={cn(
+          "absolute top-0 -right-1 bottom-0 w-2 cursor-col-resize z-30 group flex items-center justify-center transition-colors",
+          isResizing ? "bg-primary/25" : "hover:bg-primary/15"
+        )}
+      >
+        <div
+          className={cn(
+            "h-full w-[2px] transition-colors",
+            isResizing ? "bg-primary" : "bg-transparent group-hover:bg-primary/70"
+          )}
+        />
+      </div>
     </aside>
   );
 };

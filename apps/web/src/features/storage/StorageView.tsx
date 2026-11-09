@@ -616,6 +616,72 @@ export const StorageView: React.FC = () => {
   const [isDraggingOver, setIsDraggingOver] = useState<boolean>(false);
   const quickUploadInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Largura redimensionável da Sub-Sidebar de pastas (arrastar borda direita)
+  const SUB_SIDEBAR_STORAGE_KEY = "softforge_storage_subsidebar_width";
+  const SUB_SIDEBAR_DEFAULT_WIDTH = 240;
+  const SUB_SIDEBAR_MIN_WIDTH = 192;
+  const SUB_SIDEBAR_MAX_WIDTH = 600;
+  const subSidebarRef = useRef<HTMLElement | null>(null);
+  const [subSidebarWidth, setSubSidebarWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return SUB_SIDEBAR_DEFAULT_WIDTH;
+    const saved = Number(window.localStorage.getItem(SUB_SIDEBAR_STORAGE_KEY));
+    if (Number.isFinite(saved) && saved >= SUB_SIDEBAR_MIN_WIDTH && saved <= SUB_SIDEBAR_MAX_WIDTH) {
+      return saved;
+    }
+    return SUB_SIDEBAR_DEFAULT_WIDTH;
+  });
+  const [isResizingSubSidebar, setIsResizingSubSidebar] = useState<boolean>(false);
+
+  const handleStartResizeSubSidebar = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const sidebarEl = subSidebarRef.current;
+      if (!sidebarEl) return;
+
+      const startLeft = sidebarEl.getBoundingClientRect().left;
+      setIsResizingSubSidebar(true);
+      const prevUserSelect = document.body.style.userSelect;
+      const prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const nextWidth = Math.min(
+          SUB_SIDEBAR_MAX_WIDTH,
+          Math.max(SUB_SIDEBAR_MIN_WIDTH, Math.round(moveEvent.clientX - startLeft))
+        );
+        setSubSidebarWidth(nextWidth);
+        try {
+          window.localStorage.setItem(SUB_SIDEBAR_STORAGE_KEY, String(nextWidth));
+        } catch {
+          // ignore
+        }
+      };
+
+      const onMouseUp = () => {
+        setIsResizingSubSidebar(false);
+        document.body.style.userSelect = prevUserSelect;
+        document.body.style.cursor = prevCursor;
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUp);
+      };
+
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    },
+    []
+  );
+
+  const handleResetSubSidebarWidth = useCallback(() => {
+    setSubSidebarWidth(SUB_SIDEBAR_DEFAULT_WIDTH);
+    try {
+      window.localStorage.removeItem(SUB_SIDEBAR_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Modal de Imagem/Upload/Crop existente (AttachmentModal)
   const [attachmentModalOpen, setAttachmentModalOpen] = useState<boolean>(false);
   const [activeFileForModal, setActiveFileForModal] = useState<StoredFileItem | null>(null);
@@ -2049,7 +2115,11 @@ export const StorageView: React.FC = () => {
       {(activeSection === "compartilhados" ||
         activeSection === "meus-arquivos" ||
         activeSection === "repo") && (
-        <aside className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10">
+        <aside
+          ref={subSidebarRef}
+          style={{ width: `${subSidebarWidth}px` }}
+          className="relative sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
+        >
           {/* Topo da Sub-Sidebar: Filtro rápido de pastas + Botão Nova Pasta */}
           <div className="h-11 px-2.5 flex items-center gap-1.5 border-b border-border bg-card/40 shrink-0">
             <div className="flex-1 min-w-0">
@@ -2276,6 +2346,27 @@ export const StorageView: React.FC = () => {
               </div>
             )
           )}
+
+          {/* Alça de Redimensionamento na Borda Direita (Drag Handle) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Arraste para redimensionar a largura da sub-sidebar (duplo clique para restaurar)"
+            title="Arraste para ajustar a largura da barra de pastas (duplo clique para restaurar)"
+            onMouseDown={handleStartResizeSubSidebar}
+            onDoubleClick={handleResetSubSidebarWidth}
+            className={`absolute top-0 -right-1 bottom-0 w-2 cursor-col-resize z-30 group flex items-center justify-center transition-colors ${
+              isResizingSubSidebar ? "bg-primary/25" : "hover:bg-primary/15"
+            }`}
+          >
+            <div
+              className={`h-full w-[2px] transition-colors ${
+                isResizingSubSidebar
+                  ? "bg-primary"
+                  : "bg-transparent group-hover:bg-primary/70"
+              }`}
+            />
+          </div>
         </aside>
       )}
 
