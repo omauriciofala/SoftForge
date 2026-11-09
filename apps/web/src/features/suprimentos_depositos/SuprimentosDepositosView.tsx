@@ -251,6 +251,22 @@ export function SuprimentosDepositosView() {
     return rows;
   }, [depots, levelFilter, search, collapsedIds]);
 
+  const resolveInheritedRequesterId = useCallback(
+    (targetParentId: string): string => {
+      let currId: string | null | undefined = targetParentId;
+      const visited = new Set<string>();
+      while (currId && !visited.has(currId)) {
+        visited.add(currId);
+        const found = depots.find((d) => d.id === currId);
+        if (!found) break;
+        if (found.requester_person_id) return found.requester_person_id;
+        currId = found.parent_id;
+      }
+      return "";
+    },
+    [depots]
+  );
+
   const openModal = (depot?: SuprimentosDepot, presetLevel = 3, presetParentId = "") => {
     if (depot) {
       setEditingDepot(depot);
@@ -260,7 +276,10 @@ export function SuprimentosDepositosView() {
       setParentId(depot.parent_id || "");
       setDepartmentId(depot.department_id || "");
       setResponsiblePersonId(depot.responsible_person_id || "");
-      setRequesterPersonId(depot.requester_person_id || "");
+      setRequesterPersonId(
+        depot.requester_person_id ||
+          (depot.parent_id ? resolveInheritedRequesterId(depot.parent_id) : "")
+      );
       setOwnerType(depot.owner_type || "warehouse");
       setZipCode(depot.zip_code || "");
       setStreet(depot.street || "");
@@ -279,7 +298,9 @@ export function SuprimentosDepositosView() {
       setParentId(presetParentId);
       setDepartmentId(departments[0]?.id || "");
       setResponsiblePersonId("");
-      setRequesterPersonId("");
+      setRequesterPersonId(
+        presetParentId ? resolveInheritedRequesterId(presetParentId) : ""
+      );
       setOwnerType("warehouse");
       setZipCode("");
       setStreet("");
@@ -706,7 +727,15 @@ export function SuprimentosDepositosView() {
                   <label className="text-xs font-normal text-muted-foreground block mb-1">Depósito Superior</label>
                   <SearchableSelect
                     value={positionLevel === 1 ? "" : parentId}
-                    onChange={setParentId}
+                    onChange={(nextParentId) => {
+                      setParentId(nextParentId);
+                      if (nextParentId) {
+                        const inheritedReq = resolveInheritedRequesterId(nextParentId);
+                        if (inheritedReq) {
+                          setRequesterPersonId(inheritedReq);
+                        }
+                      }
+                    }}
                     options={
                       positionLevel === 1
                         ? [{ value: "", label: "— Raiz (P1 - Solicitante) —" }]

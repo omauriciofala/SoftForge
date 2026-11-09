@@ -503,6 +503,8 @@ class SuprimentosInventoryRead(BaseModel):
     depot_id: uuid.UUID
     depot_code: str
     depot_name: str
+    requester_person_id: uuid.UUID | None = None
+    requester_person_name: str | None = None
     responsible_person_id: uuid.UUID | None = None
     responsible_person_name: str | None = None
     inventory_date: date
