@@ -11,6 +11,7 @@ import {
   IconCopy,
   IconEdit,
   IconFolder,
+  IconInfoCircle,
   IconMaximize,
   IconMinimize,
   IconPlayerPlay,
@@ -2480,32 +2481,49 @@ export const TerminalView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1">
           {activeSession && (
             <>
-              <span
-                className={cn(
-                  "mr-1.5 hidden items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium md:inline-flex",
+              <div
+                className="group relative inline-flex"
+                title={
                   wsStatus === "connected"
-                    ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                    ? `PID ${activeSession.pid} • ${activeSession.cwd}`
                     : wsStatus === "connecting"
-                      ? "bg-amber-500/12 text-amber-600 dark:text-amber-400"
-                      : "bg-destructive/12 text-destructive"
-                )}
+                      ? `Conectando... • PID ${activeSession.pid} • ${activeSession.cwd}`
+                      : `Desconectado • PID ${activeSession.pid} • ${activeSession.cwd}`
+                }
               >
-                <span
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
                   className={cn(
-                    "h-1.5 w-1.5 rounded-full",
+                    "h-7 w-7 p-0",
                     wsStatus === "connected"
-                      ? "bg-emerald-500"
+                      ? "text-emerald-600 hover:bg-emerald-500/12 hover:text-emerald-600 dark:text-emerald-400"
                       : wsStatus === "connecting"
-                        ? "bg-amber-500 animate-pulse"
-                        : "bg-destructive"
+                        ? "text-amber-600 hover:bg-amber-500/12 hover:text-amber-600 dark:text-amber-400"
+                        : "text-destructive hover:bg-destructive/12 hover:text-destructive"
                   )}
-                />
-                {wsStatus === "connected"
-                  ? `PID ${activeSession.pid} • ${activeSession.cwd}`
-                  : wsStatus === "connecting"
-                    ? "Conectando..."
-                    : "Desconectado"}
-              </span>
+                  aria-label={
+                    wsStatus === "connected"
+                      ? `PID ${activeSession.pid} • ${activeSession.cwd}`
+                      : wsStatus === "connecting"
+                        ? `Conectando... • PID ${activeSession.pid} • ${activeSession.cwd}`
+                        : `Desconectado • PID ${activeSession.pid} • ${activeSession.cwd}`
+                  }
+                >
+                  <IconInfoCircle className="h-4 w-4" />
+                </Button>
+                <div
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
+                >
+                  {wsStatus === "connected"
+                    ? `PID ${activeSession.pid} • ${activeSession.cwd}`
+                    : wsStatus === "connecting"
+                      ? `Conectando... • PID ${activeSession.pid} • ${activeSession.cwd}`
+                      : `Desconectado • PID ${activeSession.pid} • ${activeSession.cwd}`}
+                </div>
+              </div>
 
               <Button
                 type="button"
@@ -2553,17 +2571,31 @@ export const TerminalView: React.FC = () => {
             </>
           )}
 
-          <Button
-            type="button"
-            size="sm"
-            variant={isQuickCommandsOpen ? "default" : "outline"}
-            onClick={() => setIsQuickCommandsOpen((prev) => !prev)}
-            className="h-7 px-2.5 text-xs"
-            title={`Abrir painel de Comandos Rápidos para ${sliceHeaderLabel} em tela`}
+          <div
+            className="group relative inline-flex"
+            title={`Comandos Rápidos (${currentScreenSnippetsCount}) — ${sliceHeaderLabel}`}
           >
-            <IconBolt className="mr-1 h-3.5 w-3.5" />
-            <span>Comandos Rápidos ({currentScreenSnippetsCount})</span>
-          </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={isQuickCommandsOpen ? "default" : "ghost"}
+              onClick={() => setIsQuickCommandsOpen((prev) => !prev)}
+              className={cn(
+                "h-7 w-7 p-0",
+                !isQuickCommandsOpen &&
+                  "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
+              aria-label={`Comandos Rápidos (${currentScreenSnippetsCount})`}
+            >
+              <IconBolt className="h-4 w-4" />
+            </Button>
+            <div
+              role="tooltip"
+              className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
+            >
+              Comandos Rápidos ({currentScreenSnippetsCount})
+            </div>
+          </div>
 
           <Button
             type="button"
