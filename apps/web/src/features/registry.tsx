@@ -1235,6 +1235,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     const virtualStorageIds = [
       "arquivos_inicio",
       "arquivos_pessoais",
+      "arquivos_repo",
       "arquivos_modulos",
       "arquivos_links",
       "arquivos_lixeira",
