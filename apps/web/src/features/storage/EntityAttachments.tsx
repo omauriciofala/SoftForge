@@ -163,7 +163,7 @@ export const EntityAttachments: React.FC<EntityAttachmentsProps> = ({
                 <div className="p-2 space-y-0.5">
                   <div className="flex items-center gap-1 text-[11px] font-semibold truncate">
                     {isImg ? (
-                      <ImageIcon className="h-3 w-3 text-blue-500 shrink-0" />
+                      <ImageIcon className="h-3 w-3 text-primary shrink-0" />
                     ) : (
                       <FileText className="h-3 w-3 text-orange-500 shrink-0" />
                     )}

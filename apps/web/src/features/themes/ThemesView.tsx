@@ -18,7 +18,11 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
-import { useTheme } from "@/core/theme";
+import {
+  readCachedPublicBranding,
+  useTheme,
+  writeCachedPublicBranding,
+} from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
 import { type FeatureMetadata, type SubNavGroup } from "@/features/registry";
 import { type TenantProfileData } from "@/features/tenant_branding/TenantBrandingView";
@@ -148,6 +152,7 @@ export const ThemesView: React.FC = () => {
   const [primaryColor, setPrimaryColor] = useState(
     activeTheme?.custom_primary_color ||
       activeTheme?.css_variables["--sf-color-primary"] ||
+      readCachedPublicBranding()?.primary_color ||
       "#2563eb"
   );
   const [radiusPx, setRadiusPx] = useState<number>(() => {
@@ -347,6 +352,20 @@ export const ThemesView: React.FC = () => {
         payload
       );
       setTenantProfile(res.data);
+      writeCachedPublicBranding({
+        trade_name: res.data.trade_name,
+        legal_name: res.data.legal_name,
+        cnpj: res.data.cnpj,
+        logo_url: res.data.logo_url,
+        login_headline: res.data.login_headline,
+        login_subtitle: res.data.login_subtitle,
+        login_bg_url: res.data.login_bg_url,
+        support_email: res.data.support_email,
+        support_phone: res.data.support_phone,
+        website_url: res.data.website_url,
+        allow_public_register: res.data.allow_public_register,
+        show_docs_link: res.data.show_docs_link,
+      });
       await refreshTheme();
       setProfileSavedOk(true);
       setTimeout(() => setProfileSavedOk(false), 3000);

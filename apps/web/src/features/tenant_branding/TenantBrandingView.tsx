@@ -8,7 +8,7 @@ import {
   IconUpload,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { useTheme } from "@/core/theme";
+import { useTheme, writeCachedPublicBranding } from "@/core/theme";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -140,6 +140,15 @@ export function TenantBrandingView() {
         payload
       );
       setFullProfile(res.data);
+      writeCachedPublicBranding({
+        trade_name: res.data.trade_name,
+        legal_name: res.data.legal_name,
+        cnpj: res.data.cnpj,
+        logo_url: res.data.logo_url,
+        support_email: res.data.support_email,
+        support_phone: res.data.support_phone,
+        website_url: res.data.website_url,
+      });
       await Promise.all([refreshTheme(), refreshWorkspaces()]);
       setSavedOk(true);
       setTimeout(() => setSavedOk(false), 3000);
