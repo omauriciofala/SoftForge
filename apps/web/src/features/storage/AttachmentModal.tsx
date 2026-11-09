@@ -333,6 +333,65 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     return () => window.removeEventListener("paste", handlePaste);
   }, [open, isEditExisting, loadNewFileIntoStage]);
 
+  const handleRestoreOriginal = useCallback(() => {
+    setCropMode(false);
+    setRotation(0);
+    setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
+    setWasCroppedOrEdited(false);
+    setEditedBlobForExisting(null);
+    if (isEditExisting && initialFile) {
+      setPreviewUrl(withAuthMediaUrl(initialFile.download_url));
+    } else if (originalBlobBackup) {
+      setSelectedFile(originalBlobBackup);
+      setPreviewUrl(URL.createObjectURL(originalBlobBackup));
+    }
+    setStatusMessage("Imagem original restaurada.");
+  }, [isEditExisting, initialFile, originalBlobBackup]);
+
+  // Tecla ESC cancela recorte ou rotação/edição e restaura o estado anterior da imagem
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (cropMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        setCropMode(false);
+        return;
+      }
+      if (
+        rotation !== 0 ||
+        wasCroppedOrEdited ||
+        zoom !== 1 ||
+        panOffset.x !== 0 ||
+        panOffset.y !== 0
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleRestoreOriginal();
+        return;
+      }
+      if (stageExpanded) {
+        e.preventDefault();
+        e.stopPropagation();
+        setStageExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    open,
+    cropMode,
+    rotation,
+    wasCroppedOrEdited,
+    zoom,
+    panOffset.x,
+    panOffset.y,
+    stageExpanded,
+    handleRestoreOriginal,
+  ]);
+
   // Interação de arrasto da caixa de Crop
   useEffect(() => {
     if (!cropMode) return;
@@ -634,22 +693,6 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setSelectedFile(croppedFile);
     }
     setStatusMessage("Recorte aplicado! Clique em Salvar para persistir.");
-  };
-
-  const handleRestoreOriginal = () => {
-    setCropMode(false);
-    setRotation(0);
-    setZoom(1);
-    setPanOffset({ x: 0, y: 0 });
-    setWasCroppedOrEdited(false);
-    setEditedBlobForExisting(null);
-    if (isEditExisting && initialFile) {
-      setPreviewUrl(withAuthMediaUrl(initialFile.download_url));
-    } else if (originalBlobBackup) {
-      setSelectedFile(originalBlobBackup);
-      setPreviewUrl(URL.createObjectURL(originalBlobBackup));
-    }
-    setStatusMessage("Imagem original restaurada.");
   };
 
   const handleSave = async (keepOpenForNext: boolean) => {
@@ -1113,30 +1156,17 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     </Button>
 
                     {(wasCroppedOrEdited || rotation !== 0) && (
-                      <>
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={saving}
-                          onClick={() => void handleSave(false)}
-                          className="h-7 px-2.5 gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
-                          title="Salvar a imagem com a rotação/recorte aplicados"
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          <span>{saving ? "Salvando..." : "Salvar Imagem"}</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={handleRestoreOriginal}
-                          className="h-7 px-2 text-amber-600 dark:text-amber-300 hover:bg-muted gap-1 text-xs"
-                          title="Restaurar Original"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Original
-                        </Button>
-                      </>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleRestoreOriginal}
+                        className="h-7 px-2 text-amber-600 dark:text-amber-300 hover:bg-muted gap-1 text-xs"
+                        title="Cancelar edição e restaurar estado original (Tecla ESC)"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Original (Esc)
+                      </Button>
                     )}
 
                     <Button
