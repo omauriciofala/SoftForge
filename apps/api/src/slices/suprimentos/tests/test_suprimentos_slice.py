@@ -229,11 +229,17 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
                     "requester_person_id": requester_id,
                     "requester_name": "ALLOHA FIBRA",
                     "code": "ATFX200237",
-                }
+                },
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX999999",
+                },
             ],
         },
     )
     assert mat_linked_resp.status_code == 200
+    mat_linked_id = mat_linked_resp.json()["id"]
 
     mat_unlinked_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/suprimentos/materials",
@@ -260,5 +266,39 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert len(inv["items_snapshot"]) == 1
     assert inv["items_snapshot"][0]["code"] == "MAT-ALLOHA-01"
     assert inv["items_snapshot"][0]["requester_code"] == "ATFX200237"
+
+    # 5. Reorder requester_codes to promote ATFX999999 as the new Principal code for ALLOHA FIBRA
+    upd_mat_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/materials/{mat_linked_id}",
+        headers=headers,
+        json={
+            "requester_codes": [
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX999999",
+                },
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX200237",
+                },
+            ]
+        },
+    )
+    assert upd_mat_resp.status_code == 200
+    assert upd_mat_resp.json()["requester_codes"][0]["code"] == "ATFX999999"
+
+    # Existing open inventory must immediately reflect the new Principal code
+    boot_after_reorder = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/bootstrap",
+        headers=headers,
+    )
+    assert boot_after_reorder.status_code == 200
+    inv_after = next(
+        i for i in boot_after_reorder.json()["inventories"] if i["id"] == inv["id"]
+    )
+    assert inv_after["items_snapshot"][0]["requester_code"] == "ATFX999999"
+
 
 
