@@ -36,7 +36,7 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({
       type="button"
       onClick={toggleLanguage}
       title={t("language.switchLanguage")}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md border border-border bg-card hover:bg-accent text-foreground transition-colors ${className}`}
+      className={`inline-flex h-8 items-center gap-1.5 px-2 text-xs font-semibold rounded-md bg-transparent hover:bg-muted text-muted-foreground hover:text-foreground transition-colors ${className}`}
     >
       <span>{locale === "pt-BR" ? "🇧🇷" : "🇺🇸"}</span>
       <span>{locale === "pt-BR" ? "PT" : "EN"}</span>

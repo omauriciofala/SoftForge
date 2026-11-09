@@ -14,9 +14,13 @@ interface NotificationItem {
 
 export interface NotificationBellProps {
   onOpenFullView?: () => void;
+  triggerClassName?: string;
 }
 
-export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenFullView }) => {
+export const NotificationBell: React.FC<NotificationBellProps> = ({
+  onOpenFullView,
+  triggerClassName = "",
+}) => {
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [isOpen, setIsOpen] = useState(false);
   const [recentNotifications, setRecentNotifications] = useState<NotificationItem[]>([]);
@@ -124,10 +128,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onOpenFullVi
         variant="ghost"
         size="sm"
         onClick={handleToggle}
-        className="relative h-9 w-9 p-0 rounded-full hover:bg-muted"
+        className={`relative h-8 w-8 p-0 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground ${triggerClassName}`}
         title={isConnected ? "WebSocket Ativo (Tempo Real)" : "Notificações"}
       >
-        <Bell className="h-4 w-4 text-foreground" />
+        <Bell className="h-4 w-4 text-current" />
         {unreadCount > 0 && (
           <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow">
             {unreadCount > 9 ? "9+" : unreadCount}
