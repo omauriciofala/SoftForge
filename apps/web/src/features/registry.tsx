@@ -297,7 +297,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     appId: "terminal",
     slug: "comandos",
     aliases: ["snippets", "quick-commands", "atalhos"],
-    label: "Comandos Rápidos & Snippets",
+    label: "Comandos Rápidos",
     icon: IconBolt,
     exportName: "TerminalView",
     category: "addon",

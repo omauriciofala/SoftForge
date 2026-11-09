@@ -1761,7 +1761,7 @@ export const TerminalView: React.FC = () => {
         {activeSlice === "comandos" ? (
           <>
             <ListingHeader
-              title="Comandos Rápidos por Agente & Console"
+              title="Comandos Rápidos"
               subtitle="Cadastre, edite e vincule comandos aos Agentes IA ou Console."
               sliceId="terminal_comandos"
               primaryActionLabel="Novo Comando Rápido"
