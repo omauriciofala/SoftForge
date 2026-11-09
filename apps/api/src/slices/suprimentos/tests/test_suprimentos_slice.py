@@ -375,10 +375,10 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert rows[0][:8] == [
         "DESCRIÇÃO DE MATERIAL",
         "CÓDIGO",
-        "Nº SERIE (ONUS)",
+        "SERIAL",
         "QTD",
         "PROTOCOLO",
-        "OT/BDESK/OFS",
+        "OS",
         "TIPO DA OCORRÊNCIA",
         "OBSERVAÇÃO",
     ]

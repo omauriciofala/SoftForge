@@ -2455,10 +2455,10 @@ class SuprimentosService:
         headers = [
             "DESCRIÇÃO DE MATERIAL",
             "CÓDIGO",
-            "Nº SERIE (ONUS)",
+            "SERIAL",
             "QTD",
             "PROTOCOLO",
-            "OT/BDESK/OFS",
+            "OS",
             "TIPO DA OCORRÊNCIA",
             "OBSERVAÇÃO",
         ]
