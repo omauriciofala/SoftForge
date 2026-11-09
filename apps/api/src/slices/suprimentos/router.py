@@ -20,6 +20,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryCreate,
     SuprimentosInventoryRead,
     SuprimentosInventoryUpdateCount,
+    SuprimentosInventoryUpdateRequesterBalance,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
     SuprimentosMaterialUpdate,
@@ -441,6 +442,26 @@ async def update_suprimentos_inventory_count(
 ) -> SuprimentosInventoryRead:
     _ = membership
     return await suprimentos_service.update_inventory_count(
+        db, workspace_id, inventory_id, payload
+    )
+
+
+@router.put(
+    "/inventories/{inventory_id}/requester-balance",
+    response_model=SuprimentosInventoryRead,
+)
+async def update_suprimentos_inventory_requester_balance(
+    workspace_id: uuid.UUID,
+    inventory_id: uuid.UUID,
+    payload: SuprimentosInventoryUpdateRequesterBalance,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> SuprimentosInventoryRead:
+    _ = membership
+    return await suprimentos_service.update_inventory_requester_balance(
         db, workspace_id, inventory_id, payload
     )
 

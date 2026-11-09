@@ -63,6 +63,7 @@ async def test_suprimentos_bootstrap_and_atomic_operations_flow(client: AsyncCli
             "code": "ONU-AX3000",
             "has_serial_number": True,
             "unit_cost": 185.0,
+            "requester_codes": [{"requester_name": "Solicitante Principal", "code": "SAP-9988"}],
         },
     )
     assert mat_resp.status_code == 200
@@ -110,8 +111,24 @@ async def test_suprimentos_bootstrap_and_atomic_operations_flow(client: AsyncCli
     inv_id = inv_data["id"]
     assert inv_data["status"] == "IN_PROGRESS"
     assert inv_data["items_snapshot"][0]["expected_qty"] == 2.0
+    assert inv_data["items_snapshot"][0]["requester_qty"] == 0.0
+    assert inv_data["items_snapshot"][0]["requester_code"] == "SAP-9988"
     assert inv_data["items_snapshot"][0]["counted_qty"] == 0.0
     assert inv_data["items_snapshot"][0]["difference_qty"] == -2.0
+    assert inv_data["items_snapshot"][0]["requester_difference_qty"] == 0.0
+
+    # 5.1 Feed isolated Requester Balance (Saldo do Inventário)
+    req_bal_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv_id}/requester-balance",
+        headers=headers,
+        json={
+            "items": [{"material_id": mat_id, "requester_qty": 4.0}],
+        },
+    )
+    assert req_bal_resp.status_code == 200
+    req_bal_inv = req_bal_resp.json()
+    assert req_bal_inv["items_snapshot"][0]["requester_qty"] == 4.0
+    assert req_bal_inv["items_snapshot"][0]["requester_difference_qty"] == -4.0
 
     count_resp = await client.put(
         f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv_id}/count",
@@ -125,7 +142,9 @@ async def test_suprimentos_bootstrap_and_atomic_operations_flow(client: AsyncCli
     closed_inv = count_resp.json()
     assert closed_inv["status"] == "CLOSED"
     assert closed_inv["items_snapshot"][0]["counted_qty"] == 5.0
+    assert closed_inv["items_snapshot"][0]["requester_qty"] == 4.0
     assert closed_inv["items_snapshot"][0]["difference_qty"] == 3.0
+    assert closed_inv["items_snapshot"][0]["requester_difference_qty"] == 1.0
 
     # Verify depot balance remains 2.0 (untouched by inventory counting)
     boot3 = (

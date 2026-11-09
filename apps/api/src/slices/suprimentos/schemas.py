@@ -471,6 +471,12 @@ class SuprimentosInventoryItemInput(BaseModel):
     notes: str | None = None
 
 
+class SuprimentosInventoryRequesterBalanceItemInput(BaseModel):
+    material_id: uuid.UUID
+    requester_qty: float = 0.0
+    notes: str | None = None
+
+
 class SuprimentosInventoryCreate(BaseModel):
     depot_id: uuid.UUID
     responsible_person_id: uuid.UUID | None = None
@@ -482,6 +488,11 @@ class SuprimentosInventoryCreate(BaseModel):
 class SuprimentosInventoryUpdateCount(BaseModel):
     items: list[SuprimentosInventoryItemInput] = Field(default_factory=list)
     close_and_adjust: bool = False
+    notes: str | None = None
+
+
+class SuprimentosInventoryUpdateRequesterBalance(BaseModel):
+    items: list[SuprimentosInventoryRequesterBalanceItemInput] = Field(default_factory=list)
     notes: str | None = None
 
 
