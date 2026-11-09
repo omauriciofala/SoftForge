@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { isDevelopmentEnvironment } from "@/lib/utils";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconBook,
   IconChevronRight,
+  IconCode,
   IconHome,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
@@ -420,6 +422,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     activeFeature?.id === "conversa_groups" ||
     activeFeature?.id === "terminal";
 
+  const isDevEnv = isDevelopmentEnvironment();
+
   return (
     <div
       className={`flex ${
@@ -746,7 +750,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         }}
       >
         {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
-        <header className="h-14 sticky top-0 z-40 border-b border-border bg-card/95 backdrop-blur px-6 flex items-center justify-between shrink-0 shadow-2xs">
+        <header
+          className={`h-14 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
+            isDevEnv
+              ? "border-orange-300/80 bg-orange-100/90 dark:border-orange-800/60 dark:bg-orange-950/70"
+              : "border-border bg-card/95"
+          }`}
+        >
           {/* Botão Colapsar/Expandir Sidebar Principal + Breadcrumb Contextual (App > Slice > Sub-página) */}
           <div className="flex items-center gap-2.5 text-xs min-w-0">
             <button
@@ -804,8 +814,20 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </div>
           </div>
 
+          {/* Indicador Centralizado de Ambiente de Desenvolvimento (Ativo em dev-* / localhost) */}
+          {isDevEnv && (
+            <div
+              data-testid="dev-environment-indicator"
+              className="flex items-center gap-1.5 text-xs font-semibold text-orange-800 dark:text-orange-200 select-none shrink-0"
+              title="Ambiente de desenvolvimento e homologação (dev-*)"
+            >
+              <IconCode size={15} stroke={2} className="text-orange-600 dark:text-orange-400 shrink-0" />
+              <span>Versão de Desenvolvimento</span>
+            </div>
+          )}
+
           {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <AppLauncher
               apps={registeredApps}
               features={accessibleFeatures}
