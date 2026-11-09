@@ -1152,7 +1152,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="h-7 px-2.5 gap-1.5 border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 text-xs"
                     >
                       <Crop className="h-3.5 w-3.5" />
-                      Recortar (Crop)
+                      Recortar
                     </Button>
 
                     {(wasCroppedOrEdited || rotation !== 0) && (
@@ -1165,7 +1165,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                         title="Cancelar edição e restaurar estado original (Tecla ESC)"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        Original (Esc)
+                        Original
                       </Button>
                     )}
 
@@ -1206,7 +1206,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="h-7 px-3 gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Aplicar Recorte
+                      Aplicar
                     </Button>
                     <Button
                       type="button"
@@ -1215,7 +1215,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       onClick={() => setCropMode(false)}
                       className="h-7 px-2.5 text-muted-foreground hover:text-foreground hover:bg-muted text-xs"
                     >
-                      Cancelar Recorte
+                      Cancelar
                     </Button>
                   </div>
                 )}
@@ -1262,7 +1262,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     className="gap-2"
                   >
                     <Upload className="h-4 w-4" />
-                    Pesquisar no Disco
+                    Selecionar
                   </Button>
                 </div>
               </div>
@@ -1422,8 +1422,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     >
                       <Upload className="h-3.5 w-3.5" />
                       {spreadsheetError.toLowerCase().includes("físico")
-                        ? "Restaurar / Reenviar Planilha (.xlsx)"
-                        : "Selecionar / Reenviar Planilha (.xlsx)"}
+                        ? "Restaurar"
+                        : "Selecionar"}
                     </Button>
                     {isEditExisting &&
                       initialFile &&
@@ -1435,7 +1435,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-muted text-foreground text-xs font-medium hover:bg-muted/80"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          Baixar Original
+                          Baixar
                         </a>
                       )}
                   </div>
@@ -1542,7 +1542,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90"
                   >
                     <Download className="h-4 w-4" />
-                    Baixar / Abrir Documento
+                    Baixar
                   </a>
                 )}
               </div>
@@ -1583,7 +1583,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 className="h-7 text-xs text-muted-foreground hover:text-foreground hover:bg-muted gap-1.5"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Substituir Arquivo
+                Substituir
               </Button>
             </div>
           )}
@@ -1632,7 +1632,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
-                  {copiedCode ? "Copiado!" : "Copiar Código"}
+                  {copiedCode ? "Copiado" : "Copiar"}
                 </Button>
               </div>
             )}
@@ -1821,9 +1821,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   size="sm"
                   onClick={handleCopyDownloadUrl}
                   className="h-8 text-xs gap-1.5 flex-1"
+                  title="Copiar URL direta do arquivo"
                 >
                   {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedUrl ? "Link Copiado!" : "Copiar URL do Arquivo"}
+                  {copiedUrl ? "Copiado" : "Link"}
                 </Button>
                 <Button
                   type="button"

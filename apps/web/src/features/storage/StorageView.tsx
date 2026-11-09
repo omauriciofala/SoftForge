@@ -2042,27 +2042,27 @@ export const StorageView: React.FC = () => {
                           )
                         }
                       >
-                        Nova Subpasta
+                        Subpasta
                       </ActionMenuItem>
                       <ActionMenuItem
                         icon={<IconEdit size={14} />}
                         onClick={() => openEditFolderModal(folderItem)}
                       >
-                        Renomear / Cor
+                        Editar
                       </ActionMenuItem>
                       {folderItem.effective_permissions.can_manage_acl && (
                         <ActionMenuItem
                           icon={<IconShieldLock size={14} />}
                           onClick={() => openAclModal(folderItem)}
                         >
-                          Permissões (ACL)
+                          Permissões
                         </ActionMenuItem>
                       )}
                       <ActionMenuItem
                         icon={<IconLink size={14} />}
                         onClick={() => openCreateShareModal({ folder: folderItem })}
                       >
-                        Compartilhar Link
+                        Compartilhar
                       </ActionMenuItem>
                       <ActionMenuItem
                         icon={<IconDownload size={14} />}
@@ -2070,7 +2070,7 @@ export const StorageView: React.FC = () => {
                           void handleDownloadZip([], [node.id], `${node.name}.zip`)
                         }
                       >
-                        Baixar Pasta (.ZIP)
+                        Baixar
                       </ActionMenuItem>
                       <ActionMenuSeparator />
                       <ActionMenuItem
@@ -2081,7 +2081,7 @@ export const StorageView: React.FC = () => {
                           void executeBatchAction("trash", [], [node.id]);
                         }}
                       >
-                        Mover para Lixeira
+                        Lixeira
                       </ActionMenuItem>
                     </ActionMenu>
                   </div>
@@ -2189,7 +2189,7 @@ export const StorageView: React.FC = () => {
                         icon={<IconFolderPlus size={14} />}
                         onClick={() => openCreateRepoFolderModal(node.path)}
                       >
-                        Nova Subpasta
+                        Subpasta
                       </ActionMenuItem>
                       <ActionMenuItem
                         icon={<IconEdit size={14} />}
@@ -2197,7 +2197,7 @@ export const StorageView: React.FC = () => {
                           openRenameRepoItemModal({ path: node.path, name: node.name })
                         }
                       >
-                        Renomear Pasta
+                        Renomear
                       </ActionMenuItem>
                       <ActionMenuItem
                         icon={<IconDownload size={14} />}
@@ -2205,7 +2205,7 @@ export const StorageView: React.FC = () => {
                           void handleDownloadRepoZip([node.path], `${node.name}.zip`)
                         }
                       >
-                        Baixar Pasta (.ZIP)
+                        Baixar
                       </ActionMenuItem>
                       <ActionMenuSeparator />
                       <ActionMenuItem
@@ -2216,7 +2216,7 @@ export const StorageView: React.FC = () => {
                           void handleDeleteRepoItems([node.path]);
                         }}
                       >
-                        Excluir Pasta
+                        Excluir
                       </ActionMenuItem>
                     </ActionMenu>
                   </div>
@@ -2573,7 +2573,7 @@ export const StorageView: React.FC = () => {
                     disabled={folders.length === 0 && files.length === 0}
                   >
                     <IconTrash size={15} className="mr-1.5" />
-                    Esvaziar Lixeira
+                    Esvaziar
                   </Button>
                 ) : (
                   <>
@@ -2585,7 +2585,7 @@ export const StorageView: React.FC = () => {
                         onClick={() => openCreateFolderModal(null, "personal")}
                       >
                         <IconFolderPlus size={15} className="mr-1.5" />
-                        Nova Pasta Pessoal
+                        Pasta
                       </Button>
                     )}
                     {effectivePerms.can_upload && activeSection !== "links" && (
@@ -2597,7 +2597,7 @@ export const StorageView: React.FC = () => {
                           onClick={openCreateTextModal}
                         >
                           <IconFileCode size={15} className="mr-1.5" />
-                          Novo Texto / MD
+                          Texto
                         </Button>
                         <Button
                           type="button"
@@ -2606,7 +2606,7 @@ export const StorageView: React.FC = () => {
                           onClick={() => quickUploadInputRef.current?.click()}
                         >
                           <IconUpload size={15} className="mr-1.5" />
-                          Upload Rápido
+                          Upload
                         </Button>
                         <Button
                           type="button"
@@ -2619,7 +2619,7 @@ export const StorageView: React.FC = () => {
                           }}
                         >
                           <IconPhoto size={15} className="mr-1.5" />
-                          Estúdio / Ctrl+V
+                          Colar
                         </Button>
                       </>
                     )}
@@ -2704,7 +2704,7 @@ export const StorageView: React.FC = () => {
                         onClick={() => quickUploadInputRef.current?.click()}
                       >
                         <IconUpload size={15} className="mr-1.5" />
-                        Enviar Arquivo
+                        Upload
                       </Button>
                       <Button
                         type="button"
@@ -2713,7 +2713,7 @@ export const StorageView: React.FC = () => {
                         onClick={openCreateTextModal}
                       >
                         <IconMarkdown size={15} className="mr-1.5" />
-                        Novo Markdown
+                        Texto
                       </Button>
                     </div>
                   </div>
@@ -2750,7 +2750,7 @@ export const StorageView: React.FC = () => {
                         onClick={() => openCreateFolderModal(null, "personal")}
                       >
                         <IconFolderPlus size={14} className="mr-1.5" />
-                        Nova Pasta Pessoal
+                        Pasta
                       </Button>
                       <Button
                         type="button"
@@ -2759,7 +2759,7 @@ export const StorageView: React.FC = () => {
                         onClick={() => navigate("/app/arquivos/meus-arquivos")}
                       >
                         <IconFolders size={14} className="mr-1.5" />
-                        Abrir Meus Arquivos
+                        Abrir
                       </Button>
                     </div>
                   </div>
@@ -2794,7 +2794,7 @@ export const StorageView: React.FC = () => {
                           onClick={() => openCreateFolderModal(null, "personal")}
                         >
                           <IconFolderPlus size={14} className="mr-1" />
-                          Criar Primeira Pasta Pessoal
+                          Criar
                         </Button>
                       </div>
                     ) : (
@@ -2862,7 +2862,7 @@ export const StorageView: React.FC = () => {
                             }}
                           >
                             <IconUpload size={13} className="mr-1" />
-                            Enviar para Meus Arquivos
+                            Upload
                           </Button>
                           <Button
                             type="button"
@@ -2875,7 +2875,7 @@ export const StorageView: React.FC = () => {
                             }}
                           >
                             <IconFileCode size={13} className="mr-1" />
-                            Criar Nota / MD Pessoal
+                            Texto
                           </Button>
                         </div>
                       </div>
@@ -3190,7 +3190,7 @@ export const StorageView: React.FC = () => {
                               onClick={() => openAclModal(explorer.current_folder!)}
                             >
                               <IconShieldLock size={14} className="mr-1" />
-                              Permissões (ACL)
+                              Permissões
                             </Button>
                           )}
                           {effectivePerms.can_share && (
@@ -3202,7 +3202,7 @@ export const StorageView: React.FC = () => {
                               onClick={() => openCreateShareModal({ folder: explorer.current_folder! })}
                             >
                               <IconFolderShare size={14} className="mr-1" />
-                              Compartilhar Pasta
+                              Compartilhar
                             </Button>
                           )}
                         </>
@@ -3290,7 +3290,7 @@ export const StorageView: React.FC = () => {
                           onClick={() => void handleDownloadRepoZip()}
                         >
                           <IconArchive size={14} className="mr-1" />
-                          .ZIP
+                          Baixar
                         </Button>
                         <Button
                           type="button"
@@ -3328,7 +3328,7 @@ export const StorageView: React.FC = () => {
                           onClick={() => void handleDownloadZip()}
                         >
                           <IconArchive size={14} className="mr-1" />
-                          .ZIP
+                          Baixar
                         </Button>
                         {activeSection !== "lixeira" ? (
                           <>
@@ -3374,7 +3374,7 @@ export const StorageView: React.FC = () => {
                               className="h-7 text-xs"
                               onClick={() => void executeBatchAction("delete_permanent")}
                             >
-                              Excluir Definitivo
+                              Excluir
                             </Button>
                           </>
                         )}
@@ -3463,7 +3463,7 @@ export const StorageView: React.FC = () => {
                         onClick={() => openCreateRepoFolderModal(repoPath)}
                       >
                         <IconFolderPlus size={15} className="mr-1.5" />
-                        Nova Pasta
+                        Pasta
                       </Button>
                       <Button
                         type="button"
@@ -3472,7 +3472,7 @@ export const StorageView: React.FC = () => {
                         onClick={openCreateTextModal}
                       >
                         <IconFileCode size={15} className="mr-1.5" />
-                        Novo Texto / MD
+                        Texto
                       </Button>
                       <Button
                         type="button"
@@ -3480,7 +3480,7 @@ export const StorageView: React.FC = () => {
                         onClick={() => quickUploadInputRef.current?.click()}
                       >
                         <IconUpload size={15} className="mr-1.5" />
-                        Enviar Arquivos
+                        Upload
                       </Button>
                     </div>
                   </CardContent>
@@ -3532,13 +3532,13 @@ export const StorageView: React.FC = () => {
                                       icon={<IconFolderOpen size={14} />}
                                       onClick={() => openRepoFolder(folder.path)}
                                     >
-                                      Abrir Pasta
+                                      Abrir
                                     </ActionMenuItem>
                                     <ActionMenuItem
                                       icon={<IconFolderPlus size={14} />}
                                       onClick={() => openCreateRepoFolderModal(folder.path)}
                                     >
-                                      Nova Subpasta
+                                      Subpasta
                                     </ActionMenuItem>
                                     <ActionMenuItem
                                       icon={<IconEdit size={14} />}
@@ -3549,7 +3549,7 @@ export const StorageView: React.FC = () => {
                                         })
                                       }
                                     >
-                                      Renomear Pasta
+                                      Renomear
                                     </ActionMenuItem>
                                     <ActionMenuItem
                                       icon={<IconDownload size={14} />}
@@ -3560,7 +3560,7 @@ export const StorageView: React.FC = () => {
                                         )
                                       }
                                     >
-                                      Baixar Pasta (.ZIP)
+                                      Baixar
                                     </ActionMenuItem>
                                     <ActionMenuSeparator />
                                     <ActionMenuItem
@@ -3568,7 +3568,7 @@ export const StorageView: React.FC = () => {
                                       icon={<IconTrash size={14} />}
                                       onClick={() => void handleDeleteRepoItems([folder.path])}
                                     >
-                                      Excluir Pasta
+                                      Excluir
                                     </ActionMenuItem>
                                   </ActionMenu>
                                 </div>
@@ -3695,14 +3695,14 @@ export const StorageView: React.FC = () => {
                                       void copyFileCode({ id: rf.path, code: rf.code })
                                     }
                                   >
-                                    Copiar Código ({rf.code})
+                                    Copiar
                                   </ActionMenuItem>
                                   {rf.is_text_editable && (
                                     <ActionMenuItem
                                       icon={<IconCode size={14} />}
                                       onClick={() => void openEditRepoTextModal(rf)}
                                     >
-                                      Editar Texto / Código
+                                      Editar
                                     </ActionMenuItem>
                                   )}
                                   <ActionMenuItem
@@ -3714,7 +3714,7 @@ export const StorageView: React.FC = () => {
                                       setAttachmentModalOpen(true);
                                     }}
                                   >
-                                    Visualizar / Detalhes
+                                    Visualizar
                                   </ActionMenuItem>
                                   <ActionMenuItem
                                     icon={<IconEdit size={14} />}
@@ -3725,7 +3725,7 @@ export const StorageView: React.FC = () => {
                                       })
                                     }
                                   >
-                                    Renomear Arquivo
+                                    Renomear
                                   </ActionMenuItem>
                                   <ActionMenuItem
                                     icon={<IconDownload size={14} />}
@@ -3733,7 +3733,7 @@ export const StorageView: React.FC = () => {
                                       window.open(withAuthMediaUrl(rf.download_url), "_blank");
                                     }}
                                   >
-                                    Baixar Arquivo
+                                    Baixar
                                   </ActionMenuItem>
                                   <ActionMenuSeparator />
                                   <ActionMenuItem
@@ -3741,7 +3741,7 @@ export const StorageView: React.FC = () => {
                                     icon={<IconTrash size={14} />}
                                     onClick={() => void handleDeleteRepoItems([rf.path])}
                                   >
-                                    Excluir Arquivo
+                                    Excluir
                                   </ActionMenuItem>
                                 </ActionMenu>
                               </CardContent>
@@ -3832,7 +3832,7 @@ export const StorageView: React.FC = () => {
                                 icon={<IconFolderOpen size={14} />}
                                 onClick={() => openRepoFolder(folder.path)}
                               >
-                                Abrir Pasta
+                                Abrir
                               </ActionMenuItem>
                               <ActionMenuItem
                                 icon={<IconEdit size={14} />}
@@ -3843,7 +3843,7 @@ export const StorageView: React.FC = () => {
                                   })
                                 }
                               >
-                                Renomear Pasta
+                                Renomear
                               </ActionMenuItem>
                               <ActionMenuItem
                                 icon={<IconDownload size={14} />}
@@ -3851,7 +3851,7 @@ export const StorageView: React.FC = () => {
                                   void handleDownloadRepoZip([folder.path], `${folder.name}.zip`)
                                 }
                               >
-                                Baixar (.ZIP)
+                                Baixar
                               </ActionMenuItem>
                               <ActionMenuSeparator />
                               <ActionMenuItem
@@ -3859,7 +3859,7 @@ export const StorageView: React.FC = () => {
                                 icon={<IconTrash size={14} />}
                                 onClick={() => void handleDeleteRepoItems([folder.path])}
                               >
-                                Excluir Pasta
+                                Excluir
                               </ActionMenuItem>
                             </ActionMenu>
                           </td>
@@ -3949,14 +3949,14 @@ export const StorageView: React.FC = () => {
                                     void copyFileCode({ id: rf.path, code: rf.code })
                                   }
                                 >
-                                  Copiar Código ({rf.code})
+                                  Copiar
                                 </ActionMenuItem>
                                 {rf.is_text_editable && (
                                   <ActionMenuItem
                                     icon={<IconCode size={14} />}
                                     onClick={() => void openEditRepoTextModal(rf)}
                                   >
-                                    Editar Texto / Código
+                                    Editar
                                   </ActionMenuItem>
                                 )}
                                 <ActionMenuItem
@@ -3968,7 +3968,7 @@ export const StorageView: React.FC = () => {
                                     setAttachmentModalOpen(true);
                                   }}
                                 >
-                                  Visualizar / Detalhes
+                                  Visualizar
                                 </ActionMenuItem>
                                 <ActionMenuItem
                                   icon={<IconEdit size={14} />}
@@ -4087,7 +4087,7 @@ export const StorageView: React.FC = () => {
                                     ) : (
                                       <>
                                         <IconCopy size={13} className="mr-1" />
-                                        Copiar URL
+                                        Copiar
                                       </>
                                     )}
                                   </Button>
@@ -4178,7 +4178,7 @@ export const StorageView: React.FC = () => {
                             onClick={openCreateTextModal}
                           >
                             <IconFileCode size={15} className="mr-1.5" />
-                            Novo Texto / MD
+                            Texto
                           </Button>
                           <Button
                             type="button"
@@ -4186,7 +4186,7 @@ export const StorageView: React.FC = () => {
                             onClick={() => quickUploadInputRef.current?.click()}
                           >
                             <IconUpload size={15} className="mr-1.5" />
-                            Enviar Arquivos
+                            Upload
                           </Button>
                         </div>
                       )}
@@ -4238,7 +4238,7 @@ export const StorageView: React.FC = () => {
                                         void executeBatchAction("restore", [], [folder.id])
                                       }
                                     >
-                                      Restaurar Pasta
+                                      Restaurar
                                     </ActionMenuItem>
                                     <ActionMenuItem
                                       variant="danger"
@@ -4247,7 +4247,7 @@ export const StorageView: React.FC = () => {
                                         void executeBatchAction("delete_permanent", [], [folder.id])
                                       }
                                     >
-                                      Excluir Definitivo
+                                      Excluir
                                     </ActionMenuItem>
                                   </ActionMenu>
                                 </CardContent>
@@ -4419,7 +4419,7 @@ export const StorageView: React.FC = () => {
                                             title="Vincular este documento a uma ou mais Pessoas"
                                           >
                                             <IconUser size={11} className="shrink-0" />
-                                            <span>+ Vincular Pessoa</span>
+                                            <span>+ Vincular</span>
                                           </button>
                                         )}
                                       </div>
@@ -4433,20 +4433,20 @@ export const StorageView: React.FC = () => {
                                           icon={<IconUser size={14} />}
                                           onClick={() => openPersonLinkModal(file)}
                                         >
-                                          Vincular Pessoas ({file.linked_persons?.length || 0})
+                                          Vincular
                                         </ActionMenuItem>
                                         <ActionMenuItem
                                           icon={<IconCopy size={14} />}
                                           onClick={() => void copyFileCode(file)}
                                         >
-                                          Copiar Código ({getFileCode(file)})
+                                          Copiar
                                         </ActionMenuItem>
                                         {file.is_text_editable && (
                                           <ActionMenuItem
                                             icon={<IconCode size={14} />}
                                             onClick={() => void openEditTextModal(file)}
                                           >
-                                            Editar Texto / Código
+                                            Editar
                                           </ActionMenuItem>
                                         )}
                                         <ActionMenuItem
@@ -4457,7 +4457,7 @@ export const StorageView: React.FC = () => {
                                             setAttachmentModalOpen(true);
                                           }}
                                         >
-                                          Visualizar / Detalhes
+                                          Visualizar
                                         </ActionMenuItem>
                                         <ActionMenuItem
                                           icon={<IconDownload size={14} />}
@@ -4465,19 +4465,19 @@ export const StorageView: React.FC = () => {
                                             window.open(withAuthMediaUrl(file.download_url), "_blank");
                                           }}
                                         >
-                                          Baixar Arquivo
+                                          Baixar
                                         </ActionMenuItem>
                                         <ActionMenuItem
                                           icon={<IconLink size={14} />}
                                           onClick={() => openCreateShareModal({ file })}
                                         >
-                                          Compartilhar Link
+                                          Compartilhar
                                         </ActionMenuItem>
                                         <ActionMenuItem
                                           icon={<IconCopy size={14} />}
                                           onClick={() => void handleCopyFile(file)}
                                         >
-                                          Duplicar Arquivo
+                                          Duplicar
                                         </ActionMenuItem>
                                         <ActionMenuItem
                                           icon={<IconFolderOpen size={14} />}
@@ -4488,7 +4488,7 @@ export const StorageView: React.FC = () => {
                                             setMoveModalOpen(true);
                                           }}
                                         >
-                                          Mover para Pasta...
+                                          Mover
                                         </ActionMenuItem>
                                         <ActionMenuSeparator />
                                         <ActionMenuItem
@@ -4496,7 +4496,7 @@ export const StorageView: React.FC = () => {
                                           icon={<IconTrash size={14} />}
                                           onClick={() => void executeBatchAction("trash", [file.id], [])}
                                         >
-                                          Mover para Lixeira
+                                          Lixeira
                                         </ActionMenuItem>
                                       </>
                                     ) : (
@@ -4507,7 +4507,7 @@ export const StorageView: React.FC = () => {
                                             void executeBatchAction("restore", [file.id], [])
                                           }
                                         >
-                                          Restaurar Arquivo
+                                          Restaurar
                                         </ActionMenuItem>
                                         <ActionMenuItem
                                           variant="danger"
@@ -4516,7 +4516,7 @@ export const StorageView: React.FC = () => {
                                             void executeBatchAction("delete_permanent", [file.id], [])
                                           }
                                         >
-                                          Excluir Definitivo
+                                          Excluir
                                         </ActionMenuItem>
                                       </>
                                     )}
@@ -4605,14 +4605,14 @@ export const StorageView: React.FC = () => {
                                   icon={<IconRestore size={14} />}
                                   onClick={() => void executeBatchAction("restore", [], [folder.id])}
                                 >
-                                  Restaurar Pasta
+                                  Restaurar
                                 </ActionMenuItem>
                                 <ActionMenuItem
                                   variant="danger"
                                   icon={<IconTrash size={14} />}
                                   onClick={() => void executeBatchAction("delete_permanent", [], [folder.id])}
                                 >
-                                  Excluir Definitivo
+                                  Excluir
                                 </ActionMenuItem>
                               </ActionMenu>
                             </td>
@@ -4730,20 +4730,20 @@ export const StorageView: React.FC = () => {
                                   icon={<IconUser size={14} />}
                                   onClick={() => openPersonLinkModal(file)}
                                 >
-                                  Vincular Pessoas ({file.linked_persons?.length || 0})
+                                  Vincular
                                 </ActionMenuItem>
                                 <ActionMenuItem
                                   icon={<IconCopy size={14} />}
                                   onClick={() => void copyFileCode(file)}
                                 >
-                                  Copiar Código ({getFileCode(file)})
+                                  Copiar
                                 </ActionMenuItem>
                                 {file.is_text_editable && (
                                   <ActionMenuItem
                                     icon={<IconCode size={14} />}
                                     onClick={() => void openEditTextModal(file)}
                                   >
-                                    Editar Texto / Código
+                                    Editar
                                   </ActionMenuItem>
                                 )}
                                 <ActionMenuItem
@@ -4754,7 +4754,7 @@ export const StorageView: React.FC = () => {
                                     setAttachmentModalOpen(true);
                                   }}
                                 >
-                                  Visualizar / Recortar
+                                  Visualizar
                                 </ActionMenuItem>
                                 <ActionMenuItem
                                   icon={<IconDownload size={14} />}
@@ -4768,7 +4768,7 @@ export const StorageView: React.FC = () => {
                                   icon={<IconLink size={14} />}
                                   onClick={() => openCreateShareModal({ file })}
                                 >
-                                  Compartilhar Link
+                                  Compartilhar
                                 </ActionMenuItem>
                                 <ActionMenuItem
                                   icon={<IconCopy size={14} />}
@@ -4785,7 +4785,7 @@ export const StorageView: React.FC = () => {
                                     setMoveModalOpen(true);
                                   }}
                                 >
-                                  Mover para Pasta...
+                                  Mover
                                 </ActionMenuItem>
                                 <ActionMenuSeparator />
                                 <ActionMenuItem
@@ -4926,8 +4926,8 @@ export const StorageView: React.FC = () => {
                     {savingFolder
                       ? "Salvando..."
                       : editingFolder || renamingRepoItem
-                        ? "Salvar Alterações"
-                        : "Criar Pasta"}
+                        ? "Salvar"
+                        : "Criar"}
                   </Button>
                 </div>
               </form>
@@ -5019,7 +5019,7 @@ export const StorageView: React.FC = () => {
                   Cancelar
                 </Button>
                 <Button type="button" size="sm" onClick={() => void handleSaveAcl()} disabled={savingAcl}>
-                  {savingAcl ? "Salvando..." : "Salvar Permissões ACL"}
+                  {savingAcl ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </CardContent>
@@ -5096,7 +5096,7 @@ export const StorageView: React.FC = () => {
                       onClick={() => setTextPreviewMd((p) => !p)}
                     >
                       <IconEye size={14} className="mr-1.5" />
-                      {textPreviewMd ? "Voltar ao Código" : "Pré-visualizar Markdown"}
+                      {textPreviewMd ? "Código" : "Visualizar"}
                     </Button>
                   )}
                 </div>
@@ -5120,7 +5120,7 @@ export const StorageView: React.FC = () => {
                     Cancelar
                   </Button>
                   <Button type="submit" size="sm" disabled={savingTextFile}>
-                    {savingTextFile ? "Salvando..." : "Salvar Arquivo"}
+                    {savingTextFile ? "Salvando..." : "Salvar"}
                   </Button>
                 </div>
               </form>
@@ -5164,7 +5164,7 @@ export const StorageView: React.FC = () => {
                       onClick={() => void copyShareUrl(createdShareLink.share_url, createdShareLink.id)}
                     >
                       <IconCopy size={14} className="mr-1.5" />
-                      {copiedTokenId === createdShareLink.id ? "Copiado!" : "Copiar Link"}
+                      {copiedTokenId === createdShareLink.id ? "Copiado" : "Copiar"}
                     </Button>
                     <Button type="button" size="sm" onClick={() => setShareModalOpen(false)}>
                       Concluir
@@ -5223,7 +5223,7 @@ export const StorageView: React.FC = () => {
                       Cancelar
                     </Button>
                     <Button type="submit" size="sm" disabled={savingShare}>
-                      {savingShare ? "Gerando..." : "Gerar Link Público"}
+                      {savingShare ? "Gerando..." : "Gerar"}
                     </Button>
                   </div>
                 </form>
@@ -5278,7 +5278,7 @@ export const StorageView: React.FC = () => {
                     setMoveModalOpen(false);
                   }}
                 >
-                  Mover Aqui
+                  Mover
                 </Button>
               </div>
             </CardContent>
@@ -5441,7 +5441,7 @@ export const StorageView: React.FC = () => {
                       Cancelar
                     </Button>
                     <Button type="submit" size="sm" disabled={savingPersonLinks}>
-                      {savingPersonLinks ? "Salvando..." : "Salvar Vínculos"}
+                      {savingPersonLinks ? "Salvando..." : "Salvar"}
                     </Button>
                   </div>
                 </div>

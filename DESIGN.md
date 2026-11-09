@@ -65,8 +65,9 @@
 
 ## 4. Botões, Ações e Menu Kebab (`<ActionMenu />`)
 
-1. **Hierarquia de Botões (`<Button />`):**
-   - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda (`<IconPlus size={16} /> Novo Registro`).
+1. **Hierarquia de Botões (`<Button />`) e Regra de Uma Única Palavra (Zero Redundância):**
+   - **Prioridade para Uma Única Palavra em Botões e Ações:** Rótulos de `<Button />` e `<ActionMenuItem />` devem priorizar **apenas uma palavra concisa** (ex.: `Recortar`, `Girar`, `Original`, `Aplicar`, `Cancelar`, `Salvar`, `Excluir`, `Renomear`, `Baixar`, `Copiar`, `Substituir`, `Visualizar`, `Editar`, `Compartilhar`, `Duplicar`, `Mover`, `Restaurar`). **É estritamente proibido** adicionar traduções/atalhos redundantes entre parênteses (`Recortar (Crop)`, `Original (Esc)`), barras duplas (`Visualizar / Detalhes`, `Editar Texto / Código`) ou repetir o substantivo óbvio (`Substituir Arquivo`, `Aplicar Recorte`, `Renomear Pasta`).
+   - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
    - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
 2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
    - Botão quadrado `32x32px` (`h-8 w-8`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
