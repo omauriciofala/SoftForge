@@ -444,7 +444,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
             } ${
               isDevEnv
-                ? "border-orange-300/80 bg-orange-100/90 dark:border-orange-800/60 dark:bg-orange-950/70"
+                ? "border-orange-300/80 bg-orange-100/95 text-slate-900"
                 : "border-border"
             }`}
           >
@@ -477,7 +477,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                 </div>
               )}
               {!sidebarCollapsed && (
-                <span className="font-bold text-sm tracking-tight text-foreground truncate">
+                <span
+                  className={`font-bold text-sm tracking-tight truncate ${
+                    isDevEnv ? "text-slate-900" : "text-foreground"
+                  }`}
+                >
                   {brandTitle}
                 </span>
               )}
@@ -757,7 +761,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         <header
           className={`h-14 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
             isDevEnv
-              ? "border-orange-300/80 bg-orange-100/90 dark:border-orange-800/60 dark:bg-orange-950/70"
+              ? "border-orange-300/80 bg-orange-100/95 text-slate-900"
               : "border-border bg-card/95"
           }`}
         >
@@ -776,7 +780,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   ? "Expandir barra lateral principal"
                   : "Recolher barra lateral principal"
               }
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shadow-2xs"
+              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors ${
+                isDevEnv
+                  ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
             >
               {sidebarCollapsed ? (
                 <IconLayoutSidebarLeftExpand size={16} stroke={1.8} />
@@ -785,31 +793,65 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               )}
             </button>
 
-            <div className="h-4 w-px bg-border shrink-0" />
+            <div
+              className={`h-4 w-px shrink-0 ${
+                isDevEnv ? "bg-orange-300/90" : "bg-border"
+              }`}
+            />
 
             <div className="flex items-center gap-2 truncate min-w-0">
               {sidebarCollapsed && activeWorkspace && (
                 <>
-                  <span className="text-muted-foreground font-medium truncate">
+                  <span
+                    className={`font-medium truncate ${
+                      isDevEnv ? "text-slate-600" : "text-muted-foreground"
+                    }`}
+                  >
                     {activeWorkspace.name}
                   </span>
-                  <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+                  <IconChevronRight
+                    size={14}
+                    className={`shrink-0 ${
+                      isDevEnv ? "text-slate-500" : "text-muted-foreground"
+                    }`}
+                    stroke={1.5}
+                  />
                 </>
               )}
               {activeAppId !== "core" && (
                 <>
-                  <span className="text-muted-foreground font-medium truncate">
+                  <span
+                    className={`font-medium truncate ${
+                      isDevEnv ? "text-slate-600" : "text-muted-foreground"
+                    }`}
+                  >
                     {activeAppMeta.label}
                   </span>
-                  <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+                  <IconChevronRight
+                    size={14}
+                    className={`shrink-0 ${
+                      isDevEnv ? "text-slate-500" : "text-muted-foreground"
+                    }`}
+                    stroke={1.5}
+                  />
                 </>
               )}
-              <span className="font-semibold text-foreground truncate">
+              <span
+                className={`font-semibold truncate ${
+                  isDevEnv ? "text-slate-900" : "text-foreground"
+                }`}
+              >
                 {currentNav?.label || "Geral"}
               </span>
               {(activeSubItem || routeResolution.subSegment) && (
                 <>
-                  <IconChevronRight size={14} className="text-muted-foreground shrink-0" stroke={1.5} />
+                  <IconChevronRight
+                    size={14}
+                    className={`shrink-0 ${
+                      isDevEnv ? "text-slate-500" : "text-muted-foreground"
+                    }`}
+                    stroke={1.5}
+                  />
                   <span className="font-medium text-primary truncate">
                     {activeSubItem?.title || routeResolution.subSegment}
                   </span>
@@ -822,10 +864,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           {isDevEnv && (
             <div
               data-testid="dev-environment-indicator"
-              className="flex items-center gap-1.5 text-xs font-semibold text-orange-800 dark:text-orange-200 select-none shrink-0"
+              className="flex items-center gap-1.5 text-xs font-semibold text-orange-900 select-none shrink-0"
               title="Ambiente de desenvolvimento e homologação (dev-*)"
             >
-              <IconCode size={15} stroke={2} className="text-orange-600 dark:text-orange-400 shrink-0" />
+              <IconCode size={15} stroke={2} className="text-orange-700 shrink-0" />
               <span>Versão de Desenvolvimento</span>
             </div>
           )}
@@ -839,21 +881,43 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               activeFeatureId={activeTab}
               onNavigate={(to) => navigate(to)}
               onOpenDocs={onOpenDocs}
+              triggerClassName={
+                isDevEnv
+                  ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                  : undefined
+              }
             />
 
             {/* Alternador Claro / Escuro */}
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+              className={`h-8 w-8 p-0 bg-transparent ${
+                isDevEnv
+                  ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
               onClick={toggleDarkMode}
               title={isDark ? "Alternar para modo claro" : "Alternar para modo escuro"}
             >
               {isDark ? <IconSun size={17} stroke={1.5} /> : <IconMoon size={17} stroke={1.5} />}
             </Button>
 
-            <LanguageSwitcher />
-            <NotificationBell onOpenFullView={() => navigate("/notificacoes")} />
+            <LanguageSwitcher
+              className={
+                isDevEnv
+                  ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                  : ""
+              }
+            />
+            <NotificationBell
+              onOpenFullView={() => navigate("/notificacoes")}
+              triggerClassName={
+                isDevEnv
+                  ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                  : ""
+              }
+            />
           </div>
         </header>
 
