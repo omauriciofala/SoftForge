@@ -827,9 +827,10 @@ export const StorageView: React.FC = () => {
   const [activeFileForModal, setActiveFileForModal] = useState<StoredFileItem | null>(null);
   const [pastedFileForModal, setPastedFileForModal] = useState<globalThis.File | null>(null);
 
-  // Modal Criar / Editar Pasta
+  // Modal Criar / Editar Pasta ou Renomear Arquivo
   const [folderModalOpen, setFolderModalOpen] = useState<boolean>(false);
   const [editingFolder, setEditingFolder] = useState<StorageFolderItem | null>(null);
+  const [renamingStoredFile, setRenamingStoredFile] = useState<StoredFileItem | null>(null);
   const [folderNameInput, setFolderNameInput] = useState<string>("");
   const [folderColorInput, setFolderColorInput] = useState<string>("sky");
   const [folderScopeInput, setFolderScopeInput] = useState<"shared" | "personal">("shared");
@@ -1269,12 +1270,13 @@ export const StorageView: React.FC = () => {
     }
   };
 
-  // Abrir Modal de Nova Pasta ou Renomear Pasta
+  // Abrir Modal de Nova Pasta ou Renomear Pasta / Arquivo
   const openCreateFolderModal = (
     parentOverride: string | null = currentFolderId,
     scopeOverride?: "shared" | "personal"
   ) => {
     setEditingFolder(null);
+    setRenamingStoredFile(null);
     setRenamingRepoItem(null);
     setFolderNameInput("");
     setFolderColorInput(
@@ -1293,6 +1295,7 @@ export const StorageView: React.FC = () => {
 
   const openCreateRepoFolderModal = (parentPath: string = repoPath) => {
     setEditingFolder(null);
+    setRenamingStoredFile(null);
     setRenamingRepoItem(null);
     setFolderNameInput("");
     setFolderParentOverride(parentPath);
@@ -1301,14 +1304,25 @@ export const StorageView: React.FC = () => {
 
   const openRenameRepoItemModal = (item: { path: string; name: string }) => {
     setEditingFolder(null);
+    setRenamingStoredFile(null);
     setRenamingRepoItem(item);
     setFolderNameInput(item.name);
     setFolderParentOverride(null);
     setFolderModalOpen(true);
   };
 
+  const openRenameStoredFileModal = (file: StoredFileItem) => {
+    setEditingFolder(null);
+    setRenamingRepoItem(null);
+    setRenamingStoredFile(file);
+    setFolderNameInput(file.filename);
+    setFolderParentOverride(null);
+    setFolderModalOpen(true);
+  };
+
   const openEditFolderModal = (folder: StorageFolderItem) => {
     setEditingFolder(folder);
+    setRenamingStoredFile(null);
     setRenamingRepoItem(null);
     setFolderNameInput(folder.name);
     setFolderColorInput(folder.color || "sky");
@@ -1323,6 +1337,20 @@ export const StorageView: React.FC = () => {
     if (!activeWorkspace || !folderNameInput.trim()) return;
     setSavingFolder(true);
     try {
+      if (renamingStoredFile) {
+        await AXIOS_INSTANCE.patch(
+          `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${renamingStoredFile.id}`,
+          {
+            filename: folderNameInput.trim(),
+          }
+        );
+        notifyStatus("ok", `Arquivo renomeado para "${folderNameInput.trim()}".`);
+        setRenamingStoredFile(null);
+        setFolderModalOpen(false);
+        await fetchExplorer();
+        return;
+      }
+
       if (activeSection === "repo") {
         if (renamingRepoItem) {
           await AXIOS_INSTANCE.patch(
@@ -4460,6 +4488,12 @@ export const StorageView: React.FC = () => {
                                           Visualizar
                                         </ActionMenuItem>
                                         <ActionMenuItem
+                                          icon={<IconEdit size={14} />}
+                                          onClick={() => openRenameStoredFileModal(file)}
+                                        >
+                                          Renomear
+                                        </ActionMenuItem>
+                                        <ActionMenuItem
                                           icon={<IconDownload size={14} />}
                                           onClick={() => {
                                             window.open(withAuthMediaUrl(file.download_url), "_blank");
@@ -4757,6 +4791,12 @@ export const StorageView: React.FC = () => {
                                   Visualizar
                                 </ActionMenuItem>
                                 <ActionMenuItem
+                                  icon={<IconEdit size={14} />}
+                                  onClick={() => openRenameStoredFileModal(file)}
+                                >
+                                  Renomear
+                                </ActionMenuItem>
+                                <ActionMenuItem
                                   icon={<IconDownload size={14} />}
                                   onClick={() => {
                                     window.open(withAuthMediaUrl(file.download_url), "_blank");
@@ -4809,32 +4849,37 @@ export const StorageView: React.FC = () => {
         </div>
       </main>
 
-      {/* MODAL 1: CRIAR / EDITAR PASTA */}
+      {/* MODAL 1: CRIAR / EDITAR PASTA OU RENOMEAR ARQUIVO */}
       {folderModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
           <Card className="w-full max-w-md shadow-xl">
             <CardHeader className="pb-3 flex flex-row items-center justify-between">
               <div>
                 <CardTitle className="text-base">
-                  {activeSection === "repo"
-                    ? renamingRepoItem
-                      ? "Renomear Item em /var/repo/"
-                      : "Nova Pasta em /var/repo/"
-                    : editingFolder
-                      ? "Editar Pasta"
-                      : "Nova Pasta"}
+                  {renamingStoredFile
+                    ? "Renomear Arquivo"
+                    : activeSection === "repo"
+                      ? renamingRepoItem
+                        ? "Renomear Item em /var/repo/"
+                        : "Nova Pasta em /var/repo/"
+                      : editingFolder
+                        ? "Editar Pasta"
+                        : "Nova Pasta"}
                 </CardTitle>
                 <CardDescription>
-                  {activeSection === "repo"
-                    ? renamingRepoItem
-                      ? `Caminho atual: /var/repo/${renamingRepoItem.path}`
-                      : `Destino: /var/repo/${folderParentOverride ?? repoPath}`
-                    : "Organize arquivos por departamento, projeto ou diretório pessoal."}
+                  {renamingStoredFile
+                    ? `Arquivo atual: ${renamingStoredFile.filename}`
+                    : activeSection === "repo"
+                      ? renamingRepoItem
+                        ? `Caminho atual: /var/repo/${renamingRepoItem.path}`
+                        : `Destino: /var/repo/${folderParentOverride ?? repoPath}`
+                      : "Organize arquivos por departamento, projeto ou diretório pessoal."}
                 </CardDescription>
               </div>
               <button
                 type="button"
                 onClick={() => {
+                  setRenamingStoredFile(null);
                   setRenamingRepoItem(null);
                   setFolderModalOpen(false);
                 }}
@@ -4846,7 +4891,9 @@ export const StorageView: React.FC = () => {
               <form onSubmit={handleSaveFolder} className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold">
-                    {activeSection === "repo" && renamingRepoItem ? "Novo Nome" : "Nome da Pasta"}
+                    {renamingStoredFile || (activeSection === "repo" && renamingRepoItem)
+                      ? "Novo Nome"
+                      : "Nome da Pasta"}
                   </label>
                   <Input
                     value={folderNameInput}
@@ -4857,7 +4904,7 @@ export const StorageView: React.FC = () => {
                   />
                 </div>
 
-                {activeSection !== "repo" && (
+                {activeSection !== "repo" && !renamingStoredFile && (
                   <>
                     {!editingFolder && !folderParentOverride && (
                       <div className="space-y-1">
@@ -4916,6 +4963,7 @@ export const StorageView: React.FC = () => {
                     variant="outline"
                     size="sm"
                     onClick={() => {
+                      setRenamingStoredFile(null);
                       setRenamingRepoItem(null);
                       setFolderModalOpen(false);
                     }}
@@ -4925,7 +4973,7 @@ export const StorageView: React.FC = () => {
                   <Button type="submit" size="sm" disabled={savingFolder}>
                     {savingFolder
                       ? "Salvando..."
-                      : editingFolder || renamingRepoItem
+                      : editingFolder || renamingRepoItem || renamingStoredFile
                         ? "Salvar"
                         : "Criar"}
                   </Button>
