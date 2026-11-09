@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import pty
+import re
 import shutil
 import signal
 import struct
@@ -199,6 +200,28 @@ class LocalPtyManager:
             return None
         return sess
 
+    def _next_sequential_tab_title(
+        self, workspace_id: str, profile: TerminalProfileType
+    ) -> str:
+        same_group = (
+            {"host_bash", "container_shell"}
+            if profile in ("host_bash", "container_shell")
+            else {profile}
+        )
+        existing = [
+            s
+            for s in self._sessions.values()
+            if s.workspace_id == workspace_id and not s.closed and s.profile in same_group
+        ]
+        existing.sort(key=lambda x: x.created_at)
+        max_num = 0
+        for idx, s in enumerate(existing, start=1):
+            m = re.search(r"#(\d+)", s.title or "")
+            num = int(m.group(1)) if m else idx
+            if num > max_num:
+                max_num = num
+        return f"#{max_num + 1:02d}"
+
     def spawn(
         self,
         *,
@@ -225,8 +248,8 @@ class LocalPtyManager:
         shell_bin = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
         resolved_cwd = cwd if (cwd and os.path.isdir(cwd)) else os.getcwd()
         session_id = str(uuid.uuid4())
-        resolved_title = (title or "").strip() or (
-            "Container Shell (API)" if profile == "container_shell" else f"Terminal ({profile})"
+        resolved_title = (title or "").strip() or self._next_sequential_tab_title(
+            workspace_id, profile
         )
 
         master_fd, slave_fd = pty.openpty()
