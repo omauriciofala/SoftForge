@@ -30,7 +30,10 @@ class TokenResponse(BaseModel):
 class RefreshTokenRequest(BaseModel):
     """Schema para solicitar renovação do access token."""
 
-    refresh_token: str = Field(description="Token de refresh válido")
+    refresh_token: str | None = Field(
+        default=None,
+        description="Token de refresh válido (opcional quando enviado via cookie HttpOnly ou keep-alive autenticado)",
+    )
 
 
 class TableColumnSavedState(BaseModel):

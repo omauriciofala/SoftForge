@@ -115,14 +115,50 @@ async def login(
     "/refresh",
     response_model=TokenResponse,
     summary="Renovar token de acesso",
-    description="Emite um novo par de tokens a partir de um refresh token válido.",
+    description="Emite um novo par de tokens a partir de um refresh token válido (body ou cookie HttpOnly) ou keep-alive de sessão ativa.",
 )
 async def refresh(
-    req: RefreshTokenRequest,
+    request: Request,
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db)],
+    req: RefreshTokenRequest | None = None,
 ) -> TokenResponse:
-    tokens = await refresh_tokens(session, req.refresh_token)
+    refresh_token = (
+        (req.refresh_token if req and req.refresh_token else None)
+        or request.cookies.get("refresh_token")
+    )
+    if refresh_token:
+        try:
+            tokens = await refresh_tokens(session, refresh_token)
+            _set_auth_cookies(response, tokens)
+            return tokens
+        except Exception:
+            # Se o refresh_token falhar mas houver um access_token válido no header/cookie (keep-alive), tenta abaixo
+            pass
+
+    auth_header = request.headers.get("Authorization", "")
+    access_candidate = (
+        auth_header.removeprefix("Bearer ").strip()
+        if auth_header.startswith("Bearer ")
+        else request.cookies.get("access_token")
+    )
+    if access_candidate:
+        from src.core.security import decode_token
+        from src.slices.auth.service import get_user_by_id
+        import uuid as _uuid
+
+        try:
+            payload = decode_token(access_candidate)
+            if payload.get("type") == "access" and payload.get("sub"):
+                user = await get_user_by_id(session, _uuid.UUID(str(payload["sub"])))
+                if user and user.is_active:
+                    tokens = await create_tokens_for_user(session, user)
+                    _set_auth_cookies(response, tokens)
+                    return tokens
+        except Exception:
+            pass
+
+    tokens = await refresh_tokens(session, refresh_token or "")
     _set_auth_cookies(response, tokens)
     return tokens
 
