@@ -224,6 +224,36 @@ export interface SuprimentosSerial {
   updated_at: string;
 }
 
+export interface SuprimentosInventoryJustificationLine {
+  id?: string;
+  serial_number: string;
+  quantity: number;
+  protocol: string;
+  work_order_ref: string;
+  occurrence_type: string;
+  notes: string;
+}
+
+export const INVENTORY_OCCURRENCE_TYPE_OPTIONS = [
+  { value: "", label: "Selecione o tipo..." },
+  { value: "APLICADO EM CAMPO", label: "APLICADO EM CAMPO" },
+  { value: "MATERIAL EM CARGA", label: "MATERIAL EM CARGA" },
+  {
+    value: "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
+    label: "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
+  },
+  { value: "DEVOLUÇÃO / REVERSA", label: "DEVOLUÇÃO / REVERSA" },
+  {
+    value: "FURTO / ROUBO / EXTRAVIO (B.O.)",
+    label: "FURTO / ROUBO / EXTRAVIO (B.O.)",
+  },
+  { value: "MATERIAL COM DEFEITO / RMA", label: "MATERIAL COM DEFEITO / RMA" },
+  {
+    value: "ERRO DE LANÇAMENTO / SISTEMA",
+    label: "ERRO DE LANÇAMENTO / SISTEMA",
+  },
+] as const;
+
 export interface SuprimentosInventorySnapshotRow {
   material_id: string;
   code: string;
@@ -235,6 +265,23 @@ export interface SuprimentosInventorySnapshotRow {
   counted_qty: number;
   difference_qty: number;
   requester_difference_qty?: number;
+  justifications?: SuprimentosInventoryJustificationLine[];
+  justified_qty?: number;
+  remaining_to_justify_qty?: number;
+}
+
+export function getInventoryRowShortageInitialQty(
+  row: SuprimentosInventorySnapshotRow
+): number {
+  const reqQty = Number(row.requester_qty || 0);
+  const counted = Number(row.counted_qty || 0);
+  if (reqQty < -1e-6) {
+    return reqQty;
+  }
+  if (reqQty > 1e-6 && counted - reqQty < -1e-6) {
+    return counted - reqQty;
+  }
+  return 0;
 }
 
 export interface SuprimentosInventory {

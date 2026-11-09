@@ -300,5 +300,98 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     )
     assert inv_after["items_snapshot"][0]["requester_code"] == "ATFX999999"
 
+    # 6. Feed negative requester_qty (-2), close inventory, and test 3. Justificar Faltas + .xlsx export
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/requester-balance",
+        headers=headers,
+        json={"items": [{"material_id": mat_linked_id, "requester_qty": -2.0}]},
+    )
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/count",
+        headers=headers,
+        json={
+            "items": [{"material_id": mat_linked_id, "counted_qty": 0.0}],
+            "close_and_adjust": True,
+        },
+    )
+
+    just_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_linked_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SK1ECE966382",
+                            "quantity": 1.0,
+                            "protocol": "26032026-75905",
+                            "work_order_ref": "ATRIX-264251",
+                            "occurrence_type": "APLICADO EM CAMPO",
+                            "notes": "https://app.redepronta.com/u/rfo/XV8Ksze?fls=11",
+                        },
+                        {
+                            "serial_number": "HEY091YDSZS",
+                            "quantity": 1.0,
+                            "protocol": "",
+                            "work_order_ref": "",
+                            "occurrence_type": "MATERIAL EM CARGA",
+                            "notes": "MATERIAL EM CARGA",
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert just_resp.status_code == 200
+    just_inv = just_resp.json()
+    assert just_inv["status"] == "CLOSED"
+    snap_item = just_inv["items_snapshot"][0]
+    assert snap_item["requester_qty"] == -2.0
+    assert snap_item["justified_qty"] == 2.0
+    assert snap_item["remaining_to_justify_qty"] == 0.0
+    assert len(snap_item["justifications"]) == 2
+    assert snap_item["justifications"][0]["protocol"] == "26032026-75905"
+    assert snap_item["justifications"][0]["occurrence_type"] == "APLICADO EM CAMPO"
+
+    # Export .xlsx and verify contents
+    xlsx_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/justifications/export-xlsx",
+        headers=headers,
+    )
+    assert xlsx_resp.status_code == 200
+    assert (
+        xlsx_resp.headers["content-type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert len(xlsx_resp.content) > 500
+    from src.slices.storage.service import parse_spreadsheet_bytes
+
+    sheets = parse_spreadsheet_bytes(xlsx_resp.content, filename="justificativas.xlsx")
+    assert len(sheets) == 1
+    assert sheets[0].name == "JUSTIFICATIVAS"
+    rows = sheets[0].rows
+    assert rows[0][:8] == [
+        "DESCRIÇÃO DE MATERIAL",
+        "CÓDIGO MATERIAL",
+        "Nº SERIE (ONUS)",
+        "QTD",
+        "PROTOCOLO",
+        "OT/BDESK/OFS",
+        "TIPO DA OCORRÊNCIA",
+        "OBSERVAÇÃO",
+    ]
+    assert rows[1][0] == "CABO OPTICO ASU 80 12FO"
+    assert rows[1][1] == "ATFX999999"
+    assert rows[1][3] == "-2"
+    assert rows[2][2] == "SK1ECE966382"
+    assert rows[2][3] == "1"
+    assert rows[2][4] == "26032026-75905"
+    assert rows[2][5] == "ATRIX-264251"
+    assert rows[2][6] == "APLICADO EM CAMPO"
+    assert rows[3][2] == "HEY091YDSZS"
+    assert rows[3][6] == "MATERIAL EM CARGA"
+
 
 

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import io
 import uuid
+import zipfile
 from datetime import UTC, date, datetime
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -36,6 +39,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryCreate,
     SuprimentosInventoryRead,
     SuprimentosInventoryUpdateCount,
+    SuprimentosInventoryUpdateJustifications,
     SuprimentosInventoryUpdateRequesterBalance,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
@@ -60,6 +64,16 @@ from src.slices.suprimentos.schemas import (
     SuprimentosUnitCreate,
     SuprimentosUnitRead,
     SuprimentosUnitUpdate,
+)
+
+ALLOWED_INVENTORY_OCCURRENCE_TYPES: tuple[str, ...] = (
+    "APLICADO EM CAMPO",
+    "MATERIAL EM CARGA",
+    "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
+    "DEVOLUÇÃO / REVERSA",
+    "FURTO / ROUBO / EXTRAVIO (B.O.)",
+    "MATERIAL COM DEFEITO / RMA",
+    "ERRO DE LANÇAMENTO / SISTEMA",
 )
 
 DEFAULT_UNITS: list[tuple[int, str, str, bool]] = [
@@ -353,6 +367,38 @@ class SuprimentosService:
             return ""
         return first_non_empty
 
+    @staticmethod
+    def _compute_shortage_initial_qty(requester_qty: float, counted: float) -> float:
+        """Retorna a quantidade negativa inicial a justificar (ex.: -2) ou 0.0 quando não há falta."""
+        if requester_qty < -1e-6:
+            return round(requester_qty, 4)
+        if requester_qty > 1e-6 and (counted - requester_qty) < -1e-6:
+            return round(counted - requester_qty, 4)
+        return 0.0
+
+    @staticmethod
+    def _normalize_justifications(raw_list: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw_list, list):
+            return []
+        normalized: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_list):
+            if not isinstance(item, dict):
+                continue
+            j_id = str(item.get("id") or f"just-{idx + 1}").strip()
+            qty = round(max(0.0, float(item.get("quantity", 1.0) or 0.0)), 4)
+            normalized.append(
+                {
+                    "id": j_id,
+                    "serial_number": str(item.get("serial_number") or "").strip(),
+                    "quantity": qty,
+                    "protocol": str(item.get("protocol") or "").strip(),
+                    "work_order_ref": str(item.get("work_order_ref") or "").strip(),
+                    "occurrence_type": str(item.get("occurrence_type") or "").strip(),
+                    "notes": str(item.get("notes") or "").strip(),
+                }
+            )
+        return normalized
+
     def _enrich_inventory_snapshot(
         self,
         inv: SuprimentosInventory,
@@ -399,6 +445,12 @@ class SuprimentosService:
             counted = float(row.get("counted_qty", 0.0))
             diff_sys = round(counted - expected, 4)
             diff_req = round(counted - requester_qty, 4)
+            justifications = self._normalize_justifications(row.get("justifications"))
+            shortage_qty = self._compute_shortage_initial_qty(requester_qty, counted)
+            justified_qty = round(sum(float(j["quantity"]) for j in justifications), 4)
+            remaining_to_justify_qty = (
+                round(shortage_qty + justified_qty, 4) if shortage_qty < -1e-6 else 0.0
+            )
             enriched.append(
                 {
                     **row,
@@ -408,6 +460,9 @@ class SuprimentosService:
                     "counted_qty": counted,
                     "difference_qty": diff_sys,
                     "requester_difference_qty": diff_req,
+                    "justifications": justifications,
+                    "justified_qty": justified_qty,
+                    "remaining_to_justify_qty": remaining_to_justify_qty,
                 }
             )
         enriched.sort(
@@ -2291,6 +2346,287 @@ class SuprimentosService:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Erro ao atualizar saldo do solicitante no inventário.",
         )
+
+    async def update_inventory_justifications(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        inventory_id: uuid.UUID,
+        payload: SuprimentosInventoryUpdateJustifications,
+    ) -> SuprimentosInventoryRead:
+        inv = (
+            await db.execute(
+                select(SuprimentosInventory).where(
+                    SuprimentosInventory.id == inventory_id,
+                    SuprimentosInventory.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not inv:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
+            )
+
+        just_map: dict[str, list[dict[str, Any]]] = {}
+        for item_in in payload.items:
+            lines_clean: list[dict[str, Any]] = []
+            for idx, line in enumerate(item_in.justifications):
+                occ = line.occurrence_type.strip()
+                if occ and occ not in ALLOWED_INVENTORY_OCCURRENCE_TYPES:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Tipo da ocorrência inválido: '{occ}'.",
+                    )
+                lines_clean.append(
+                    {
+                        "id": (line.id or f"just-{idx + 1}").strip(),
+                        "serial_number": line.serial_number.strip(),
+                        "quantity": round(max(0.0, float(line.quantity or 0.0)), 4),
+                        "protocol": line.protocol.strip(),
+                        "work_order_ref": line.work_order_ref.strip(),
+                        "occurrence_type": occ,
+                        "notes": line.notes.strip(),
+                    }
+                )
+            just_map[str(item_in.material_id)] = lines_clean
+
+        updated_snapshot: list[dict[str, Any]] = []
+        for row in list(inv.items_snapshot or []):
+            mat_id_str = str(row.get("material_id", ""))
+            justifications = (
+                just_map[mat_id_str]
+                if mat_id_str in just_map
+                else self._normalize_justifications(row.get("justifications"))
+            )
+            requester_qty = float(row.get("requester_qty", 0.0))
+            counted = float(row.get("counted_qty", 0.0))
+            shortage_qty = self._compute_shortage_initial_qty(requester_qty, counted)
+            justified_qty = round(sum(float(j["quantity"]) for j in justifications), 4)
+            remaining_to_justify_qty = (
+                round(shortage_qty + justified_qty, 4) if shortage_qty < -1e-6 else 0.0
+            )
+            updated_snapshot.append(
+                {
+                    **row,
+                    "justifications": justifications,
+                    "justified_qty": justified_qty,
+                    "remaining_to_justify_qty": remaining_to_justify_qty,
+                }
+            )
+
+        inv.items_snapshot = updated_snapshot
+        if payload.notes is not None:
+            inv.notes = payload.notes
+        inv.updated_at = datetime.now(UTC)
+
+        await db.commit()
+        boot = await self.get_bootstrap(db, workspace_id)
+        for inv_read in boot.inventories:
+            if inv_read.id == inv.id:
+                return inv_read
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erro ao atualizar justificativas do inventário.",
+        )
+
+    async def export_inventory_justifications_xlsx(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        inventory_id: uuid.UUID,
+    ) -> tuple[bytes, str]:
+        boot = await self.get_bootstrap(db, workspace_id)
+        inv_read = next((i for i in boot.inventories if i.id == inventory_id), None)
+        if inv_read is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
+            )
+
+        shortage_rows = [
+            row
+            for row in inv_read.items_snapshot
+            if self._compute_shortage_initial_qty(
+                float(row.get("requester_qty", 0.0)), float(row.get("counted_qty", 0.0))
+            )
+            < -1e-6
+            or bool(row.get("justifications"))
+        ]
+
+        headers = [
+            "DESCRIÇÃO DE MATERIAL",
+            "CÓDIGO MATERIAL",
+            "Nº SERIE (ONUS)",
+            "QTD",
+            "PROTOCOLO",
+            "OT/BDESK/OFS",
+            "TIPO DA OCORRÊNCIA",
+            "OBSERVAÇÃO",
+        ]
+        col_letters = ["A", "B", "C", "D", "E", "F", "G", "H"]
+
+        def _cell_inline_str(col_let: str, r_idx: int, val: str, style_idx: int) -> str:
+            escaped = xml_escape(val or "")
+            return (
+                f'<c r="{col_let}{r_idx}" s="{style_idx}" t="inlineStr">'
+                f"<is><t>{escaped}</t></is></c>"
+            )
+
+        def _cell_num(col_let: str, r_idx: int, val: float, style_idx: int) -> str:
+            val_fmt = int(val) if float(val).is_integer() else round(float(val), 4)
+            return f'<c r="{col_let}{r_idx}" s="{style_idx}"><v>{val_fmt}</v></c>'
+
+        xml_rows: list[str] = []
+        row_num = 1
+        header_cells = "".join(
+            _cell_inline_str(col_letters[c_i], row_num, h_text, 1)
+            for c_i, h_text in enumerate(headers)
+        )
+        xml_rows.append(f'<row r="{row_num}" ht="22" customHeight="1">{header_cells}</row>')
+
+        for mat_row in shortage_rows:
+            row_num += 1
+            shortage_qty = self._compute_shortage_initial_qty(
+                float(mat_row.get("requester_qty", 0.0)),
+                float(mat_row.get("counted_qty", 0.0)),
+            )
+            mat_code = str(mat_row.get("requester_code") or mat_row.get("code") or "").strip()
+            mat_name = str(mat_row.get("name") or "").strip()
+            parent_cells = "".join(
+                [
+                    _cell_inline_str("A", row_num, mat_name, 2),
+                    _cell_inline_str("B", row_num, mat_code, 3),
+                    _cell_inline_str("C", row_num, "", 3),
+                    _cell_num("D", row_num, shortage_qty, 3),
+                    _cell_inline_str("E", row_num, "", 3),
+                    _cell_inline_str("F", row_num, "", 3),
+                    _cell_inline_str("G", row_num, "", 3),
+                    _cell_inline_str("H", row_num, "", 3),
+                ]
+            )
+            xml_rows.append(f'<row r="{row_num}" ht="20" customHeight="1">{parent_cells}</row>')
+
+            for j_line in self._normalize_justifications(mat_row.get("justifications")):
+                row_num += 1
+                j_qty = float(j_line.get("quantity", 0.0))
+                child_cells = "".join(
+                    [
+                        _cell_inline_str("A", row_num, "", 4),
+                        _cell_inline_str("B", row_num, "", 5),
+                        _cell_inline_str("C", row_num, str(j_line.get("serial_number") or ""), 5),
+                        _cell_num("D", row_num, j_qty, 5)
+                        if j_qty > 0
+                        else _cell_inline_str("D", row_num, "", 5),
+                        _cell_inline_str("E", row_num, str(j_line.get("protocol") or ""), 5),
+                        _cell_inline_str("F", row_num, str(j_line.get("work_order_ref") or ""), 5),
+                        _cell_inline_str("G", row_num, str(j_line.get("occurrence_type") or ""), 5),
+                        _cell_inline_str("H", row_num, str(j_line.get("notes") or ""), 4),
+                    ]
+                )
+                xml_rows.append(f'<row r="{row_num}" ht="19" customHeight="1">{child_cells}</row>')
+
+            # Linha em branco separadora entre blocos de materiais (padrão OkSy)
+            row_num += 1
+            blank_cells = "".join(_cell_inline_str(c_let, row_num, "", 0) for c_let in col_letters)
+            xml_rows.append(f'<row r="{row_num}">{blank_cells}</row>')
+
+        sheet_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            "<cols>"
+            '<col min="1" max="1" width="46" customWidth="1"/>'
+            '<col min="2" max="2" width="18" customWidth="1"/>'
+            '<col min="3" max="3" width="22" customWidth="1"/>'
+            '<col min="4" max="4" width="12" customWidth="1"/>'
+            '<col min="5" max="5" width="22" customWidth="1"/>'
+            '<col min="6" max="6" width="20" customWidth="1"/>'
+            '<col min="7" max="7" width="32" customWidth="1"/>'
+            '<col min="8" max="8" width="52" customWidth="1"/>'
+            "</cols>"
+            f"<sheetData>{''.join(xml_rows)}</sheetData>"
+            "</worksheet>"
+        )
+
+        styles_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<fonts count="3">'
+            '<font><sz val="10"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="10"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="10"/><name val="Calibri"/></font>'
+            "</fonts>"
+            '<fills count="4">'
+            '<fill><patternFill patternType="none"/></fill>'
+            '<fill><patternFill patternType="gray125"/></fill>'
+            '<fill><patternFill patternType="solid"><fgColor rgb="FF8CC63F"/><bgColor indexed="64"/></patternFill></fill>'
+            '<fill><patternFill patternType="solid"><fgColor rgb="FFA6A6A6"/><bgColor indexed="64"/></patternFill></fill>'
+            "</fills>"
+            '<borders count="2">'
+            "<border><left/><right/><top/><bottom/><diagonal/></border>"
+            '<border>'
+            '<left style="thin"><color rgb="FFD9D9D9"/></left>'
+            '<right style="thin"><color rgb="FFD9D9D9"/></right>'
+            '<top style="thin"><color rgb="FFD9D9D9"/></top>'
+            '<bottom style="thin"><color rgb="FFD9D9D9"/></bottom>'
+            "<diagonal/>"
+            "</border>"
+            "</borders>"
+            '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            '<cellXfs count="6">'
+            '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            "</cellXfs>"
+            "</styleSheet>"
+        )
+
+        workbook_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            '<sheets><sheet name="JUSTIFICATIVAS" sheetId="1" r:id="rId1"/></sheets>'
+            "</workbook>"
+        )
+
+        wb_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            "</Relationships>"
+        )
+
+        root_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        )
+
+        content_types_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            "</Types>"
+        )
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", content_types_xml)
+            zf.writestr("_rels/.rels", root_rels_xml)
+            zf.writestr("xl/workbook.xml", workbook_xml)
+            zf.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
+            zf.writestr("xl/styles.xml", styles_xml)
+            zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+
+        filename = f"JUSTIFICATIVA_FALTAS_{inv_read.protocol}_{inv_read.depot_code or 'DEP'}.xlsx"
+        return buf.getvalue(), filename
 
     async def delete_inventory(
         self, db: AsyncSession, workspace_id: uuid.UUID, inventory_id: uuid.UUID

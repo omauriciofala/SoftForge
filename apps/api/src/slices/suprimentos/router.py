@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -20,6 +20,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryCreate,
     SuprimentosInventoryRead,
     SuprimentosInventoryUpdateCount,
+    SuprimentosInventoryUpdateJustifications,
     SuprimentosInventoryUpdateRequesterBalance,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
@@ -463,6 +464,49 @@ async def update_suprimentos_inventory_requester_balance(
     _ = membership
     return await suprimentos_service.update_inventory_requester_balance(
         db, workspace_id, inventory_id, payload
+    )
+
+
+@router.put(
+    "/inventories/{inventory_id}/justifications",
+    response_model=SuprimentosInventoryRead,
+)
+async def update_suprimentos_inventory_justifications(
+    workspace_id: uuid.UUID,
+    inventory_id: uuid.UUID,
+    payload: SuprimentosInventoryUpdateJustifications,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> SuprimentosInventoryRead:
+    _ = membership
+    return await suprimentos_service.update_inventory_justifications(
+        db, workspace_id, inventory_id, payload
+    )
+
+
+@router.get("/inventories/{inventory_id}/justifications/export-xlsx")
+async def export_suprimentos_inventory_justifications_xlsx(
+    workspace_id: uuid.UUID,
+    inventory_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> Response:
+    _ = membership
+    xlsx_bytes, filename = await suprimentos_service.export_inventory_justifications_xlsx(
+        db, workspace_id, inventory_id
+    )
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
     )
 
 
