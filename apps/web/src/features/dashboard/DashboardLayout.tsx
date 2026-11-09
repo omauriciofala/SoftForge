@@ -440,8 +440,12 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         <div className="flex flex-col min-h-0">
           {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
           <div
-            className={`h-14 border-b border-border flex items-center shrink-0 ${
+            className={`h-14 border-b flex items-center shrink-0 ${
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
+            } ${
+              isDevEnv
+                ? "border-orange-300/80 bg-orange-100/90 dark:border-orange-800/60 dark:bg-orange-950/70"
+                : "border-border"
             }`}
           >
             <a
