@@ -153,6 +153,15 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
+  "/app/arquivos/repo": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "caminho", label: "Caminho", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
   "/app/arquivos/lixeira": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },

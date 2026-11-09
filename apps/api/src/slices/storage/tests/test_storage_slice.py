@@ -769,4 +769,122 @@ async def test_storage_spreadsheet_xlsx_preview_and_upload_preview(
     assert mem_prev.json()["sheets"][0]["name"] == "Inventario_B2B"
 
 
+@pytest.mark.asyncio
+async def test_storage_server_repo_explorer_and_crud_operations(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida navegação e operações completas (pasta, upload, texto, planilha, zip, rename, delete e proteção path traversal) em Servidor (repo)."""
+    monkeypatch.setenv("STORAGE_SERVER_REPO_ROOT", str(tmp_path))
+
+    email = f"repo_admin_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Repo Admin"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Repo Workspace", "slug": f"repo-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Cria pasta em /var/repo/
+    mk_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/folders",
+        json={"parent_path": "", "name": "dev-projeto"},
+        headers=headers,
+    )
+    assert mk_resp.status_code == 201
+    assert mk_resp.json()["path"] == "dev-projeto"
+
+    # 2. Cria arquivo de texto dentro de dev-projeto
+    txt_save = await client.put(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/text",
+        json={"path": "dev-projeto/README.md", "content": "# Repo Server Test"},
+        headers=headers,
+    )
+    assert txt_save.status_code == 200
+    assert txt_save.json()["code"].startswith("REPO-")
+
+    # 3. Faz upload de planilha .xlsx para dev-projeto
+    xlsx_bytes = _make_sample_xlsx_bytes()
+    up_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/upload",
+        data={"path": "dev-projeto"},
+        files={
+            "file": (
+                "planilha_repo.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=headers,
+    )
+    assert up_resp.status_code == 201
+    assert up_resp.json()["is_spreadsheet_previewable"] is True
+
+    # 4. Lista o explorer de dev-projeto
+    exp_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/explorer",
+        params={"path": "dev-projeto"},
+        headers=headers,
+    )
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["current_path"] == "dev-projeto"
+    assert len(exp_data["files"]) == 2
+
+    # 5. Lê preview da planilha direto de /var/repo/
+    sheet_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/spreadsheet",
+        params={"path": "dev-projeto/planilha_repo.xlsx"},
+        headers=headers,
+    )
+    assert sheet_resp.status_code == 200
+    assert sheet_resp.json()["sheets"][0]["name"] == "Inventario_B2B"
+
+    # 6. Renomeia README.md para LEIAME.md
+    ren_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/item",
+        json={"path": "dev-projeto/README.md", "new_name": "LEIAME.md"},
+        headers=headers,
+    )
+    assert ren_resp.status_code == 200
+    assert ren_resp.json()["new_path"] == "dev-projeto/LEIAME.md"
+
+    # 7. Baixa pacote ZIP da pasta
+    zip_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/zip",
+        json={"paths": ["dev-projeto"], "archive_name": "backup-repo.zip"},
+        headers=headers,
+    )
+    assert zip_resp.status_code == 200
+    assert zip_resp.headers["content-type"] == "application/zip"
+
+    # 8. Bloqueia tentativa de Path Traversal (../)
+    bad_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/explorer",
+        params={"path": "../../etc"},
+        headers=headers,
+    )
+    assert bad_resp.status_code == 400
+
+    # 9. Exclui o arquivo renomeado
+    del_resp = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/item",
+        params={"path": "dev-projeto/LEIAME.md"},
+        headers=headers,
+    )
+    assert del_resp.status_code == 200
+
+
+
 
