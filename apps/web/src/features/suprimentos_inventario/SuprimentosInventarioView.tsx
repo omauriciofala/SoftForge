@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconAlertTriangle,
+  IconArrowsSort,
   IconCheck,
   IconClipboardList,
   IconDatabaseImport,
@@ -8,6 +9,8 @@ import {
   IconPlus,
   IconRefresh,
   IconSearch,
+  IconSortAscending,
+  IconSortDescending,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
@@ -75,6 +78,10 @@ export function SuprimentosInventarioView() {
   const [reqModalSearch, setReqModalSearch] = useState("");
   const [reqModalItemFilter, setReqModalItemFilter] = useState<"ALL" | "WITH_BALANCE">("ALL");
   const [hideZeroReqBalance, setHideZeroReqBalance] = useState(false);
+  const [reqSortField, setReqSortField] = useState<
+    "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
+  >("requester_code");
+  const [reqSortDir, setReqSortDir] = useState<"asc" | "desc">("asc");
 
   // Modal de 1. Contagem e fechamento (Tela Cheia)
   const [countingInv, setCountingInv] = useState<SuprimentosInventory | null>(null);
@@ -83,6 +90,18 @@ export function SuprimentosInventarioView() {
   const [modalItemFilter, setModalItemFilter] = useState<"ALL" | "WITH_BALANCE" | "DIVERGENT">(
     "ALL"
   );
+  const [countSortField, setCountSortField] = useState<
+    | "requester_code"
+    | "code"
+    | "name"
+    | "has_serial_number"
+    | "expected_qty"
+    | "requester_qty"
+    | "counted_qty"
+    | "difference_qty"
+    | "requester_difference_qty"
+  >("requester_code");
+  const [countSortDir, setCountSortDir] = useState<"asc" | "desc">("asc");
 
   const loadData = useCallback(async () => {
     if (!activeWorkspace?.id) return;
@@ -149,7 +168,7 @@ export function SuprimentosInventarioView() {
 
   const filteredCountedRows = useMemo(() => {
     const q = modalSearch.trim().toLowerCase();
-    return countedRows.filter((r) => {
+    const filtered = countedRows.filter((r) => {
       const diffSys = Number(r.counted_qty || 0) - Number(r.expected_qty || 0);
       const diffReq = Number(r.counted_qty || 0) - Number(r.requester_qty || 0);
       if (
@@ -180,7 +199,54 @@ export function SuprimentosInventarioView() {
           .includes(q)
       );
     });
-  }, [countedRows, modalSearch, modalItemFilter]);
+    const dir = countSortDir === "asc" ? 1 : -1;
+    const compareReqCode = (a: SuprimentosInventorySnapshotRow, b: SuprimentosInventorySnapshotRow) => {
+      const aCode = String(a.requester_code || "").trim();
+      const bCode = String(b.requester_code || "").trim();
+      if (!aCode && bCode) return 1;
+      if (aCode && !bCode) return -1;
+      const cmp = aCode.localeCompare(bCode, "pt-BR", { numeric: true, sensitivity: "base" });
+      if (cmp !== 0) return cmp;
+      return String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    };
+    return [...filtered].sort((a, b) => {
+      if (countSortField === "requester_code") {
+        return compareReqCode(a, b) * dir;
+      }
+      if (countSortField === "code") {
+        const cmp = String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (countSortField === "name") {
+        const cmp = String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (countSortField === "has_serial_number") {
+        const cmp = Number(Boolean(a.has_serial_number)) - Number(Boolean(b.has_serial_number));
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      const getNum = (row: SuprimentosInventorySnapshotRow) => {
+        if (countSortField === "expected_qty") return Number(row.expected_qty || 0);
+        if (countSortField === "requester_qty") return Number(row.requester_qty || 0);
+        if (countSortField === "counted_qty") return Number(row.counted_qty || 0);
+        if (countSortField === "difference_qty") {
+          return Number(row.counted_qty || 0) - Number(row.expected_qty || 0);
+        }
+        return Number(row.counted_qty || 0) - Number(row.requester_qty || 0);
+      };
+      const diff = getNum(a) - getNum(b);
+      return Math.abs(diff) > 1e-6 ? diff * dir : compareReqCode(a, b);
+    });
+  }, [countedRows, modalSearch, modalItemFilter, countSortField, countSortDir]);
 
   const reqRowsWithBalanceCount = useMemo(
     () =>
@@ -190,7 +256,7 @@ export function SuprimentosInventarioView() {
 
   const filteredReqBalanceRows = useMemo(() => {
     const q = reqModalSearch.trim().toLowerCase();
-    return reqBalanceRows.filter((r) => {
+    const filtered = reqBalanceRows.filter((r) => {
       if (
         (hideZeroReqBalance || reqModalItemFilter === "WITH_BALANCE") &&
         Math.abs(Number(r.requester_qty || 0)) <= 1e-6
@@ -210,7 +276,45 @@ export function SuprimentosInventarioView() {
           .includes(q)
       );
     });
-  }, [reqBalanceRows, reqModalSearch, reqModalItemFilter, hideZeroReqBalance]);
+    const dir = reqSortDir === "asc" ? 1 : -1;
+    const compareReqCode = (a: SuprimentosInventorySnapshotRow, b: SuprimentosInventorySnapshotRow) => {
+      const aCode = String(a.requester_code || "").trim();
+      const bCode = String(b.requester_code || "").trim();
+      if (!aCode && bCode) return 1;
+      if (aCode && !bCode) return -1;
+      const cmp = aCode.localeCompare(bCode, "pt-BR", { numeric: true, sensitivity: "base" });
+      if (cmp !== 0) return cmp;
+      return String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+        numeric: true,
+        sensitivity: "base",
+      });
+    };
+    return [...filtered].sort((a, b) => {
+      if (reqSortField === "requester_code") {
+        return compareReqCode(a, b) * dir;
+      }
+      if (reqSortField === "code") {
+        const cmp = String(a.code || "").localeCompare(String(b.code || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (reqSortField === "name") {
+        const cmp = String(a.name || "").localeCompare(String(b.name || ""), "pt-BR", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      if (reqSortField === "has_serial_number") {
+        const cmp = Number(Boolean(a.has_serial_number)) - Number(Boolean(b.has_serial_number));
+        return cmp !== 0 ? cmp * dir : compareReqCode(a, b);
+      }
+      const diff = Number(a.requester_qty || 0) - Number(b.requester_qty || 0);
+      return Math.abs(diff) > 1e-6 ? diff * dir : compareReqCode(a, b);
+    });
+  }, [reqBalanceRows, reqModalSearch, reqModalItemFilter, hideZeroReqBalance, reqSortField, reqSortDir]);
 
   const handleCreateInventory = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -317,6 +421,8 @@ export function SuprimentosInventarioView() {
     setReqModalSearch("");
     setReqModalItemFilter("ALL");
     setHideZeroReqBalance(false);
+    setReqSortField("requester_code");
+    setReqSortDir("asc");
   };
 
   const openCountingModal = (inv: SuprimentosInventory) => {
@@ -324,6 +430,39 @@ export function SuprimentosInventarioView() {
     setCountedRows(inv.items_snapshot || []);
     setModalSearch("");
     setModalItemFilter("ALL");
+    setCountSortField("requester_code");
+    setCountSortDir("asc");
+  };
+
+  const toggleReqSort = (
+    field: "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
+  ) => {
+    if (reqSortField === field) {
+      setReqSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setReqSortField(field);
+      setReqSortDir("asc");
+    }
+  };
+
+  const toggleCountSort = (
+    field:
+      | "requester_code"
+      | "code"
+      | "name"
+      | "has_serial_number"
+      | "expected_qty"
+      | "requester_qty"
+      | "counted_qty"
+      | "difference_qty"
+      | "requester_difference_qty"
+  ) => {
+    if (countSortField === field) {
+      setCountSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    } else {
+      setCountSortField(field);
+      setCountSortDir("asc");
+    }
   };
 
   return (
@@ -799,14 +938,95 @@ export function SuprimentosInventarioView() {
           <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código SKU</th>
-                <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
-                  Cód. Solicitante
+                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>SKU</span>
+                    {reqSortField === "code" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
-                <th className="py-2.5 px-4 text-left whitespace-nowrap">Material</th>
-                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">Controle</th>
+                <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("requester_code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Cód. Solicitante</span>
+                    {reqSortField === "requester_code" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-left whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("name")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Material</span>
+                    {reqSortField === "name" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("has_serial_number")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Controle</span>
+                    {reqSortField === "has_serial_number" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
                 <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">
-                  Saldo Solicitante
+                  <button
+                    type="button"
+                    onClick={() => toggleReqSort("requester_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Saldo Solicitante</span>
+                    {reqSortField === "requester_qty" ? (
+                      reqSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
               </tr>
             </thead>
@@ -1033,20 +1253,167 @@ export function SuprimentosInventarioView() {
           <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código SKU</th>
+                <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>SKU</span>
+                    {countSortField === "code" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
                 <th className="py-2.5 px-4 text-left w-36 whitespace-nowrap">
-                  Cód. Solicitante
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("requester_code")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Cód. Solicitante</span>
+                    {countSortField === "requester_code" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
-                <th className="py-2.5 px-4 text-left whitespace-nowrap">Material</th>
-                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">Controle</th>
-                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">Saldo Sistema</th>
-                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
-                  Saldo Solicitante
+                <th className="py-2.5 px-4 text-left whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("name")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Material</span>
+                    {countSortField === "name" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
-                <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">Contagem Física</th>
-                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">Dif. Sistema</th>
+                <th className="py-2.5 px-4 text-center w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("has_serial_number")}
+                    className="inline-flex items-center gap-1 uppercase hover:text-foreground transition-colors"
+                  >
+                    <span>Controle</span>
+                    {countSortField === "has_serial_number" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("expected_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Saldo Sistema</span>
+                    {countSortField === "expected_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
                 <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
-                  Dif. Solicitante
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("requester_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Saldo Solicitante</span>
+                    {countSortField === "requester_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-44 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("counted_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Contagem Física</span>
+                    {countSortField === "counted_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-32 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("difference_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Dif. Sistema</span>
+                    {countSortField === "difference_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => toggleCountSort("requester_difference_qty")}
+                    className="inline-flex items-center justify-end gap-1 uppercase hover:text-foreground transition-colors ml-auto"
+                  >
+                    <span>Dif. Solicitante</span>
+                    {countSortField === "requester_difference_qty" ? (
+                      countSortDir === "asc" ? (
+                        <IconSortAscending size={13} className="text-primary" />
+                      ) : (
+                        <IconSortDescending size={13} className="text-primary" />
+                      )
+                    ) : (
+                      <IconArrowsSort size={12} className="opacity-50" />
+                    )}
+                  </button>
                 </th>
               </tr>
             </thead>
