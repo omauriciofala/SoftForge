@@ -105,6 +105,7 @@ async def test_terminal_catalog_and_session_lifecycle(
     assert res_seq_1.status_code == 201
     seq_1 = res_seq_1.json()
     assert seq_1["title"] == "#01"
+    assert seq_1["activity_state"] in ("idle", "working", "waiting_input")
 
     res_seq_2 = await client.post(
         f"/api/v1/workspaces/{ws_id}/terminal/sessions",
@@ -227,4 +228,26 @@ async def test_terminal_snippets_crud(
     remaining_ids = {s["id"] for s in res_after.json()["items"]}
     assert snippet_id not in remaining_ids
     assert "builtin-sf-verify" not in remaining_ids
+
+
+def test_detect_waiting_for_interaction() -> None:
+    from src.slices.terminal.service import detect_waiting_for_interaction
+
+    assert detect_waiting_for_interaction(
+        "Como prefere o comportamento?\n1. (Recommended) Opção A\n2. Opção B",
+        "agy",
+    )
+    assert detect_waiting_for_interaction(
+        "Deseja continuar com a instalação? [Y/n] ",
+        "host_bash",
+    )
+    assert detect_waiting_for_interaction(
+        "[sudo] password for mol: ",
+        "host_bash",
+    )
+    assert not detect_waiting_for_interaction(
+        "Build concluído com sucesso em 2.3s.\nmol@agy1:~$ ",
+        "host_bash",
+    )
+
 

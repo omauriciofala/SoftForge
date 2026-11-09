@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TerminalProfileType = Literal["hermes", "agy", "host_bash", "container_shell"]
+TerminalActivityState = Literal["idle", "working", "waiting_input"]
 TerminalSnippetCategory = Literal[
     "guardrails", "docker", "git", "servidor", "obsidian", "custom"
 ]
@@ -86,6 +87,10 @@ class TerminalSessionResponse(BaseModel):
     attached_clients: int = Field(default=0, description="Número de clientes WebSocket conectados")
     execution_target: Literal["host", "container"] = Field(
         default="host", description="Onde a sessão PTY está sendo executada"
+    )
+    activity_state: TerminalActivityState = Field(
+        default="idle",
+        description="Estado operacional da aba: 'idle' (verde/liberado), 'working' (amarelo/trabalhando) ou 'waiting_input' (vermelho/aguardando interação)",
     )
 
 
