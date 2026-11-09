@@ -262,6 +262,49 @@ export function getFileCode(file: { id: string; code?: string | null }): string 
   return `ARQ-${file.id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
 }
 
+export interface FileAgentReferenceInput {
+  id: string;
+  code?: string | null;
+  filename?: string | null;
+  name?: string | null;
+  download_url?: string | null;
+  host_file_path?: string | null;
+  host_path?: string | null;
+}
+
+export function formatFileAgentReference(file: FileAgentReferenceInput): string {
+  const code = getFileCode(file);
+  const displayName = (file.filename || file.name || "").trim();
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "";
+  const rawUrl = (file.download_url || "").trim();
+  const fullUrl = rawUrl
+    ? rawUrl.startsWith("http://") || rawUrl.startsWith("https://")
+      ? rawUrl
+      : `${origin}${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`
+    : origin && file.id && !file.id.includes("/")
+      ? `${origin}/api/v1/storage/files/${file.id}/download`
+      : "";
+  const hostPath = (
+    file.host_file_path ||
+    file.host_path ||
+    (file.id && file.id.includes("/") ? `/var/repo/${file.id.replace(/^\/+/, "")}` : "")
+  ).trim();
+
+  const lines: string[] = [
+    displayName ? `Código: ${code} (${displayName})` : `Código: ${code}`,
+  ];
+  if (fullUrl) {
+    lines.push(`Link: ${fullUrl}`);
+  }
+  if (hostPath) {
+    lines.push(`Caminho: ${hostPath}`);
+  }
+  return lines.join("\n");
+}
+
 export function withAuthMediaUrl(url?: string | null): string {
   if (!url) return "";
   if (typeof window === "undefined") return url;

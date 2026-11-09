@@ -80,8 +80,10 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AttachmentModal } from "./AttachmentModal";
 import {
   brDateToIso,
+  type FileAgentReferenceInput,
   type FolderAclGrant,
   type FolderAclRules,
+  formatFileAgentReference,
   formatFileSize,
   getFileCode,
   isImageContentType,
@@ -864,6 +866,8 @@ export const StorageView: React.FC = () => {
   const [textModalOpen, setTextModalOpen] = useState<boolean>(false);
   const [editingTextFileId, setEditingTextFileId] = useState<string | null>(null);
   const [editingTextFileCode, setEditingTextFileCode] = useState<string>("");
+  const [editingTextFileHostPath, setEditingTextFileHostPath] = useState<string>("");
+  const [editingTextFileDownloadUrl, setEditingTextFileDownloadUrl] = useState<string>("");
   const [textFilename, setTextFilename] = useState<string>("documento.md");
   const [textContent, setTextContent] = useState<string>("");
   const [textPreviewMd, setTextPreviewMd] = useState<boolean>(false);
@@ -1556,6 +1560,8 @@ export const StorageView: React.FC = () => {
       setEditingTextFileId(file.id);
       setEditingRepoTextPath(null);
       setEditingTextFileCode(res.data.code || getFileCode(file));
+      setEditingTextFileHostPath(res.data.host_file_path || file.host_file_path || "");
+      setEditingTextFileDownloadUrl(file.download_url || "");
       setTextFilename(res.data.filename);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
@@ -1576,6 +1582,8 @@ export const StorageView: React.FC = () => {
       setEditingTextFileId(null);
       setEditingRepoTextPath(rf.path);
       setEditingTextFileCode(rf.code);
+      setEditingTextFileHostPath(res.data.host_path || rf.host_path || `/var/repo/${rf.path}`);
+      setEditingTextFileDownloadUrl(rf.download_url || "");
       setTextFilename(res.data.name);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
@@ -1586,13 +1594,17 @@ export const StorageView: React.FC = () => {
     }
   };
 
-  const copyFileCode = async (file: { id: string; code?: string | null }, e?: React.MouseEvent) => {
+  const copyFileCode = async (file: FileAgentReferenceInput, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     const code = getFileCode(file);
+    const formatted = formatFileAgentReference(file);
     try {
-      await navigator.clipboard.writeText(code);
+      await navigator.clipboard.writeText(formatted);
       setCopiedCodeFileId(file.id);
-      notifyStatus("ok", `Código ${code} copiado! Aponte este código para o Agente.`);
+      notifyStatus(
+        "ok",
+        `Código ${code} + Link + Caminho no Servidor copiados! Cole direto para o Agente.`
+      );
       window.setTimeout(() => {
         setCopiedCodeFileId((prev) => (prev === file.id ? null : prev));
       }, 2000);
@@ -1622,6 +1634,7 @@ export const StorageView: React.FC = () => {
         if (keepOpen) {
           setEditingRepoTextPath(repoRes.data?.path || targetRelPath);
           if (repoRes.data?.code) setEditingTextFileCode(repoRes.data.code);
+          if (repoRes.data?.host_path) setEditingTextFileHostPath(repoRes.data.host_path);
           if (repoRes.data?.name) setTextFilename(repoRes.data.name);
           setTextLastSavedAt(nowTime);
         } else {
@@ -1643,6 +1656,12 @@ export const StorageView: React.FC = () => {
         notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo.`);
         if (keepOpen) {
           if (updatedRes.data?.filename) setTextFilename(updatedRes.data.filename);
+          if (updatedRes.data?.host_file_path) {
+            setEditingTextFileHostPath(updatedRes.data.host_file_path);
+          }
+          if (updatedRes.data?.download_url) {
+            setEditingTextFileDownloadUrl(updatedRes.data.download_url);
+          }
           setTextLastSavedAt(nowTime);
         }
       } else {
@@ -1660,6 +1679,8 @@ export const StorageView: React.FC = () => {
         if (keepOpen && createdRes.data?.id) {
           setEditingTextFileId(createdRes.data.id);
           setEditingTextFileCode(getFileCode(createdRes.data));
+          setEditingTextFileHostPath(createdRes.data.host_file_path || "");
+          setEditingTextFileDownloadUrl(createdRes.data.download_url || "");
           if (createdRes.data.filename) setTextFilename(createdRes.data.filename);
           setTextLastSavedAt(nowTime);
         }
@@ -3820,10 +3841,10 @@ export const StorageView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={(e) =>
-                                        void copyFileCode({ id: rf.path, code: rf.code }, e)
+                                        void copyFileCode(storedEquivalent, e)
                                       }
                                       className="inline-flex items-center gap-1 font-mono font-semibold text-primary hover:underline shrink-0"
-                                      title="Clique para copiar o código deste arquivo"
+                                      title="Clique para copiar Código + Link + Caminho no Servidor"
                                     >
                                       {copiedCodeFileId === rf.path ? (
                                         <>
@@ -3846,7 +3867,7 @@ export const StorageView: React.FC = () => {
                                   <ActionMenuItem
                                     icon={<IconCopy size={14} />}
                                     onClick={() =>
-                                      void copyFileCode({ id: rf.path, code: rf.code })
+                                      void copyFileCode(storedEquivalent)
                                     }
                                   >
                                     Copiar
@@ -4038,9 +4059,9 @@ export const StorageView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={(e) =>
-                                  void copyFileCode({ id: rf.path, code: rf.code }, e)
+                                  void copyFileCode(storedEquivalent, e)
                                 }
-                                title="Clique para copiar o código deste arquivo"
+                                title="Clique para copiar Código + Link + Caminho no Servidor"
                                 className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 hover:bg-primary/10 hover:border-primary/40 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary transition-colors"
                               >
                                 {copiedCodeFileId === rf.path ? (
@@ -5236,11 +5257,14 @@ export const StorageView: React.FC = () => {
                           {
                             id: editingTextFileId || editingRepoTextPath || "",
                             code: editingTextFileCode,
+                            filename: textFilename,
+                            download_url: editingTextFileDownloadUrl,
+                            host_file_path: editingTextFileHostPath,
                           },
                           e
                         )
                       }
-                      title="Copiar código para usar com o Agente"
+                      title="Copiar Código + Link + Caminho no Servidor para o Agente"
                       className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 hover:bg-primary/10 px-2 py-0.5 font-mono text-xs font-semibold text-primary"
                     >
                       {copiedCodeFileId === (editingTextFileId || editingRepoTextPath) ? (

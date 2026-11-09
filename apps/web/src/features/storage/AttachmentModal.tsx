@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   brDateToIso,
+  formatFileAgentReference,
   formatFileSize,
   getFileCode,
   isImageContentType,
@@ -927,9 +928,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const handleCopyFileCode = () => {
     if (!initialFile) return;
     const code = getFileCode(initialFile);
-    navigator.clipboard.writeText(code);
+    const formatted = formatFileAgentReference({
+      ...initialFile,
+      host_file_path:
+        initialFile.host_file_path ||
+        (isRepoMode && repoFilePath ? `/var/repo/${repoFilePath}` : null),
+    });
+    navigator.clipboard.writeText(formatted);
     setCopiedCode(true);
-    setStatusMessage(`Código ${code} copiado! Aponte este código para o Agente.`);
+    setStatusMessage(`Código ${code} + Link + Caminho no Servidor copiados! Cole direto para o Agente.`);
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
@@ -1627,27 +1634,37 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           {/* Formulário de Metadados */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
             {isEditExisting && initialFile && (
-              <div className="rounded-md border border-border bg-muted/30 p-2.5 flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[11px] text-muted-foreground">Código para o Agente (MCP)</div>
-                  <div className="font-mono text-xs font-bold text-primary">
-                    {getFileCode(initialFile)}
+              <div className="rounded-md border border-border bg-muted/30 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Código para o Agente (MCP)
+                    </div>
+                    <div className="font-mono text-xs font-bold text-primary">
+                      {getFileCode(initialFile)}
+                    </div>
                   </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopyFileCode}
+                    className="h-7 text-xs gap-1.5"
+                    title="Copiar Código + Link + Caminho Absoluto no Servidor"
+                  >
+                    {copiedCode ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedCode ? "Copiado" : "Copiar"}
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCopyFileCode}
-                  className="h-7 text-xs gap-1.5"
-                >
-                  {copiedCode ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-500" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copiedCode ? "Copiado" : "Copiar"}
-                </Button>
+                {(initialFile.host_file_path || (isRepoMode && repoFilePath)) && (
+                  <div className="pt-1 border-t border-border/60 font-mono text-[10px] text-muted-foreground break-all">
+                    {initialFile.host_file_path || `/var/repo/${repoFilePath}`}
+                  </div>
+                )}
               </div>
             )}
 
