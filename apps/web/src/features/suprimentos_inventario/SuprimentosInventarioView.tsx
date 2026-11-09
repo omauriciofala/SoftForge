@@ -5,7 +5,9 @@ import {
   IconCheck,
   IconClipboardList,
   IconDatabaseImport,
+  IconDownload,
   IconEdit,
+  IconFileSpreadsheet,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -29,13 +31,16 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import {
+  INVENTORY_OCCURRENCE_TYPE_OPTIONS,
   SuprimentosBootstrapResponse,
   SuprimentosInventory,
+  SuprimentosInventoryJustificationLine,
   SuprimentosInventorySnapshotRow,
   brDateToIso,
   fetchSuprimentosBootstrap,
   formatPhysicalDepotLabel,
   formatQty,
+  getInventoryRowShortageInitialQty,
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
 
@@ -102,6 +107,13 @@ export function SuprimentosInventarioView() {
     | "requester_difference_qty"
   >("requester_code");
   const [countSortDir, setCountSortDir] = useState<"asc" | "desc">("asc");
+
+  // Modal de 3. Justificar Faltas (Tela Cheia)
+  const [justifyingInv, setJustifyingInv] = useState<SuprimentosInventory | null>(null);
+  const [justRows, setJustRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
+  const [justModalSearch, setJustModalSearch] = useState("");
+  const [justModalFilter, setJustModalFilter] = useState<"ALL" | "PENDING" | "JUSTIFIED">("ALL");
+  const [exportingXlsx, setExportingXlsx] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!activeWorkspace?.id) return;
@@ -434,6 +446,224 @@ export function SuprimentosInventarioView() {
     setCountSortDir("asc");
   };
 
+  const openJustificationsModal = (inv: SuprimentosInventory) => {
+    const shortageItems = (inv.items_snapshot || [])
+      .filter(
+        (r) =>
+          getInventoryRowShortageInitialQty(r) < -1e-6 ||
+          Boolean(r.justifications && r.justifications.length > 0)
+      )
+      .map((r) => ({
+        ...r,
+        justifications: (r.justifications || []).map((j, idx) => ({
+          id: j.id || `just-${idx + 1}`,
+          serial_number: j.serial_number || "",
+          quantity: Number(j.quantity ?? 1),
+          protocol: j.protocol || "",
+          work_order_ref: j.work_order_ref || "",
+          occurrence_type: j.occurrence_type || "",
+          notes: j.notes || "",
+        })),
+      }));
+    setJustifyingInv(inv);
+    setJustRows(shortageItems);
+    setJustModalSearch("");
+    setJustModalFilter("ALL");
+  };
+
+  const addJustificationLine = (materialId: string) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const currentLines = row.justifications || [];
+        const newLine: SuprimentosInventoryJustificationLine = {
+          id: `just-${Date.now()}-${currentLines.length + 1}`,
+          serial_number: "",
+          quantity: 1,
+          protocol: "",
+          work_order_ref: "",
+          occurrence_type: "APLICADO EM CAMPO",
+          notes: "",
+        };
+        return {
+          ...row,
+          justifications: [...currentLines, newLine],
+        };
+      })
+    );
+  };
+
+  const updateJustificationLine = (
+    materialId: string,
+    lineIndex: number,
+    patch: Partial<SuprimentosInventoryJustificationLine>
+  ) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const nextLines = (row.justifications || []).map((l, idx) =>
+          idx === lineIndex ? { ...l, ...patch } : l
+        );
+        return {
+          ...row,
+          justifications: nextLines,
+        };
+      })
+    );
+  };
+
+  const removeJustificationLine = (materialId: string, lineIndex: number) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        return {
+          ...row,
+          justifications: (row.justifications || []).filter((_, idx) => idx !== lineIndex),
+        };
+      })
+    );
+  };
+
+  const saveJustificationsInternal = async (): Promise<boolean> => {
+    if (!activeWorkspace?.id || !justifyingInv) return false;
+    setSaving(true);
+    try {
+      await AXIOS_INSTANCE.put(
+        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${justifyingInv.id}/justifications`,
+        {
+          items: justRows.map((r) => ({
+            material_id: r.material_id,
+            justifications: (r.justifications || []).map((l) => ({
+              id: l.id,
+              serial_number: l.serial_number.trim(),
+              quantity: Math.max(0, Number(l.quantity || 0)),
+              protocol: l.protocol.trim(),
+              work_order_ref: l.work_order_ref.trim(),
+              occurrence_type: l.occurrence_type,
+              notes: l.notes.trim(),
+            })),
+          })),
+          notes: justifyingInv.notes,
+        }
+      );
+      await loadData();
+      return true;
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text: err?.response?.data?.detail || "Erro ao salvar justificativas de faltas.",
+      });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveJustifications = async () => {
+    const ok = await saveJustificationsInternal();
+    if (ok) {
+      setJustifyingInv(null);
+      setFeedback({
+        type: "success",
+        text: "Justificativas de faltas salvas com sucesso no inventário.",
+      });
+    }
+  };
+
+  const handleExportJustificationsXlsx = async () => {
+    if (!activeWorkspace?.id || !justifyingInv) return;
+    setExportingXlsx(true);
+    try {
+      const saved = await saveJustificationsInternal();
+      if (!saved) return;
+      const res = await AXIOS_INSTANCE.get(
+        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${justifyingInv.id}/justifications/export-xlsx`,
+        { responseType: "blob" }
+      );
+      const blob = new Blob([res.data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `JUSTIFICATIVA_FALTAS_${justifyingInv.protocol}_${justifyingInv.depot_code || "DEP"}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "Erro ao exportar planilha (.xlsx) de justificativas.",
+      });
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
+  const justificationStats = useMemo(() => {
+    let totalShortage = 0;
+    let totalJustified = 0;
+    let pendingMaterials = 0;
+    let justifiedMaterials = 0;
+    for (const r of justRows) {
+      const initShortage = getInventoryRowShortageInitialQty(r);
+      const justSum = (r.justifications || []).reduce(
+        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        0
+      );
+      totalShortage += initShortage;
+      totalJustified += justSum;
+      const rem = initShortage + justSum;
+      if (rem < -1e-6) {
+        pendingMaterials += 1;
+      } else {
+        justifiedMaterials += 1;
+      }
+    }
+    return {
+      totalShortage,
+      totalJustified,
+      totalRemaining: totalShortage + totalJustified,
+      pendingMaterials,
+      justifiedMaterials,
+    };
+  }, [justRows]);
+
+  const filteredJustRows = useMemo(() => {
+    const q = justModalSearch.trim().toLowerCase();
+    return justRows.filter((r) => {
+      const initShortage = getInventoryRowShortageInitialQty(r);
+      const justSum = (r.justifications || []).reduce(
+        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        0
+      );
+      const rem = initShortage + justSum;
+      if (justModalFilter === "PENDING" && rem >= -1e-6) return false;
+      if (justModalFilter === "JUSTIFIED" && rem < -1e-6) return false;
+      if (!q) return true;
+      const matchMat =
+        String(r.requester_code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.name || "")
+          .toLowerCase()
+          .includes(q);
+      if (matchMat) return true;
+      return (r.justifications || []).some(
+        (l) =>
+          l.serial_number.toLowerCase().includes(q) ||
+          l.protocol.toLowerCase().includes(q) ||
+          l.work_order_ref.toLowerCase().includes(q) ||
+          l.occurrence_type.toLowerCase().includes(q) ||
+          l.notes.toLowerCase().includes(q)
+      );
+    });
+  }, [justRows, justModalSearch, justModalFilter]);
+
   const toggleReqSort = (
     field: "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
   ) => {
@@ -626,6 +856,12 @@ export function SuprimentosInventarioView() {
                           onClick={() => openRequesterBalanceModal(inv)}
                         >
                           2. Saldo do Solicitante
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconFileSpreadsheet size={14} />}
+                          onClick={() => openJustificationsModal(inv)}
+                        >
+                          3. Justificar Faltas
                         </ActionMenuItem>
                         <ActionMenuDivider />
                         <ActionMenuItem
@@ -1495,6 +1731,434 @@ export function SuprimentosInventarioView() {
                       {diffReq > 0 ? `+${formatQty(diffReq)}` : formatQty(diffReq)}
                     </td>
                   </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Modal>
+
+      {/* Modal de 3. Justificar Faltas em Tela Cheia (100vw × 100vh) */}
+      <Modal
+        open={Boolean(justifyingInv)}
+        onClose={() => setJustifyingInv(null)}
+        size="full"
+        allowFullscreenToggle
+        icon={<IconFileSpreadsheet size={18} />}
+        title={
+          justifyingInv ? `3. Justificar Faltas — ${justifyingInv.protocol}` : ""
+        }
+        subtitle={
+          justifyingInv
+            ? `${formatPhysicalDepotLabel({
+                code: justifyingInv.depot_code,
+                name: justifyingInv.depot_name,
+              })}${
+                justifyingInv.requester_person_name
+                  ? ` • Solicitante: ${justifyingInv.requester_person_name}`
+                  : ""
+              } • Data: ${isoToBrDate(
+                justifyingInv.inventory_date
+              )} • Justifique os materiais com saldo negativo adicionando linhas (+) e exporte para planilha (.xlsx)`
+            : ""
+        }
+        subHeader={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-72 sm:w-80">
+                <ClearableInput
+                  value={justModalSearch}
+                  onChange={(e) => setJustModalSearch(e.target.value)}
+                  onClear={() => setJustModalSearch("")}
+                  leftIcon={<IconSearch size={14} />}
+                  placeholder="Buscar por Cód. Solicitante, material, Nº série, protocolo ou OT..."
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+                {[
+                  { id: "ALL", label: `Todos c/ Falta (${justRows.length})` },
+                  {
+                    id: "PENDING",
+                    label: `Pendentes (${justificationStats.pendingMaterials})`,
+                  },
+                  {
+                    id: "JUSTIFIED",
+                    label: `Justificados (${justificationStats.justifiedMaterials})`,
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() =>
+                      setJustModalFilter(tab.id as "ALL" | "PENDING" | "JUSTIFIED")
+                    }
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      justModalFilter === tab.id
+                        ? "bg-background text-primary shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Materiais c/ Falta:</span>
+                <strong className="font-mono text-foreground">{justRows.length}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Falta Original:</span>
+                <strong className="font-mono text-destructive">
+                  {formatQty(justificationStats.totalShortage)}
+                </strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Justificado:</span>
+                <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                  +{formatQty(justificationStats.totalJustified)}
+                </strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Restante:</span>
+                <strong
+                  className={`font-mono ${
+                    justificationStats.totalRemaining < -1e-6
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {formatQty(justificationStats.totalRemaining)}
+                </strong>
+              </div>
+            </div>
+          </div>
+        }
+        bodyClassName="p-0"
+        footer={
+          justifyingInv ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Exibindo{" "}
+                <strong className="font-mono text-foreground">
+                  {filteredJustRows.length}
+                </strong>{" "}
+                de{" "}
+                <strong className="font-mono text-foreground">
+                  {justRows.length}
+                </strong>{" "}
+                materiais com falta •{" "}
+                <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                  +{formatQty(justificationStats.totalJustified)}
+                </strong>{" "}
+                justificado(s) • Restante a justificar:{" "}
+                <strong
+                  className={`font-mono ${
+                    justificationStats.totalRemaining < -1e-6
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {formatQty(justificationStats.totalRemaining)}
+                </strong>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setJustifyingInv(null)}
+                >
+                  Fechar
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving || exportingXlsx || justRows.length === 0}
+                  onClick={handleExportJustificationsXlsx}
+                >
+                  <IconDownload size={15} />
+                  <span>
+                    {exportingXlsx ? "Exportando..." : "Exportar Planilha (.xlsx)"}
+                  </span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving || exportingXlsx}
+                  onClick={handleSaveJustifications}
+                >
+                  <IconCheck size={15} />
+                  <span>{saving ? "Salvando..." : "Salvar Justificativas"}</span>
+                </Button>
+              </div>
+            </>
+          ) : null
+        }
+      >
+        {justRows.length === 0 ? (
+          <div className="p-10 text-center text-muted-foreground">
+            Nenhum material com quantidade negativa a justificar neste inventário.
+            Alimente primeiro o <strong>2. Saldo do Solicitante</strong>.
+          </div>
+        ) : filteredJustRows.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <p className="text-muted-foreground">
+              Nenhum material corresponde ao filtro ou busca atual.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setJustModalSearch("");
+                setJustModalFilter("ALL");
+              }}
+            >
+              Limpar Filtro
+            </Button>
+          </div>
+        ) : (
+          <table className="w-full text-xs border-collapse sf-canonical-table">
+            <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th className="py-2.5 px-3 text-left w-36 whitespace-nowrap">
+                  Cód. Material (Solicitante)
+                </th>
+                <th className="py-2.5 px-3 text-left min-w-[260px]">
+                  Descrição de Material
+                </th>
+                <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
+                  Nº Série (ONUs)
+                </th>
+                <th className="py-2.5 px-3 text-center w-40 whitespace-nowrap">
+                  Qtd / A Justificar
+                </th>
+                <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
+                  Protocolo
+                </th>
+                <th className="py-2.5 px-3 text-left w-40 whitespace-nowrap">
+                  OT/BDESK/OFS
+                </th>
+                <th className="py-2.5 px-3 text-left w-64 whitespace-nowrap">
+                  Tipo da Ocorrência
+                </th>
+                <th className="py-2.5 px-3 text-left min-w-[240px]">
+                  Observação
+                </th>
+                <th className="py-2.5 px-3 text-center w-24 whitespace-nowrap">
+                  Ação
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {filteredJustRows.map((r) => {
+                const shortageInitial = getInventoryRowShortageInitialQty(r);
+                const lines = r.justifications || [];
+                const justifiedSum = lines.reduce(
+                  (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+                  0
+                );
+                const remaining = shortageInitial + justifiedSum;
+                const displayCode = r.requester_code || r.code;
+
+                return (
+                  <React.Fragment key={r.material_id}>
+                    {/* Linha-Mestre do Material (Cabeçalho Cinza igual à planilha OkSy) */}
+                    <tr className="bg-muted/65 hover:bg-muted/80 transition-colors border-t-2 border-border">
+                      <td className="py-2 px-3 font-mono font-bold text-foreground whitespace-nowrap">
+                        {displayCode}
+                      </td>
+                      <td className="py-2 px-3 font-semibold text-foreground">
+                        {r.name}
+                      </td>
+                      <td className="py-2 px-3 text-muted-foreground text-[11px] whitespace-nowrap">
+                        {r.has_serial_number ? "Serializado" : "—"}
+                      </td>
+                      <td className="py-2 px-3 text-center whitespace-nowrap">
+                        <div className="flex flex-col items-center leading-tight">
+                          <span className="font-mono font-bold text-destructive">
+                            {formatQty(shortageInitial)}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono ${
+                              remaining >= -1e-6
+                                ? "text-emerald-600 dark:text-emerald-400 font-semibold"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {remaining >= -1e-6
+                              ? "Restante: 0 (OK)"
+                              : `Restante: ${formatQty(remaining)}`}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-muted-foreground text-center">
+                        —
+                      </td>
+                      <td className="py-2 px-3 text-muted-foreground text-center">
+                        —
+                      </td>
+                      <td className="py-2 px-3 text-muted-foreground text-center">
+                        —
+                      </td>
+                      <td className="py-2 px-3 text-[11px] text-muted-foreground">
+                        {lines.length > 0
+                          ? `${lines.length} linha(s) de justificativa (${formatQty(
+                              justifiedSum
+                            )} un. justificada(s))`
+                          : "Sem justificativas lançadas — clique em + ao lado"}
+                      </td>
+                      <td className="py-2 px-3 text-center whitespace-nowrap">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => addJustificationLine(r.material_id)}
+                          title="Inserir linha de justificativa para este material"
+                          className="h-7 px-2 text-xs"
+                        >
+                          <IconPlus size={14} />
+                          <span>Linha</span>
+                        </Button>
+                      </td>
+                    </tr>
+
+                    {/* Linhas Filhas de Justificativa (Fundo claro abaixo do material) */}
+                    {lines.map((line, idx) => (
+                      <tr
+                        key={line.id || `${r.material_id}-just-${idx}`}
+                        className="bg-background hover:bg-muted/20 transition-colors"
+                      >
+                        <td className="py-1.5 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap pl-6">
+                          ↳ #{idx + 1}
+                        </td>
+                        <td className="py-1.5 px-3 text-[11px] text-muted-foreground truncate max-w-[260px]">
+                          {displayCode} • {r.name}
+                        </td>
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          <ClearableInput
+                            value={line.serial_number}
+                            onChange={(e) =>
+                              updateJustificationLine(r.material_id, idx, {
+                                serial_number: e.target.value,
+                              })
+                            }
+                            onClear={() =>
+                              updateJustificationLine(r.material_id, idx, {
+                                serial_number: "",
+                              })
+                            }
+                            placeholder="Nº Série / ONU..."
+                            className="h-7 text-xs font-mono"
+                          />
+                        </td>
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          <ClearableInput
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={String(line.quantity ?? 1)}
+                            onChange={(e) =>
+                              updateJustificationLine(r.material_id, idx, {
+                                quantity: Math.max(0, Number(e.target.value || 0)),
+                              })
+                            }
+                            className="h-7 text-xs font-mono text-center"
+                          />
+                        </td>
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          <ClearableInput
+                            value={line.protocol}
+                            onChange={(e) =>
+                              updateJustificationLine(r.material_id, idx, {
+                                protocol: e.target.value,
+                              })
+                            }
+                            onClear={() =>
+                              updateJustificationLine(r.material_id, idx, {
+                                protocol: "",
+                              })
+                            }
+                            placeholder="Ex.: 26032026-75905"
+                            className="h-7 text-xs font-mono"
+                          />
+                        </td>
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          <ClearableInput
+                            value={line.work_order_ref}
+                            onChange={(e) =>
+                              updateJustificationLine(r.material_id, idx, {
+                                work_order_ref: e.target.value,
+                              })
+                            }
+                            onClear={() =>
+                              updateJustificationLine(r.material_id, idx, {
+                                work_order_ref: "",
+                              })
+                            }
+                            placeholder="Ex.: ATRIX-264251"
+                            className="h-7 text-xs font-mono"
+                          />
+                        </td>
+                        <td className="py-1.5 px-3 whitespace-nowrap">
+                          <select
+                            value={line.occurrence_type}
+                            onChange={(e) =>
+                              updateJustificationLine(r.material_id, idx, {
+                                occurrence_type: e.target.value,
+                              })
+                            }
+                            aria-label="Tipo da Ocorrência"
+                            className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                          >
+                            {INVENTORY_OCCURRENCE_TYPE_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="py-1.5 px-3">
+                          <ClearableInput
+                            value={line.notes}
+                            onChange={(e) =>
+                              updateJustificationLine(r.material_id, idx, {
+                                notes: e.target.value,
+                              })
+                            }
+                            onClear={() =>
+                              updateJustificationLine(r.material_id, idx, {
+                                notes: "",
+                              })
+                            }
+                            placeholder="Link RFO (https://...) ou observação..."
+                            className="h-7 text-xs"
+                          />
+                        </td>
+                        <td className="py-1.5 px-3 text-center whitespace-nowrap">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() =>
+                              removeJustificationLine(r.material_id, idx)
+                            }
+                            title="Remover linha de justificativa"
+                            className="h-7 w-7 p-0 text-destructive hover:text-destructive"
+                          >
+                            <IconTrash size={14} />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </React.Fragment>
                 );
               })}
             </tbody>

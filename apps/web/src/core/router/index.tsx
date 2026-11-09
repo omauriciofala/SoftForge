@@ -57,10 +57,12 @@ export function updateDocumentFavicon(
 
   if (!bgColor && typeof window !== "undefined") {
     const rootStyle = window.getComputedStyle(document.documentElement);
-    bgColor = formatCssHslVar(rootStyle.getPropertyValue("--primary"), "#066fd1");
+    bgColor =
+      formatCssHslVar(rootStyle.getPropertyValue("--sf-color-primary"), "") ||
+      formatCssHslVar(rootStyle.getPropertyValue("--primary"), "#334155");
     fgColor = formatCssHslVar(rootStyle.getPropertyValue("--primary-foreground"), "#ffffff");
   } else if (!bgColor) {
-    bgColor = "#066fd1";
+    bgColor = "#334155";
   }
 
   let innerSvgContent = `<path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11" />`;

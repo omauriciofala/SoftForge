@@ -477,6 +477,21 @@ class SuprimentosInventoryRequesterBalanceItemInput(BaseModel):
     notes: str | None = None
 
 
+class SuprimentosInventoryJustificationLine(BaseModel):
+    id: str | None = None
+    serial_number: str = ""
+    quantity: float = Field(default=1.0, ge=0.0)
+    protocol: str = ""
+    work_order_ref: str = ""
+    occurrence_type: str = ""
+    notes: str = ""
+
+
+class SuprimentosInventoryJustificationItemInput(BaseModel):
+    material_id: uuid.UUID
+    justifications: list[SuprimentosInventoryJustificationLine] = Field(default_factory=list)
+
+
 class SuprimentosInventoryCreate(BaseModel):
     depot_id: uuid.UUID
     responsible_person_id: uuid.UUID | None = None
@@ -493,6 +508,11 @@ class SuprimentosInventoryUpdateCount(BaseModel):
 
 class SuprimentosInventoryUpdateRequesterBalance(BaseModel):
     items: list[SuprimentosInventoryRequesterBalanceItemInput] = Field(default_factory=list)
+    notes: str | None = None
+
+
+class SuprimentosInventoryUpdateJustifications(BaseModel):
+    items: list[SuprimentosInventoryJustificationItemInput] = Field(default_factory=list)
     notes: str | None = None
 
 
