@@ -60,6 +60,7 @@
 | **Alternador Booleano** | `<Switch />` | Switch moderno acessível (`role="switch"`, `aria-checked`) com suporte a rótulo e descrição lateral. |
 | **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
 | **Formatação Markdown (GFM)** | `<MarkdownRenderer />` (`@/components/ui/markdown-renderer`) | Obrigatório para renderizar respostas de IA (`/inicio`), instruções/notas de tarefas (`/tarefas`), trechos RAG (`/conhecimento`) e documentação técnica. Suporta GFM (títulos, negrito/itálico, listas, tabelas, citações, links seguros e blocos de código com botão `Copiar`) sem `dangerouslySetInnerHTML`. |
+| **Janelas Modais & Modal de Tela Cheia (`100vw × 100vh`)** | `<Modal />` (`@/components/ui/modal`) | Renderizado via React Portal (`createPortal(..., document.body)`) com bloqueio de scroll de fundo, fechamento via tecla `Esc` e tamanhos `sm \| md \| lg \| xl \| full`. O modo `size="full"` abre em **Tela Cheia (`100vw × 100vh`)** ocupando toda a área do navegador (com botão opcional de Restaurar/Maximizar no cabeçalho, `subHeader` fixo para filtros/busca e `footer` fixo), ideal para lançamentos operacionais amplos (ex.: Lançar Contagem em `/app/suprimentos/inventario`) que exigem exibir nomes de materiais em uma única linha sem quebra. |
 
 ---
 
