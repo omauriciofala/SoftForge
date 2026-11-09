@@ -1929,7 +1929,7 @@ export function SuprimentosInventarioView() {
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="py-2.5 px-3 text-left w-36 whitespace-nowrap">
-                  Cód. Material (Solicitante)
+                  CÓDIGO
                 </th>
                 <th className="py-2.5 px-3 text-left min-w-[260px]">
                   Descrição de Material

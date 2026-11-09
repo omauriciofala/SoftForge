@@ -2454,7 +2454,7 @@ class SuprimentosService:
 
         headers = [
             "DESCRIÇÃO DE MATERIAL",
-            "CÓDIGO MATERIAL",
+            "CÓDIGO",
             "Nº SERIE (ONUS)",
             "QTD",
             "PROTOCOLO",
