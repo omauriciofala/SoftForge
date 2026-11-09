@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +12,51 @@ class FolderEffectivePermissions(BaseModel):
     can_delete: bool = True
     can_share: bool = True
     can_manage_acl: bool = False
+
+
+class StorageFilePersonLinkInput(BaseModel):
+    """Entrada para vincular uma Pessoa a um Documento/Arquivo com papel e validade opcionais."""
+
+    person_id: uuid.UUID
+    role_label: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Papel da pessoa no documento (ex: Titular, Contratante, Contratada, Sócio, Testemunha)",
+    )
+    expires_at: date | None = Field(
+        default=None,
+        description="Data opcional de validade/vencimento do documento (YYYY-MM-DD)",
+    )
+    notes: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Observação curta sobre o vínculo",
+    )
+
+
+class StorageFilePersonLinkResponse(BaseModel):
+    """Representação de uma Pessoa vinculada a um Documento/Arquivo."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    file_id: uuid.UUID
+    person_id: uuid.UUID
+    person_code: int | None = None
+    person_name: str
+    person_profile_name: str | None = None
+    person_type: str = "PF"
+    person_doc_num: str | None = None
+    role_label: str | None = None
+    expires_at: date | None = None
+    notes: str | None = None
+    created_at: datetime | None = None
+
+
+class StorageFilePersonsReplaceRequest(BaseModel):
+    """Substitui a lista completa de Pessoas vinculadas a um arquivo (N:N)."""
+
+    links: list[StorageFilePersonLinkInput] = Field(default_factory=list)
 
 
 class StoredFileResponse(BaseModel):
@@ -46,7 +91,12 @@ class StoredFileResponse(BaseModel):
     is_trashed: bool = False
     trashed_at: datetime | None = None
     is_text_editable: bool = False
+    is_spreadsheet_previewable: bool = False
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
+    linked_persons: list[StorageFilePersonLinkResponse] = Field(
+        default_factory=list,
+        description="Lista de Pessoas vinculadas a este documento (N:N enriquecido)",
+    )
 
     download_url: str = Field(description="URL para download ou streaming do arquivo")
     thumbnail_url: str | None = Field(default=None, description="URL da miniatura WebP quando imagem")
@@ -69,6 +119,7 @@ class StoredFileUpdateRequest(BaseModel):
     tags: list[str] | None = None
     metadata_json: dict[str, Any] | None = None
     is_trashed: bool | None = None
+    person_links: list[StorageFilePersonLinkInput] | None = None
 
 
 class StoredFileListResponse(BaseModel):
@@ -191,6 +242,7 @@ class StorageTextFileCreateRequest(BaseModel):
     scope: str = Field(default="shared")
     content_type: str | None = Field(default=None)
     description: str | None = Field(default=None, max_length=500)
+    person_links: list[StorageFilePersonLinkInput] | None = None
 
 
 class StorageTextFileUpdateRequest(BaseModel):
@@ -205,6 +257,30 @@ class StorageTextFileContentResponse(BaseModel):
     content_type: str
     file_size_bytes: int
     content: str
+    host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
+    updated_at: datetime | None = None
+
+
+class StorageSpreadsheetSheetPreview(BaseModel):
+    """Aba (Sheet) de uma planilha com linhas e células extraídas para preview tabular."""
+
+    name: str
+    total_rows: int = 0
+    total_cols: int = 0
+    truncated: bool = False
+    rows: list[list[str]] = Field(default_factory=list)
+
+
+class StorageSpreadsheetPreviewResponse(BaseModel):
+    """Resposta do preview estruturado de arquivos de planilha (.xlsx, .xlsm, .ods, .xls)."""
+
+    file_id: uuid.UUID
+    code: str = Field(default="", description="Código curto do arquivo (ex: ARQ-7F3A)")
+    filename: str
+    content_type: str
+    file_size_bytes: int
+    max_rows_per_sheet: int = 500
+    sheets: list[StorageSpreadsheetSheetPreview] = Field(default_factory=list)
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
     updated_at: datetime | None = None
 
@@ -274,4 +350,102 @@ class StoragePublicShareInfoResponse(BaseModel):
 
 class StorageShareAccessRequest(BaseModel):
     password: str | None = None
+
+
+# =============================================================================
+# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE /var/repo/
+# =============================================================================
+
+
+class StorageRepoBreadcrumbItem(BaseModel):
+    name: str
+    path: str
+
+
+class StorageRepoTreeNode(BaseModel):
+    name: str
+    path: str
+    parent_path: str | None = None
+    subfolders_count: int = 0
+    files_count: int = 0
+    is_symlink: bool = False
+
+
+class StorageRepoFolderItem(BaseModel):
+    name: str
+    path: str
+    parent_path: str | None = None
+    host_path: str
+    subfolders_count: int = 0
+    files_count: int = 0
+    total_bytes: int = 0
+    is_symlink: bool = False
+    updated_at: datetime | None = None
+
+
+class StorageRepoFileItem(BaseModel):
+    code: str = Field(default="", description="Código curto determinístico do arquivo em /var/repo/ (ex: REPO-4A8F)")
+    name: str
+    path: str
+    parent_path: str = ""
+    host_path: str
+    content_type: str
+    file_size_bytes: int
+    is_text_editable: bool = False
+    is_spreadsheet_previewable: bool = False
+    download_url: str
+    updated_at: datetime | None = None
+
+
+class StorageRepoStats(BaseModel):
+    root_path: str = "/var/repo"
+    top_folders_count: int = 0
+    current_folders_count: int = 0
+    current_files_count: int = 0
+    current_total_bytes: int = 0
+
+
+class StorageRepoExplorerResponse(BaseModel):
+    root_path: str = "/var/repo"
+    current_path: str = ""
+    current_name: str = "Servidor (/var/repo)"
+    breadcrumbs: list[StorageRepoBreadcrumbItem] = Field(default_factory=list)
+    effective_permissions: FolderEffectivePermissions = Field(default_factory=FolderEffectivePermissions)
+    folder_tree: list[StorageRepoTreeNode] = Field(default_factory=list)
+    folders: list[StorageRepoFolderItem] = Field(default_factory=list)
+    files: list[StorageRepoFileItem] = Field(default_factory=list)
+    stats: StorageRepoStats = Field(default_factory=StorageRepoStats)
+
+
+class StorageRepoCreateFolderRequest(BaseModel):
+    parent_path: str = Field(default="", max_length=1000)
+    name: str = Field(..., min_length=1, max_length=255)
+
+
+class StorageRepoRenameItemRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1000)
+    new_name: str = Field(..., min_length=1, max_length=255)
+
+
+class StorageRepoTextSaveRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=1000, description="Caminho relativo em /var/repo/ (ou diretório + filename ao criar)")
+    content: str = Field(default="")
+    new_name: str | None = Field(default=None, max_length=255)
+
+
+class StorageRepoTextResponse(BaseModel):
+    code: str
+    name: str
+    path: str
+    host_path: str
+    content_type: str
+    file_size_bytes: int
+    content: str
+    updated_at: datetime | None = None
+
+
+class StorageRepoZipRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list)
+    archive_name: str | None = Field(default="servidor-repo.zip")
+
 

@@ -37,6 +37,7 @@ from src.slices.pessoas.schemas import (
     PessoasPublicRegistrationPayload,
     PessoasPublicRegistrationResponse,
 )
+from src.slices.storage.models import StorageFilePersonLink, StoredFile
 from src.slices.workspaces.models import Workspace
 
 EDUCATION_LEVELS: list[str] = [
@@ -341,6 +342,25 @@ class PessoasService:
                 if pid:
                     fin_counts[pid] = int(cnt)
 
+        # Documentos vinculados por pessoa (StorageFilePersonLink em arquivos ativos)
+        doc_counts: dict[uuid.UUID, int] = {}
+        if person_ids:
+            doc_rows = (
+                await db.execute(
+                    select(StorageFilePersonLink.person_id, func.count(StorageFilePersonLink.id))
+                    .join(StoredFile, StoredFile.id == StorageFilePersonLink.file_id)
+                    .where(
+                        StorageFilePersonLink.workspace_id == workspace_id,
+                        StorageFilePersonLink.person_id.in_(person_ids),
+                        StoredFile.is_trashed.is_(False),
+                    )
+                    .group_by(StorageFilePersonLink.person_id)
+                )
+            ).all()
+            for pid, cnt in doc_rows:
+                if pid:
+                    doc_counts[pid] = int(cnt)
+
         result: list[PessoasPersonRead] = []
         for p in persons:
             dto = PessoasPersonRead.model_validate(p)
@@ -349,6 +369,7 @@ class PessoasService:
             dto.group_ids = [g.id for g in p_groups]
             dto.whatsapp_contact_name = wa_names.get(p.whatsapp_contact_id) if p.whatsapp_contact_id else None
             dto.financial_entries_count = fin_counts.get(p.financas_party_id, 0) if p.financas_party_id else 0
+            dto.documents_count = doc_counts.get(p.id, 0)
             result.append(dto)
         return result
 
@@ -698,6 +719,24 @@ class PessoasService:
                 )
             )
 
+        docs_count = int(
+            await db.scalar(
+                select(func.count(StorageFilePersonLink.id)).where(
+                    StorageFilePersonLink.workspace_id == workspace_id,
+                    StorageFilePersonLink.person_id == person.id,
+                )
+            )
+            or 0
+        )
+        if docs_count > 0:
+            movable.append(
+                PessoasDependencyItem(
+                    key="storage_files",
+                    label=f"Documentos e Arquivos vinculados ({docs_count} arquivo(s) em Arquivos)",
+                    count=docs_count,
+                )
+            )
+
         movable.append(
             PessoasDependencyItem(
                 key="roles",
@@ -878,6 +917,39 @@ class PessoasService:
                     )
                     moved_groups += 1
                 await db.delete(sl)
+
+        if "storage_files" in payload.move_keys or "roles" in payload.move_keys:
+            source_file_links = (
+                await db.scalars(
+                    select(StorageFilePersonLink).where(
+                        StorageFilePersonLink.workspace_id == workspace_id,
+                        StorageFilePersonLink.person_id == source.id,
+                    )
+                )
+            ).all()
+            target_file_links = (
+                await db.scalars(
+                    select(StorageFilePersonLink).where(
+                        StorageFilePersonLink.workspace_id == workspace_id,
+                        StorageFilePersonLink.person_id == target.id,
+                    )
+                )
+            ).all()
+            target_fids = {tl.file_id for tl in target_file_links}
+            for sfl in source_file_links:
+                if sfl.file_id not in target_fids:
+                    db.add(
+                        StorageFilePersonLink(
+                            workspace_id=workspace_id,
+                            file_id=sfl.file_id,
+                            person_id=target.id,
+                            role_label=sfl.role_label,
+                            expires_at=sfl.expires_at,
+                            notes=sfl.notes,
+                            created_by_user_id=sfl.created_by_user_id,
+                        )
+                    )
+                await db.delete(sfl)
 
         source_trashed = False
         if payload.trash_source and not source.is_trashed:

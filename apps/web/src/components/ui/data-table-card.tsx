@@ -159,17 +159,20 @@ function inspectAndTransformNode(
       usedIds.add(baseId);
 
       const isActionCol =
-        Boolean(th.props["data-col-locked"]) ||
         baseId === "acoes" ||
         label.toLowerCase() === "ações" ||
         label.toLowerCase() === "acoes";
+      const isLockedCol =
+        Boolean(th.props["data-col-locked"]) ||
+        isActionCol ||
+        baseId === "selecao";
       const defaultVisible = th.props["data-col-default-visible"] !== false;
 
       return {
         id: baseId,
         label,
-        visible: isActionCol ? true : defaultVisible,
-        locked: isActionCol,
+        visible: isLockedCol ? true : defaultVisible,
+        locked: isLockedCol,
         defaultVisible,
         originalIndex: idx,
       };
@@ -215,7 +218,11 @@ function inspectAndTransformNode(
     const renderThCell = (origIdx: number) => {
       const th = thNodes[origIdx];
       const meta = discovered[origIdx];
-      if (!meta?.locked) {
+      const isActionHeader =
+        meta?.id === "acoes" ||
+        meta?.label.toLowerCase() === "ações" ||
+        meta?.label.toLowerCase() === "acoes";
+      if (!isActionHeader) {
         return th;
       }
       return React.cloneElement(

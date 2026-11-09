@@ -550,6 +550,39 @@ function getDefaultServerRepositoryPath(): string {
   return "/var/repo/dev-softforge.redepronta.com/uploads";
 }
 
+export function getDefaultTerminalCwd(): string {
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    const host = window.location.hostname.trim().toLowerCase();
+    if (host && host !== "localhost" && host !== "127.0.0.1") {
+      return `/var/www/${host}`;
+    }
+  }
+  return "/var/www/dev-softforge.redepronta.com";
+}
+
+const TERMINAL_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
+  {
+    key: "default_cwd",
+    label: "Diretório Padrão de Inicialização (cwd)",
+    description:
+      "Diretório físico no host (agy1) onde este terminal inicia por padrão ao abrir o menu.",
+    type: "text",
+    defaultValue: getDefaultTerminalCwd(),
+  },
+];
+
+const AGY_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
+  ...TERMINAL_SLICE_PRESET_FIELDS,
+  {
+    key: "skip_permissions",
+    label: "Iniciar com 'agy --dangerously-skip-permissions'",
+    description:
+      "Aprova automaticamente execuções de ferramentas na sessão interativa do Antigravity CLI.",
+    type: "boolean",
+    defaultValue: true,
+  },
+];
+
 const STORAGE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
   {
     key: "server_repository_path",
@@ -681,10 +714,17 @@ const SLICE_PARAM_PRESETS: Record<string, SliceParamPresetField[]> = {
     },
   ],
   storage: STORAGE_SLICE_PRESET_FIELDS,
+  arquivos_inicio: STORAGE_SLICE_PRESET_FIELDS,
   arquivos_pessoais: STORAGE_SLICE_PRESET_FIELDS,
+  arquivos_repo: STORAGE_SLICE_PRESET_FIELDS,
   arquivos_modulos: STORAGE_SLICE_PRESET_FIELDS,
   arquivos_links: STORAGE_SLICE_PRESET_FIELDS,
   arquivos_lixeira: STORAGE_SLICE_PRESET_FIELDS,
+  terminal: TERMINAL_SLICE_PRESET_FIELDS,
+  terminal_hermes: TERMINAL_SLICE_PRESET_FIELDS,
+  terminal_agy: AGY_SLICE_PRESET_FIELDS,
+  terminal_comandos: TERMINAL_SLICE_PRESET_FIELDS,
+  terminal_perfis: TERMINAL_SLICE_PRESET_FIELDS,
 };
 
 function slugifyIdentifier(raw: string): string {
@@ -1010,6 +1050,12 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const isSuprimentosSlice = sliceId.startsWith("suprimentos_");
   const isTicketsSlice = sliceId.startsWith("tickets_");
   const isArquivosSlice = sliceId === "storage" || sliceId.startsWith("arquivos_");
+  const isTerminalSlice = sliceId === "terminal" || sliceId.startsWith("terminal_");
+  const resolvedTerminalDefaultCwd = String(
+    customParams.default_cwd || getDefaultTerminalCwd()
+  )
+    .trim()
+    .replace(/\/+$/, "");
   const resolvedServerRepoPath = String(
     customParams.server_repository_path || getDefaultServerRepositoryPath()
   )
@@ -1188,6 +1234,70 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                   <div className="pt-1 flex items-center justify-between gap-2">
                     <span className="text-[10px] text-muted-foreground">
                       Sincronizado em /var/repo/
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveModal({ kind: "parameters" })}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+                    >
+                      <span>Alterar nos Parâmetros</span>
+                      <IconChevronRight size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* BLOCO 0-B: DIRETÓRIO PADRÃO DO TERMINAL NO SERVIDOR (MÓDULOS DE TERMINAL) */}
+            {isTerminalSlice && (
+              <div className="space-y-2">
+                <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                  <IconServer size={13} className="text-primary" />
+                  <span>Diretório Padrão no Servidor (agy1)</span>
+                </div>
+
+                <div className="rounded-lg border border-border bg-background p-3 space-y-2.5 shadow-2xs">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-foreground">
+                        Diretório de Inicialização (`default_cwd`)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyServerPath(
+                            resolvedTerminalDefaultCwd,
+                            "Diretório padrão do terminal"
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
+                        title="Copiar diretório padrão no servidor"
+                      >
+                        <IconCopy size={12} />
+                        <span>Copiar</span>
+                      </button>
+                    </div>
+                    <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-foreground break-all select-all">
+                      {resolvedTerminalDefaultCwd}
+                    </div>
+                  </div>
+
+                  {sliceId === "terminal_agy" && (
+                    <div className="space-y-1 pt-1 border-t border-border/60">
+                      <span className="text-[11px] font-semibold text-foreground block">
+                        Comando de Inicialização do Agy
+                      </span>
+                      <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-primary break-all select-all">
+                        {customParams.skip_permissions !== false
+                          ? "agy --dangerously-skip-permissions"
+                          : "agy"}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-1 flex items-center justify-between gap-2 border-t border-border/60">
+                    <span className="text-[10px] text-muted-foreground">
+                      Raiz do sistema SoftForge
                     </span>
                     <button
                       type="button"

@@ -20,9 +20,10 @@ O SoftForge é um framework **AI-Native** operado por humanos e agentes autônom
    - **`Change-log.md`**: Registro por versão SemVer (`vX.Y.Z`) + seção `## 🚧 [Em Homologação — DEV]`.
 
 2. **No Repositório de Código (`/var/www/dev-<dominio>/`):**
-   - **`apps/api/openapi.json`**: Exportado automaticamente via `python tools/scripts/export_openapi.py` (com `Field(description="...")` claros nos schemas Pydantic).
-   - **`docs/pt-br/`**: Guias técnicos do projeto em **Português (PT-BR)** como idioma padrão (a tradução em `docs/en/` é opcional e só deve ser atualizada quando solicitada).
+   - **`apps/api/openapi.json`**: Exportado automaticamente via `python3 tools/scripts/export_openapi.py` (com `Field(description="...")` claros nos schemas Pydantic).
+   - **`docs/pt-br/*.md` e Portal `/docs/*` (`apps/web/src/features/docs/docsData.ts`)**: Guias técnicos do projeto em **Português (PT-BR)** como idioma padrão (e `docs/en/*.md` quando aplicável). Sempre que criar ou evoluir uma fatia, atualize `docs/pt-br/` e execute `python3 tools/scripts/sync_docs_portal.py` (também executado automaticamente pelo `python3 tools/scripts/verify.py`) para sincronizar a rota `/docs/inicio-rapido` na SPA React.
    - **Build estático da documentação (Linux/Debian):**
      ```bash
+     python3 tools/scripts/sync_docs_portal.py
      cd docs && npx vitepress build
      ```

@@ -3,6 +3,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TerminalProfileType = Literal["hermes", "agy", "host_bash", "container_shell"]
+TerminalSnippetCategory = Literal[
+    "guardrails", "docker", "git", "servidor", "obsidian", "custom"
+]
 
 
 class TerminalProfileInfo(BaseModel):
@@ -41,11 +44,28 @@ class TerminalSessionCreateRequest(BaseModel):
     )
     cols: int = Field(default=120, ge=20, le=500, description="Largura inicial em colunas")
     rows: int = Field(default=34, ge=5, le=200, description="Altura inicial em linhas")
+    skip_permissions: bool = Field(
+        default=True,
+        description="Quando verdadeiro no perfil 'agy', inicia com 'agy --dangerously-skip-permissions'",
+    )
 
 
 class TerminalResizeRequest(BaseModel):
     cols: int = Field(..., ge=20, le=500, description="Nova largura em colunas")
     rows: int = Field(..., ge=5, le=200, description="Nova altura em linhas")
+
+
+class TerminalSessionInputRequest(BaseModel):
+    data: str = Field(
+        ...,
+        min_length=1,
+        max_length=16384,
+        description="Comando ou texto a ser enviado ao stdin da sessão PTY",
+    )
+    append_newline: bool = Field(
+        default=True,
+        description="Se verdadeiro, acrescenta quebra de linha (Enter) para executar imediatamente",
+    )
 
 
 class TerminalSessionResponse(BaseModel):
@@ -71,3 +91,64 @@ class TerminalSessionResponse(BaseModel):
 
 class TerminalSessionListResponse(BaseModel):
     items: list[TerminalSessionResponse] = Field(..., description="Sessões PTY ativas no workspace")
+
+
+class TerminalSnippetItem(BaseModel):
+    id: str = Field(..., description="Identificador único do snippet de comando")
+    workspace_id: str = Field(..., description="UUID do workspace proprietário (ou 'builtin')")
+    title: str = Field(..., description="Título curto do comando rápido")
+    command: str = Field(..., description="Comando shell ou instrução TUI a ser enviado ao PTY")
+    description: str = Field(default="", description="Explicação operacional do comando")
+    category: TerminalSnippetCategory = Field(
+        default="custom", description="Categoria operacional do snippet"
+    )
+    target_profile: TerminalProfileType = Field(
+        default="host_bash", description="Perfil recomendado ao iniciar nova sessão para o comando"
+    )
+    cwd: str | None = Field(
+        default=None, description="Diretório de trabalho sugerido ao iniciar sessão"
+    )
+    auto_execute: bool = Field(
+        default=True,
+        description="Se verdadeiro, executa imediatamente com Enter; se falso, apenas insere no prompt",
+    )
+    is_builtin: bool = Field(
+        default=False, description="Indica se faz parte da biblioteca operacional nativa do SoftForge"
+    )
+    created_at: float = Field(..., description="Timestamp Unix de criação")
+
+
+class TerminalSnippetCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=100, description="Título do snippet")
+    command: str = Field(..., min_length=1, max_length=4000, description="Linha de comando")
+    description: str = Field(
+        default="", max_length=300, description="Descrição opcional do comando"
+    )
+    category: TerminalSnippetCategory = Field(
+        default="custom", description="Categoria do comando rápido"
+    )
+    target_profile: TerminalProfileType = Field(
+        default="host_bash", description="Perfil recomendado"
+    )
+    cwd: str | None = Field(
+        default=None, max_length=255, description="Diretório inicial opcional"
+    )
+    auto_execute: bool = Field(
+        default=True, description="Executar imediatamente ao disparar (com Enter)"
+    )
+
+
+class TerminalSnippetUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    command: str | None = Field(default=None, min_length=1, max_length=4000)
+    description: str | None = Field(default=None, max_length=300)
+    category: TerminalSnippetCategory | None = Field(default=None)
+    target_profile: TerminalProfileType | None = Field(default=None)
+    cwd: str | None = Field(default=None, max_length=255)
+    auto_execute: bool | None = Field(default=None)
+
+
+class TerminalSnippetListResponse(BaseModel):
+    items: list[TerminalSnippetItem] = Field(
+        ..., description="Catálogo consolidado de comandos rápidos (nativos + customizados do workspace)"
+    )

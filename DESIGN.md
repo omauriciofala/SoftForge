@@ -65,8 +65,9 @@
 
 ## 4. Botões, Ações e Menu Kebab (`<ActionMenu />`)
 
-1. **Hierarquia de Botões (`<Button />`):**
-   - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda (`<IconPlus size={16} /> Novo Registro`).
+1. **Hierarquia de Botões (`<Button />`) e Regra de Uma Única Palavra (Zero Redundância):**
+   - **Prioridade para Uma Única Palavra em Botões e Ações:** Rótulos de `<Button />` e `<ActionMenuItem />` devem priorizar **apenas uma palavra concisa** (ex.: `Recortar`, `Girar`, `Original`, `Aplicar`, `Cancelar`, `Salvar`, `Excluir`, `Renomear`, `Baixar`, `Copiar`, `Substituir`, `Visualizar`, `Editar`, `Compartilhar`, `Duplicar`, `Mover`, `Restaurar`). **É estritamente proibido** adicionar traduções/atalhos redundantes entre parênteses (`Recortar (Crop)`, `Original (Esc)`), barras duplas (`Visualizar / Detalhes`, `Editar Texto / Código`) ou repetir o substantivo óbvio (`Substituir Arquivo`, `Aplicar Recorte`, `Renomear Pasta`).
+   - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
    - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
 2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
    - Botão quadrado `32x32px` (`h-8 w-8`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
@@ -83,7 +84,7 @@
      - O botão para colapsar/expandir a Sidebar Principal (`softforge_primary_sidebar_collapsed`) fica no início da **Topbar** (à esquerda do Breadcrumb). O Breadcrumb da Topbar só exibe o nome do Workspace quando a Sidebar Principal está colapsada (evitando repetir o nome já visível no seletor da Sidebar).
      - A **Sub-Sidebar (`<SecondarySidebar />` e Sub-Sidebar do `/inicio`)** é **sempre fixa (`w-56` / `w-60`), sem botão de recolher, sem cabeçalho redundante de título/ícone/slug (`/inicio • 0 salvas`) e sem rodapé de URL (`/tarefas/todas`)**, iniciando diretamente na ação/busca do topo e lista de itens.
      - No bloco direito da Topbar fica o **Menu de Apps (`<AppLauncher />`)** acionado pelo ícone de ladrilho (`IconGridDots` ou `Ctrl+K` / `⌘K`).
-     - **Hierarquia em 2 Níveis (`App` vs `Slice`):** O `<AppLauncher />` exibe na grade visual de 3 colunas os **Aplicativos Macro (`APP_CATALOG`, ex.: `SoftForge` e `Conversa`)**, que abrem em **nova aba (`target="_blank"`)** na rota dedicada `/app/<app_slug>/<slice_slug>` (ou `/<slice_slug>` para o App `core`), enquanto a busca `Ctrl+K` pesquisa globalmente tanto Apps quanto Slices internos. A Sidebar Principal exibe no Brand Header (`h-14`) a identidade do App ativo e lista **exclusivamente os Slices pertencentes àquele App (`appId`)**, compartilhando Login, Workspace, Tema e RBAC central (`/equipe`).
+     - **Hierarquia em 2 Níveis (`App` vs `Slice`):** O `<AppLauncher />` exibe na grade visual de 4 colunas os **Aplicativos Macro (`APP_CATALOG`, ex.: `SoftForge`, `Conversa`, `Terminal`)**, que abrem em **nova aba (`target="_blank"`)** na rota dedicada `/app/<app_slug>/<slice_slug>` (ou `/<slice_slug>` para o App `core`), enquanto a busca `Ctrl+K` pesquisa globalmente tanto Apps quanto Slices internos. A Sidebar Principal exibe no Brand Header (`h-14`) a identidade do App ativo e lista **exclusivamente os Slices pertencentes àquele App (`appId`)**, compartilhando Login, Workspace, Tema e RBAC central (`/equipe`).
    - **Regra Pétrea de Minimalismo ("1 Função = 1 Lugar"):** É estritamente proibido duplicar o mesmo botão ou ação em dois lugares da mesma tela (ex.: proibido colocar `+ Nova Conversa` ou `Configurar IA` na Sub-Sidebar e repetir no `<PageHeader />`; proibido colocar `Atualizar` no `<PageHeader />` e repetir no Kebab de `<ListingFilters />`).
    - **Acomodação Vertical Responsiva Sem Scroll & Zero Badges:** Tanto a Sidebar Principal quanto a Sub-Sidebar possuem densidade vertical adaptativa (`[@media(max-height:860px)]:py-1`) para caberem 100% na altura disponível sem barra de rolagem e **nunca utilizam Badges** nos itens de navegação.
    - Qualquer fatia vertical ativa a Sub-Sidebar declarando `subNav: SubNavGroup[]` em seu `FEATURE_META`.
@@ -138,9 +139,10 @@
    - Ao clicar no botão Kebab (`<ActionMenu />`) de qualquer linha, o `<ActionMenu />` marca automaticamente a `<tr>` com `data-row-active="true"`, destacando toda a linha em **amarelo suave** (`rgba(254, 243, 199, 0.85)` no modo claro / `rgba(120, 53, 15, 0.4)` no modo escuro) para posicionar o operador na leitura simples da tela.
 3. **Rodapé de Paginação Externo ao Card da Tabela:**
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
-4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`):**
-   - Na extremidade direita da barra de filtros (`<ListingFilters />`), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
-   - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo a coluna `Ações` travada, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
+4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`) — Obrigatório em Toda Grid:**
+   - **REGRA PÉTREA:** Toda grade/tabela de listagem em `apps/web/src/features/` **DEVE** ser encapsulada em `<DataTableCard />` e expor obrigatoriamente o `<ColumnSelector />` (via `<ListingFilters />` ou diretamente na barra de ações/filtros acima da tabela).
+   - Na extremidade direita da barra de filtros (`<ListingFilters />` ou barra de ferramentas da seção), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
+   - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo as colunas fixas (`Ações` / `Seleção`) travadas, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
 5. **Estado Vazio (`<EmptyState />`):**
    - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
 
@@ -152,7 +154,7 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Todos os botões, cards e inputs respeitam `--sf-radius` e `--sf-color-primary` sem cores hardcoded?
 - [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
-- [ ] Listagens utilizam `<ListingHeader />` + `<ListingFilters />` + `<DataTableCard />` com paginação externa?
+- [ ] Listagens e grids utilizam obrigatoriamente `<DataTableCard />` + `<ColumnSelector />` (ou `<ListingFilters />`) para exibir e ordenar colunas, com paginação externa?
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?

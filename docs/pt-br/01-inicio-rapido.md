@@ -1,89 +1,81 @@
 # Guia de Início Rápido (Quickstart)
 
-> **SoftForge** — Framework Fullstack AI-Native  
-> *Comece do zero ao seu primeiro módulo funcional em poucos minutos.*
+> **SoftForge v1.0+** — Framework Fullstack AI-Native & Plataforma Modular Multi-App  
+> *Do zero à sua primeira fatia vertical auto-descoberta, auditada em Rust e integrada ao MCP em poucos minutos.*
 
 ---
 
-## 1. Pré-requisitos
-Antes de iniciar, certifique-se de ter instalado em sua máquina ou ambiente de desenvolvimento:
-- **Python 3.12 ou superior** (com `pip` ou `uv`)
-- **Node.js 20+** (com `npm` ou `pnpm`)
-- **Docker e Docker Compose** (opcional para desenvolvimento local com SQLite, obrigatório para paridade total com PostgreSQL)
+## 1. Visão Geral e Pré-requisitos
+
+O **SoftForge** é um ecossistema Fullstack **AI-Native** construído sobre **Vertical Slice Architecture** (Fatias Verticais Autônomas), projetado para ser operado em paridade por desenvolvedores humanos e agentes autônomos (**Antigravity CLI (`agy`)** e **Hermes Agent**).
+
+Antes de iniciar, certifique-se de possuir no ambiente:
+- **Python 3.12+** (FastAPI, SQLAlchemy 2.0 Async, Pydantic v2, Alembic)
+- **Node.js 20+** (React 18, Vite, TypeScript, Tailwind CSS, TanStack Query, `@xterm/xterm`)
+- **PostgreSQL 16 + `pgvector`** (produção/homologação via Docker) ou **SQLite in-memory** (execução instantânea de testes)
+- **Rust CLI (`sf`)**: binário nativo em `tools/sf-cli/target/release/sf` para auditoria estática de Design System e fatias em `< 5ms`
 
 ---
 
-## 2. Passo a Passo Inicial
+## 2. Ambientes e Fluxo `Dev-First` no Servidor `agy1`
 
-### Passo 1: Configurar Variáveis de Ambiente
-Na raiz do repositório, copie o arquivo de exemplo para criar seu `.env`:
+No servidor `agy1`, o SoftForge opera com separação estrita entre **Desenvolvimento (`dev`)** e **Produção (`main`)**:
+
+| Ambiente | URL Pública | Diretório no Servidor | Acervo Persistente (`/var/repo/`) |
+| :--- | :--- | :--- | :--- |
+| **Desenvolvimento (DEV)** | `https://dev-softforge.redepronta.com` | `/var/www/dev-softforge.redepronta.com` | `/var/repo/dev-softforge.redepronta.com` |
+| **Produção (PROD)** | `https://softforge.redepronta.com` | `/var/www/softforge.redepronta.com` | `/var/repo/softforge.redepronta.com` |
+
+### Subindo ou Atualizando o Ambiente Local / Docker
 ```bash
+# 1. Configurar variáveis de ambiente (apenas na 1ª vez):
 cp .env.example .env
+
+# 2. Subir containers de desenvolvimento:
+docker compose up -d
 ```
-Os valores padrão já estão pré-configurados para desenvolvimento local imediato.
-
-### Passo 2: Inicializar o Backend
-Crie o ambiente virtual Python e instale as dependências:
-```bash
-# Na raiz do projeto:
-python -m venv apps/api/.venv
-
-# No Windows:
-.\apps\api\.venv\Scripts\python.exe -m pip install -e "apps/api[dev]"
-
-# No Linux/macOS:
-./apps/api/.venv/bin/python -m pip install -e "apps/api[dev]"
-```
-
-### Passo 3: Inicializar o Frontend
-```bash
-cd apps/web
-npm install
-npm run dev
-```
-
-O frontend estará disponível em: **[http://localhost:5173](http://localhost:5173)**  
-A documentação interativa Swagger da API: **[http://localhost:8000/docs](http://localhost:8000/docs)**
 
 ---
 
-## 3. Subindo com Docker (Recomendado)
-Se tiver o Docker instalado, você pode rodar toda a stack com um único comando:
+## 3. Criando uma Nova Fatia Vertical em 2 Minutos (Auto-Descoberta)
+
+No SoftForge, **você não precisa editar arquivos centrais de rotas** (`main.py` ou `DashboardLayout.tsx`). Tanto o backend quanto o frontend descobrem novas fatias automaticamente:
+
+1. **Gerar o esqueleto da fatia:**
 ```bash
-make up
-# ou: docker compose up -d
+python3 tools/scripts/slice_scaffold.py --name contracts
 ```
-Isso iniciará:
-- **Banco de Dados:** PostgreSQL 16 na porta `5432`
-- **Backend API:** FastAPI na porta `8000`
-- **Frontend SPA:** React na porta `5173`
+
+Isso cria a estrutura completa em `apps/api/src/slices/contracts/`:
+- `models.py` — Tabelas SQLAlchemy 2.0 Async (descobertas automaticamente por `src/core/discovery.py`)
+- `schemas.py` — Contratos OpenAPI 3.1 & DTOs Pydantic v2
+- `service.py` — Regras de negócio puras e isoladas por `workspace_id`
+- `router.py` — Rotas HTTP com RBAC declarativo (`require_workspace_role`)
+- `mcp.py` — *(Opcional)* Tools MCP auto-descobertas pelo Servidor MCP Nativo (`/mcp`)
+- `tests/test_contracts_slice.py` — Testes de integração isolados em memória
+
+2. **Criar a View no Frontend (`apps/web/src/features/<fatia>/*View.tsx`):**
+Qualquer componente exportando `FEATURE_META` em `apps/web/src/features/<fatia>/*View.tsx` é registrado automaticamente no menu lateral e no roteador por `apps/web/src/features/registry.tsx` (`import.meta.glob`).
+
+3. **Rodar o Pipeline Determinístico de Guardrails (`verify.py`):**
+```bash
+./tools/sf-cli/target/release/sf audit-design
+python3 tools/scripts/verify.py
+```
+
+O `verify.py` executa em sequência:
+- **Auditoria Estática em Rust (`sf audit-design`)** em `< 5ms` (valida conformidade com `DESIGN.md` e estrutura das fatias)
+- **Sincronização do Portal `/docs/*` (`sync_docs_portal.py`)** a partir de `docs/pt-br/*.md` e `docs/en/*.md`
+- **Exportação a frio do OpenAPI 3.1 (`export_openapi.py`)**
+- **Testes de Integração do Backend (`pytest`) e Ferramentas (`tools/tests`)**
+- **Validação DDL de Migrações Alembic (`migrate.py sql`)**
+- **Linters e Typecheck (`ruff`, `tsc`, `eslint`, `vitest`)**
 
 ---
 
-## 4. Criando sua Primeira Fatia em 2 Minutos
+## 4. Ecossistema de Aplicativos e Fatias Nativas
 
-O SoftForge possui um gerador automatizado de fatias verticais para você ou seu agente de IA:
-```bash
-python tools/scripts/slice_scaffold.py --name invoices
-```
-
-Esse comando cria instantaneamente:
-- `apps/api/src/slices/invoices/schemas.py` (Contratos Pydantic v2)
-- `apps/api/src/slices/invoices/models.py` (Tabelas do banco com SQLAlchemy 2.0 Async)
-- `apps/api/src/slices/invoices/service.py` (Lógica de negócio e CRUD)
-- `apps/api/src/slices/invoices/router.py` (Rotas HTTP documentadas)
-- `apps/api/src/slices/invoices/tests/` (Testes automatizados com banco isolado em memória)
-
-Para ativar a nova fatia na API:
-1. Abra `apps/api/src/main.py`.
-2. Adicione:
-```python
-from src.slices.invoices.router import router as invoices_router
-app.include_router(invoices_router, prefix=settings.API_V1_STR)
-```
-3. Exporte a especificação atualizada e execute a verificação:
-```bash
-python tools/scripts/export_openapi.py
-python tools/scripts/verify.py
-```
-Pronto! Seu novo módulo está 100% tipado, testado e documentado!
+O SoftForge já entrega prontos para uso:
+- **Core & Governança IA:** Multi-Workspaces & RBAC (`/membros`), Tarefas de Desenvolvimento (`/tarefas/todas` + `dev_tasks.py`), Servidor MCP Nativo (`/mcp`), Terminal Web PTY (`/terminal` com **Hermes TUI** e **Antigravity CLI `agy`**), Base de Conhecimento Vetorial (`/conhecimento` com `pgvector`), Design System Tabler (`/design-system`), Aparência White-Label (`/temas` e `/empresa`) e Auditoria Flight Recorder (`/auditoria`).
+- **App `Arquivos` (`/app/arquivos/inicio`):** Gerenciador completo de arquivos e pastas estilo FileBrowser Quantum + Obsidian (`Meus Arquivos`, `Compartilhados`, `Anexos de Módulos`, `Links Externos`, `Lixeira`), código curto **`ARQ-XXXX`** para agentes MCP e pipeline WebP + Crop.
+- **Apps de Negócio (ERP & CRM):** **Pessoas** (`/app/pessoas/*`), **Suprimentos & Estoque P1/P2/P3** (`/app/suprimentos/*`), **Finanças** (`/app/financas/*`), **Atendimento & Chamados** (`/app/tickets/*`), **Conversa Omnichannel** (`/app/conversa/*`) e **Chat IA** (`/app/chat-ia/*`).

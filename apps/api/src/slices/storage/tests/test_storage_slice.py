@@ -1,5 +1,7 @@
+import io
 import struct
 import uuid
+import zipfile
 import zlib
 
 import pytest
@@ -481,4 +483,408 @@ async def test_filebrowser_quantum_folders_acls_text_editor_zip_and_shares(
     )
     assert restore_resp.status_code == 200
     assert restore_resp.json()["affected_files"] == 1
+
+
+@pytest.mark.asyncio
+async def test_storage_file_person_links_nn_and_privacy_scope(
+    client: AsyncClient,
+) -> None:
+    """Valida vínculo N:N de documentos (Meus Arquivos e Compartilhados) a Pessoas, filtro por pessoa e privacidade personal vs shared."""
+    email_owner = f"doc_owner_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email_owner, "password": "Password123!", "full_name": "Owner User"},
+    )
+    login_owner = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email_owner, "password": "Password123!"},
+    )
+    headers_owner = {"Authorization": f"Bearer {login_owner.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Docs Pessoas WS", "slug": f"docs-pessoas-{uuid.uuid4().hex[:6]}"},
+        headers=headers_owner,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Cadastra duas pessoas (Cliente PF e Fornecedor PJ)
+    p1_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "João da Silva Contratante",
+            "person_type": "PF",
+            "doc_num": "12345678909",
+            "is_customer": True,
+        },
+        headers=headers_owner,
+    )
+    assert p1_resp.status_code in (200, 201)
+    p1_id = p1_resp.json()["id"]
+
+    p2_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Construtora Alfa LTDA",
+            "person_type": "PJ",
+            "doc_num": "11222333000181",
+            "is_supplier": True,
+        },
+        headers=headers_owner,
+    )
+    assert p2_resp.status_code in (200, 201)
+    p2_id = p2_resp.json()["id"]
+
+    # 2. Cria um documento em Meus Arquivos (scope="personal")
+    doc_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/files/text",
+        json={
+            "filename": "contrato-prestacao-servicos.md",
+            "content": "# Contrato de Prestação de Serviços\nCláusula 1...",
+            "scope": "personal",
+        },
+        headers=headers_owner,
+    )
+    assert doc_create.status_code == 201
+    file_id = doc_create.json()["id"]
+    assert doc_create.json()["scope"] == "personal"
+
+    # 3. Vincula o documento simultaneamente às 2 pessoas (N:N) com papéis e validade
+    link_resp = await client.put(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/persons",
+        json={
+            "links": [
+                {
+                    "person_id": p1_id,
+                    "role_label": "Contratante",
+                    "expires_at": "2027-12-31",
+                },
+                {
+                    "person_id": p2_id,
+                    "role_label": "Contratada",
+                    "expires_at": "2027-12-31",
+                },
+            ]
+        },
+        headers=headers_owner,
+    )
+    assert link_resp.status_code == 200
+    linked_data = link_resp.json()
+    assert linked_data["scope"] == "personal"
+    assert len(linked_data["linked_persons"]) == 2
+    roles_by_person = {
+        lp["person_id"]: (lp["role_label"], lp["expires_at"])
+        for lp in linked_data["linked_persons"]
+    }
+    assert roles_by_person[p1_id] == ("Contratante", "2027-12-31")
+    assert roles_by_person[p2_id] == ("Contratada", "2027-12-31")
+
+    # 4. Verifica que o documento permanece em Meus Arquivos (scope=personal) e filtra por person_id
+    exp_personal = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "personal", "person_id": p1_id},
+        headers=headers_owner,
+    )
+    assert exp_personal.status_code == 200
+    assert any(f["id"] == file_id for f in exp_personal.json()["files"])
+
+    # 5. Verifica que o documento aparece na aba Documentos da Pessoa 1 e da Pessoa 2 para o dono
+    p1_files = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/persons/{p1_id}/files",
+        headers=headers_owner,
+    )
+    assert p1_files.status_code == 200
+    assert len(p1_files.json()) == 1
+    assert p1_files.json()[0]["id"] == file_id
+
+    # 6. Desvincula a Pessoa 2 e confirma que a Pessoa 1 permanece vinculada
+    del_resp = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/persons/{p2_id}",
+        headers=headers_owner,
+    )
+    assert del_resp.status_code == 200
+    assert len(del_resp.json()["linked_persons"]) == 1
+    assert del_resp.json()["linked_persons"][0]["person_id"] == p1_id
+
+
+def _make_sample_xlsx_bytes() -> bytes:
+    """Gera um arquivo .xlsx (OpenXML ZIP) válido com duas abas, sharedStrings, datas e números."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "xl/workbook.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                      xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+              <sheets>
+                <sheet name="Inventario_B2B" sheetId="1" r:id="rId1"/>
+                <sheet name="Resumo" sheetId="2" r:id="rId2"/>
+              </sheets>
+            </workbook>""",
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>
+              <Relationship Id="rId2" Type="worksheet" Target="worksheets/sheet2.xml"/>
+            </Relationships>""",
+        )
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="5" uniqueCount="5">
+              <si><t>Codigo</t></si>
+              <si><t>Equipamento</t></si>
+              <si><t>Quantidade</t></si>
+              <si><t>Data Contagem</t></si>
+              <si><r><t>ONU </t></r><r><t>Fibra GPON</t></r></si>
+            </sst>""",
+        )
+        zf.writestr(
+            "xl/styles.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <cellXfs count="2">
+                <xf numFmtId="0"/>
+                <xf numFmtId="14"/>
+              </cellXfs>
+            </styleSheet>""",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="s"><v>0</v></c>
+                  <c r="B1" t="s"><v>1</v></c>
+                  <c r="C1" t="s"><v>2</v></c>
+                  <c r="D1" t="s"><v>3</v></c>
+                </row>
+                <row r="2">
+                  <c r="A2" t="inlineStr"><is><t>TEC32-P00306</t></is></c>
+                  <c r="B2" t="s"><v>4</v></c>
+                  <c r="C2" t="n"><v>42.0</v></c>
+                  <c r="D2" t="n" s="1"><v>46273</v></c>
+                </row>
+              </sheetData>
+            </worksheet>""",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet2.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+              <sheetData>
+                <row r="1">
+                  <c r="A1" t="inlineStr"><is><t>Total Itens</t></is></c>
+                  <c r="B1" t="n"><v>42</v></c>
+                </row>
+              </sheetData>
+            </worksheet>""",
+        )
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_storage_spreadsheet_xlsx_preview_and_upload_preview(
+    client: AsyncClient,
+) -> None:
+    """Valida upload e preview tabular de arquivos .xlsx (salvos em Meus Arquivos e preview em memória)."""
+    email = f"xlsx_user_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Xlsx User"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Xlsx Workspace", "slug": f"xlsx-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    xlsx_bytes = _make_sample_xlsx_bytes()
+    mime_xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    # 1. Upload para Meus Arquivos (scope=personal)
+    up_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        files={"file": ("CONTAGEM_INVENTARIO_B2B.xlsx", xlsx_bytes, mime_xlsx)},
+        data={"scope": "personal"},
+        headers=headers,
+    )
+    assert up_resp.status_code == 201
+    up_data = up_resp.json()
+    file_id = up_data["id"]
+    assert up_data["is_spreadsheet_previewable"] is True
+    assert up_data["is_text_editable"] is False
+
+    # 2. Preview da planilha armazenada
+    prev_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/spreadsheet",
+        params={"max_rows": 500},
+        headers=headers,
+    )
+    assert prev_resp.status_code == 200
+    prev_data = prev_resp.json()
+    assert prev_data["file_id"] == file_id
+    assert len(prev_data["sheets"]) == 2
+
+    s1 = prev_data["sheets"][0]
+    assert s1["name"] == "Inventario_B2B"
+    assert s1["total_rows"] == 2
+    assert s1["total_cols"] == 4
+    assert s1["truncated"] is False
+    assert s1["rows"][0] == ["Codigo", "Equipamento", "Quantidade", "Data Contagem"]
+    assert s1["rows"][1] == ["TEC32-P00306", "ONU Fibra GPON", "42", "08/09/2026"]
+
+    s2 = prev_data["sheets"][1]
+    assert s2["name"] == "Resumo"
+    assert s2["rows"][0] == ["Total Itens", "42"]
+
+    # 3. Preview de truncamento (max_rows=1)
+    trunc_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{file_id}/spreadsheet",
+        params={"max_rows": 1},
+        headers=headers,
+    )
+    assert trunc_resp.status_code == 200
+    assert trunc_resp.json()["sheets"][0]["truncated"] is True
+    assert len(trunc_resp.json()["sheets"][0]["rows"]) == 1
+
+    # 4. Preview em memória antes de salvar (POST .../spreadsheet/preview-upload)
+    mem_prev = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/spreadsheet/preview-upload",
+        files={"file": ("novo_inventario.xlsx", xlsx_bytes, mime_xlsx)},
+        headers=headers,
+    )
+    assert mem_prev.status_code == 200
+    assert mem_prev.json()["sheets"][0]["name"] == "Inventario_B2B"
+
+
+@pytest.mark.asyncio
+async def test_storage_server_repo_explorer_and_crud_operations(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida navegação e operações completas (pasta, upload, texto, planilha, zip, rename, delete e proteção path traversal) em Servidor (repo)."""
+    monkeypatch.setenv("STORAGE_SERVER_REPO_ROOT", str(tmp_path))
+
+    email = f"repo_admin_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Repo Admin"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Repo Workspace", "slug": f"repo-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Cria pasta em /var/repo/
+    mk_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/folders",
+        json={"parent_path": "", "name": "dev-projeto"},
+        headers=headers,
+    )
+    assert mk_resp.status_code == 201
+    assert mk_resp.json()["path"] == "dev-projeto"
+
+    # 2. Cria arquivo de texto dentro de dev-projeto
+    txt_save = await client.put(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/text",
+        json={"path": "dev-projeto/README.md", "content": "# Repo Server Test"},
+        headers=headers,
+    )
+    assert txt_save.status_code == 200
+    assert txt_save.json()["code"].startswith("REPO-")
+
+    # 3. Faz upload de planilha .xlsx para dev-projeto
+    xlsx_bytes = _make_sample_xlsx_bytes()
+    up_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/upload",
+        data={"path": "dev-projeto"},
+        files={
+            "file": (
+                "planilha_repo.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=headers,
+    )
+    assert up_resp.status_code == 201
+    assert up_resp.json()["is_spreadsheet_previewable"] is True
+
+    # 4. Lista o explorer de dev-projeto
+    exp_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/explorer",
+        params={"path": "dev-projeto"},
+        headers=headers,
+    )
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["current_path"] == "dev-projeto"
+    assert len(exp_data["files"]) == 2
+
+    # 5. Lê preview da planilha direto de /var/repo/
+    sheet_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/spreadsheet",
+        params={"path": "dev-projeto/planilha_repo.xlsx"},
+        headers=headers,
+    )
+    assert sheet_resp.status_code == 200
+    assert sheet_resp.json()["sheets"][0]["name"] == "Inventario_B2B"
+
+    # 6. Renomeia README.md para LEIAME.md
+    ren_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/item",
+        json={"path": "dev-projeto/README.md", "new_name": "LEIAME.md"},
+        headers=headers,
+    )
+    assert ren_resp.status_code == 200
+    assert ren_resp.json()["new_path"] == "dev-projeto/LEIAME.md"
+
+    # 7. Baixa pacote ZIP da pasta
+    zip_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/zip",
+        json={"paths": ["dev-projeto"], "archive_name": "backup-repo.zip"},
+        headers=headers,
+    )
+    assert zip_resp.status_code == 200
+    assert zip_resp.headers["content-type"] == "application/zip"
+
+    # 8. Bloqueia tentativa de Path Traversal (../)
+    bad_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/explorer",
+        params={"path": "../../etc"},
+        headers=headers,
+    )
+    assert bad_resp.status_code == 400
+
+    # 9. Exclui o arquivo renomeado
+    del_resp = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/item",
+        params={"path": "dev-projeto/LEIAME.md"},
+        headers=headers,
+    )
+    assert del_resp.status_code == 200
+
+
+
 

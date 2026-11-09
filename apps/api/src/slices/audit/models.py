@@ -6,6 +6,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
 
+# Registra a tabela `workspaces` no Registry do SQLAlchemy para que as FK em texto
+# ("workspaces.id") de AuditLog/SystemIncident resolvam mesmo quando o worker importa
+# a fatia `audit` isoladamente (sem a descoberta completa da API) — evita
+# NoReferencedTableError no startup do arq. Padrão das fatias irmãs (themes/apikeys/
+# storage/feature_flags).
+from src.slices.workspaces.models import Workspace  # noqa: E402,F401
+
 
 class AuditLog(Base):
     """Trilha de auditoria imutável de eventos operacionais e de compliance."""

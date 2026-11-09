@@ -284,7 +284,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
               top: `${popoverCoords.top}px`,
               right: `${popoverCoords.right}px`,
             }}
-            className="fixed z-[9999] m-0 w-[330px] sm:w-[372px] rounded-xl border border-border bg-card text-card-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
+            className="fixed z-[9999] m-0 w-[calc(100vw-16px)] max-w-[476px] sm:w-[476px] rounded-xl border border-border bg-card text-card-foreground shadow-2xl animate-in fade-in-0 zoom-in-95 duration-150 overflow-hidden"
           >
           {/* Cabeçalho + Caixa de Pesquisa (Ctrl+K) */}
           <div className="p-3 border-b border-border bg-muted/20 space-y-2">
@@ -313,10 +313,10 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
             />
           </div>
 
-          {/* Grade de 3 Colunas estilo Google Apps */}
-          <div className="p-3 max-h-[380px] overflow-y-auto">
+          {/* Grade de 4 Colunas estilo Google Apps */}
+          <div className="p-3 max-h-[420px] overflow-y-auto">
             {displayedItems.length > 0 ? (
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {displayedItems.map((item) => {
                   const Icon = item.icon;
                   const isActive =

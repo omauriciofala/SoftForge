@@ -1,89 +1,36 @@
 # Getting Started Guide (Quickstart)
 
-> **SoftForge** — AI-Native Fullstack Framework  
-> *Go from zero to your first working module in minutes.*
+> **SoftForge v1.0+** — AI-Native Fullstack Framework & Multi-App Modular Platform  
+> *From zero to your first auto-discovered vertical slice, audited in Rust and MCP-enabled in minutes.*
 
 ---
 
-## 1. Prerequisites
-Before getting started, make sure you have installed on your machine or development container:
-- **Python 3.12+** (with `pip` or `uv`)
-- **Node.js 20+** (with `npm` or `pnpm`)
-- **Docker & Docker Compose** (optional for local SQLite testing, required for full PostgreSQL dev parity)
+## 1. Overview & Prerequisites
+
+**SoftForge** is an **AI-Native** Fullstack ecosystem built on **Vertical Slice Architecture**, designed to be operated seamlessly by human engineers and autonomous AI agents (**Antigravity CLI (`agy`)** and **Hermes Agent**).
+
+Prerequisites:
+- **Python 3.12+** (FastAPI, SQLAlchemy 2.0 Async, Pydantic v2, Alembic)
+- **Node.js 20+** (React 18, Vite, TypeScript, Tailwind CSS, TanStack Query, `@xterm/xterm`)
+- **PostgreSQL 16 + `pgvector`** (Docker staging/production) or **in-memory SQLite** (instant test execution)
+- **Rust CLI (`sf`)**: native binary at `tools/sf-cli/target/release/sf` for `< 5ms` static Design System and slice auditing
 
 ---
 
-## 2. Step-by-Step Setup
+## 2. Creating Your First Auto-Discovered Vertical Slice
 
-### Step 1: Environment Configuration
-In the repository root, copy the template file to create your local `.env`:
+In SoftForge, **you never need to manually edit central router files**. Both backend slices and frontend views are auto-discovered:
+
 ```bash
-cp .env.example .env
+python3 tools/scripts/slice_scaffold.py --name contracts
 ```
-Default values are pre-configured for instant local development.
 
-### Step 2: Initialize Backend
-Create the virtual environment and install dependencies:
+This generates `apps/api/src/slices/contracts/` with `models.py`, `schemas.py`, `service.py`, `router.py`, optional `mcp.py`, and `tests/test_contracts_slice.py`.
+
+Run the unified verification pipeline before committing:
 ```bash
-# In the project root:
-python -m venv apps/api/.venv
-
-# Windows:
-.\apps\api\.venv\Scripts\python.exe -m pip install -e "apps/api[dev]"
-
-# Linux/macOS:
-./apps/api/.venv/bin/python -m pip install -e "apps/api[dev]"
+./tools/sf-cli/target/release/sf audit-design
+python3 tools/scripts/verify.py
 ```
 
-### Step 3: Initialize Frontend
-```bash
-cd apps/web
-npm install
-npm run dev
-```
-
-- Frontend App: **[http://localhost:5173](http://localhost:5173)**  
-- Interactive OpenAPI Swagger Docs: **[http://localhost:8000/docs](http://localhost:8000/docs)**
-
----
-
-## 3. Running with Docker (Recommended)
-If Docker is installed, you can spin up the full stack with a single command:
-```bash
-make up
-# or: docker compose up -d
-```
-This starts:
-- **Database:** PostgreSQL 16 on port `5432`
-- **Backend API:** FastAPI on port `8000`
-- **Frontend SPA:** React on port `5173`
-
----
-
-## 4. Creating Your First Slice in 2 Minutes
-
-SoftForge provides an automated slice generator for you and your AI agents:
-```bash
-python tools/scripts/slice_scaffold.py --name invoices
-```
-
-This immediately scaffolds:
-- `apps/api/src/slices/invoices/schemas.py` (Pydantic v2 contracts)
-- `apps/api/src/slices/invoices/models.py` (SQLAlchemy 2.0 Async tables)
-- `apps/api/src/slices/invoices/service.py` (Business logic and CRUD operations)
-- `apps/api/src/slices/invoices/router.py` (Documented HTTP routes)
-- `apps/api/src/slices/invoices/tests/` (Automated integration tests with in-memory SQLite)
-
-To register the new slice:
-1. Open `apps/api/src/main.py`.
-2. Add:
-```python
-from src.slices.invoices.router import router as invoices_router
-app.include_router(invoices_router, prefix=settings.API_V1_STR)
-```
-3. Export the updated OpenAPI spec and verify:
-```bash
-python tools/scripts/export_openapi.py
-python tools/scripts/verify.py
-```
-Done! Your new module is completely typed, tested, and documented.
+`verify.py` automatically runs the Rust static design audit (`sf audit-design`), syncs the `/docs/*` documentation portal (`sync_docs_portal.py`), exports the OpenAPI 3.1 schema (`export_openapi.py`), validates Alembic migrations, and runs `pytest`, `ruff`, `tsc`, `eslint`, and `vitest`.

@@ -1,22 +1,29 @@
+import csv
 import hashlib
 import io
 import mimetypes
+import os
 import re
 import secrets
+import shutil
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.config import settings
 from src.core.accel import extract_image_dimensions, sha256_bytes
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.slices.auth.models import User
-from src.slices.storage.models import StorageFolder, StorageShareLink, StoredFile
+from src.slices.pessoas.models import PessoasPerson
+from src.slices.storage.models import StorageFilePersonLink, StorageFolder, StorageShareLink, StoredFile
 from src.slices.storage.schemas import (
     FolderEffectivePermissions,
     StorageBatchActionRequest,
@@ -24,14 +31,29 @@ from src.slices.storage.schemas import (
     StorageBreadcrumbItem,
     StorageExplorerResponse,
     StorageExplorerStats,
+    StorageFilePersonLinkInput,
+    StorageFilePersonLinkResponse,
     StorageFolderCreateRequest,
     StorageFolderResponse,
     StorageFolderTreeNode,
     StorageFolderUpdateRequest,
     StorageModuleBucketSummary,
     StoragePublicShareInfoResponse,
+    StorageRepoBreadcrumbItem,
+    StorageRepoCreateFolderRequest,
+    StorageRepoExplorerResponse,
+    StorageRepoFileItem,
+    StorageRepoFolderItem,
+    StorageRepoRenameItemRequest,
+    StorageRepoStats,
+    StorageRepoTextResponse,
+    StorageRepoTextSaveRequest,
+    StorageRepoTreeNode,
+    StorageRepoZipRequest,
     StorageShareLinkCreateRequest,
     StorageShareLinkResponse,
+    StorageSpreadsheetPreviewResponse,
+    StorageSpreadsheetSheetPreview,
     StorageTextFileContentResponse,
     StorageTextFileCreateRequest,
     StorageTextFileUpdateRequest,
@@ -94,6 +116,30 @@ def sanitize_filename(filename: str) -> str:
     """Sanitiza o nome original do arquivo removendo caracteres perigosos."""
     clean = re.sub(r"[^\w\.-]", "_", filename.strip())
     return clean or "arquivo_anexo"
+
+
+SPREADSHEET_PREVIEW_EXTENSIONS = {
+    ".xlsx",
+    ".xlsm",
+    ".ods",
+    ".xls",
+}
+
+
+def is_spreadsheet_previewable_file(filename: str, content_type: str | None) -> bool:
+    """Identifica se um arquivo é uma planilha binária (.xlsx, .xlsm, .ods, .xls) elegível para Grade Tabular no AttachmentModal."""
+    ext = Path(filename or "").suffix.lower()
+    if ext in SPREADSHEET_PREVIEW_EXTENSIONS:
+        return True
+    ct = (content_type or "").lower()
+    return any(
+        token in ct
+        for token in (
+            "spreadsheetml",
+            "ms-excel",
+            "opendocument.spreadsheet",
+        )
+    )
 
 
 def is_text_editable_file(filename: str, content_type: str | None) -> bool:
@@ -289,13 +335,39 @@ def build_thumbnail_url(file: StoredFile) -> str | None:
 
 
 def map_file_to_response(f: StoredFile) -> StoredFileResponse:
-    """Converte a entidade StoredFile para o schema público incluindo code, host_file_path, download_url, thumbnail_url e is_text_editable."""
+    """Converte a entidade StoredFile para o schema público incluindo code, host_file_path, linked_persons, download_url, thumbnail_url e is_text_editable."""
     uploader_name = None
     try:
         if f.user:
             uploader_name = f.user.full_name or f.user.email
     except Exception:
         uploader_name = None
+
+    linked_persons: list[StorageFilePersonLinkResponse] = []
+    try:
+        raw_links = getattr(f, "person_links", None) or []
+        for lk in raw_links:
+            person_obj = getattr(lk, "person", None)
+            if person_obj and getattr(person_obj, "is_trashed", False):
+                continue
+            linked_persons.append(
+                StorageFilePersonLinkResponse(
+                    id=lk.id,
+                    file_id=lk.file_id,
+                    person_id=lk.person_id,
+                    person_code=getattr(person_obj, "code", None),
+                    person_name=getattr(person_obj, "name", None) or "Pessoa",
+                    person_profile_name=getattr(person_obj, "profile_name", None),
+                    person_type=getattr(person_obj, "person_type", None) or "PF",
+                    person_doc_num=getattr(person_obj, "doc_num", None),
+                    role_label=lk.role_label,
+                    expires_at=lk.expires_at,
+                    notes=lk.notes,
+                    created_at=lk.created_at,
+                )
+            )
+    except Exception:
+        linked_persons = []
 
     return StoredFileResponse(
         id=f.id,
@@ -322,7 +394,9 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
         is_trashed=bool(f.is_trashed),
         trashed_at=f.trashed_at,
         is_text_editable=is_text_editable_file(f.filename, f.content_type),
+        is_spreadsheet_previewable=is_spreadsheet_previewable_file(f.filename, f.content_type),
         host_file_path=build_host_file_path(f.storage_path),
+        linked_persons=linked_persons,
         download_url=build_download_url(f.id, f.checksum_sha256),
         thumbnail_url=build_thumbnail_url(f),
         created_at=f.created_at,
@@ -445,6 +519,96 @@ def resolve_folder_permissions(
     return base_perms
 
 
+async def _sync_file_person_links_internal(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file: StoredFile,
+    links_input: list[StorageFilePersonLinkInput],
+    user_id: uuid.UUID | None = None,
+) -> None:
+    """Sincroniza de forma declarativa a lista de vínculos N:N (StorageFilePersonLink) de um arquivo."""
+    dedup_map: dict[uuid.UUID, StorageFilePersonLinkInput] = {}
+    for item in links_input:
+        dedup_map[item.person_id] = item
+
+    target_person_ids = list(dedup_map.keys())
+    valid_person_ids: set[uuid.UUID] = set()
+    if target_person_ids:
+        p_res = await session.execute(
+            select(PessoasPerson.id).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.id.in_(target_person_ids),
+            )
+        )
+        valid_person_ids = set(p_res.scalars().all())
+
+    existing_res = await session.execute(
+        select(StorageFilePersonLink).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file.id,
+        )
+    )
+    existing_links = list(existing_res.scalars().all())
+    existing_by_pid = {lk.person_id: lk for lk in existing_links}
+
+    for pid, existing_lk in existing_by_pid.items():
+        if pid not in valid_person_ids:
+            await session.delete(existing_lk)
+
+    await session.flush()
+    session.expire(file, ["person_links"])
+
+    ordered_valid_pids = [pid for pid in target_person_ids if pid in valid_person_ids]
+    for pid in ordered_valid_pids:
+        inp = dedup_map[pid]
+        clean_role = inp.role_label.strip() if inp.role_label and inp.role_label.strip() else None
+        clean_notes = inp.notes.strip() if inp.notes and inp.notes.strip() else None
+        if pid in existing_by_pid:
+            lk = existing_by_pid[pid]
+            lk.role_label = clean_role
+            lk.expires_at = inp.expires_at
+            lk.notes = clean_notes
+            session.add(lk)
+        else:
+            session.add(
+                StorageFilePersonLink(
+                    workspace_id=workspace_id,
+                    file_id=file.id,
+                    person_id=pid,
+                    role_label=clean_role,
+                    expires_at=inp.expires_at,
+                    notes=clean_notes,
+                    created_by_user_id=user_id,
+                )
+            )
+
+    if ordered_valid_pids:
+        if file.scope == "module" and (not file.entity_type or file.entity_type in ("general", "pessoas", "person")):
+            file.entity_type = "pessoas"
+            file.entity_id = str(ordered_valid_pids[0])
+            session.add(file)
+        elif file.entity_type in ("pessoas", "person"):
+            file.entity_id = str(ordered_valid_pids[0])
+            session.add(file)
+    elif file.entity_type in ("pessoas", "person"):
+        file.entity_type = None
+        file.entity_id = None
+        session.add(file)
+
+
+def _file_has_person(fi: StoredFile, target_person_id: uuid.UUID) -> bool:
+    """Verifica se um arquivo está vinculado à Pessoa informada (via N:N ou entity_id)."""
+    try:
+        for lk in getattr(fi, "person_links", None) or []:
+            if lk.person_id == target_person_id:
+                return True
+    except Exception:
+        pass
+    if (fi.entity_type or "").lower() in ("pessoas", "person") and fi.entity_id == str(target_person_id):
+        return True
+    return False
+
+
 async def upload_workspace_file(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -461,8 +625,9 @@ async def upload_workspace_file(
     metadata_json: dict[str, Any] | None = None,
     folder_id: uuid.UUID | None = None,
     scope: str | None = None,
+    person_links: list[StorageFilePersonLinkInput] | None = None,
 ) -> StoredFile:
-    """Armazena um novo arquivo ou mídia associado ao workspace, pasta e escopo."""
+    """Armazena um novo arquivo ou mídia associado ao workspace, pasta, escopo e pessoas vinculadas."""
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
     if len(data) > max_bytes:
         raise AppException(
@@ -518,9 +683,28 @@ async def upload_workspace_file(
         is_trashed=False,
     )
     session.add(stored_file)
+    await session.flush()
+
+    initial_links: list[StorageFilePersonLinkInput] = list(person_links or [])
+    if not initial_links and (entity_type or "").strip().lower() in ("pessoas", "person") and entity_id:
+        try:
+            pid = uuid.UUID(entity_id.strip())
+            initial_links.append(StorageFilePersonLinkInput(person_id=pid))
+        except ValueError:
+            pass
+
+    if initial_links:
+        await _sync_file_person_links_internal(
+            session=session,
+            workspace_id=workspace_id,
+            file=stored_file,
+            links_input=initial_links,
+            user_id=user_id,
+        )
+
     await session.commit()
-    await session.refresh(stored_file)
-    return stored_file
+    reloaded = await get_stored_file(session, stored_file.id)
+    return reloaded
 
 
 async def upload_user_avatar(
@@ -591,7 +775,16 @@ async def get_stored_file(
     file_id: uuid.UUID,
 ) -> StoredFile:
     """Busca o registro do arquivo no banco de dados."""
-    stmt = select(StoredFile).where(StoredFile.id == file_id)
+    stmt = (
+        select(StoredFile)
+        .where(StoredFile.id == file_id)
+        .options(
+            selectinload(StoredFile.person_links).selectinload(
+                StorageFilePersonLink.person
+            )
+        )
+        .execution_options(populate_existing=True)
+    )
     res = await session.execute(stmt)
     file = res.scalar_one_or_none()
     if not file:
@@ -660,10 +853,22 @@ def _apply_workspace_file_filters(
     media_group: str | None = None,
     search: str | None = None,
     include_trashed: bool = False,
+    person_id: uuid.UUID | None = None,
 ) -> Any:
     stmt = stmt.where(StoredFile.workspace_id == workspace_id)
     if not include_trashed:
         stmt = stmt.where(StoredFile.is_trashed.is_(False))
+    if person_id:
+        link_subq = select(StorageFilePersonLink.file_id).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.person_id == person_id,
+        )
+        stmt = stmt.where(
+            or_(
+                StoredFile.id.in_(link_subq),
+                (StoredFile.entity_type == "pessoas") & (StoredFile.entity_id == str(person_id)),
+            )
+        )
     if entity_type:
         stmt = stmt.where(StoredFile.entity_type == entity_type)
     if entity_id:
@@ -690,6 +895,19 @@ def _apply_workspace_file_filters(
             )
     if search:
         term = f"%{search.strip()}%"
+        person_search_subq = (
+            select(StorageFilePersonLink.file_id)
+            .join(PessoasPerson, PessoasPerson.id == StorageFilePersonLink.person_id)
+            .where(
+                StorageFilePersonLink.workspace_id == workspace_id,
+                or_(
+                    PessoasPerson.name.ilike(term),
+                    PessoasPerson.profile_name.ilike(term),
+                    PessoasPerson.doc_num.ilike(term),
+                    StorageFilePersonLink.role_label.ilike(term),
+                ),
+            )
+        )
         stmt = stmt.where(
             or_(
                 StoredFile.code.ilike(term),
@@ -697,6 +915,7 @@ def _apply_workspace_file_filters(
                 StoredFile.description.ilike(term),
                 StoredFile.category.ilike(term),
                 StoredFile.entity_type.ilike(term),
+                StoredFile.id.in_(person_search_subq),
             )
         )
     return stmt
@@ -710,8 +929,9 @@ async def list_workspace_files(
     category: str | None = None,
     media_group: str | None = None,
     search: str | None = None,
+    person_id: uuid.UUID | None = None,
 ) -> list[StoredFile]:
-    """Lista arquivos anexados ao workspace com suporte a filtros polimórficos e de mídia."""
+    """Lista arquivos anexados ao workspace com suporte a filtros polimórficos, pessoa e mídia."""
     stmt = _apply_workspace_file_filters(
         select(StoredFile),
         workspace_id=workspace_id,
@@ -720,6 +940,7 @@ async def list_workspace_files(
         category=category,
         media_group=media_group,
         search=search,
+        person_id=person_id,
     ).order_by(StoredFile.created_at.desc())
     res = await session.execute(stmt)
     return list(res.scalars().all())
@@ -733,6 +954,7 @@ async def count_workspace_files(
     category: str | None = None,
     media_group: str | None = None,
     search: str | None = None,
+    person_id: uuid.UUID | None = None,
 ) -> tuple[int, int]:
     """Retorna (total_arquivos, total_bytes) armazenados no workspace para o filtro ativo."""
     stmt = _apply_workspace_file_filters(
@@ -743,6 +965,7 @@ async def count_workspace_files(
         category=category,
         media_group=media_group,
         search=search,
+        person_id=person_id,
     )
     res = await session.execute(stmt)
     row = res.one()
@@ -756,7 +979,7 @@ async def update_workspace_file_metadata(
     req: StoredFileUpdateRequest,
     user: User | None = None,
 ) -> StoredFile:
-    """Atualiza metadados, pasta, classificação, tags ou lixeira de um arquivo do workspace."""
+    """Atualiza metadados, pasta, classificação, tags, vínculos N:N de pessoas ou lixeira de um arquivo do workspace."""
     stmt = select(StoredFile).where(
         StoredFile.id == file_id,
         StoredFile.workspace_id == workspace_id,
@@ -805,9 +1028,20 @@ async def update_workspace_file_metadata(
         file.trashed_by_user_id = user.id if (trashed and user) else None
 
     session.add(file)
+    await session.flush()
+
+    if req.person_links is not None:
+        await _sync_file_person_links_internal(
+            session=session,
+            workspace_id=workspace_id,
+            file=file,
+            links_input=req.person_links,
+            user_id=user.id if user else None,
+        )
+
     await session.commit()
-    await session.refresh(file)
-    return file
+    reloaded = await get_stored_file(session, file.id)
+    return reloaded
 
 
 async def replace_workspace_file_content(
@@ -836,6 +1070,7 @@ async def replace_workspace_file_content(
     if not file:
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
 
+    old_checksum = file.checksum_sha256
     if file.thumbnail_path:
         delete_bytes(file.thumbnail_path)
 
@@ -859,9 +1094,28 @@ async def replace_workspace_file_content(
     file.height = height
 
     session.add(file)
+
+    # Se houver outros registros no mesmo workspace com o mesmo hash/nome cujo arquivo físico esteja ausente no disco, restaura-os também
+    siblings_stmt = select(StoredFile).where(
+        StoredFile.workspace_id == workspace_id,
+        StoredFile.id != file.id,
+        or_(
+            StoredFile.checksum_sha256.in_([c for c in (old_checksum, checksum) if c]),
+            StoredFile.filename == file.filename,
+        ),
+    )
+    siblings_res = await session.execute(siblings_stmt)
+    storage_root = get_local_storage_root()
+    for sibling in siblings_res.scalars().all():
+        sibling_target = (storage_root / sibling.storage_path).resolve()
+        if sibling_target.is_relative_to(storage_root) and not sibling_target.exists():
+            save_bytes(sibling.storage_path, data)
+            sibling.file_size_bytes = len(data)
+            sibling.checksum_sha256 = checksum
+            session.add(sibling)
+
     await session.commit()
-    await session.refresh(file)
-    return file
+    return await get_stored_file(session, file.id)
 
 
 async def delete_workspace_file(
@@ -1058,6 +1312,7 @@ async def get_storage_explorer(
     module_key: str | None = None,
     search: str | None = None,
     media_group: str | None = None,
+    person_id: uuid.UUID | None = None,
 ) -> StorageExplorerResponse:
     """Retorna a árvore de diretórios, subpastas, arquivos, permissões efetivas e estatísticas do Gerenciador de Arquivos."""
     clean_scope = (scope or "shared").strip().lower()
@@ -1100,6 +1355,7 @@ async def get_storage_explorer(
 
     for f in all_files:
         f_scope = f.scope or ("module" if f.entity_type else "shared")
+        has_module_link = bool(f.entity_type or f_scope == "module")
         if f.is_trashed:
             if f_scope != "personal" or f.uploaded_by_user_id == user.id:
                 trash_bytes += f.file_size_bytes
@@ -1110,7 +1366,10 @@ async def get_storage_explorer(
                 personal_bytes += f.file_size_bytes
                 personal_files_count += 1
                 visible_active_files += 1
-        elif f.entity_type or f_scope == "module":
+                if has_module_link:
+                    module_bytes += f.file_size_bytes
+                    module_files_count += 1
+        elif f_scope == "module":
             module_bytes += f.file_size_bytes
             module_files_count += 1
             visible_active_files += 1
@@ -1118,6 +1377,9 @@ async def get_storage_explorer(
             shared_bytes += f.file_size_bytes
             shared_files_count += 1
             visible_active_files += 1
+            if has_module_link:
+                module_bytes += f.file_size_bytes
+                module_files_count += 1
 
     # Contadores por pasta (subpastas e arquivos não excluídos)
     subfolders_count_map: dict[uuid.UUID, int] = {}
@@ -1222,6 +1484,8 @@ async def get_storage_explorer(
     m_group = media_group.strip().lower() if media_group and media_group.strip() else None
 
     def _matches_file_filter(fi: StoredFile) -> bool:
+        if person_id and not _file_has_person(fi, person_id):
+            return False
         if m_group:
             ct = (fi.content_type or "").lower()
             if m_group == "image" and not ct.startswith("image/"):
@@ -1240,6 +1504,21 @@ async def get_storage_explorer(
             ):
                 return False
         if q_term:
+            person_tokens: list[str] = []
+            try:
+                for lk in getattr(fi, "person_links", None) or []:
+                    p_obj = getattr(lk, "person", None)
+                    if p_obj:
+                        if p_obj.name:
+                            person_tokens.append(p_obj.name)
+                        if p_obj.profile_name:
+                            person_tokens.append(p_obj.profile_name)
+                        if p_obj.doc_num:
+                            person_tokens.append(p_obj.doc_num)
+                    if lk.role_label:
+                        person_tokens.append(lk.role_label)
+            except Exception:
+                pass
             hay = " ".join(
                 filter(
                     None,
@@ -1250,6 +1529,7 @@ async def get_storage_explorer(
                         fi.category,
                         fi.entity_type,
                         " ".join(fi.tags or []),
+                        " ".join(person_tokens),
                     ],
                 )
             ).lower()
@@ -1280,10 +1560,13 @@ async def get_storage_explorer(
                 out_files.append(map_file_to_response(fi))
 
     elif clean_scope == "module":
-        # Agrupa arquivos vinculados a módulos (entity_type != None ou scope == 'module')
+        # Agrupa anexos enviados por módulos (entity_type != None ou scope == 'module')
         bucket_counts: dict[str, list[int]] = {}
         for fi in all_files:
             if fi.is_trashed:
+                continue
+            fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
+            if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
                 continue
             mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
             if not mod_k:
@@ -1293,10 +1576,12 @@ async def get_storage_explorer(
             bucket_counts[mod_k][0] += 1
             bucket_counts[mod_k][1] += fi.file_size_bytes
 
-            if module_key and mod_k == module_key.strip().lower():
+            target_mk = module_key.strip().lower() if module_key else None
+            matches_mod = target_mk == mod_k
+            if target_mk and matches_mod:
                 if _matches_file_filter(fi):
                     out_files.append(map_file_to_response(fi))
-            elif not module_key and (q_term or m_group):
+            elif not target_mk and (q_term or m_group or person_id):
                 if _matches_file_filter(fi):
                     out_files.append(map_file_to_response(fi))
 
@@ -1397,9 +1682,9 @@ async def get_storage_explorer(
             elif clean_scope == "shared":
                 if fi_scope == "personal":
                     continue
-                if folder_id is None and fi.entity_type and fi.folder_id is None:
-                    # Mantém raiz de Compartilhados limpa mostrando anexos de módulos apenas se estiverem em pasta ou busca
-                    if not q_term and not m_group:
+                if fi_scope == "module" and folder_id is None and fi.folder_id is None:
+                    # Mantém raiz de Compartilhados limpa mostrando anexos exclusivos de módulos apenas em pasta ou busca
+                    if not q_term and not m_group and not person_id:
                         continue
             elif clean_scope == "all":
                 if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
@@ -1414,7 +1699,7 @@ async def get_storage_explorer(
                     if not fl_p.can_view:
                         continue
 
-            if q_term or m_group:
+            if q_term or m_group or person_id:
                 if folder_id and fi.folder_id != folder_id:
                     continue
                 if _matches_file_filter(fi):
@@ -1493,6 +1778,7 @@ async def create_text_file(
         description=req.description,
         folder_id=req.folder_id,
         scope=scope,
+        person_links=req.person_links,
     )
     return map_file_to_response(stored)
 
@@ -1572,6 +1858,590 @@ async def update_text_file_content(
         filename=req.filename,
     )
     return map_file_to_response(updated)
+
+
+# =============================================================================
+# MOTOR DE PREVIEW DE PLANILHAS (.XLSX, .XLSM, .ODS, .XLS) PARA UI & MCP
+# =============================================================================
+
+_EXCEL_BUILTIN_DATE_FORMATS = {
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    45,
+    46,
+    47,
+    50,
+    51,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+}
+
+_CELL_REF_RE = re.compile(r"^([A-Za-z]+)(\d+)$")
+
+
+def _xml_local_name(tag: str) -> str:
+    if "}" in tag:
+        return tag.split("}", 1)[1]
+    if ":" in tag:
+        return tag.split(":", 1)[1]
+    return tag
+
+
+def _col_letters_to_index(letters: str) -> int:
+    idx = 0
+    for ch in letters.upper():
+        if "A" <= ch <= "Z":
+            idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return max(0, idx - 1)
+
+
+def _is_custom_date_format_code(fmt_code: str) -> bool:
+    if not fmt_code:
+        return False
+    # Remove trechos entre aspas e colchetes de cor/locale (ex: [$-416], [Red])
+    cleaned = re.sub(r'"[^"]*"', "", fmt_code)
+    cleaned = re.sub(r"\[[^\]]*\]", "", cleaned)
+    cleaned = cleaned.lower()
+    # Se possui marcadores numéricos puros (#, 0.00) sem tokens de data, não é data
+    has_date_token = any(tok in cleaned for tok in ("yy", "dd", "mm", "d/", "/m", "m/", "/y", "h:", ":m", ":s"))
+    return has_date_token
+
+
+def _format_excel_number(raw_val: str, is_date: bool = False, date1904: bool = False) -> str:
+    text = (raw_val or "").strip()
+    if not text:
+        return ""
+    try:
+        num = float(text)
+    except ValueError:
+        return text
+
+    if is_date and -600000 < num < 3000000:
+        try:
+            if date1904:
+                base = datetime(1904, 1, 1)
+                dt = base + timedelta(days=num)
+            else:
+                # Ajuste do bug histórico do ano bissexto 1900 do Lotus 1-2-3 / Excel
+                base = datetime(1899, 12, 30) if num >= 60 else datetime(1899, 12, 31)
+                dt = base + timedelta(days=num)
+            frac = abs(num - int(num))
+            if int(num) == 0 and frac > 0:
+                return dt.strftime("%H:%M:%S")
+            if frac >= (1.0 / 86400.0):
+                return dt.strftime("%d/%m/%Y %H:%M")
+            return dt.strftime("%d/%m/%Y")
+        except Exception:
+            pass
+
+    if num.is_integer():
+        return str(int(num))
+    # Evita ruído de ponto flutuante IEEE 754 (ex: 19.990000000000002 -> 19.99)
+    rounded = round(num, 10)
+    if rounded.is_integer():
+        return str(int(rounded))
+    return f"{rounded:g}" if abs(rounded) >= 1e12 else str(rounded)
+
+
+def _extract_xlsx_si_text(si_elem: ET.Element) -> str:
+    """Extrai o texto de um nó <si> ou <is> do OpenXML ignorando furigana/phonetic (<rPh>)."""
+    parts: list[str] = []
+    for child in si_elem:
+        cname = _xml_local_name(child.tag)
+        if cname == "t":
+            parts.append(child.text or "")
+        elif cname == "r":
+            for r_child in child:
+                if _xml_local_name(r_child.tag) == "t":
+                    parts.append(r_child.text or "")
+    return "".join(parts)
+
+
+def _normalize_sheet_matrix(
+    raw_rows: list[list[str]],
+    max_rows: int,
+    sheet_name: str,
+) -> StorageSpreadsheetSheetPreview:
+    """Remove linhas/colunas finais vazias, uniformiza colunas e aplica limite max_rows."""
+    trimmed_rows: list[list[str]] = []
+    max_col_used = 0
+    for row in raw_rows:
+        last_non_empty = -1
+        for c_idx, cell_val in enumerate(row):
+            if cell_val and cell_val.strip():
+                last_non_empty = c_idx
+        if last_non_empty >= 0:
+            clean_row = [str(c).strip() if c is not None else "" for c in row[: last_non_empty + 1]]
+            trimmed_rows.append(clean_row)
+            if len(clean_row) > max_col_used:
+                max_col_used = len(clean_row)
+        else:
+            trimmed_rows.append([])
+
+    # Remove linhas completamente vazias no final da aba
+    while trimmed_rows and not any(c.strip() for c in trimmed_rows[-1]):
+        trimmed_rows.pop()
+
+    total_rows = len(trimmed_rows)
+    total_cols = max_col_used
+    truncated = total_rows > max_rows
+    sliced = trimmed_rows[:max_rows]
+
+    padded_rows = [
+        r + [""] * max(0, total_cols - len(r))
+        for r in sliced
+    ]
+    return StorageSpreadsheetSheetPreview(
+        name=sheet_name or "Planilha1",
+        total_rows=total_rows,
+        total_cols=total_cols,
+        truncated=truncated,
+        rows=padded_rows,
+    )
+
+
+def _parse_xlsx_zip(zf: zipfile.ZipFile, max_rows: int) -> list[StorageSpreadsheetSheetPreview]:
+    """Lê arquivos .xlsx / .xlsm (Office Open XML) diretamente do pacote ZIP."""
+    namelist = set(zf.namelist())
+    if "xl/workbook.xml" not in namelist:
+        return []
+
+    # 1. Shared Strings (xl/sharedStrings.xml)
+    shared_strings: list[str] = []
+    for ss_candidate in ("xl/sharedStrings.xml", "xl/SharedStrings.xml"):
+        if ss_candidate in namelist:
+            try:
+                ss_root = ET.fromstring(zf.read(ss_candidate))
+                for elem in ss_root:
+                    if _xml_local_name(elem.tag) == "si":
+                        shared_strings.append(_extract_xlsx_si_text(elem))
+            except Exception:
+                pass
+            break
+
+    # 2. Estilos para detecção de datas (xl/styles.xml)
+    xf_is_date: list[bool] = []
+    if "xl/styles.xml" in namelist:
+        try:
+            st_root = ET.fromstring(zf.read("xl/styles.xml"))
+            custom_num_fmts: dict[int, str] = {}
+            for elem in st_root.iter():
+                lname = _xml_local_name(elem.tag)
+                if lname == "numFmt":
+                    fmt_id_str = elem.attrib.get("numFmtId")
+                    fmt_code = elem.attrib.get("formatCode", "")
+                    if fmt_id_str and fmt_id_str.isdigit():
+                        custom_num_fmts[int(fmt_id_str)] = fmt_code
+            for elem in st_root:
+                if _xml_local_name(elem.tag) == "cellXfs":
+                    for xf in elem:
+                        if _xml_local_name(xf.tag) == "xf":
+                            fmt_id_str = xf.attrib.get("numFmtId", "0")
+                            fmt_id = int(fmt_id_str) if fmt_id_str.isdigit() else 0
+                            is_dt = (
+                                fmt_id in _EXCEL_BUILTIN_DATE_FORMATS
+                                or _is_custom_date_format_code(custom_num_fmts.get(fmt_id, ""))
+                            )
+                            xf_is_date.append(is_dt)
+        except Exception:
+            pass
+
+    # 3. Relacionamentos do Workbook (xl/_rels/workbook.xml.rels)
+    rel_target_by_id: dict[str, str] = {}
+    if "xl/_rels/workbook.xml.rels" in namelist:
+        try:
+            rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            for rel in rels_root:
+                if _xml_local_name(rel.tag) == "Relationship":
+                    rid = rel.attrib.get("Id", "")
+                    target = rel.attrib.get("Target", "")
+                    if rid and target:
+                        clean_target = target.lstrip("/")
+                        if not clean_target.startswith("xl/"):
+                            clean_target = f"xl/{clean_target}"
+                        rel_target_by_id[rid] = clean_target
+        except Exception:
+            pass
+
+    # 4. Lista de abas no xl/workbook.xml
+    wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+    date1904 = False
+    sheet_defs: list[tuple[str, str]] = []
+    for elem in wb_root.iter():
+        lname = _xml_local_name(elem.tag)
+        if lname == "workbookPr":
+            if elem.attrib.get("date1904") in ("1", "true", "True"):
+                date1904 = True
+        elif lname == "sheet":
+            s_name = elem.attrib.get("name") or f"Planilha{len(sheet_defs) + 1}"
+            rid = ""
+            for k, v in elem.attrib.items():
+                if k.endswith("}id") or k == "r:id" or k == "id":
+                    rid = v
+                    break
+            target_path = rel_target_by_id.get(rid, "")
+            if not target_path or target_path not in namelist:
+                idx_fallback = len(sheet_defs) + 1
+                candidate = f"xl/worksheets/sheet{idx_fallback}.xml"
+                if candidate in namelist:
+                    target_path = candidate
+            if target_path and target_path in namelist:
+                sheet_defs.append((s_name, target_path))
+
+    if not sheet_defs:
+        for entry in sorted(namelist):
+            if entry.startswith("xl/worksheets/sheet") and entry.endswith(".xml"):
+                sheet_defs.append((Path(entry).stem, entry))
+
+    # 5. Parse de cada worksheet
+    sheets_out: list[StorageSpreadsheetSheetPreview] = []
+    max_col_cap = 256
+    for s_name, ws_path in sheet_defs:
+        try:
+            ws_root = ET.fromstring(zf.read(ws_path))
+        except Exception:
+            continue
+
+        rows_list: list[list[str]] = []
+        curr_row_idx = -1
+        for elem in ws_root.iter():
+            if _xml_local_name(elem.tag) != "row":
+                continue
+            r_attr = elem.attrib.get("r")
+            if r_attr and r_attr.isdigit():
+                row_idx = max(0, int(r_attr) - 1)
+            else:
+                row_idx = curr_row_idx + 1
+            # Evita expansão excessiva por linhas vazias com índice gigante
+            if row_idx > len(rows_list) + 50:
+                row_idx = len(rows_list)
+            while len(rows_list) <= row_idx:
+                rows_list.append([])
+            curr_row_idx = row_idx
+            row_cells = rows_list[row_idx]
+
+            curr_col_idx = -1
+            for c_elem in elem:
+                if _xml_local_name(c_elem.tag) != "c":
+                    continue
+                c_ref = c_elem.attrib.get("r", "")
+                m = _CELL_REF_RE.match(c_ref)
+                if m:
+                    col_idx = min(max_col_cap - 1, _col_letters_to_index(m.group(1)))
+                else:
+                    col_idx = min(max_col_cap - 1, curr_col_idx + 1)
+                curr_col_idx = col_idx
+                while len(row_cells) <= col_idx:
+                    row_cells.append("")
+
+                c_type = c_elem.attrib.get("t", "n")
+                style_attr = c_elem.attrib.get("s", "")
+                style_idx = int(style_attr) if style_attr.isdigit() else -1
+                is_date_style = (
+                    0 <= style_idx < len(xf_is_date) and xf_is_date[style_idx]
+                )
+
+                raw_v = ""
+                inline_str = ""
+                for sub in c_elem:
+                    sub_name = _xml_local_name(sub.tag)
+                    if sub_name == "v":
+                        raw_v = sub.text or ""
+                    elif sub_name == "is":
+                        inline_str = _extract_xlsx_si_text(sub)
+
+                val_str = ""
+                if c_type == "s":
+                    if raw_v.strip().isdigit():
+                        s_idx = int(raw_v.strip())
+                        if 0 <= s_idx < len(shared_strings):
+                            val_str = shared_strings[s_idx]
+                        else:
+                            val_str = raw_v
+                    else:
+                        val_str = raw_v
+                elif c_type == "inlineStr":
+                    val_str = inline_str
+                elif c_type in ("str", "e"):
+                    val_str = raw_v
+                elif c_type == "b":
+                    val_str = "VERDADEIRO" if raw_v.strip() in ("1", "true", "True") else "FALSO"
+                else:
+                    val_str = _format_excel_number(raw_v, is_date=is_date_style, date1904=date1904)
+
+                row_cells[col_idx] = val_str
+
+        sheets_out.append(_normalize_sheet_matrix(rows_list, max_rows=max_rows, sheet_name=s_name))
+
+    return sheets_out
+
+
+def _parse_ods_zip(zf: zipfile.ZipFile, max_rows: int) -> list[StorageSpreadsheetSheetPreview]:
+    """Lê arquivos .ods (OpenDocument Spreadsheet) a partir de content.xml no ZIP."""
+    if "content.xml" not in zf.namelist():
+        return []
+    root = ET.fromstring(zf.read("content.xml"))
+    sheets_out: list[StorageSpreadsheetSheetPreview] = []
+    max_col_cap = 256
+
+    for elem in root.iter():
+        if _xml_local_name(elem.tag) != "table":
+            continue
+        sheet_name = f"Planilha{len(sheets_out) + 1}"
+        for k, v in elem.attrib.items():
+            if _xml_local_name(k) == "name" and v:
+                sheet_name = v
+                break
+
+        rows_list: list[list[str]] = []
+        for row_elem in elem:
+            if _xml_local_name(row_elem.tag) != "table-row":
+                continue
+            row_repeat = 1
+            for k, v in row_elem.attrib.items():
+                if _xml_local_name(k) == "number-rows-repeated" and v.isdigit():
+                    row_repeat = min(10, max(1, int(v)))
+
+            row_cells: list[str] = []
+            for cell_elem in row_elem:
+                cname = _xml_local_name(cell_elem.tag)
+                if cname not in ("table-cell", "covered-table-cell"):
+                    continue
+                col_repeat = 1
+                for k, v in cell_elem.attrib.items():
+                    if _xml_local_name(k) == "number-columns-repeated" and v.isdigit():
+                        col_repeat = int(v)
+
+                text_parts: list[str] = []
+                for p in cell_elem.iter():
+                    if _xml_local_name(p.tag) == "p":
+                        p_txt = "".join(p.itertext()).strip()
+                        if p_txt:
+                            text_parts.append(p_txt)
+                cell_text = "\n".join(text_parts)
+
+                # Evita repetir 1024 células vazias no final da linha no ODS
+                effective_repeat = min(col_repeat, 32) if cell_text else min(col_repeat, 16)
+                for _ in range(effective_repeat):
+                    if len(row_cells) < max_col_cap:
+                        row_cells.append(cell_text)
+
+            if any(c.strip() for c in row_cells):
+                for _ in range(row_repeat):
+                    rows_list.append(list(row_cells))
+            elif rows_list:
+                rows_list.append([])
+
+        sheets_out.append(_normalize_sheet_matrix(rows_list, max_rows=max_rows, sheet_name=sheet_name))
+
+    return sheets_out
+
+
+class _HtmlTableExtractor(HTMLParser):
+    """Extrator leve para arquivos .xls que na realidade são tabelas HTML exportadas por ERPs/bancos."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[list[list[str]]] = []
+        self._in_table = False
+        self._in_row = False
+        self._in_cell = False
+        self._curr_table: list[list[str]] = []
+        self._curr_row: list[str] = []
+        self._curr_cell: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        _ = attrs
+        t = tag.lower()
+        if t == "table":
+            self._in_table = True
+            self._curr_table = []
+        elif t == "tr" and self._in_table:
+            self._in_row = True
+            self._curr_row = []
+        elif t in ("td", "th") and self._in_row:
+            self._in_cell = True
+            self._curr_cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_cell:
+            self._curr_cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("td", "th") and self._in_cell:
+            self._in_cell = False
+            self._curr_row.append("".join(self._curr_cell).strip())
+        elif t == "tr" and self._in_row:
+            self._in_row = False
+            if self._curr_row:
+                self._curr_table.append(self._curr_row)
+        elif t == "table" and self._in_table:
+            self._in_table = False
+            if self._curr_table:
+                self.tables.append(self._curr_table)
+
+
+def _parse_text_or_xml_xls_fallback(data: bytes, max_rows: int) -> list[StorageSpreadsheetSheetPreview]:
+    """Suporta arquivos .xls baseados em SpreadsheetML 2003 (XML), tabelas HTML ou TSV/CSV."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("latin-1", errors="replace")
+
+    stripped = text.lstrip()
+    # 1. XML SpreadsheetML 2003 (<Workbook ...><Worksheet ss:Name="..."><Table><Row><Cell><Data>)
+    if stripped.startswith("<?xml") or "<Workbook" in stripped[:500] or "<Worksheet" in stripped[:500]:
+        try:
+            root = ET.fromstring(text)
+            sheets: list[StorageSpreadsheetSheetPreview] = []
+            for ws in root.iter():
+                if _xml_local_name(ws.tag) != "Worksheet":
+                    continue
+                ws_name = f"Planilha{len(sheets) + 1}"
+                for k, v in ws.attrib.items():
+                    if _xml_local_name(k) == "Name" and v:
+                        ws_name = v
+                        break
+                rows_list: list[list[str]] = []
+                for r_elem in ws.iter():
+                    if _xml_local_name(r_elem.tag) != "Row":
+                        continue
+                    row_cells: list[str] = []
+                    for c_elem in r_elem:
+                        if _xml_local_name(c_elem.tag) != "Cell":
+                            continue
+                        cell_txt = "".join(c_elem.itertext()).strip()
+                        row_cells.append(cell_txt)
+                    rows_list.append(row_cells)
+                sheets.append(_normalize_sheet_matrix(rows_list, max_rows=max_rows, sheet_name=ws_name))
+            if sheets:
+                return sheets
+        except Exception:
+            pass
+
+    # 2. Tabela HTML exportada como .xls
+    if "<table" in stripped[:2000].lower():
+        parser = _HtmlTableExtractor()
+        try:
+            parser.feed(text)
+            if parser.tables:
+                return [
+                    _normalize_sheet_matrix(tbl, max_rows=max_rows, sheet_name=f"Planilha{idx + 1}")
+                    for idx, tbl in enumerate(parser.tables)
+                ]
+        except Exception:
+            pass
+
+    # 3. Texto delimitado (TSV/CSV salvo com extensão .xls)
+    if not data.startswith(b"\xd0\xcf\x11\xe0"):
+        sample = stripped[:4096]
+        delim = "\t" if "\t" in sample else (";" if sample.count(";") >= sample.count(",") else ",")
+        reader = csv.reader(io.StringIO(text), delimiter=delim)
+        rows = [list(r) for r in reader]
+        if rows:
+            return [_normalize_sheet_matrix(rows, max_rows=max_rows, sheet_name="Planilha1")]
+
+    return []
+
+
+def parse_spreadsheet_bytes(
+    data: bytes,
+    filename: str,
+    max_rows: int = 500,
+) -> list[StorageSpreadsheetSheetPreview]:
+    """Extrai as abas e linhas de arquivos .xlsx, .xlsm, .ods ou .xls para visualização em grade."""
+    safe_max_rows = max(1, min(2000, int(max_rows or 500)))
+    if not data:
+        return [StorageSpreadsheetSheetPreview(name="Planilha1", total_rows=0, total_cols=0, rows=[])]
+
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            names = set(zf.namelist())
+            if "xl/workbook.xml" in names:
+                sheets = _parse_xlsx_zip(zf, max_rows=safe_max_rows)
+                if sheets:
+                    return sheets
+            if "content.xml" in names:
+                sheets = _parse_ods_zip(zf, max_rows=safe_max_rows)
+                if sheets:
+                    return sheets
+
+    fallback_sheets = _parse_text_or_xml_xls_fallback(data, max_rows=safe_max_rows)
+    if fallback_sheets:
+        return fallback_sheets
+
+    raise AppException(
+        message=(
+            f"Não foi possível extrair a grade da planilha '{filename}'. "
+            "Verifique se o arquivo é um .xlsx ou .ods válido."
+        ),
+        status_code=422,
+    )
+
+
+async def read_spreadsheet_preview(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    user: User | None,
+    membership: WorkspaceMember | None,
+    max_rows: int = 500,
+) -> StorageSpreadsheetPreviewResponse:
+    """Lê e estrutura as abas e linhas de uma planilha (.xlsx, .xlsm, .ods, .xls) respeitando ACL e escopo."""
+    file = await get_stored_file(session, file_id)
+    if file.workspace_id != workspace_id:
+        raise NotFoundException(message="Arquivo não pertence a este workspace.")
+
+    if user:
+        folders_res = await session.execute(
+            select(StorageFolder).where(StorageFolder.workspace_id == workspace_id)
+        )
+        folders_by_id = {f.id: f for f in folders_res.scalars().all()}
+        parent_folder = folders_by_id.get(file.folder_id) if file.folder_id else None
+        perms = resolve_folder_permissions(
+            parent_folder, folders_by_id, user, membership, scope=file.scope or "shared"
+        )
+        if not perms.can_view:
+            raise ForbiddenException(message="Sem permissão para visualizar esta planilha.")
+
+    raw_bytes = read_bytes(file.storage_path)
+    safe_max_rows = max(1, min(2000, int(max_rows or 500)))
+    sheets = parse_spreadsheet_bytes(raw_bytes, filename=file.filename, max_rows=safe_max_rows)
+
+    return StorageSpreadsheetPreviewResponse(
+        file_id=file.id,
+        code=format_file_code(file),
+        filename=file.filename,
+        content_type=file.content_type,
+        file_size_bytes=file.file_size_bytes,
+        max_rows_per_sheet=safe_max_rows,
+        sheets=sheets,
+        host_file_path=build_host_file_path(file.storage_path),
+        updated_at=file.updated_at,
+    )
 
 
 async def copy_workspace_file(
@@ -2029,3 +2899,784 @@ async def resolve_public_share_download(
         return zip_bytes, "application/zip", f"{sanitize_filename(link.folder.name)}.zip"
 
     raise NotFoundException(message="Conteúdo compartilhado não encontrado.")
+
+
+# =============================================================================
+# VÍNCULO BIDIRECIONAL N:N DE DOCUMENTOS / ARQUIVOS A PESSOAS (StorageFilePersonLink)
+# =============================================================================
+
+
+async def set_workspace_file_persons(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    links: list[StorageFilePersonLinkInput],
+    user: User | None = None,
+) -> StoredFile:
+    """Define a lista completa de Pessoas vinculadas a um arquivo (preservando escopo e pasta)."""
+    stmt = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    file = res.scalar_one_or_none()
+    if not file:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+
+    await _sync_file_person_links_internal(
+        session=session,
+        workspace_id=workspace_id,
+        file=file,
+        links_input=links,
+        user_id=user.id if user else None,
+    )
+    await session.commit()
+    return await get_stored_file(session, file.id)
+
+
+async def upsert_workspace_file_person_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    link_in: StorageFilePersonLinkInput,
+    user: User | None = None,
+) -> StoredFile:
+    """Adiciona ou atualiza o vínculo de uma Pessoa específica com um documento."""
+    stmt = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    file = res.scalar_one_or_none()
+    if not file:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+
+    person = await session.scalar(
+        select(PessoasPerson).where(
+            PessoasPerson.id == link_in.person_id,
+            PessoasPerson.workspace_id == workspace_id,
+        )
+    )
+    if not person:
+        raise NotFoundException(message="Pessoa não encontrada neste workspace.")
+
+    existing = await session.scalar(
+        select(StorageFilePersonLink).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file.id,
+            StorageFilePersonLink.person_id == person.id,
+        )
+    )
+    clean_role = link_in.role_label.strip() if link_in.role_label and link_in.role_label.strip() else None
+    clean_notes = link_in.notes.strip() if link_in.notes and link_in.notes.strip() else None
+    if existing:
+        existing.role_label = clean_role
+        existing.expires_at = link_in.expires_at
+        existing.notes = clean_notes
+        session.add(existing)
+    else:
+        session.add(
+            StorageFilePersonLink(
+                workspace_id=workspace_id,
+                file_id=file.id,
+                person_id=person.id,
+                role_label=clean_role,
+                expires_at=link_in.expires_at,
+                notes=clean_notes,
+                created_by_user_id=user.id if user else None,
+            )
+        )
+
+    if file.scope == "module" and (not file.entity_type or file.entity_type == "general"):
+        file.entity_type = "pessoas"
+        file.entity_id = str(person.id)
+        session.add(file)
+    elif file.entity_type in ("pessoas", "person"):
+        file.entity_id = str(person.id)
+        session.add(file)
+
+    await session.commit()
+    return await get_stored_file(session, file.id)
+
+
+async def remove_workspace_file_person_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    person_id: uuid.UUID,
+) -> StoredFile:
+    """Remove o vínculo entre uma Pessoa e um documento."""
+    stmt = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    file = res.scalar_one_or_none()
+    if not file:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+
+    existing = await session.scalar(
+        select(StorageFilePersonLink).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file_id,
+            StorageFilePersonLink.person_id == person_id,
+        )
+    )
+    if existing:
+        await session.delete(existing)
+        await session.flush()
+        session.expire(file, ["person_links"])
+
+    remaining_res = await session.execute(
+        select(StorageFilePersonLink.person_id).where(
+            StorageFilePersonLink.workspace_id == workspace_id,
+            StorageFilePersonLink.file_id == file_id,
+        )
+    )
+    remaining_pids = list(remaining_res.scalars().all())
+    if not remaining_pids and file.entity_type in ("pessoas", "person"):
+        file.entity_type = None
+        file.entity_id = None
+        session.add(file)
+    elif remaining_pids and file.entity_type in ("pessoas", "person"):
+        file.entity_id = str(remaining_pids[0])
+        session.add(file)
+
+    await session.commit()
+    return await get_stored_file(session, file.id)
+
+
+async def list_person_linked_files(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    user: User,
+    membership: WorkspaceMember | None = None,
+) -> list[StoredFileResponse]:
+    """Lista os documentos vinculados a uma Pessoa respeitando a privacidade de escopo (personal vs shared)."""
+    folders_res = await session.execute(
+        select(StorageFolder).where(StorageFolder.workspace_id == workspace_id)
+    )
+    folders_by_id = {f.id: f for f in folders_res.scalars().all()}
+
+    link_subq = select(StorageFilePersonLink.file_id).where(
+        StorageFilePersonLink.workspace_id == workspace_id,
+        StorageFilePersonLink.person_id == person_id,
+    )
+    stmt = (
+        select(StoredFile)
+        .where(
+            StoredFile.workspace_id == workspace_id,
+            StoredFile.is_trashed.is_(False),
+            or_(
+                StoredFile.id.in_(link_subq),
+                (StoredFile.entity_type == "pessoas") & (StoredFile.entity_id == str(person_id)),
+            ),
+        )
+        .order_by(func.coalesce(StoredFile.updated_at, StoredFile.created_at).desc(), StoredFile.created_at.desc())
+    )
+    res = await session.execute(stmt)
+    files = list(res.scalars().all())
+
+    out: list[StoredFileResponse] = []
+    for fi in files:
+        fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
+        # Regra de Privacidade (Meus Arquivos vs Compartilhados):
+        # Arquivos em Meus Arquivos (personal) só são visíveis ao dono do arquivo
+        if fi_scope == "personal" and fi.uploaded_by_user_id != user.id and not user.is_superuser:
+            continue
+        if fi.folder_id:
+            parent_fl = folders_by_id.get(fi.folder_id)
+            if parent_fl:
+                fl_p = resolve_folder_permissions(
+                    parent_fl, folders_by_id, user, membership, scope=parent_fl.scope
+                )
+                if not fl_p.can_view:
+                    continue
+        out.append(map_file_to_response(fi))
+    return out
+
+
+# =============================================================================
+# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE /var/repo/
+# =============================================================================
+
+
+def get_server_repo_root() -> Path:
+    """Retorna o diretório raiz físico de /var/repo/ no servidor (com fallback seguro em testes isolados)."""
+    env_override = os.environ.get("STORAGE_SERVER_REPO_ROOT", "").strip()
+    if env_override:
+        p = Path(env_override).resolve()
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    var_repo = Path("/var/repo")
+    try:
+        if var_repo.exists() and var_repo.is_dir() and os.access(var_repo, os.R_OK | os.W_OK):
+            return var_repo.resolve()
+    except Exception:
+        pass
+
+    fallback = (get_local_storage_root() / "_server_repo").resolve()
+    fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
+
+
+def _normalize_repo_rel_path(rel_path: str | None) -> str:
+    """Normaliza o caminho relativo dentro de /var/repo/ bloqueando qualquer tentativa de Path Traversal."""
+    raw = (rel_path or "").strip().replace("\\", "/").strip("/")
+    if not raw or raw == ".":
+        return ""
+    parts: list[str] = []
+    for part in raw.split("/"):
+        p = part.strip()
+        if not p or p == ".":
+            continue
+        if p == ".." or "\x00" in p:
+            raise AppException(
+                message="Caminho inválido em /var/repo/ (Path Traversal bloqueado).",
+                status_code=400,
+            )
+        parts.append(p)
+    return "/".join(parts)
+
+
+def resolve_server_repo_target(
+    rel_path: str | None,
+    must_exist: bool = True,
+) -> tuple[Path, Path, str]:
+    """Resolve e valida que o alvo pertence estritamente a /var/repo/ (inclusive symlinks internos)."""
+    root = get_server_repo_root()
+    clean_rel = _normalize_repo_rel_path(rel_path)
+    lexical_target = root / clean_rel if clean_rel else root
+    try:
+        resolved_target = lexical_target.resolve()
+    except Exception as exc:
+        raise AppException(
+            message="Caminho inválido em /var/repo/.",
+            status_code=400,
+        ) from exc
+
+    if not resolved_target.is_relative_to(root):
+        raise AppException(
+            message="Acesso fora de /var/repo/ bloqueado (Path Traversal protection).",
+            status_code=400,
+        )
+    if must_exist and not lexical_target.exists():
+        raise NotFoundException(message=f"Caminho '/var/repo/{clean_rel}' não encontrado no servidor.")
+    return root, lexical_target, clean_rel
+
+
+def _format_repo_file_code(rel_path: str) -> str:
+    """Gera código curto determinístico REPO-XXXX a partir do caminho relativo em /var/repo/."""
+    digest = hashlib.sha256(rel_path.encode("utf-8")).hexdigest()[:4].upper()
+    return f"REPO-{digest}"
+
+
+def _build_repo_download_url(workspace_id: uuid.UUID, rel_path: str, mtime_ns: int = 0) -> str:
+    from urllib.parse import quote
+
+    encoded = quote(rel_path, safe="/")
+    base = f"{settings.API_V1_STR}/workspaces/{workspace_id}/storage/repo/download?path={encoded}"
+    if mtime_ns:
+        return f"{base}&v={str(mtime_ns)[-8:]}"
+    return base
+
+
+def _scan_dir_immediate_counts(dir_path: Path) -> tuple[int, int, int]:
+    """Retorna (subfolders_count, files_count, immediate_files_bytes) de forma ultra-rápida via os.scandir."""
+    subfolders = 0
+    files = 0
+    total_bytes = 0
+    try:
+        with os.scandir(dir_path) as it:
+            for entry in it:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=True):
+                        subfolders += 1
+                    elif entry.is_file(follow_symlinks=True):
+                        files += 1
+                        total_bytes += entry.stat(follow_symlinks=True).st_size
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return subfolders, files, total_bytes
+
+
+def _build_repo_file_item(
+    workspace_id: uuid.UUID,
+    rel_path: str,
+    target_path: Path,
+) -> StorageRepoFileItem:
+    st = target_path.stat()
+    filename = target_path.name
+    guessed_ct = guess_text_content_type(filename) if is_text_editable_file(filename, None) else (mimetypes.guess_type(filename)[0] or "application/octet-stream")
+    parent_rel = "/".join(rel_path.split("/")[:-1]) if "/" in rel_path else ""
+    updated_dt = datetime.fromtimestamp(st.st_mtime, tz=UTC)
+    return StorageRepoFileItem(
+        code=_format_repo_file_code(rel_path),
+        name=filename,
+        path=rel_path,
+        parent_path=parent_rel,
+        host_path=f"/var/repo/{rel_path}",
+        content_type=guessed_ct,
+        file_size_bytes=int(st.st_size),
+        is_text_editable=is_text_editable_file(filename, guessed_ct),
+        is_spreadsheet_previewable=is_spreadsheet_previewable_file(filename, guessed_ct),
+        download_url=_build_repo_download_url(workspace_id, rel_path, int(st.st_mtime_ns)),
+        updated_at=updated_dt,
+    )
+
+
+def get_server_repo_explorer(
+    workspace_id: uuid.UUID,
+    path: str = "",
+    search: str | None = None,
+    media_group: str | None = None,
+) -> StorageRepoExplorerResponse:
+    """Retorna a árvore de diretórios, breadcrumbs, subpastas e arquivos físicos de /var/repo/."""
+    root, current_dir, clean_rel = resolve_server_repo_target(path, must_exist=True)
+    if not current_dir.is_dir():
+        raise AppException(message="O caminho informado em /var/repo/ não é uma pasta.", status_code=400)
+
+    # Monta Breadcrumbs a partir de /var/repo
+    breadcrumbs: list[StorageRepoBreadcrumbItem] = []
+    if clean_rel:
+        acc: list[str] = []
+        for segment in clean_rel.split("/"):
+            acc.append(segment)
+            breadcrumbs.append(
+                StorageRepoBreadcrumbItem(
+                    name=segment,
+                    path="/".join(acc),
+                )
+            )
+
+    # Monta Árvore Lateral (raízes de /var/repo + nível 1 + ancestrais/filhos do caminho atual)
+    tree_nodes: list[StorageRepoTreeNode] = []
+    seen_tree_paths: set[str] = set()
+
+    def _add_children_to_tree(base_dir: Path, base_rel: str) -> list[tuple[Path, str]]:
+        added: list[tuple[Path, str]] = []
+        try:
+            entries = sorted(
+                os.scandir(base_dir),
+                key=lambda e: e.name.lower(),
+            )
+        except Exception:
+            return added
+
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            try:
+                if not entry.is_dir(follow_symlinks=True):
+                    continue
+                entry_path = Path(entry.path)
+                if not entry_path.resolve().is_relative_to(root):
+                    continue
+                rel = f"{base_rel}/{entry.name}" if base_rel else entry.name
+                if rel in seen_tree_paths:
+                    continue
+                seen_tree_paths.add(rel)
+                sub_cnt, f_cnt, _ = _scan_dir_immediate_counts(entry_path)
+                tree_nodes.append(
+                    StorageRepoTreeNode(
+                        name=entry.name,
+                        path=rel,
+                        parent_path=base_rel or None,
+                        subfolders_count=sub_cnt,
+                        files_count=f_cnt,
+                        is_symlink=entry.is_symlink(),
+                    )
+                )
+                added.append((entry_path, rel))
+            except Exception:
+                continue
+        return added
+
+    top_dirs = _add_children_to_tree(root, "")
+    for top_dir_path, top_rel in top_dirs:
+        _add_children_to_tree(top_dir_path, top_rel)
+
+    if clean_rel:
+        chain_parts = clean_rel.split("/")
+        curr_acc = ""
+        for part in chain_parts:
+            curr_acc = f"{curr_acc}/{part}" if curr_acc else part
+            curr_p = root / curr_acc
+            if curr_p.exists() and curr_p.is_dir():
+                children_On_chain = _add_children_to_tree(curr_p, curr_acc)
+                for ch_p, ch_rel in children_On_chain:
+                    _add_children_to_tree(ch_p, ch_rel)
+
+    q_term = search.strip().lower() if search and search.strip() else None
+    m_group = media_group.strip().lower() if media_group and media_group.strip() else None
+
+    def _matches_repo_file(file_item: StorageRepoFileItem) -> bool:
+        if m_group:
+            ct = (file_item.content_type or "").lower()
+            if m_group == "image" and not ct.startswith("image/"):
+                return False
+            if m_group == "video" and not ct.startswith("video/"):
+                return False
+            if m_group == "audio" and not ct.startswith("audio/"):
+                return False
+            if m_group == "document" and not (
+                ct.startswith("text/")
+                or "pdf" in ct
+                or "word" in ct
+                or "vnd." in ct
+                or "json" in ct
+                or file_item.is_text_editable
+                or file_item.is_spreadsheet_previewable
+            ):
+                return False
+        if q_term:
+            hay = f"{file_item.code} {file_item.name} {file_item.path}".lower()
+            if q_term not in hay:
+                return False
+        return True
+
+    out_folders: list[StorageRepoFolderItem] = []
+    out_files: list[StorageRepoFileItem] = []
+    current_total_bytes = 0
+
+    try:
+        dir_entries = sorted(os.scandir(current_dir), key=lambda e: e.name.lower())
+    except Exception:
+        dir_entries = []
+
+    for entry in dir_entries:
+        if entry.name.startswith("."):
+            continue
+        try:
+            entry_path = Path(entry.path)
+            if not entry_path.resolve().is_relative_to(root):
+                continue
+            rel = f"{clean_rel}/{entry.name}" if clean_rel else entry.name
+            if entry.is_dir(follow_symlinks=True):
+                if q_term and q_term not in entry.name.lower() and q_term not in rel.lower():
+                    continue
+                sub_cnt, f_cnt, b_cnt = _scan_dir_immediate_counts(entry_path)
+                st = entry.stat(follow_symlinks=True)
+                out_folders.append(
+                    StorageRepoFolderItem(
+                        name=entry.name,
+                        path=rel,
+                        parent_path=clean_rel or None,
+                        host_path=f"/var/repo/{rel}",
+                        subfolders_count=sub_cnt,
+                        files_count=f_cnt,
+                        total_bytes=b_cnt,
+                        is_symlink=entry.is_symlink(),
+                        updated_at=datetime.fromtimestamp(st.st_mtime, tz=UTC),
+                    )
+                )
+            elif entry.is_file(follow_symlinks=True):
+                f_item = _build_repo_file_item(workspace_id, rel, entry_path)
+                current_total_bytes += f_item.file_size_bytes
+                if _matches_repo_file(f_item):
+                    out_files.append(f_item)
+        except Exception:
+            continue
+
+    out_files.sort(key=lambda item: (item.updated_at or datetime.min.replace(tzinfo=UTC)), reverse=True)
+
+    return StorageRepoExplorerResponse(
+        root_path="/var/repo",
+        current_path=clean_rel,
+        current_name=clean_rel.split("/")[-1] if clean_rel else "Servidor (/var/repo)",
+        breadcrumbs=breadcrumbs,
+        effective_permissions=FolderEffectivePermissions(
+            can_view=True,
+            can_upload=True,
+            can_edit=True,
+            can_delete=True,
+            can_share=False,
+            can_manage_acl=False,
+        ),
+        folder_tree=tree_nodes,
+        folders=out_folders,
+        files=out_files,
+        stats=StorageRepoStats(
+            root_path="/var/repo",
+            top_folders_count=len(top_dirs),
+            current_folders_count=len(out_folders),
+            current_files_count=len(out_files),
+            current_total_bytes=current_total_bytes,
+        ),
+    )
+
+
+def create_server_repo_folder(
+    req: StorageRepoCreateFolderRequest,
+) -> StorageRepoFolderItem:
+    """Cria uma nova pasta física dentro de /var/repo/."""
+    clean_name = sanitize_filename(req.name.strip())
+    if not clean_name or clean_name in (".", ".."):
+        raise AppException(message="Nome de pasta inválido.", status_code=400)
+
+    root, parent_dir, clean_parent = resolve_server_repo_target(req.parent_path, must_exist=True)
+    if not parent_dir.is_dir():
+        raise AppException(message="O caminho pai informado não é um diretório.", status_code=400)
+
+    new_rel = f"{clean_parent}/{clean_name}" if clean_parent else clean_name
+    _, target_dir, norm_rel = resolve_server_repo_target(new_rel, must_exist=False)
+    if target_dir.exists():
+        raise AppException(message=f"A pasta '{clean_name}' já existe neste diretório.", status_code=409)
+
+    target_dir.mkdir(parents=True, exist_ok=False)
+    st = target_dir.stat()
+    return StorageRepoFolderItem(
+        name=clean_name,
+        path=norm_rel,
+        parent_path=clean_parent or None,
+        host_path=f"/var/repo/{norm_rel}",
+        subfolders_count=0,
+        files_count=0,
+        total_bytes=0,
+        is_symlink=False,
+        updated_at=datetime.fromtimestamp(st.st_mtime, tz=UTC),
+    )
+
+
+def upload_server_repo_file(
+    workspace_id: uuid.UUID,
+    folder_path: str,
+    filename: str,
+    data: bytes,
+) -> StorageRepoFileItem:
+    """Salva um arquivo enviado diretamente em /var/repo/{folder_path}/{filename}."""
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(data) > max_bytes:
+        raise AppException(
+            message=f"Arquivo excede o limite máximo permitido de {settings.MAX_UPLOAD_SIZE_MB}MB.",
+            status_code=413,
+            code="FILE_TOO_LARGE",
+        )
+
+    clean_name = sanitize_filename(filename or "arquivo")
+    _, parent_dir, clean_parent = resolve_server_repo_target(folder_path, must_exist=True)
+    if not parent_dir.is_dir():
+        raise AppException(message="O destino informado em /var/repo/ não é uma pasta.", status_code=400)
+
+    rel_file = f"{clean_parent}/{clean_name}" if clean_parent else clean_name
+    _, target_file, norm_rel = resolve_server_repo_target(rel_file, must_exist=False)
+    target_file.write_bytes(data)
+    return _build_repo_file_item(workspace_id, norm_rel, target_file)
+
+
+def replace_server_repo_file_content(
+    workspace_id: uuid.UUID,
+    file_path: str,
+    data: bytes,
+    new_filename: str | None = None,
+) -> StorageRepoFileItem:
+    """Substitui o conteúdo binário de um arquivo físico em /var/repo/ (ex: após Crop/Rotação ou reenvio)."""
+    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    if len(data) > max_bytes:
+        raise AppException(
+            message=f"Arquivo excede o limite máximo permitido de {settings.MAX_UPLOAD_SIZE_MB}MB.",
+            status_code=413,
+            code="FILE_TOO_LARGE",
+        )
+
+    _, target_file, norm_rel = resolve_server_repo_target(file_path, must_exist=True)
+    if not target_file.is_file():
+        raise AppException(message="O caminho informado não é um arquivo.", status_code=400)
+
+    target_file.write_bytes(data)
+    if new_filename and new_filename.strip():
+        clean_new = sanitize_filename(new_filename.strip())
+        if clean_new and clean_new != target_file.name:
+            parent_rel = "/".join(norm_rel.split("/")[:-1]) if "/" in norm_rel else ""
+            renamed_rel = f"{parent_rel}/{clean_new}" if parent_rel else clean_new
+            _, new_target, norm_renamed = resolve_server_repo_target(renamed_rel, must_exist=False)
+            target_file.rename(new_target)
+            target_file = new_target
+            norm_rel = norm_renamed
+
+    return _build_repo_file_item(workspace_id, norm_rel, target_file)
+
+
+def rename_server_repo_item(
+    req: StorageRepoRenameItemRequest,
+) -> dict[str, str]:
+    """Renomeia um arquivo ou pasta dentro de /var/repo/."""
+    _, target_path, norm_rel = resolve_server_repo_target(req.path, must_exist=True)
+    if not norm_rel:
+        raise AppException(message="Não é permitido renomear a raiz /var/repo/.", status_code=400)
+
+    clean_new = sanitize_filename(req.new_name.strip())
+    if not clean_new or clean_new in (".", ".."):
+        raise AppException(message="Novo nome inválido.", status_code=400)
+
+    parent_rel = "/".join(norm_rel.split("/")[:-1]) if "/" in norm_rel else ""
+    new_rel = f"{parent_rel}/{clean_new}" if parent_rel else clean_new
+    _, new_target, norm_new_rel = resolve_server_repo_target(new_rel, must_exist=False)
+    if new_target != target_path and new_target.exists():
+        raise AppException(message=f"Já existe um item chamado '{clean_new}' neste diretório.", status_code=409)
+
+    if new_target != target_path:
+        target_path.rename(new_target)
+
+    return {
+        "old_path": norm_rel,
+        "new_path": norm_new_rel,
+        "name": clean_new,
+        "host_path": f"/var/repo/{norm_new_rel}",
+    }
+
+
+def delete_server_repo_item(
+    path: str,
+) -> dict[str, str]:
+    """Remove um arquivo ou diretório de dentro de /var/repo/."""
+    _, target_path, norm_rel = resolve_server_repo_target(path, must_exist=True)
+    if not norm_rel:
+        raise AppException(message="Operação negada: não é permitido excluir a raiz /var/repo/.", status_code=400)
+
+    if target_path.is_symlink() or target_path.is_file():
+        target_path.unlink()
+    elif target_path.is_dir():
+        shutil.rmtree(target_path)
+    else:
+        raise NotFoundException(message="Item não encontrado em /var/repo/.")
+
+    return {"deleted_path": norm_rel, "host_path": f"/var/repo/{norm_rel}"}
+
+
+def read_server_repo_text(
+    path: str,
+) -> StorageRepoTextResponse:
+    """Lê o conteúdo UTF-8 de um arquivo de texto/código em /var/repo/."""
+    _, target_file, norm_rel = resolve_server_repo_target(path, must_exist=True)
+    if not target_file.is_file():
+        raise AppException(message="O caminho informado não é um arquivo.", status_code=400)
+
+    raw_bytes = target_file.read_bytes()
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw_bytes.decode("latin-1", errors="replace")
+
+    st = target_file.stat()
+    ct = guess_text_content_type(target_file.name)
+    return StorageRepoTextResponse(
+        code=_format_repo_file_code(norm_rel),
+        name=target_file.name,
+        path=norm_rel,
+        host_path=f"/var/repo/{norm_rel}",
+        content_type=ct,
+        file_size_bytes=len(raw_bytes),
+        content=text,
+        updated_at=datetime.fromtimestamp(st.st_mtime, tz=UTC),
+    )
+
+
+def save_server_repo_text(
+    req: StorageRepoTextSaveRequest,
+) -> StorageRepoTextResponse:
+    """Cria ou atualiza um arquivo de texto/código em /var/repo/."""
+    _, target_path, norm_rel = resolve_server_repo_target(req.path, must_exist=False)
+    if not norm_rel:
+        raise AppException(message="Informe o caminho do arquivo em /var/repo/.", status_code=400)
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = (req.content or "").encode("utf-8")
+    target_path.write_bytes(encoded)
+
+    if req.new_name and req.new_name.strip():
+        clean_new = sanitize_filename(req.new_name.strip())
+        if clean_new and clean_new != target_path.name:
+            parent_rel = "/".join(norm_rel.split("/")[:-1]) if "/" in norm_rel else ""
+            renamed_rel = f"{parent_rel}/{clean_new}" if parent_rel else clean_new
+            _, new_target, norm_renamed = resolve_server_repo_target(renamed_rel, must_exist=False)
+            target_path.rename(new_target)
+            target_path = new_target
+            norm_rel = norm_renamed
+
+    st = target_path.stat()
+    ct = guess_text_content_type(target_path.name)
+    return StorageRepoTextResponse(
+        code=_format_repo_file_code(norm_rel),
+        name=target_path.name,
+        path=norm_rel,
+        host_path=f"/var/repo/{norm_rel}",
+        content_type=ct,
+        file_size_bytes=len(encoded),
+        content=req.content or "",
+        updated_at=datetime.fromtimestamp(st.st_mtime, tz=UTC),
+    )
+
+
+def read_server_repo_spreadsheet(
+    path: str,
+    max_rows: int = 500,
+) -> StorageSpreadsheetPreviewResponse:
+    """Extrai abas e linhas de uma planilha (.xlsx, .xlsm, .ods, .xls) armazenada diretamente em /var/repo/."""
+    _, target_file, norm_rel = resolve_server_repo_target(path, must_exist=True)
+    if not target_file.is_file():
+        raise AppException(message="O caminho informado não é um arquivo.", status_code=400)
+
+    raw_bytes = target_file.read_bytes()
+    safe_limit = max(1, min(max_rows, 2000))
+    ct = mimetypes.guess_type(target_file.name)[0] or "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    sheets = parse_spreadsheet_bytes(
+        data=raw_bytes,
+        filename=target_file.name,
+        max_rows=safe_limit,
+    )
+    st = target_file.stat()
+    det_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"repo:{norm_rel}")
+    return StorageSpreadsheetPreviewResponse(
+        file_id=det_uuid,
+        code=_format_repo_file_code(norm_rel),
+        filename=target_file.name,
+        content_type=ct,
+        file_size_bytes=len(raw_bytes),
+        max_rows_per_sheet=safe_limit,
+        sheets=sheets,
+        host_file_path=f"/var/repo/{norm_rel}",
+        updated_at=datetime.fromtimestamp(st.st_mtime, tz=UTC),
+    )
+
+
+def build_server_repo_zip_bytes(
+    req: StorageRepoZipRequest,
+) -> tuple[bytes, str]:
+    """Empacota arquivos e pastas selecionados de /var/repo/ em um arquivo .ZIP em memória."""
+    if not req.paths:
+        raise AppException(message="Selecione ao menos um arquivo ou pasta para baixar em ZIP.", status_code=400)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel_in in req.paths:
+            _, target_path, norm_rel = resolve_server_repo_target(rel_in, must_exist=True)
+            if target_path.is_file():
+                zf.writestr(target_path.name, target_path.read_bytes())
+            elif target_path.is_dir():
+                base_parent = target_path.parent
+                for dirpath, dirnames, filenames in os.walk(target_path):
+                    dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+                    for fn in filenames:
+                        if fn.startswith("."):
+                            continue
+                        fp = Path(dirpath) / fn
+                        try:
+                            if fp.is_file():
+                                arcname = str(fp.relative_to(base_parent))
+                                zf.writestr(arcname, fp.read_bytes())
+                        except Exception:
+                            continue
+
+    archive_name = sanitize_filename(req.archive_name or "servidor-repo.zip")
+    if not archive_name.lower().endswith(".zip"):
+        archive_name = f"{archive_name}.zip"
+    return buf.getvalue(), archive_name
+
+

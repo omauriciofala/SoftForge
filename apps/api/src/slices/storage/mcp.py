@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.storage.schemas import (
+    StorageFilePersonLinkInput,
     StorageFolderCreateRequest,
     StorageShareLinkCreateRequest,
     StorageTextFileCreateRequest,
@@ -19,9 +20,12 @@ from src.slices.storage.service import (
     create_text_file,
     get_storage_explorer,
     get_workspace_file_by_code,
+    is_spreadsheet_previewable_file,
     is_text_editable_file,
     map_file_to_response,
+    read_spreadsheet_preview,
     read_text_file_content,
+    set_workspace_file_persons,
     update_text_file_content,
 )
 from src.slices.workspaces.models import WorkspaceMember
@@ -119,6 +123,29 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "read_storage_spreadsheet",
+        "description": "Lê as abas (Sheets) e linhas tabulares de uma planilha (.xlsx, .xlsm, .ods, .xls) armazenada no workspace pelo código curto (ex: ARQ-7F3A) ou file_id.",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto do arquivo de planilha (ex: ARQ-7F3A) ou UUID",
+                },
+                "file_id": {
+                    "type": "string",
+                    "description": "UUID ou código ARQ-XXXX da planilha a ser lida",
+                },
+                "max_rows": {
+                    "type": "integer",
+                    "default": 500,
+                    "description": "Limite máximo de linhas retornadas por aba (padrão 500, máx 2000)",
+                },
+            },
+        },
+    },
+    {
         "name": "write_storage_text_file",
         "description": "Cria um novo arquivo de texto/Markdown/JSON/código ou sobrescreve um existente se code (ARQ-XXXX) ou file_id for informado.",
         "required_scope": "write",
@@ -188,6 +215,35 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "link_storage_file_persons",
+        "description": "Vincula uma ou mais Pessoas (do módulo Pessoas) a um documento/arquivo pelo código ARQ-XXXX ou file_id, permitindo informar opcionalmente o papel no documento (role_label) e data de validade (expires_at YYYY-MM-DD).",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "description": "Código curto do arquivo (ex: ARQ-7F3A) ou UUID",
+                },
+                "links": {
+                    "type": "array",
+                    "description": "Lista de Pessoas a vincular ao arquivo",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "person_id": {"type": "string", "description": "UUID da Pessoa"},
+                            "role_label": {"type": "string", "description": "Papel opcional (ex: Titular, Contratante, Contratada)"},
+                            "expires_at": {"type": "string", "description": "Data de validade opcional (YYYY-MM-DD)"},
+                            "notes": {"type": "string", "description": "Observação opcional"},
+                        },
+                        "required": ["person_id"],
+                    },
+                },
+            },
+            "required": ["code", "links"],
+        },
+    },
 ]
 
 
@@ -235,6 +291,19 @@ async def execute_slice_tool(
                 dto["text_content"] = text_resp.content
             except Exception:
                 dto["text_content"] = None
+        elif is_spreadsheet_previewable_file(stored.filename, stored.content_type):
+            try:
+                sheet_resp = await read_spreadsheet_preview(
+                    session=session,
+                    workspace_id=workspace_id,
+                    file_id=stored.id,
+                    user=user,
+                    membership=membership,
+                    max_rows=500,
+                )
+                dto["spreadsheet_preview"] = sheet_resp.model_dump(mode="json")["sheets"]
+            except Exception:
+                dto["spreadsheet_preview"] = None
         return {
             "content": [
                 {"type": "text", "text": json.dumps(dto, indent=2)}
@@ -292,6 +361,28 @@ async def execute_slice_tool(
             file_id=stored.id,
             user=user,
             membership=membership,
+        )
+        return {
+            "content": [
+                {"type": "text", "text": json.dumps(resp.model_dump(mode="json"), indent=2)}
+            ]
+        }
+
+    if tool_name == "read_storage_spreadsheet":
+        raw_ref = str(arguments.get("code") or arguments.get("file_id") or "")
+        max_rows = int(arguments.get("max_rows") or 500)
+        stored = await get_workspace_file_by_code(
+            session=session,
+            workspace_id=workspace_id,
+            code_or_id=raw_ref,
+        )
+        resp = await read_spreadsheet_preview(
+            session=session,
+            workspace_id=workspace_id,
+            file_id=stored.id,
+            user=user,
+            membership=membership,
+            max_rows=max_rows,
         )
         return {
             "content": [
@@ -373,6 +464,31 @@ async def execute_slice_tool(
         return {
             "content": [
                 {"type": "text", "text": json.dumps(link.model_dump(mode="json"), indent=2)}
+            ]
+        }
+
+    if tool_name == "link_storage_file_persons":
+        raw_ref = str(arguments.get("code") or arguments.get("file_id") or "").strip()
+        stored = await get_workspace_file_by_code(
+            session=session,
+            workspace_id=workspace_id,
+            code_or_id=raw_ref,
+        )
+        raw_links = arguments.get("links") or []
+        parsed_links: list[StorageFilePersonLinkInput] = []
+        for item in raw_links:
+            if isinstance(item, dict) and item.get("person_id"):
+                parsed_links.append(StorageFilePersonLinkInput(**item))
+        updated = await set_workspace_file_persons(
+            session=session,
+            workspace_id=workspace_id,
+            file_id=stored.id,
+            links=parsed_links,
+            user=user,
+        )
+        return {
+            "content": [
+                {"type": "text", "text": json.dumps(map_file_to_response(updated).model_dump(mode="json"), indent=2)}
             ]
         }
 

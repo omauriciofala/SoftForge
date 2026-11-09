@@ -39,6 +39,7 @@ import {
   IconPuzzle,
   IconRobot,
   IconScale,
+  IconServer,
   IconShieldCheck,
   IconSparkles,
   IconTerminal2,
@@ -188,6 +189,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconFolders,
     order: 7,
   },
+  terminal: {
+    id: "terminal",
+    slug: "terminal",
+    aliases: ["pty", "shell", "console", "hermes-terminal"],
+    label: "Terminal",
+    subtitle: "Consoles PTY, Agentes TUI & Snippets",
+    description: "Central de Terminais POSIX PTY, Agentes TUI (Hermes & Antigravity), Servidor & Containers, Comandos Rápidos e Perfis de Execução.",
+    icon: IconTerminal2,
+    order: 8,
+  },
 };
 
 /**
@@ -228,21 +239,89 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: SoftForge Core (`appId: "core"`)
+  // APP: Terminal (`appId: "terminal"` — rotas `/app/terminal/<slug>`)
   // =========================================================================
   terminal: {
     id: "terminal",
-    appId: "core",
-    slug: "terminal",
-    aliases: ["pty", "shell", "console", "hermes-terminal"],
-    label: "Terminal",
+    appId: "terminal",
+    slug: "console",
+    aliases: [
+      "terminal",
+      "bash",
+      "servidor",
+      "containers",
+      "infra",
+      "host-bash",
+      "docker",
+      "pty",
+      "shell",
+      "sessoes",
+      "hermes-terminal",
+    ],
+    label: "Console",
     icon: IconTerminal2,
     exportName: "TerminalView",
     category: "addon",
-    order: 5,
+    order: 10,
     showInSidebar: true,
     customShellLayout: true,
   },
+  terminal_hermes: {
+    id: "terminal_hermes",
+    appId: "terminal",
+    slug: "hermes",
+    aliases: ["agentes", "agentes-tui", "hermes-tui"],
+    label: "Hermes",
+    icon: IconRobot,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_agy: {
+    id: "terminal_agy",
+    appId: "terminal",
+    slug: "agy",
+    aliases: ["gemini", "antigravity", "agy-cli"],
+    label: "Gemini (Agy)",
+    icon: IconSparkles,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 25,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_comandos: {
+    id: "terminal_comandos",
+    appId: "terminal",
+    slug: "comandos",
+    aliases: ["snippets", "quick-commands", "atalhos"],
+    label: "Comandos Rápidos",
+    icon: IconBolt,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_perfis: {
+    id: "terminal_perfis",
+    appId: "terminal",
+    slug: "perfis",
+    aliases: ["diretorios", "profiles", "cwds", "bridge"],
+    label: "Perfis & Diretórios",
+    icon: IconFolders,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 50,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+
+  // =========================================================================
+  // APP: SoftForge Core (`appId: "core"`)
+  // =========================================================================
   projects: {
     id: "projects",
     appId: "core",
@@ -408,6 +487,19 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "StorageView",
     category: "core",
     order: 20,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  arquivos_repo: {
+    id: "arquivos_repo",
+    appId: "arquivos",
+    slug: "repo",
+    aliases: ["servidor", "servidor-repo", "var-repo"],
+    label: "Servidor (repo)",
+    icon: IconServer,
+    exportName: "StorageView",
+    category: "core",
+    order: 25,
     showInSidebar: true,
     customShellLayout: true,
   },
@@ -1143,6 +1235,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     const virtualStorageIds = [
       "arquivos_inicio",
       "arquivos_pessoais",
+      "arquivos_repo",
       "arquivos_modulos",
       "arquivos_links",
       "arquivos_lixeira",
@@ -1154,6 +1247,27 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
           ...entry,
           appId: entry.appId || "arquivos",
           Component: storageFeature.Component,
+        });
+      }
+    }
+  }
+
+  // Propaga as views virtuais do App `Terminal` reutilizando o componente `TerminalView`
+  const terminalFeature = discovered.get("terminal");
+  if (terminalFeature) {
+    const virtualTerminalIds = [
+      "terminal_hermes",
+      "terminal_agy",
+      "terminal_comandos",
+      "terminal_perfis",
+    ];
+    for (const vId of virtualTerminalIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "terminal",
+          Component: terminalFeature.Component,
         });
       }
     }

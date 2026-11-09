@@ -9,6 +9,7 @@ import {
 } from "@tabler/icons-react";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ListingHeader } from "@/components/ui/listing-header";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard } from "@/components/ui/data-table-card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
@@ -172,6 +173,7 @@ export function TicketsCanaisSlaView() {
               <IconPlus size={16} />
               <span>Novo Canal</span>
             </Button>
+            <ColumnSelector className="h-9 w-9" />
           </div>
         }
       />

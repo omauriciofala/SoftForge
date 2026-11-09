@@ -92,9 +92,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _reject_insecure_production_config(self) -> Self:
-        """Reconcilia DATABASE_URL com POSTGRES_PASSWORD de env_file e bloqueia segredos inseguros em produção."""
+        """Reconcilia DATABASE_URL com POSTGRES_PASSWORD de env_file e bloqueia segredos inseguros em produção.
+
+        A presença da senha padrão é detectada ANTES da reconciliação para que produção seja
+        rejeitada mesmo quando POSTGRES_PASSWORD do ambiente substituiria o placeholder.
+        """
+        uses_default_db_password = ":softforge_secret@" in self.DATABASE_URL
         if (
-            ":softforge_secret@" in self.DATABASE_URL
+            uses_default_db_password
             and self.POSTGRES_PASSWORD
             and self.POSTGRES_PASSWORD != "softforge_secret"
         ):
@@ -118,7 +123,7 @@ class Settings(BaseSettings):
             problems.append("DEBUG deve ser false")
         if self.LOG_LEVEL.upper() == "DEBUG":
             problems.append("LOG_LEVEL não pode ser DEBUG")
-        if ":softforge_secret@" in self.DATABASE_URL:
+        if uses_default_db_password:
             problems.append("DATABASE_URL usa a senha padrão do Postgres")
 
         if problems:

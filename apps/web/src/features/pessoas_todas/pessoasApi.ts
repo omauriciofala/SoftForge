@@ -81,6 +81,7 @@ export interface PessoasPerson {
   whatsapp_contact_id: string | null;
   whatsapp_contact_name: string | null;
   financial_entries_count: number;
+  documents_count?: number;
   groups: PessoasGroupSummary[];
   group_ids: string[];
 

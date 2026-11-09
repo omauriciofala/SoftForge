@@ -72,6 +72,15 @@ async def test_terminal_catalog_and_session_lifecycle(
     assert resized["cols"] == 140
     assert resized["rows"] == 42
 
+    # 5.1 Injetar comando no stdin da sessão PTY via REST
+    res_input = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{session_id}/input",
+        headers=auth_headers,
+        json={"data": "echo 'hello terminal app'", "append_newline": True},
+    )
+    assert res_input.status_code == 200
+    assert res_input.json()["id"] == session_id
+
     # 6. Encerrar a sessão PTY
     res_del = await client.delete(
         f"/api/v1/workspaces/{ws_id}/terminal/sessions/{session_id}",
@@ -86,3 +95,95 @@ async def test_terminal_catalog_and_session_lifecycle(
     )
     assert res_list_after.status_code == 200
     assert all(item["id"] != session_id for item in res_list_after.json()["items"])
+
+
+@pytest.mark.asyncio
+async def test_terminal_snippets_crud(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+) -> None:
+    ws_id = test_workspace["id"]
+
+    # 1. Listar snippets e validar biblioteca nativa pré-carregada (Agy, Hermes e Console Bash)
+    res_list = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets",
+        headers=auth_headers,
+    )
+    assert res_list.status_code == 200
+    snippets = res_list.json()["items"]
+    assert any(s["id"] == "builtin-sf-audit-design" and s["target_profile"] == "host_bash" for s in snippets)
+    assert any(s["id"] == "builtin-agy-grill-me" and s["target_profile"] == "agy" for s in snippets)
+    assert any(s["id"] == "builtin-hermes-diagnostico" and s["target_profile"] == "hermes" for s in snippets)
+
+    # 2. Criar snippet customizado no workspace
+    res_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets",
+        headers=auth_headers,
+        json={
+            "title": "Testar Slice Terminal",
+            "command": "pytest src/slices/terminal/tests/test_terminal_slice.py -q",
+            "description": "Roda os testes automatizados da fatia terminal",
+            "category": "guardrails",
+            "target_profile": "container_shell",
+            "cwd": "/app",
+            "auto_execute": True,
+        },
+    )
+    assert res_create.status_code == 201
+    created = res_create.json()
+    snippet_id = created["id"]
+    assert created["title"] == "Testar Slice Terminal"
+    assert created["is_builtin"] is False
+    assert created["auto_execute"] is True
+
+    # 3. Atualizar snippet customizado e também editar o agente/executor de um comando pré-cadastrado
+    res_update = await client.put(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/{snippet_id}",
+        headers=auth_headers,
+        json={
+            "title": "Testar Slice Terminal (Modo Rápido)",
+            "target_profile": "agy",
+            "auto_execute": False,
+        },
+    )
+    assert res_update.status_code == 200
+    updated = res_update.json()
+    assert updated["title"] == "Testar Slice Terminal (Modo Rápido)"
+    assert updated["target_profile"] == "agy"
+    assert updated["auto_execute"] is False
+
+    res_update_builtin = await client.put(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-sf-verify",
+        headers=auth_headers,
+        json={
+            "title": "Verificação Completa via Agy",
+            "target_profile": "agy",
+        },
+    )
+    assert res_update_builtin.status_code == 200
+    assert res_update_builtin.json()["target_profile"] == "agy"
+
+    # 4. Excluir snippet pré-cadastrado e customizado
+    res_del_builtin = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-sf-verify",
+        headers=auth_headers,
+    )
+    assert res_del_builtin.status_code == 204
+
+    res_del = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/{snippet_id}",
+        headers=auth_headers,
+    )
+    assert res_del.status_code == 204
+
+    # 5. Confirmar remoção persistente de ambos
+    res_after = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets",
+        headers=auth_headers,
+    )
+    assert res_after.status_code == 200
+    remaining_ids = {s["id"] for s in res_after.json()["items"]}
+    assert snippet_id not in remaining_ids
+    assert "builtin-sf-verify" not in remaining_ids
+

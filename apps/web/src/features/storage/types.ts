@@ -1,3 +1,35 @@
+export interface StorageFilePersonLinkInput {
+  person_id: string;
+  role_label?: string | null;
+  expires_at?: string | null;
+  notes?: string | null;
+}
+
+export interface StorageFilePersonLinkItem {
+  id: string;
+  file_id: string;
+  person_id: string;
+  person_code?: number | null;
+  person_name: string;
+  person_profile_name?: string | null;
+  person_type?: string | null;
+  person_doc_num?: string | null;
+  role_label?: string | null;
+  expires_at?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
+export const PERSON_DOCUMENT_ROLE_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "Titular", label: "Titular do Documento" },
+  { value: "Contratante", label: "Contratante" },
+  { value: "Contratada", label: "Contratada / Prestador" },
+  { value: "Representante / Sócio", label: "Representante Legal / Sócio" },
+  { value: "Testemunha / Fiador", label: "Testemunha / Fiador" },
+  { value: "Colaborador", label: "Colaborador / Funcionário" },
+  { value: "Outro", label: "Outro Vínculo" },
+];
+
 export interface StoredFileItem {
   id: string;
   code?: string;
@@ -16,6 +48,7 @@ export interface StoredFileItem {
   category?: string | null;
   description?: string | null;
   tags: string[];
+  linked_persons?: StorageFilePersonLinkItem[];
   metadata_json: Record<string, unknown>;
   checksum_sha256?: string | null;
   width?: number | null;
@@ -23,6 +56,7 @@ export interface StoredFileItem {
   is_trashed?: boolean;
   trashed_at?: string | null;
   is_text_editable?: boolean;
+  is_spreadsheet_previewable?: boolean;
   host_file_path?: string | null;
   download_url: string;
   thumbnail_url?: string | null;
@@ -167,6 +201,60 @@ export interface StorageTextFileContentResponse {
   updated_at?: string | null;
 }
 
+export interface StorageSpreadsheetSheetPreview {
+  name: string;
+  total_rows: number;
+  total_cols: number;
+  truncated: boolean;
+  rows: string[][];
+}
+
+export interface StorageSpreadsheetPreviewResponse {
+  file_id: string;
+  code?: string;
+  filename: string;
+  content_type: string;
+  file_size_bytes: number;
+  max_rows_per_sheet: number;
+  sheets: StorageSpreadsheetSheetPreview[];
+  host_file_path?: string | null;
+  updated_at?: string | null;
+}
+
+export function isSpreadsheetFile(
+  filename?: string | null,
+  contentType?: string | null,
+  isSpreadsheetFlag?: boolean
+): boolean {
+  if (isSpreadsheetFlag) return true;
+  const name = (filename || "").toLowerCase().trim();
+  if (
+    name.endsWith(".xlsx") ||
+    name.endsWith(".xlsm") ||
+    name.endsWith(".ods") ||
+    name.endsWith(".xls")
+  ) {
+    return true;
+  }
+  const ct = (contentType || "").toLowerCase();
+  return (
+    ct.includes("spreadsheetml") ||
+    ct.includes("ms-excel") ||
+    ct.includes("opendocument.spreadsheet")
+  );
+}
+
+export function toExcelColumnLabel(colIndex: number): string {
+  let n = colIndex + 1;
+  let label = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    label = String.fromCharCode(65 + rem) + label;
+    n = Math.floor((n - 1) / 26);
+  }
+  return label || "A";
+}
+
 export function getFileCode(file: { id: string; code?: string | null }): string {
   if (file.code && file.code.trim()) {
     return file.code.trim().toUpperCase();
@@ -194,3 +282,96 @@ export function formatFileSize(bytes: number): string {
 export function isImageContentType(contentType?: string | null): boolean {
   return Boolean(contentType && contentType.toLowerCase().startsWith("image/"));
 }
+
+export function isoDateToBr(iso?: string | null): string {
+  if (!iso) return "";
+  const clean = iso.slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return iso;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function brDateToIso(br?: string | null): string | null {
+  if (!br) return null;
+  const trimmed = br.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parts = trimmed.split("/");
+  if (parts.length !== 3) return null;
+  const [dd, mm, yyyy] = parts;
+  if (!dd || !mm || !yyyy || yyyy.length !== 4) return null;
+  return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+}
+
+export interface StorageRepoBreadcrumbItem {
+  name: string;
+  path: string;
+}
+
+export interface StorageRepoTreeNode {
+  name: string;
+  path: string;
+  parent_path?: string | null;
+  subfolders_count: number;
+  files_count: number;
+  is_symlink: boolean;
+}
+
+export interface StorageRepoFolderItem {
+  name: string;
+  path: string;
+  parent_path?: string | null;
+  host_path: string;
+  subfolders_count: number;
+  files_count: number;
+  total_bytes: number;
+  is_symlink: boolean;
+  updated_at?: string | null;
+}
+
+export interface StorageRepoFileItem {
+  code: string;
+  name: string;
+  path: string;
+  parent_path: string;
+  host_path: string;
+  content_type: string;
+  file_size_bytes: number;
+  is_text_editable: boolean;
+  is_spreadsheet_previewable: boolean;
+  download_url: string;
+  updated_at?: string | null;
+}
+
+export interface StorageRepoStats {
+  root_path: string;
+  top_folders_count: number;
+  current_folders_count: number;
+  current_files_count: number;
+  current_total_bytes: number;
+}
+
+export interface StorageRepoExplorerResponse {
+  root_path: string;
+  current_path: string;
+  current_name: string;
+  breadcrumbs: StorageRepoBreadcrumbItem[];
+  effective_permissions: FolderEffectivePermissions;
+  folder_tree: StorageRepoTreeNode[];
+  folders: StorageRepoFolderItem[];
+  files: StorageRepoFileItem[];
+  stats: StorageRepoStats;
+}
+
+export interface StorageRepoTextResponse {
+  code: string;
+  name: string;
+  path: string;
+  host_path: string;
+  content_type: string;
+  file_size_bytes: number;
+  content: string;
+  updated_at?: string | null;
+}
+
+

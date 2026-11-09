@@ -11,6 +11,7 @@ import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
@@ -405,6 +406,10 @@ export const ConversaResultsView: React.FC = () => {
             </CardContent>
           </Card>
         )}
+
+        <div className="flex justify-end">
+          <ColumnSelector />
+        </div>
 
         <DataTableCard>
           {capiEvents.length === 0 ? (

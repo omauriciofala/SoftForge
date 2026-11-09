@@ -117,6 +117,67 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "situacao", label: "Situação", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
+  "/app/arquivos/inicio": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/app/arquivos/meus-arquivos": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/app/arquivos/compartilhados": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/app/arquivos/modulos": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/app/arquivos/repo": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "caminho", label: "Caminho", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/app/arquivos/lixeira": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/app/arquivos/links": [
+    { id: "item-compartilhado", label: "Item Compartilhado", visible: true },
+    { id: "protecao", label: "Proteção", visible: true },
+    { id: "downloads", label: "Downloads", visible: true },
+    { id: "expira-em", label: "Expira em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
 };
 
 let currentUserId: string | null = null;
@@ -328,17 +389,25 @@ export function computeResolvedColumns(tableKey: string): TableColumnConfig[] {
   const ordered: TableColumnConfig[] = [];
   const visited = new Set<string>();
 
-  // If first column in base is locked (e.g. Ações at col 0), keep it pinned at index 0
+  // If first column in base is locked (e.g. Ações or Seleção at col 0), keep it pinned at index 0
   if (base[0]?.locked) {
     ordered.push({ ...base[0], visible: true });
     visited.add(base[0].id);
+  }
+
+  // If last column in base is locked (e.g. Ações at last col), reserve it for the end
+  const trailingLocked =
+    base.length > 1 && base[base.length - 1]?.locked
+      ? base[base.length - 1]
+      : null;
+  if (trailingLocked) {
+    visited.add(trailingLocked.id);
   }
 
   for (const id of stored.order) {
     if (visited.has(id)) continue;
     const col = byId.get(id);
     if (col) {
-      // If last column in base is locked, defer it to the end if it wasn't explicitly moved
       ordered.push({
         ...col,
         visible: col.locked ? true : !hiddenSet.has(col.id),
@@ -355,6 +424,10 @@ export function computeResolvedColumns(tableKey: string): TableColumnConfig[] {
       });
       visited.add(col.id);
     }
+  }
+
+  if (trailingLocked) {
+    ordered.push({ ...trailingLocked, visible: true });
   }
 
   // Ensure at least 1 non-locked column remains visible
