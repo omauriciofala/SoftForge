@@ -409,6 +409,13 @@ class SuprimentosService:
                     "requester_difference_qty": diff_req,
                 }
             )
+        enriched.sort(
+            key=lambda item: (
+                0 if str(item.get("requester_code") or "").strip() else 1,
+                str(item.get("requester_code") or "").strip().upper(),
+                str(item.get("code") or "").strip().upper(),
+            )
+        )
         return enriched
 
     # =====================================================================
@@ -2121,6 +2128,13 @@ class SuprimentosService:
                     "requester_difference_qty": 0.0,
                 }
             )
+        snapshot.sort(
+            key=lambda item: (
+                0 if str(item.get("requester_code") or "").strip() else 1,
+                str(item.get("requester_code") or "").strip().upper(),
+                str(item.get("code") or "").strip().upper(),
+            )
+        )
 
         inv = SuprimentosInventory(
             workspace_id=workspace_id,
