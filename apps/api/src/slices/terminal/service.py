@@ -182,11 +182,14 @@ class LocalPtyManager:
         self._sessions: dict[str, LocalPtySession] = {}
 
     def list_for_workspace(self, workspace_id: str) -> list[TerminalSessionResponse]:
-        items = [
-            s.to_response()
-            for s in self._sessions.values()
-            if s.workspace_id == workspace_id and not s.closed
-        ]
+        items: list[TerminalSessionResponse] = []
+        for s in list(self._sessions.values()):
+            if s.workspace_id != workspace_id or s.closed:
+                continue
+            if s.profile in ("hermes", "agy"):
+                self.close(s)
+                continue
+            items.append(s.to_response())
         items.sort(key=lambda x: x.created_at)
         return items
 
@@ -490,7 +493,16 @@ async def create_terminal_session(
                 )
             return TerminalSessionResponse(**bridge_res["session"], execution_target="host")
 
-    # Fallback local ou container_shell explícito
+        if req.profile in ("hermes", "agy"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    f"Ponte PTY do host (agy1:9129) indisponível para iniciar o agente '{req.profile}'. "
+                    "Verifique o serviço softforge-pty-bridge no servidor."
+                ),
+            )
+
+    # Fallback local (apenas para host_bash) ou container_shell explícito
     local_sess = local_pty_manager.spawn(
         workspace_id=ws_str,
         user_id=str(user_id),
