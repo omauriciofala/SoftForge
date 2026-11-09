@@ -536,14 +536,58 @@ export const StorageView: React.FC = () => {
   }, [segments]);
 
   const [activeSection, setActiveSection] = useState<ExplorerSection>(routeSliceSlug);
-  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const params = new URLSearchParams(search || "");
+    const folderParam = params.get("folder");
+    if (folderParam) return folderParam;
+    if (routeSliceSlug === "meus-arquivos") {
+      return window.localStorage.getItem("softforge_storage_last_personal_folder") || null;
+    }
+    if (routeSliceSlug === "compartilhados") {
+      return window.localStorage.getItem("softforge_storage_last_shared_folder") || null;
+    }
+    return null;
+  });
   const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
 
-  // Estado do Servidor (repo) — /var/repo/
-  const [repoPath, setRepoPath] = useState<string>("");
+  // Estado do Servidor (repo) — /var/repo/ (persistido entre trocas de abas/apps)
+  const [repoPath, setRepoPath] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    const params = new URLSearchParams(search || "");
+    const repoPathParam = params.get("path");
+    if (repoPathParam !== null) return repoPathParam;
+    return window.localStorage.getItem("softforge_storage_last_repo_path") || "";
+  });
   const [repoExplorer, setRepoExplorer] = useState<StorageRepoExplorerResponse | null>(null);
   const [repoRootExpanded, setRepoRootExpanded] = useState<boolean>(true);
-  const [expandedRepoPaths, setExpandedRepoPaths] = useState<Set<string>>(new Set());
+  const [expandedRepoPaths, setExpandedRepoPaths] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set();
+    const initialSet = new Set<string>();
+    try {
+      const raw = window.localStorage.getItem("softforge_storage_expanded_repo_paths");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === "string" && item) initialSet.add(item);
+          }
+        }
+      }
+      const savedPath = window.localStorage.getItem("softforge_storage_last_repo_path") || "";
+      if (savedPath) {
+        const parts = savedPath.split("/").filter(Boolean);
+        let acc = "";
+        for (const p of parts) {
+          acc = acc ? `${acc}/${p}` : p;
+          initialSet.add(acc);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return initialSet;
+  });
   const [selectedRepoPaths, setSelectedRepoPaths] = useState<Set<string>>(new Set());
   const [activeRepoFilePathForModal, setActiveRepoFilePathForModal] = useState<string | null>(null);
   const [editingRepoTextPath, setEditingRepoTextPath] = useState<string | null>(null);
@@ -557,7 +601,74 @@ export const StorageView: React.FC = () => {
   const [folderSearchQuery, setFolderSearchQuery] = useState<string>("");
   const [sharedRootExpanded, setSharedRootExpanded] = useState<boolean>(true);
   const [personalRootExpanded, setPersonalRootExpanded] = useState<boolean>(true);
-  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(new Set());
+  const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set();
+    try {
+      const raw = window.localStorage.getItem("softforge_storage_expanded_folder_ids");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed.filter((x): x is string => typeof x === "string" && Boolean(x)));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return new Set();
+  });
+
+  // Persiste o diretório atual de /var/repo/ e os nós expandidos no localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem("softforge_storage_last_repo_path", repoPath);
+    } catch {
+      // ignore
+    }
+  }, [repoPath]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        "softforge_storage_expanded_repo_paths",
+        JSON.stringify(Array.from(expandedRepoPaths))
+      );
+    } catch {
+      // ignore
+    }
+  }, [expandedRepoPaths]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        "softforge_storage_expanded_folder_ids",
+        JSON.stringify(Array.from(expandedFolderIds))
+      );
+    } catch {
+      // ignore
+    }
+  }, [expandedFolderIds]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (activeSection === "meus-arquivos") {
+        window.localStorage.setItem(
+          "softforge_storage_last_personal_folder",
+          currentFolderId || ""
+        );
+      } else if (activeSection === "compartilhados") {
+        window.localStorage.setItem(
+          "softforge_storage_last_shared_folder",
+          currentFolderId || ""
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }, [activeSection, currentFolderId]);
 
   // sincroniza quando o usuário clica na sidebar principal do App `Arquivos` ou navega com ?folder=<id>
   useEffect(() => {
@@ -565,7 +676,23 @@ export const StorageView: React.FC = () => {
     const folderParam = params.get("folder");
     const repoPathParam = params.get("path");
     setActiveSection(routeSliceSlug);
-    setCurrentFolderId(folderParam || null);
+    if (folderParam) {
+      setCurrentFolderId(folderParam);
+    } else if (routeSliceSlug === "meus-arquivos") {
+      const savedPersonal =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem("softforge_storage_last_personal_folder")
+          : null;
+      setCurrentFolderId(savedPersonal || null);
+    } else if (routeSliceSlug === "compartilhados") {
+      const savedShared =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem("softforge_storage_last_shared_folder")
+          : null;
+      setCurrentFolderId(savedShared || null);
+    } else {
+      setCurrentFolderId(null);
+    }
     if (routeSliceSlug === "repo" && repoPathParam !== null) {
       setRepoPath(repoPathParam);
     }
@@ -596,8 +723,21 @@ export const StorageView: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [statusBanner, setStatusBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Filtros e modo de exibição
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  // Filtros e modo de exibição (persistido entre trocas de abas)
+  const [viewMode, setViewMode] = useState<"grid" | "table">(() => {
+    if (typeof window === "undefined") return "grid";
+    const saved = window.localStorage.getItem("softforge_storage_view_mode");
+    return saved === "table" ? "table" : "grid";
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem("softforge_storage_view_mode", viewMode);
+    } catch {
+      // ignore
+    }
+  }, [viewMode]);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [mediaGroupFilter, setMediaGroupFilter] = useState<string>("");
   const [personFilter, setPersonFilter] = useState<string>("");
@@ -778,6 +918,19 @@ export const StorageView: React.FC = () => {
         setShareLinks(Array.isArray(sharesRes.data) ? sharesRes.data : []);
       }
     } catch (err: any) {
+      const status = err?.response?.status;
+      if (activeSection === "repo" && repoPath && (status === 404 || status === 400)) {
+        setRepoPath("");
+        return;
+      }
+      if (
+        (activeSection === "meus-arquivos" || activeSection === "compartilhados") &&
+        currentFolderId &&
+        status === 404
+      ) {
+        setCurrentFolderId(null);
+        return;
+      }
       const detail = err?.response?.data?.message || err?.response?.data?.detail || "Falha ao carregar arquivos.";
       notifyStatus("err", String(detail));
     } finally {
