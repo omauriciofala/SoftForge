@@ -158,6 +158,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const imgRef = useRef<HTMLImageElement | null>(null);
   const cropStageRef = useRef<HTMLDivElement | null>(null);
   const lastInitKeyRef = useRef<string>("");
+  const handleSaveRef = useRef<(keepOpenForNext: boolean) => Promise<void>>(async () => {});
   const dragStateRef = useRef<{
     type: "move" | "nw" | "ne" | "sw" | "se" | null;
     startX: number;
@@ -349,10 +350,22 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setStatusMessage("Imagem original restaurada.");
   }, [isEditExisting, initialFile, originalBlobBackup]);
 
-  // Tecla ESC cancela recorte ou rotação/edição e restaura o estado anterior da imagem
+  // Atalhos de teclado no Palco: Ctrl+S (salvar) e ESC (cancelar recorte/rotação/edição)
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (saving) return;
+        if (isEditExisting) {
+          void handleSaveRef.current(false);
+        } else if (selectedFile) {
+          void handleSaveRef.current(Boolean(e.shiftKey));
+        }
+        return;
+      }
+
       if (e.key !== "Escape") return;
       if (cropMode) {
         e.preventDefault();
@@ -382,6 +395,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     open,
+    saving,
+    isEditExisting,
+    selectedFile,
     cropMode,
     rotation,
     wasCroppedOrEdited,
@@ -701,19 +717,23 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setStatusMessage("");
 
     try {
-      // Se o usuário girou a imagem sem clicar em "Aplicar Recorte", persiste a rotação
+      // Se a caixa de recorte (cropMode) estiver ativa ou a imagem tiver sido girada sem clicar em "Aplicar",
+      // renderiza no canvas (com recorte e/ou rotação) e persiste em um único passo
       let finalBlobToUpload: Blob | globalThis.File | null = isEditExisting
         ? editedBlobForExisting
         : selectedFile;
 
-      if (isImage && rotation !== 0) {
-        const rotatedBlob = await applyCropOrRotationToCanvas(false);
-        if (rotatedBlob) {
+      if (isImage && (cropMode || rotation !== 0)) {
+        const processedBlob = await applyCropOrRotationToCanvas(cropMode);
+        if (processedBlob) {
           finalBlobToUpload = new globalThis.File(
-            [rotatedBlob],
-            filename || initialFile?.filename || "imagem_rotacionada.png",
-            { type: rotatedBlob.type || "image/png" }
+            [processedBlob],
+            filename || initialFile?.filename || "imagem_editada.png",
+            { type: processedBlob.type || "image/png" }
           );
+          if (cropMode) {
+            setCropMode(false);
+          }
         }
       }
 
@@ -894,6 +914,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setSaving(false);
     }
   };
+  handleSaveRef.current = handleSave;
 
   const handleCopyDownloadUrl = () => {
     if (!initialFile) return;
@@ -1856,10 +1877,14 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => handleSave(false)}
+                title="Salvar alterações (Atalho: Ctrl + S)"
                 className="w-full h-9 text-xs font-semibold gap-2"
               >
                 <Save className="h-3.5 w-3.5" />
-                {saving ? "Salvando Alterações..." : "Salvar Alterações"}
+                <span>{saving ? "Salvando Alterações..." : "Salvar Alterações"}</span>
+                {!saving && (
+                  <span className="font-mono text-[10px] opacity-80 ml-0.5">(Ctrl+S)</span>
+                )}
               </Button>
             ) : (
               <div className="grid grid-cols-2 gap-2">
@@ -1868,6 +1893,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   variant="outline"
                   disabled={!selectedFile || saving}
                   onClick={() => handleSave(true)}
+                  title="Salvar e continuar no palco (Atalho: Ctrl + Shift + S)"
                   className="h-9 text-xs font-semibold whitespace-nowrap border-primary/40 text-primary hover:bg-primary/10"
                 >
                   + Salvar e Continuar
@@ -1876,10 +1902,12 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   type="button"
                   disabled={!selectedFile || saving}
                   onClick={() => handleSave(false)}
+                  title="Salvar e fechar (Atalho: Ctrl + S)"
                   className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Salvar e Fechar
+                  <span>Salvar e Fechar</span>
+                  <span className="font-mono text-[10px] opacity-80">(Ctrl+S)</span>
                 </Button>
               </div>
             )}
