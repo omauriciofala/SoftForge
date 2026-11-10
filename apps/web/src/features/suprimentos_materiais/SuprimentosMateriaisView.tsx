@@ -474,21 +474,9 @@ export function SuprimentosMateriaisView() {
                               <div className="font-semibold text-foreground">
                                 {reqCodes[0].code}
                               </div>
-                              {reqCodes.length > 1 ? (
-                                <div
-                                  className="text-[10px] text-muted-foreground truncate max-w-[180px]"
-                                  title={`Equiv. (${selectedRequester.name}): ${reqCodes
-                                    .slice(1)
-                                    .map((c) => c.code)
-                                    .join(", ")}`}
-                                >
-                                  Equiv.: {reqCodes.slice(1).map((c) => c.code).join(", ")}
-                                </div>
-                              ) : (
-                                <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
-                                  {selectedRequester.name}
-                                </div>
-                              )}
+                              <div className="text-[10px] text-muted-foreground truncate max-w-[140px]">
+                                {selectedRequester.name}
+                              </div>
                             </div>
                           ) : (
                             <span className="text-muted-foreground">—</span>
