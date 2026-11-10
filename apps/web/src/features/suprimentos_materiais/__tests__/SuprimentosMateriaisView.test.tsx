@@ -25,7 +25,7 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
 }));
 
 describe("SuprimentosMateriaisView — Código Principal por Solicitante", () => {
-  it("exibe o código principal e os equivalentes na grade e permite promover outro código a principal com o botão de estrela", async () => {
+  it("exibe apenas o código principal e o nome do solicitante na grade (sem códigos equivalentes) e permite promover outro código a principal com o botão de estrela", async () => {
     const user = userEvent.setup();
 
     const mockBootstrap = {
@@ -160,7 +160,9 @@ describe("SuprimentosMateriaisView — Código Principal por Solicitante", () =>
     await waitFor(() => {
       expect(screen.getByText("ATFX200100")).toBeInTheDocument();
     });
-    expect(screen.getByText("Equiv.: ATFX200999")).toBeInTheDocument();
+    expect(screen.getByText("ALLOHA FIBRA")).toBeInTheDocument();
+    expect(screen.queryByText(/Equiv\.:/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("ATFX200999")).not.toBeInTheDocument();
 
     // Abre o menu Kebab da linha e clica em Editar Material
     const actionTrigger = screen.getByRole("button", { name: /Ações do registro/i });
