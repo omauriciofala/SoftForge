@@ -574,7 +574,7 @@ export function SuprimentosMateriaisView() {
                 size="sm"
                 disabled={saving}
               >
-                {saving ? "Salvando..." : "Salvar Material"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </div>

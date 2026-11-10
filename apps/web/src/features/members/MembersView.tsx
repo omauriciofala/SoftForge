@@ -912,7 +912,7 @@ export const MembersView: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <Button type="submit" size="sm" className="h-8 text-xs gap-1.5">
                       <IconCheck size={14} />
-                      <span>Salvar Novo Papel</span>
+                      <span>Salvar</span>
                     </Button>
                     <Button
                       type="button"
@@ -1385,7 +1385,7 @@ export const MembersView: React.FC = () => {
                       className="h-8 text-xs gap-1.5"
                     >
                       <IconCheck size={14} />
-                      <span>{savingRole ? "Salvando..." : "Salvar Papel"}</span>
+                      <span>{savingRole ? "Salvando..." : "Salvar"}</span>
                     </Button>
                     <Button
                       type="button"
@@ -1561,9 +1561,7 @@ export const MembersView: React.FC = () => {
                 className="h-8 text-xs gap-1.5 shadow-2xs"
               >
                 <IconCheck size={15} stroke={2} />
-                <span>
-                  {savingMatrix ? "Salvando Matriz..." : "Salvar Matriz do Papel"}
-                </span>
+                <span>{savingMatrix ? "Salvando..." : "Salvar"}</span>
               </Button>
             }
           />

@@ -1802,7 +1802,7 @@ export const ConversaInboxView: React.FC = () => {
                     disabled={!newFichaKey.trim() || savingFicha}
                   >
                     <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                    Salvar na Ficha
+                    Salvar
                   </Button>
                 </form>
 

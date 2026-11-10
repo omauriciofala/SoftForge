@@ -332,7 +332,7 @@ export function SuprimentosUnidadesView() {
                 Cancelar
               </Button>
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Unidade"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>

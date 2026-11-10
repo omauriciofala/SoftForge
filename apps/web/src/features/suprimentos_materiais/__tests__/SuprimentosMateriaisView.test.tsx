@@ -204,8 +204,10 @@ describe("SuprimentosMateriaisView — Código Principal por Solicitante", () =>
       })
     ).toBeInTheDocument();
 
-    const saveBtn = screen.getByRole("button", { name: /Salvar Material/i });
-    await user.click(saveBtn);
+    const saveBtn = screen.getByRole("button", { name: /^Salvar$/i });
+    expect(saveBtn).toHaveAttribute("title", "Salvar (Ctrl + S)");
+    expect(saveBtn).toHaveAttribute("data-sf-save-button", "true");
+    await user.keyboard("{Control>}s{/Control}");
 
     await waitFor(() => {
       expect(putSpy).toHaveBeenCalledWith(

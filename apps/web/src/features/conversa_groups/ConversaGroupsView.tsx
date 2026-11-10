@@ -582,7 +582,7 @@ export const ConversaGroupsView: React.FC = () => {
               </div>
               <Button type="submit" size="sm" className="w-full h-7 text-xs" disabled={sending}>
                 <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                Salvar Grupo
+                Salvar
               </Button>
             </form>
           )}

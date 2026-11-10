@@ -520,7 +520,7 @@ export const ProfileView: React.FC = () => {
               <div className="flex items-center justify-end pt-1">
                 <Button type="submit" disabled={isSavingProfile} className="gap-1.5">
                   <IconCheck size={16} />
-                  <span>{isSavingProfile ? "Salvando..." : "Salvar Dados do Perfil"}</span>
+                  <span>{isSavingProfile ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>
             </form>

@@ -591,7 +591,7 @@ export function TicketsTarefasView() {
                   Cancelar
                 </Button>
                 <Button type="submit" size="sm" disabled={saving}>
-                  {saving ? "Salvando..." : editingItem ? "Salvar Alterações" : "Criar Tarefa"}
+                  {saving ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>

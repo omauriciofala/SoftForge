@@ -1873,7 +1873,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 className="h-8 text-xs gap-1.5"
               >
                 <IconCheck size={14} />
-                <span>{saving ? "Salvando..." : "Salvar Etapas"}</span>
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
               </Button>
             </div>
           </div>
@@ -1990,7 +1990,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 className="h-8 text-xs gap-1.5"
               >
                 <IconCheck size={14} />
-                <span>{saving ? "Salvando..." : "Salvar Origens"}</span>
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
               </Button>
             </div>
           </div>
@@ -2290,7 +2290,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 className="h-8 text-xs gap-1.5"
               >
                 <IconCheck size={14} />
-                <span>{saving ? "Salvando..." : "Salvar Parâmetros"}</span>
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
               </Button>
             </div>
           </div>
@@ -2479,7 +2479,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                 className="h-8 text-xs gap-1.5"
               >
                 <IconCheck size={14} />
-                <span>{saving ? "Salvando..." : "Salvar Permissões"}</span>
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
               </Button>
             </div>
           </div>

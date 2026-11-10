@@ -1218,11 +1218,7 @@ export const AiChatView: React.FC = () => {
                       className="gap-1.5"
                     >
                       <IconCheck size={15} />
-                      {isSavingConfig
-                        ? "Salvando..."
-                        : configScope === "workspace"
-                          ? "Salvar no Workspace"
-                          : "Salvar Minha Chave"}
+                      {isSavingConfig ? "Salvando..." : "Salvar"}
                     </Button>
                   </div>
                 </div>

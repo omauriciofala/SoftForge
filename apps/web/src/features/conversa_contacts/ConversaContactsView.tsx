@@ -288,7 +288,7 @@ export const ConversaContactsView: React.FC = () => {
               />
               <Button type="submit" size="sm" disabled={submitting}>
                 <IconPlus className="mr-1.5 h-4 w-4" />
-                Salvar Contato
+                Salvar
               </Button>
             </form>
           </CardContent>
@@ -320,7 +320,7 @@ export const ConversaContactsView: React.FC = () => {
                 onClear={() => setEditPhone("")}
               />
               <Button type="submit" size="sm" disabled={submitting}>
-                Salvar Alterações
+                Salvar
               </Button>
               <Button
                 type="button"

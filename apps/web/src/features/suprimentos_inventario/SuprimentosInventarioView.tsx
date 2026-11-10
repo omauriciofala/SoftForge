@@ -1237,7 +1237,7 @@ export function SuprimentosInventarioView() {
                   onClick={handleSaveRequesterBalance}
                 >
                   <IconCheck size={15} />
-                  <span>Salvar Saldo do Inventário</span>
+                  <span>{saving ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>
             </>
@@ -1545,7 +1545,7 @@ export function SuprimentosInventarioView() {
                       disabled={saving}
                       onClick={() => handleSaveCount(false)}
                     >
-                      Salvar Parcial
+                      {saving ? "Salvando..." : "Salvar"}
                     </Button>
                     <Button
                       type="button"
@@ -1997,7 +1997,7 @@ export function SuprimentosInventarioView() {
                   onClick={handleSaveJustifications}
                 >
                   <IconCheck size={15} />
-                  <span>{saving ? "Salvando..." : "Salvar Justificativas"}</span>
+                  <span>{saving ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>
             </>

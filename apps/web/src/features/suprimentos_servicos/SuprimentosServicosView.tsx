@@ -410,7 +410,7 @@ export function SuprimentosServicosView() {
                 Cancelar
               </Button>
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Serviço"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>

@@ -802,7 +802,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                     onClick={handleSaveQuickParty}
                     disabled={quickPartyLoading}
                   >
-                    Salvar e Vincular
+                    {quickPartyLoading ? "Salvando..." : "Salvar"}
                   </Button>
                 </div>
               </div>
@@ -998,7 +998,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   Cancelar
                 </Button>
                 <Button type="submit" size="sm" disabled={submitting}>
-                  {editingEntryId ? "Salvar Alterações" : "Confirmar Lançamento"}
+                  {submitting ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>
