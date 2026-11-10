@@ -156,3 +156,15 @@ tr.row-active {
 .dark tr.row-active {
   background-color: rgba(120, 53, 15, 0.4) !important;
 }
+
+/* Regra Pétrea (DESIGN.md): Proibição global de setas de incremento/decremento (spinners) em campos numéricos */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+input[type="number"] {
+  -moz-appearance: textfield !important;
+  appearance: textfield !important;
+}
+
