@@ -2150,7 +2150,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                 </Button>
                 <Button type="submit" disabled={saving}>
                   <IconCheck size={15} className="mr-1.5" />
-                  {saving ? "Salvando..." : form.id ? "Salvar Alterações" : "Cadastrar Pessoa"}
+                  {saving ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>

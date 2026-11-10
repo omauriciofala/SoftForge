@@ -392,8 +392,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         setStageExpanded(false);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [
     open,
     saving,
@@ -586,7 +586,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         })
         .catch(() => {
           setStatusMessage(
-            "Planilha carregada no preview! Clique em 'Salvar Alterações' para persistir no servidor."
+            "Planilha carregada no preview! Clique em 'Salvar' para persistir no servidor."
           );
         });
     }
@@ -1894,14 +1894,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 type="button"
                 disabled={saving}
                 onClick={() => handleSave(false)}
-                title="Salvar alterações (Atalho: Ctrl + S)"
+                title="Salvar (Ctrl + S)"
                 className="w-full h-9 text-xs font-semibold gap-2"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>{saving ? "Salvando Alterações..." : "Salvar Alterações"}</span>
-                {!saving && (
-                  <span className="font-mono text-[10px] opacity-80 ml-0.5">(Ctrl+S)</span>
-                )}
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
               </Button>
             ) : (
               <div className="grid grid-cols-2 gap-2">
@@ -1913,18 +1910,17 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   title="Salvar e continuar no palco (Atalho: Ctrl + Shift + S)"
                   className="h-9 text-xs font-semibold whitespace-nowrap border-primary/40 text-primary hover:bg-primary/10"
                 >
-                  + Salvar e Continuar
+                  + Continuar
                 </Button>
                 <Button
                   type="button"
                   disabled={!selectedFile || saving}
                   onClick={() => handleSave(false)}
-                  title="Salvar e fechar (Atalho: Ctrl + S)"
+                  title="Salvar (Ctrl + S)"
                   className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  <span>Salvar e Fechar</span>
-                  <span className="font-mono text-[10px] opacity-80">(Ctrl+S)</span>
+                  <span>{saving ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>
             )}

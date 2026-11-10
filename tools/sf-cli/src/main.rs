@@ -605,6 +605,20 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         );
     }
 
+    // 1.6 Regra Pétrea DESIGN.md Seção 4.1: <Button /> deve injetar data-sf-save-button e atalho global Ctrl + S (triggerGlobalSaveShortcut)
+    if let Ok(btn_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/button.tsx"))
+    {
+        if !btn_content.contains("data-sf-save-button")
+            || !btn_content.contains("triggerGlobalSaveShortcut")
+        {
+            violations.push(
+                "apps/web/src/components/ui/button.tsx: Componente <Button /> deve expor 'data-sf-save-button' e 'triggerGlobalSaveShortcut' (Ctrl + S universal) conforme DESIGN.md Seção 4.1."
+                    .to_string(),
+            );
+        }
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =
@@ -641,6 +655,25 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                             "{}:{}: Uso proibido de input type=\"date\" nativo (use <MaskedInput mask=\"date\" /> conforme DESIGN.md)",
                             rel,
                             line_idx + 1
+                        ));
+                    }
+
+                    // Regra Pétrea DESIGN.md Seção 4.1: Proibido "Salvar Alterações" ou "Salvar <Substantivo>" em rótulos de botão (usar apenas "Salvar")
+                    if !trimmed.starts_with("//")
+                        && !trimmed.starts_with('*')
+                        && !trimmed.contains("title=")
+                        && !trimmed.contains("Salvar (Ctrl + S)")
+                        && !trimmed.contains("setStatusMessage")
+                        && (trimmed.contains("\"Salvar ")
+                            || trimmed.contains(">Salvar ")
+                            || trimmed.contains("\"Salvando ")
+                            || trimmed.contains(">Salvando "))
+                    {
+                        violations.push(format!(
+                            "{}:{}: Rótulo de botão prolixo '{}' detectado. Use apenas 'Salvar' (e 'Salvando...') com atalho universal Ctrl + S conforme DESIGN.md Seção 4.1.",
+                            rel,
+                            line_idx + 1,
+                            trimmed
                         ));
                     }
                 }

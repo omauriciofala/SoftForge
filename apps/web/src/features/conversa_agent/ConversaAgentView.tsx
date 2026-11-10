@@ -308,7 +308,7 @@ export const ConversaAgentView: React.FC = () => {
                   </span>
                 )}
                 <Button type="submit" size="sm" disabled={saving}>
-                  {saving ? "Salvando..." : "Salvar Cérebro Externo"}
+                  {saving ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>
@@ -578,7 +578,7 @@ export const ConversaAgentView: React.FC = () => {
                 </span>
               )}
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Configurações do Agente"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>

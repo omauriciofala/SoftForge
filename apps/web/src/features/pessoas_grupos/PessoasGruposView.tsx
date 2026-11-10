@@ -416,7 +416,7 @@ export const PessoasGruposView: React.FC = () => {
                 </Button>
                 <Button type="submit" size="sm" disabled={saving}>
                   <IconCheck size={14} className="mr-1.5" />
-                  {saving ? "Salvando..." : "Salvar Grupo"}
+                  {saving ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>

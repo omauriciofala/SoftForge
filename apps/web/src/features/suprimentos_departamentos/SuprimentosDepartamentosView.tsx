@@ -310,7 +310,7 @@ export function SuprimentosDepartamentosView() {
                 Cancelar
               </Button>
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Departamento"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>

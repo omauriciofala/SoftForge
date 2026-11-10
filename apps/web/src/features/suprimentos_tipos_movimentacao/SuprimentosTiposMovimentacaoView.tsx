@@ -414,7 +414,7 @@ export function SuprimentosTiposMovimentacaoView() {
                 Cancelar
               </Button>
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Tipo"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>

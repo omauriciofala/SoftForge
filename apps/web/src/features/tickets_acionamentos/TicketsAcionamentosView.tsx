@@ -646,11 +646,7 @@ export function TicketsAcionamentosView() {
                   Cancelar
                 </Button>
                 <Button type="submit" size="sm" disabled={saving}>
-                  {saving
-                    ? "Salvando..."
-                    : editingItem
-                      ? "Salvar Alterações"
-                      : "Mobilizar Equipe"}
+                  {saving ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>

@@ -487,7 +487,7 @@ export const FinancasAccountsView: React.FC = () => {
                   Cancelar
                 </Button>
                 <Button type="submit" size="sm" disabled={submitting}>
-                  {editingId ? "Salvar Alterações" : "Cadastrar Conta"}
+                  {submitting ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>

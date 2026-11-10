@@ -242,7 +242,7 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
                   disabled={submitting || !newInstanceName.trim()}
                   className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
                 >
-                  {submitting ? "Criando..." : "Salvar Instância"}
+                  {submitting ? "Salvando..." : "Salvar"}
                 </Button>
               </div>
             </form>

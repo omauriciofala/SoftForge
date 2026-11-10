@@ -11,6 +11,7 @@ import {
   writeCachedPublicBranding,
 } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
+import { useGlobalSaveShortcut } from "./components/ui/button";
 import { AuthForms } from "./features/auth/AuthForms";
 import { DashboardLayout } from "./features/dashboard/DashboardLayout";
 import { DocsViewer } from "./features/docs/DocsViewer";
@@ -72,6 +73,7 @@ const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }
 };
 
 const AppContent: React.FC = () => {
+  useGlobalSaveShortcut();
   const { user, isLoading } = useAuth();
   const { pathname, search, segments, navigate } = useRouter();
   const firstSegment = segments[0] || "";

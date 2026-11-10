@@ -1712,8 +1712,8 @@ export const StorageView: React.FC = () => {
         void saveTextFileRef.current(true);
       }
     };
-    window.addEventListener("keydown", handleTextEditorKeyDown);
-    return () => window.removeEventListener("keydown", handleTextEditorKeyDown);
+    window.addEventListener("keydown", handleTextEditorKeyDown, true);
+    return () => window.removeEventListener("keydown", handleTextEditorKeyDown, true);
   }, [textModalOpen]);
 
   const handleDeleteRepoItems = async (paths: string[]) => {

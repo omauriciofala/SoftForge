@@ -266,7 +266,7 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onOpenDocs }
                   onChange={(e) => setNewProjectDesc(e.target.value)}
                 />
                 <div className="flex gap-2 pt-2">
-                  <Button type="submit">Salvar Projeto</Button>
+                  <Button type="submit">Salvar</Button>
                   <Button
                     type="button"
                     variant="ghost"

@@ -2204,7 +2204,7 @@ export const TerminalView: React.FC = () => {
               onClick={() => void handleSaveSnippet()}
               className="text-xs"
             >
-              {isSavingSnippet ? "Salvando..." : "Salvar Comando Rápido"}
+              {isSavingSnippet ? "Salvando..." : "Salvar"}
             </Button>
           </div>
         </div>
