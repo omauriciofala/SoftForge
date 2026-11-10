@@ -393,5 +393,31 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert rows[3][2] == "HEY091YDSZS"
     assert rows[3][6] == "MATERIAL EM CARGA"
 
+    # Attempt to exceed 0 (shortage is -2.0, justifying 2.5 must be rejected with 400)
+    exceed_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_linked_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SK1ECE966382",
+                            "quantity": 2.5,
+                            "protocol": "26032026-75905",
+                            "work_order_ref": "ATRIX-264251",
+                            "occurrence_type": "APLICADO EM CAMPO",
+                            "notes": "Excedendo a falta",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert exceed_resp.status_code == 400
+    assert "não pode ultrapassar a falta inicial" in exceed_resp.json()["detail"]
+
+
 
 
