@@ -326,10 +326,24 @@ async def run_observer_scan(
     prod_total = len(prod_containers) or 6
     prod_healthy = sum(1 for c in prod_containers if c.get("healthy", True))
     unhealthy_prod = [c["name"] for c in prod_containers if not c.get("healthy", True)]
+    # Falso-positivo: container "unhealthy" porque o healthcheck aponta para porta HTTP
+    # que ele não expõe (ex.: worker com healthcheck do /health da API) — o serviço está OK.
+    mismatch_prod = [
+        c["name"]
+        for c in prod_containers
+        if not c.get("healthy", True) and c.get("healthcheck_mismatch")
+    ]
+    real_unhealthy_prod = [n for n in unhealthy_prod if n not in mismatch_prod]
 
     dev_total = len(dev_containers) or 6
     dev_healthy = sum(1 for c in dev_containers if c.get("healthy", True))
     unhealthy_dev = [c["name"] for c in dev_containers if not c.get("healthy", True)]
+    mismatch_dev = [
+        c["name"]
+        for c in dev_containers
+        if not c.get("healthy", True) and c.get("healthcheck_mismatch")
+    ]
+    real_unhealthy_dev = [n for n in unhealthy_dev if n not in mismatch_dev]
 
     w_failed = int(worker_queue.get("j_failed", 0))
     w_retried = int(worker_queue.get("j_retried", 0))
@@ -346,18 +360,37 @@ async def run_observer_scan(
 
     priorities: list[dict[str, Any]] = []
 
-    if unhealthy_prod:
-        names_str = ", ".join(unhealthy_prod)
+    if real_unhealthy_prod:
+        names_str = ", ".join(real_unhealthy_prod)
         priorities.append(
             {
                 "id": "prod-containers-unhealthy",
                 "severity": "high",
                 "title": f"Container(s) não saudável(is) em Produção: {names_str}",
-                "description": f"Foram detectados {len(unhealthy_prod)} container(s) fora do estado healthy em Produção ({names_str}). Verificar se é falha real ou healthcheck.",
+                "description": f"Foram detectados {len(real_unhealthy_prod)} container(s) fora do estado healthy em Produção ({names_str}).",
                 "suggested_slice": "audit",
                 "suggested_task_type": "bugfix",
                 "incident_ids": [],
                 "agent_prompt": f"Investigue os containers não saudáveis em Produção ({names_str}) seguindo a skill /observa-softforge.redepronta.com e verifique os logs recentes.",
+            }
+        )
+    elif mismatch_prod:
+        # Apenas falso-positivo de healthcheck — não é incidente real, só nota de correção.
+        priorities.append(
+            {
+                "id": "prod-healthcheck-mismatch",
+                "severity": "low",
+                "title": "Falso-positivo de healthcheck em Produção (healthcheck aponta para porta não exposta)",
+                "description": (
+                    f"{', '.join(mismatch_prod)} está marcado unhealthy pelo Docker, mas o teste do healthcheck "
+                    "bate em uma URL HTTP numa porta que o container não expõe (ex.: worker com healthcheck do "
+                    "/health da API). O serviço pode estar saudável; corrija o healthcheck no docker-compose "
+                    "(ex.: worker deve checar o Redis, não a API) e recrie o container para remover o alerta."
+                ),
+                "suggested_slice": "audit",
+                "suggested_task_type": "chore",
+                "incident_ids": [],
+                "agent_prompt": "Confirme o healthcheck dos containers apontados no docker-compose do ambiente e recrie o container após a correção.",
             }
         )
 
@@ -462,22 +495,28 @@ async def run_observer_scan(
         )
 
     # Status consolidado
-    if unhealthy_prod or inc_500_24h > 0 or prod_api_errors_24h > 5 or not guardrails_passed:
+    if real_unhealthy_prod or inc_500_24h > 0 or prod_api_errors_24h > 5 or not guardrails_passed:
         overall_status = "critical"
-    elif w_failed > 0 or inc_slow_24h > 0 or unhealthy_dev:
+    elif w_failed > 0 or inc_slow_24h > 0 or real_unhealthy_dev or mismatch_prod or mismatch_dev:
         overall_status = "warning"
     else:
         overall_status = "healthy"
 
     prod_status = (
         "critical"
-        if (unhealthy_prod or inc_500_24h > 0 or prod_api_errors_24h > 5)
-        else ("warning" if (w_failed > 0 or inc_slow_24h > 0) else "healthy")
+        if (real_unhealthy_prod or inc_500_24h > 0 or prod_api_errors_24h > 5)
+        else ("warning" if (w_failed > 0 or inc_slow_24h > 0 or mismatch_prod) else "healthy")
     )
 
-    if unhealthy_prod:
+    if real_unhealthy_prod:
         summary_prod = (
-            f"Atenção: {len(unhealthy_prod)} container(s) fora do estado healthy ({', '.join(unhealthy_prod)}); "
+            f"Atenção: {len(real_unhealthy_prod)} container(s) fora do estado healthy ({', '.join(real_unhealthy_prod)}); "
+            f"fila worker j_failed={w_failed}, {prod_api_errors_24h} erro(s) 5xx/ERROR em 24h."
+        )
+    elif mismatch_prod:
+        summary_prod = (
+            f"containers softforge-prod-* operacionais; {len(mismatch_prod)} com healthcheck incompatível "
+            f"({', '.join(mismatch_prod)}) — falso-positivo, serviço processando normalmente; "
             f"fila worker j_failed={w_failed}, {prod_api_errors_24h} erro(s) 5xx/ERROR em 24h."
         )
     else:
@@ -507,10 +546,17 @@ async def run_observer_scan(
     else:
         summary_observe = "Zero incidentes técnicos (SLOW_REQUEST ou EXCEPTION_500) registrados nas últimas 24h."
 
-    summary_dev = (
-        f"containers softforge-dev-* ({dev_healthy}/{dev_total} ativos), "
-        f"dev-worker j_failed={dev_w_failed}, guardrails: {guardrails_summary}"
-    )
+    if real_unhealthy_dev:
+        summary_dev = (
+            f"containers softforge-dev-* com problema ({', '.join(real_unhealthy_dev)}), "
+            f"dev-worker j_failed={dev_w_failed}, guardrails: {guardrails_summary}"
+        )
+    else:
+        summary_dev = (
+            f"containers softforge-dev-* ({dev_healthy}/{dev_total} ativos"
+            + (f"; {len(mismatch_dev)} com healthcheck incompatível — falso-positivo" if mismatch_dev else "")
+            + f"), dev-worker j_failed={dev_w_failed}, guardrails: {guardrails_summary}"
+        )
 
     snapshot_payload = {
         "prod_containers": prod_containers,
