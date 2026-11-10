@@ -98,7 +98,7 @@
   background-color: hsl(var(--muted) / 0.65);
 }
 
-/* Linhas Mestre-Detalhe (ex.: 3. Justificar Faltas): Material em amarelo suave fixo e linhas de justificativa zebradas */
+/* Linhas Mestre-Detalhe (ex.: 3. Justificar Faltas): Material em amarelo suave fixo (ou verde quando zerado) e linhas de justificativa zebradas */
 .sf-canonical-table > tbody > tr[data-row-role="master"]:not([data-row-active="true"]):not(.row-active) {
   background-color: rgba(254, 252, 232, 0.65) !important;
 }
@@ -110,6 +110,30 @@
 }
 .dark .sf-canonical-table > tbody > tr[data-row-role="master"]:hover:not([data-row-active="true"]):not(.row-active) {
   background-color: rgba(120, 53, 15, 0.24) !important;
+}
+.sf-canonical-table > tbody > tr[data-row-role="master-ok"]:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(236, 253, 245, 0.75) !important;
+}
+.sf-canonical-table > tbody > tr[data-row-role="master-ok"]:hover:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(209, 250, 229, 0.65) !important;
+}
+.dark .sf-canonical-table > tbody > tr[data-row-role="master-ok"]:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(6, 78, 59, 0.2) !important;
+}
+.dark .sf-canonical-table > tbody > tr[data-row-role="master-ok"]:hover:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(6, 78, 59, 0.3) !important;
+}
+.sf-canonical-table > tbody > tr[data-row-role="master-error"]:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(254, 242, 242, 0.8) !important;
+}
+.sf-canonical-table > tbody > tr[data-row-role="master-error"]:hover:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(254, 226, 226, 0.75) !important;
+}
+.dark .sf-canonical-table > tbody > tr[data-row-role="master-error"]:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(127, 29, 29, 0.22) !important;
+}
+.dark .sf-canonical-table > tbody > tr[data-row-role="master-error"]:hover:not([data-row-active="true"]):not(.row-active) {
+  background-color: rgba(127, 29, 29, 0.32) !important;
 }
 .sf-canonical-table > tbody > tr[data-row-role="child-odd"]:not([data-row-active="true"]):not(.row-active) {
   background-color: hsl(var(--card)) !important;
