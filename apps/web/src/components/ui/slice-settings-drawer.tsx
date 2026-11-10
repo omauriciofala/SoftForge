@@ -14,6 +14,7 @@ import {
   IconChevronRight,
   IconClipboardList,
   IconCopy,
+  IconEdit,
   IconExternalLink,
   IconFolders,
   IconLayoutKanban,
@@ -26,6 +27,7 @@ import {
   IconServer,
   IconSettings,
   IconShieldCheck,
+  IconSparkles,
   IconTrash,
   IconUsers,
   IconX,
@@ -1248,10 +1250,46 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
             )}
 
-            {/* BLOCO 0-B: DIRETÓRIO PADRÃO DO TERMINAL NO SERVIDOR (MÓDULOS DE TERMINAL) */}
+            {/* BLOCO 0-B: EDITOR DE PROMPT & DIRETÓRIO PADRÃO DO TERMINAL NO SERVIDOR (MÓDULOS DE TERMINAL) */}
             {isTerminalSlice && (
               <div className="space-y-2">
                 <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                  <IconSparkles size={13} className="text-primary" />
+                  <span>Gestor & Curadoria de Prompts</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    window.dispatchEvent(
+                      new CustomEvent("softforge:open-prompt-editor", {
+                        detail: { sliceId },
+                      })
+                    );
+                  }}
+                  className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+                      <IconEdit size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+                        Editor de Prompt
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        Redigir com conforto, curar estrutura, economizar tokens e usar prompts favoritos antes de inserir no terminal.
+                      </p>
+                    </div>
+                  </div>
+                  <IconChevronRight
+                    size={15}
+                    className="text-muted-foreground group-hover:text-primary shrink-0"
+                  />
+                </button>
+
+                <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5 pt-1">
                   <IconServer size={13} className="text-primary" />
                   <span>Diretório Padrão no Servidor (agy1)</span>
                 </div>
