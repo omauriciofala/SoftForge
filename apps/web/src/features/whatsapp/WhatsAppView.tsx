@@ -1719,7 +1719,7 @@ export const WhatsAppView: React.FC = () => {
                 </div>
                 <Button type="submit" size="sm" disabled={savingTpl}>
                   <IconPlus className="mr-1.5 h-4 w-4" />
-                  Salvar Modelo HSM
+                  Salvar
                 </Button>
               </form>
             </CardContent>

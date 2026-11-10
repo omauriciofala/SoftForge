@@ -2402,6 +2402,25 @@ class SuprimentosService:
             counted = float(row.get("counted_qty", 0.0))
             shortage_qty = self._compute_shortage_initial_qty(requester_qty, counted)
             justified_qty = round(sum(float(j["quantity"]) for j in justifications), 4)
+            if (
+                mat_id_str in just_map
+                and shortage_qty < -1e-6
+                and justified_qty - abs(shortage_qty) > 1e-6
+            ):
+                mat_label = str(
+                    row.get("requester_code")
+                    or row.get("code")
+                    or row.get("name")
+                    or mat_id_str
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"A soma das justificativas (+{justified_qty:g}) do material "
+                        f"'{mat_label}' não pode ultrapassar a falta inicial ({shortage_qty:g}) "
+                        f"nem passar de 0."
+                    ),
+                )
             remaining_to_justify_qty = (
                 round(shortage_qty + justified_qty, 4) if shortage_qty < -1e-6 else 0.0
             )

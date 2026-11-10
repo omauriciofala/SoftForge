@@ -488,7 +488,7 @@ export function SuprimentosSeriaisView() {
                 Cancelar
               </Button>
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Serial"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>

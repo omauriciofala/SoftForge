@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, Float, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
@@ -71,3 +71,46 @@ class SystemIncident(Base):
     user_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(50), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+
+class ObserverReport(Base):
+    """Relatório persistido de observação unificada (Produção + Dev + Guardrails) em /auditoria/observador."""
+
+    __tablename__ = "observer_reports"
+
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    triggered_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    triggered_by_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    trigger_source: Mapped[str] = mapped_column(
+        String(40), default="manual_ui", nullable=False, index=True
+    )  # manual_ui | cli_skill | auto_seed
+    overall_status: Mapped[str] = mapped_column(
+        String(32), default="healthy", nullable=False, index=True
+    )  # healthy | warning | critical
+    prod_status: Mapped[str] = mapped_column(String(32), default="healthy", nullable=False)
+    prod_containers_healthy: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
+    prod_containers_total: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
+    prod_api_errors_24h: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    worker_j_failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    worker_j_retried: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    worker_j_complete: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    incidents_total_24h: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    incidents_500_24h: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    incidents_slow_24h: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    guardrails_passed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    guardrails_summary: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    summary_prod: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    summary_observe: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    summary_dev: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    priorities: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    snapshot_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

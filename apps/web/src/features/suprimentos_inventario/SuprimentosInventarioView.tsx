@@ -610,8 +610,50 @@ export function SuprimentosInventarioView() {
     );
   };
 
+  const fillRemainingJustificationLine = (materialId: string, lineIndex: number) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const shortageInitial = getInventoryRowShortageInitialQty(row);
+        const currentLines = row.justifications || [];
+        const otherLinesSum = currentLines.reduce(
+          (acc, l, idx) =>
+            idx === lineIndex ? acc : acc + Math.max(0, Number(l.quantity || 0)),
+          0
+        );
+        const needed = Math.max(
+          0,
+          Math.round((Math.abs(shortageInitial) - otherLinesSum) * 10000) / 10000
+        );
+        const nextLines = currentLines.map((l, idx) =>
+          idx === lineIndex ? { ...l, quantity: needed } : l
+        );
+        return {
+          ...row,
+          justifications: nextLines,
+        };
+      })
+    );
+  };
+
   const saveJustificationsInternal = async (): Promise<boolean> => {
     if (!activeWorkspace?.id || !justifyingInv) return false;
+    const exceededRow = justRows.find((r) => {
+      const initShortage = getInventoryRowShortageInitialQty(r);
+      const justSum = (r.justifications || []).reduce(
+        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        0
+      );
+      return initShortage + justSum > 1e-6;
+    });
+    if (exceededRow) {
+      const label = exceededRow.requester_code || exceededRow.code || exceededRow.name;
+      setFeedback({
+        type: "error",
+        text: `As justificativas do material "${label}" passaram de 0. Ajuste a QTD para não exceder a falta inicial.`,
+      });
+      return false;
+    }
     setSaving(true);
     try {
       await AXIOS_INSTANCE.put(
@@ -701,6 +743,7 @@ export function SuprimentosInventarioView() {
     let totalJustified = 0;
     let pendingMaterials = 0;
     let justifiedMaterials = 0;
+    let exceededMaterials = 0;
     for (const r of justRows) {
       const initShortage = getInventoryRowShortageInitialQty(r);
       const justSum = (r.justifications || []).reduce(
@@ -712,6 +755,9 @@ export function SuprimentosInventarioView() {
       const rem = initShortage + justSum;
       if (rem < -1e-6) {
         pendingMaterials += 1;
+      } else if (rem > 1e-6) {
+        exceededMaterials += 1;
+        pendingMaterials += 1;
       } else {
         justifiedMaterials += 1;
       }
@@ -722,6 +768,7 @@ export function SuprimentosInventarioView() {
       totalRemaining: totalShortage + totalJustified,
       pendingMaterials,
       justifiedMaterials,
+      exceededMaterials,
     };
   }, [justRows]);
 
@@ -734,8 +781,8 @@ export function SuprimentosInventarioView() {
         0
       );
       const rem = initShortage + justSum;
-      if (justModalFilter === "PENDING" && rem >= -1e-6) return false;
-      if (justModalFilter === "JUSTIFIED" && rem < -1e-6) return false;
+      if (justModalFilter === "PENDING" && Math.abs(rem) <= 1e-6) return false;
+      if (justModalFilter === "JUSTIFIED" && Math.abs(rem) > 1e-6) return false;
       if (!q) return true;
       const matchMat =
         String(r.requester_code || "")
@@ -1237,7 +1284,7 @@ export function SuprimentosInventarioView() {
                   onClick={handleSaveRequesterBalance}
                 >
                   <IconCheck size={15} />
-                  <span>Salvar Saldo do Inventário</span>
+                  <span>{saving ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>
             </>
@@ -1545,7 +1592,7 @@ export function SuprimentosInventarioView() {
                       disabled={saving}
                       onClick={() => handleSaveCount(false)}
                     >
-                      Salvar Parcial
+                      {saving ? "Salvando..." : "Salvar"}
                     </Button>
                     <Button
                       type="button"
@@ -1960,13 +2007,20 @@ export function SuprimentosInventarioView() {
                 justificado(s) • Restante a justificar:{" "}
                 <strong
                   className={`font-mono ${
-                    justificationStats.totalRemaining < -1e-6
+                    justificationStats.totalRemaining < -1e-6 ||
+                    justificationStats.exceededMaterials > 0
                       ? "text-destructive"
                       : "text-emerald-600 dark:text-emerald-400"
                   }`}
                 >
                   {formatQty(justificationStats.totalRemaining)}
                 </strong>
+                {justificationStats.exceededMaterials > 0 && (
+                  <span className="ml-2 font-semibold text-destructive">
+                    • {justificationStats.exceededMaterials} material(is) passaram de 0
+                    (corrija antes de salvar)
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -1982,7 +2036,12 @@ export function SuprimentosInventarioView() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={saving || exportingXlsx || justRows.length === 0}
+                  disabled={
+                    saving ||
+                    exportingXlsx ||
+                    justRows.length === 0 ||
+                    justificationStats.exceededMaterials > 0
+                  }
                   onClick={handleExportJustificationsXlsx}
                 >
                   <IconDownload size={15} />
@@ -1993,11 +2052,15 @@ export function SuprimentosInventarioView() {
                 <Button
                   type="button"
                   size="sm"
-                  disabled={saving || exportingXlsx}
+                  disabled={
+                    saving ||
+                    exportingXlsx ||
+                    justificationStats.exceededMaterials > 0
+                  }
                   onClick={handleSaveJustifications}
                 >
                   <IconCheck size={15} />
-                  <span>{saving ? "Salvando..." : "Salvar Justificativas"}</span>
+                  <span>{saving ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>
             </>
@@ -2072,6 +2135,8 @@ export function SuprimentosInventarioView() {
                     0
                   );
                   const remaining = shortageInitial + justifiedSum;
+                  const isZeroed = Math.abs(remaining) <= 1e-6;
+                  const isExceeded = remaining > 1e-6;
                   const displayCode = r.requester_code || r.code;
                   const activeLinesCount = lines.filter(
                     (l) =>
@@ -2084,13 +2149,34 @@ export function SuprimentosInventarioView() {
 
                   return (
                     <React.Fragment key={r.material_id}>
-                      {/* Linha-Mestre do Material (Amarelo Suave Fixo, sem zebrado) */}
+                      {/* Linha-Mestre do Material (Amarelo quando pendente, Verde quando zerado, Vermelho se passar de 0) */}
                       <tr
-                        data-row-role="master"
-                        className="transition-colors border-t-2 border-amber-300/60 dark:border-amber-700/50"
+                        data-row-role={
+                          isZeroed
+                            ? "master-ok"
+                            : isExceeded
+                              ? "master-error"
+                              : "master"
+                        }
+                        className={`transition-colors border-t-2 ${
+                          isZeroed
+                            ? "border-emerald-300/60 dark:border-emerald-800/50"
+                            : isExceeded
+                              ? "border-destructive/50"
+                              : "border-amber-200/50 dark:border-amber-800/40"
+                        }`}
                       >
                         <td className="py-2 px-3 font-mono font-bold text-foreground whitespace-nowrap">
-                          {displayCode}
+                          <span className="inline-flex items-center gap-1.5">
+                            {isZeroed && (
+                              <IconCheck
+                                size={14}
+                                className="text-emerald-600 dark:text-emerald-400 shrink-0"
+                                aria-label="Falta zerada"
+                              />
+                            )}
+                            <span>{displayCode}</span>
+                          </span>
                         </td>
                         <td className="py-2 px-3 font-semibold text-foreground">
                           {r.name}
@@ -2100,15 +2186,26 @@ export function SuprimentosInventarioView() {
                         </td>
                         <td className="py-2 px-3 text-center whitespace-nowrap">
                           <span
-                            className={`font-mono font-bold ${
-                              Math.abs(remaining) <= 1e-6
+                            className={`inline-flex items-center justify-center gap-1 font-mono font-bold ${
+                              isZeroed
                                 ? "text-emerald-600 dark:text-emerald-400"
-                                : remaining < -1e-6
-                                  ? "text-destructive"
-                                  : "text-amber-600 dark:text-amber-400"
+                                : "text-destructive"
                             }`}
                           >
-                            {formatQty(Math.abs(remaining) <= 1e-6 ? 0 : remaining)}
+                            {isZeroed && (
+                              <IconCheck
+                                size={14}
+                                className="shrink-0"
+                                aria-label="Saldo zerado"
+                              />
+                            )}
+                            <span>
+                              {isZeroed
+                                ? formatQty(0)
+                                : isExceeded
+                                  ? `+${formatQty(remaining)}`
+                                  : formatQty(remaining)}
+                            </span>
                           </span>
                         </td>
                         <td className="py-2 px-3 text-muted-foreground text-center">
@@ -2120,12 +2217,22 @@ export function SuprimentosInventarioView() {
                         <td className="py-2 px-3 text-muted-foreground text-center">
                           —
                         </td>
-                        <td className="py-2 px-3 text-[11px] text-muted-foreground">
-                          {activeLinesCount > 0
-                            ? `Falta inicial: ${formatQty(shortageInitial)} • Justificado: +${formatQty(
-                                justifiedSum
-                              )} (${activeLinesCount} lançamento(s))`
-                            : `Falta inicial: ${formatQty(shortageInitial)} — preencha a linha abaixo para abater`}
+                        <td
+                          className={`py-2 px-3 text-[11px] ${
+                            isExceeded
+                              ? "text-destructive font-semibold"
+                              : "text-muted-foreground"
+                          }`}
+                        >
+                          {isExceeded
+                            ? `Excedeu em +${formatQty(remaining)} (máx. permitido: ${formatQty(
+                                Math.abs(shortageInitial)
+                              )}) — a justificativa não pode passar de 0`
+                            : activeLinesCount > 0
+                              ? `Falta inicial: ${formatQty(shortageInitial)} • Justificado: +${formatQty(
+                                  justifiedSum
+                                )} (${activeLinesCount} lançamento(s))`
+                              : `Falta inicial: ${formatQty(shortageInitial)} — preencha a linha abaixo para abater`}
                         </td>
                         <td className="py-2 px-3 text-center whitespace-nowrap">
                           <ActionMenu>
@@ -2187,6 +2294,20 @@ export function SuprimentosInventarioView() {
                             <ClearableInput
                               type="number"
                               min="0"
+                              max={Math.max(
+                                0,
+                                Math.round(
+                                  (Math.abs(shortageInitial) -
+                                    lines.reduce(
+                                      (acc, l, i) =>
+                                        i === idx
+                                          ? acc
+                                          : acc + Math.max(0, Number(l.quantity || 0)),
+                                      0
+                                    )) *
+                                    10000
+                                ) / 10000
+                              )}
                               step="0.01"
                               placeholder="0"
                               value={
@@ -2204,7 +2325,11 @@ export function SuprimentosInventarioView() {
                                   quantity: 0,
                                 })
                               }
-                              className="h-7 text-xs font-mono text-center"
+                              className={`h-7 text-xs font-mono text-center ${
+                                isExceeded
+                                  ? "border-destructive text-destructive focus-visible:ring-destructive"
+                                  : ""
+                              }`}
                             />
                           </td>
                           <td className="py-1.5 px-3 whitespace-nowrap">
@@ -2278,6 +2403,14 @@ export function SuprimentosInventarioView() {
                           </td>
                           <td className="py-1.5 px-3 text-center whitespace-nowrap">
                             <ActionMenu>
+                              <ActionMenuItem
+                                icon={<IconCheck size={14} />}
+                                onClick={() =>
+                                  fillRemainingJustificationLine(r.material_id, idx)
+                                }
+                              >
+                                Preencher
+                              </ActionMenuItem>
                               <ActionMenuItem
                                 icon={<IconPlus size={14} />}
                                 onClick={() => addJustificationLine(r.material_id, idx)}

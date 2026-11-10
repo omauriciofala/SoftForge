@@ -148,7 +148,7 @@ export const ProjectsView: React.FC = () => {
                 />
               </div>
               <div className="flex gap-2">
-                <Button type="submit">Salvar Projeto</Button>
+                <Button type="submit">Salvar</Button>
                 <Button type="button" variant="outline" onClick={() => setIsCreatingProject(false)}>
                   Cancelar
                 </Button>

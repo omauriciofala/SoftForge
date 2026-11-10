@@ -8,14 +8,21 @@ from src.core.database import get_db
 from src.slices.audit.schemas import (
     AuditLogListResponse,
     AuditLogResponse,
+    ObserverReportListResponse,
+    ObserverReportResponse,
+    ObserverRunRequest,
     SystemIncidentListResponse,
     SystemIncidentResponse,
 )
 from src.slices.audit.service import (
     get_system_incident,
     list_audit_logs,
+    list_observer_reports,
     list_system_incidents,
+    run_observer_scan,
 )
+from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.models import User
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
@@ -118,3 +125,59 @@ async def get_workspace_incident_detail(
             detail=f"Incidente '{incident_id}' não encontrado neste workspace.",
         )
     return SystemIncidentResponse.model_validate(incident)
+
+
+@router.get(
+    "/{workspace_id}/observer/reports",
+    response_model=ObserverReportListResponse,
+    summary="Listar histórico de relatórios do Observador (Produção + Dev + Guardrails)",
+    description="Retorna os relatórios executados pelo Observador do SoftForge e o relatório consolidado mais recente.",
+)
+async def get_workspace_observer_reports(
+    workspace_id: uuid.UUID,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    _member: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.ADMIN)),
+    ],
+    limit: int = Query(25, ge=1, le=100, description="Quantidade máxima de relatórios no histórico"),
+) -> ObserverReportListResponse:
+    items, total = await list_observer_reports(
+        session=session,
+        workspace_id=workspace_id,
+        limit=limit,
+    )
+    validated = [ObserverReportResponse.model_validate(item) for item in items]
+    return ObserverReportListResponse(
+        items=validated,
+        total=total,
+        latest=validated[0] if validated else None,
+    )
+
+
+@router.post(
+    "/{workspace_id}/observer/run",
+    response_model=ObserverReportResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Executar Observação ao vivo (Produção + Dev + Guardrails)",
+    description="Dispara sob demanda a varredura unificada do Observador (/observa-softforge.redepronta.com), persistindo o relatório no histórico.",
+)
+async def post_workspace_observer_run(
+    workspace_id: uuid.UUID,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.ADMIN)),
+    ],
+    payload: ObserverRunRequest | None = None,
+) -> ObserverReportResponse:
+    trigger_src = payload.trigger_source if payload else "manual_ui"
+    report = await run_observer_scan(
+        session=session,
+        workspace_id=workspace_id,
+        triggered_by_user_id=current_user.id,
+        triggered_by_email=current_user.email,
+        trigger_source=trigger_src,
+    )
+    return ObserverReportResponse.model_validate(report)

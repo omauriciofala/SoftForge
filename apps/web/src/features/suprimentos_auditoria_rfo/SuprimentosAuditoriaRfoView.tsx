@@ -526,7 +526,7 @@ export function SuprimentosAuditoriaRfoView() {
                 Cancelar
               </Button>
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Salvando..." : "Salvar Auditoria"}
+                {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
           </form>
