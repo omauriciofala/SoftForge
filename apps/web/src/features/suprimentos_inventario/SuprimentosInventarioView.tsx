@@ -2087,7 +2087,7 @@ export function SuprimentosInventarioView() {
                       {/* Linha-Mestre do Material (Amarelo Suave Fixo, sem zebrado) */}
                       <tr
                         data-row-role="master"
-                        className="transition-colors border-t-2 border-amber-300/60 dark:border-amber-700/50"
+                        className="transition-colors border-t-2 border-amber-200/50 dark:border-amber-800/40"
                       >
                         <td className="py-2 px-3 font-mono font-bold text-foreground whitespace-nowrap">
                           {displayCode}
