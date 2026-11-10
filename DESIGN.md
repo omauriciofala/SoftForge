@@ -54,6 +54,7 @@
 | :--- | :--- | :--- |
 | **Rótulos de Campos (`<label>`)** | `<label className="text-xs font-normal text-muted-foreground">` | **Proibido negrito (`font-semibold` / `font-bold`) ou `uppercase` em labels de formulário.** Use peso regular (`400`) e tom suavizado (`text-muted-foreground`) para leitura leve, dando protagonismo ao valor preenchido no input (`text-foreground`). |
 | **Busca ou Texto Limpável** | `<ClearableInput />` | Exibe ícone opcional à esquerda e botão rápido `×` à direita **apenas quando há valor preenchido**, devolvendo o foco ao input ao limpar. |
+| **Quantidades e Campos Numéricos (`QTD`, Saldos, Metragens, Contadores)** | `<ClearableInput type="number" />` ou `<ClearableInput inputMode="decimal" />` | **PROIBIÇÃO ABSOLUTA DE SETAS DE INCREMENTO/DECREMENTO (`▲`/`▼` spinners):** Em todo o sistema, campos numéricos funcionam **exclusivamente por digitação direta** como um campo normal, sem setas laterais para aumentar/reduzir valor (`-webkit-appearance: none` / `-moz-appearance: textfield`) e sem alterar valores por setas `↑`/`↓` do teclado ou rolagem do mouse (`wheel`). |
 | **Datas (`DD/MM/AAAA`)** | `<MaskedInput mask="date" />` | **É proibido usar `<input type="date">` nativo do navegador.** Sempre use máscara `DD/MM/AAAA` (`maxLength={10}`, `font-mono`) ou `mask="datetime"` (`DD/MM/AAAA HH:mm`). |
 | **Documentos, Moeda e Códigos** | `<MaskedInput mask="cpf_cnpj \| phone \| cep \| currency \| lpu" />` | Formatação automática em tempo real; para `currency` (`R$`) e `lpu` (`0.0.00`), aplique alinhamento numérico e tipografia `font-mono`. |
 | **Select com Busca (Lupa)** | `<SearchableSelect />` | Exibe ícone de lupa (`🔍`), filtro instantâneo por digitação, botão `×` para limpar seleção e suporte a subtítulo por opção (sem badges). Proibido `<select>` nativo em listas com mais de 7 itens. |
@@ -155,7 +156,7 @@
 
 Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features/`:
 - [ ] Todos os botões, cards e inputs respeitam `--sf-radius` e `--sf-color-primary` sem cores hardcoded?
-- [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`)?
+- [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`) e campos numéricos (`QTD`, saldos, contadores) operam exclusivamente por digitação direta, sem setas (`▲`/`▼` spinners) de aumentar/diminuir valor?
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
 - [ ] Listagens e grids utilizam obrigatoriamente `<DataTableCard />` + `<ColumnSelector />` (ou `<ListingFilters />`) para exibir e ordenar colunas, com paginação externa?
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
