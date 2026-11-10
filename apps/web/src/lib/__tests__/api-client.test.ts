@@ -1,6 +1,7 @@
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from "axios";
 import { describe, expect, it } from "vitest";
 import { AXIOS_INSTANCE, customInstance } from "../api-client";
+import { isDevelopmentEnvironment } from "../utils";
 
 describe("api-client interceptors & customInstance", () => {
   it("injeta Authorization Bearer do localStorage quando nenhum header explícito é informado", async () => {
@@ -113,5 +114,15 @@ describe("api-client interceptors & customInstance", () => {
     expect(typeof (promise as unknown as { cancel?: () => void }).cancel).toBe("function");
     const result = await promise;
     expect(result).toEqual({ status: "healthy" });
+  });
+
+  it("isDevelopmentEnvironment detecta ambientes dev-* e localhost e desativa em produção", () => {
+    expect(isDevelopmentEnvironment("dev-softforge.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev-softforge.agy1.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("localhost")).toBe(true);
+    expect(isDevelopmentEnvironment("127.0.0.1")).toBe(true);
+    expect(isDevelopmentEnvironment("softforge.redepronta.com")).toBe(false);
+    expect(isDevelopmentEnvironment("softforge.agy1.redepronta.com")).toBe(false);
   });
 });

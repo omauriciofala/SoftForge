@@ -26,6 +26,7 @@ export interface AppLauncherProps {
   activeFeatureId?: string;
   onNavigate: (path: string) => void;
   onOpenDocs?: () => void;
+  triggerClassName?: string;
 }
 
 interface LauncherItem {
@@ -48,6 +49,7 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
   activeFeatureId,
   onNavigate,
   onOpenDocs,
+  triggerClassName,
 }) => {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -267,7 +269,8 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
           "inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           open
             ? "bg-primary/15 text-primary shadow-2xs"
-            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          !open && triggerClassName
         )}
       >
         <IconGridDots size={18} stroke={1.8} />

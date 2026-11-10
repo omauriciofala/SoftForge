@@ -51,7 +51,28 @@ export interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-function hexToHsl(hex: string): string | null {
+export const PUBLIC_BRANDING_CACHE_KEY = "softforge_public_branding_cache_v1";
+
+export interface CachedPublicBranding {
+  workspace_id?: string | null;
+  trade_name?: string;
+  legal_name?: string;
+  cnpj?: string | null;
+  logo_url?: string | null;
+  primary_color?: string;
+  border_radius?: string;
+  font_scale?: string;
+  login_headline?: string;
+  login_subtitle?: string;
+  login_bg_url?: string | null;
+  support_email?: string | null;
+  support_phone?: string | null;
+  website_url?: string | null;
+  allow_public_register?: boolean;
+  show_docs_link?: boolean;
+}
+
+export function hexToHsl(hex: string): string | null {
   const cleanHex = hex.replace("#", "").trim();
   if (cleanHex.length !== 6 && cleanHex.length !== 3) return null;
   const fullHex =
@@ -65,6 +86,7 @@ function hexToHsl(hex: string): string | null {
   const r = parseInt(fullHex.substring(0, 2), 16) / 255;
   const g = parseInt(fullHex.substring(2, 4), 16) / 255;
   const b = parseInt(fullHex.substring(4, 6), 16) / 255;
+  if (isNaN(r) || isNaN(g) || isNaN(b)) return null;
 
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
@@ -110,6 +132,88 @@ function parseScaleFactorString(rawScale: unknown): string | null {
   return String(clamped);
 }
 
+export function applyPrimaryColorToDom(
+  primaryColor?: string | null,
+  borderRadius?: string | null,
+  fontScale?: string | null
+): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+
+  const trimmedColor = primaryColor?.trim();
+  if (trimmedColor) {
+    root.style.setProperty("--sf-color-primary", trimmedColor);
+    const hsl = hexToHsl(trimmedColor);
+    if (hsl) {
+      root.style.setProperty("--primary", hsl);
+      root.style.setProperty("--ring", hsl);
+      root.style.setProperty("--accent-foreground", hsl);
+    }
+  }
+
+  const trimmedRadius = borderRadius?.trim();
+  if (trimmedRadius) {
+    root.style.setProperty("--sf-radius", trimmedRadius);
+    root.style.setProperty("--radius", trimmedRadius);
+  }
+
+  const resolvedScale = parseScaleFactorString(fontScale);
+  if (resolvedScale) {
+    root.style.setProperty("--sf-font-scale", resolvedScale);
+  }
+}
+
+export function readCachedPublicBranding(): CachedPublicBranding | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_BRANDING_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.primary_color) {
+      return parsed as CachedPublicBranding;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function writeCachedPublicBranding(
+  partial: Partial<CachedPublicBranding>
+): CachedPublicBranding | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const existing = readCachedPublicBranding() || {};
+    const merged: CachedPublicBranding = {
+      ...existing,
+      ...partial,
+    };
+    if (merged.primary_color) {
+      window.localStorage.setItem(PUBLIC_BRANDING_CACHE_KEY, JSON.stringify(merged));
+    }
+    applyPrimaryColorToDom(
+      merged.primary_color,
+      merged.border_radius,
+      merged.font_scale
+    );
+    return merged;
+  } catch {
+    return null;
+  }
+}
+
+// Hidrata sincronamente os tokens visuais em cache antes do 1º render do React
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  const initialCached = readCachedPublicBranding();
+  if (initialCached) {
+    applyPrimaryColorToDom(
+      initialCached.primary_color,
+      initialCached.border_radius,
+      initialCached.font_scale
+    );
+  }
+}
+
 function applyCssTokensToDom(
   themeData: WorkspaceThemeData | null,
   userPreferredScale?: string | null
@@ -131,21 +235,14 @@ function applyCssTokensToDom(
     });
   }
 
-  // 2. Mapear para variáveis CSS nativas do Tailwind e Shadcn UI
+  // 2. Mapear para variáveis CSS nativas do Tailwind e Shadcn UI (--primary, --ring, --accent-foreground)
   const primaryColor =
     themeData.custom_primary_color ||
     themeData.css_variables["--sf-color-primary"] ||
-    "#2563eb";
-
-  const hsl = hexToHsl(primaryColor);
-  if (hsl) {
-    root.style.setProperty("--primary", hsl);
-  }
+    readCachedPublicBranding()?.primary_color ||
+    "#334155";
 
   const sfRadius = themeData.css_variables?.["--sf-radius"];
-  if (sfRadius !== undefined && sfRadius !== null && sfRadius !== "") {
-    root.style.setProperty("--radius", sfRadius);
-  }
 
   // 2.1 Escala dinâmica de tipografia (--sf-font-scale)
   // Precedência única resolvida antes de exibir o DashboardLayout:
@@ -157,7 +254,17 @@ function applyCssTokensToDom(
     themeData.css_variables?.["--sf-font-scale"];
 
   const resolvedFactor = parseScaleFactorString(rawScale) || "1";
-  root.style.setProperty("--sf-font-scale", resolvedFactor);
+
+  applyPrimaryColorToDom(primaryColor, sfRadius, resolvedFactor);
+
+  // Sincroniza o cache público para que /login e próximos reloads iniciem já na cor do workspace
+  writeCachedPublicBranding({
+    workspace_id: themeData.workspace_id,
+    primary_color: primaryColor,
+    border_radius: sfRadius || undefined,
+    font_scale: resolvedFactor,
+    ...(themeData.custom_logo_url ? { logo_url: themeData.custom_logo_url } : {}),
+  });
 
   // 3. Injetar CSS customizado do tenant se existir
   let styleEl = document.getElementById("sf-workspace-custom-css") as HTMLStyleElement | null;

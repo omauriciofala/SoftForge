@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  IconBolt,
   IconBuilding,
   IconEye,
   IconEyeOff,
@@ -12,7 +13,12 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { updateDocumentTitle, useRouter } from "@/core/router";
+import { updateDocumentFavicon, updateDocumentTitle, useRouter } from "@/core/router";
+import {
+  applyPrimaryColorToDom,
+  readCachedPublicBranding,
+  writeCachedPublicBranding,
+} from "@/core/theme";
 import { useAuth, type User } from "./AuthContext";
 
 const REGISTER_SLUGS = new Set(["registro", "register", "criar-conta"]);
@@ -40,7 +46,7 @@ const DEFAULT_BRANDING: PublicBranding = {
   legal_name: "Rede Pronta",
   cnpj: null,
   logo_url: null,
-  primary_color: "#2563eb",
+  primary_color: "#334155",
   border_radius: "8px",
   login_headline: "Gestão Integrada de Operações, Suprimentos e Finanças",
   login_subtitle:
@@ -52,6 +58,57 @@ const DEFAULT_BRANDING: PublicBranding = {
   allow_public_register: false,
   show_docs_link: false,
 };
+
+const LoginBrandingSkeleton: React.FC = () => (
+  <div
+    data-testid="login-branding-skeleton"
+    className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 bg-background"
+  >
+    {/* Painel Esquerdo: Esqueleto Neutro em Tons de Cinza */}
+    <div className="hidden lg:flex lg:col-span-5 xl:col-span-6 flex-col justify-between p-10 xl:p-14 bg-muted/60 border-r border-border">
+      <div className="flex items-center gap-3.5 animate-pulse">
+        <div className="h-12 w-12 rounded-xl bg-muted-foreground/20 shrink-0" />
+        <div className="space-y-2">
+          <div className="h-4 w-32 rounded bg-muted-foreground/20" />
+          <div className="h-3 w-24 rounded bg-muted-foreground/15" />
+        </div>
+      </div>
+
+      <div className="max-w-lg space-y-4 my-auto py-12 animate-pulse">
+        <div className="h-7 w-4/5 rounded bg-muted-foreground/20" />
+        <div className="h-7 w-3/5 rounded bg-muted-foreground/20" />
+        <div className="h-4 w-full rounded bg-muted-foreground/15 pt-2" />
+        <div className="h-4 w-2/3 rounded bg-muted-foreground/15" />
+      </div>
+
+      <div className="flex items-center justify-between border-t border-border pt-4 animate-pulse">
+        <div className="h-3 w-40 rounded bg-muted-foreground/15" />
+        <div className="h-3 w-20 rounded bg-muted-foreground/15" />
+      </div>
+    </div>
+
+    {/* Painel Direito: Esqueleto Neutro do Formulário */}
+    <div className="col-span-1 lg:col-span-7 xl:col-span-6 flex flex-col justify-center items-center p-6 sm:p-12">
+      <div className="w-full max-w-sm space-y-6 animate-pulse">
+        <div className="space-y-2">
+          <div className="h-6 w-48 rounded bg-muted-foreground/20" />
+          <div className="h-3.5 w-64 rounded bg-muted-foreground/15" />
+        </div>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="h-3 w-16 rounded bg-muted-foreground/15" />
+            <div className="h-9 w-full rounded-md bg-muted border border-border" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="h-3 w-16 rounded bg-muted-foreground/15" />
+            <div className="h-9 w-full rounded-md bg-muted border border-border" />
+          </div>
+          <div className="h-9 w-full rounded-md bg-muted-foreground/25" />
+        </div>
+      </div>
+    </div>
+  </div>
+);
 
 export interface AuthFormsProps {
   onOpenDocs?: () => void;
@@ -68,7 +125,25 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
   const [fullName, setFullName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [branding, setBranding] = useState<PublicBranding>(DEFAULT_BRANDING);
+
+  const [branding, setBranding] = useState<PublicBranding>(() => {
+    const cached = readCachedPublicBranding();
+    if (cached && cached.primary_color) {
+      return {
+        ...DEFAULT_BRANDING,
+        ...cached,
+      };
+    }
+    return DEFAULT_BRANDING;
+  });
+
+  const [isBrandingReady, setIsBrandingReady] = useState<boolean>(() => {
+    const cached = readCachedPublicBranding();
+    if (cached && cached.primary_color) {
+      return true;
+    }
+    return !(typeof window !== "undefined" && typeof window.fetch === "function");
+  });
 
   useEffect(() => {
     setIsRegister(isRegisterRoute);
@@ -76,20 +151,39 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
 
   useEffect(() => {
     let active = true;
+    const cached = readCachedPublicBranding();
+    if (cached?.primary_color) {
+      applyPrimaryColorToDom(cached.primary_color, cached.border_radius, cached.font_scale);
+      updateDocumentFavicon(IconBolt, cached.primary_color);
+    }
+
     if (typeof window !== "undefined" && typeof window.fetch === "function") {
-      window
-        .fetch("/api/v1/system/public-branding", {
+      Promise.resolve(
+        window.fetch("/api/v1/system/public-branding", {
           headers: { Accept: "application/json" },
         })
-        .then((res) => (res.ok ? res.json() : null))
+      )
+        .then((res) => (res && res.ok ? res.json() : null))
         .then((data) => {
-          if (active && data && typeof data === "object" && data.trade_name) {
-            setBranding((prev) => ({ ...prev, ...data }));
+          if (!active) return;
+          if (data && typeof data === "object" && data.trade_name) {
+            const nextBranding: PublicBranding = {
+              ...DEFAULT_BRANDING,
+              ...data,
+            };
+            setBranding(nextBranding);
+            writeCachedPublicBranding(nextBranding);
+            updateDocumentFavicon(IconBolt, nextBranding.primary_color);
           }
+          setIsBrandingReady(true);
         })
         .catch(() => {
-          // fallback silencioso para DEFAULT_BRANDING
+          if (active) {
+            setIsBrandingReady(true);
+          }
         });
+    } else {
+      setIsBrandingReady(true);
     }
     return () => {
       active = false;
@@ -97,11 +191,22 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
   }, []);
 
   useEffect(() => {
+    if (isBrandingReady && branding.primary_color) {
+      applyPrimaryColorToDom(branding.primary_color, branding.border_radius);
+      updateDocumentFavicon(IconBolt, branding.primary_color);
+    }
+  }, [isBrandingReady, branding.primary_color, branding.border_radius]);
+
+  useEffect(() => {
     updateDocumentTitle(
       isRegister ? "Criar Conta" : "Entrar",
       branding.trade_name || "Rede Pronta"
     );
   }, [isRegister, branding.trade_name]);
+
+  if (!isBrandingReady) {
+    return <LoginBrandingSkeleton />;
+  }
 
   const toggleMode = () => {
     const nextRegister = !isRegister;
@@ -157,7 +262,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
     }
   };
 
-  const primaryColor = branding.primary_color || "#2563eb";
+  const primaryColor = branding.primary_color || "#334155";
   const initials = (branding.trade_name || "RP")
     .split(/\s+/)
     .filter(Boolean)

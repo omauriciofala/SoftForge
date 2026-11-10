@@ -3,7 +3,13 @@ import { IconBolt, IconBook } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
 import { RouterProvider, updateDocumentFavicon, useRouter } from "./core/router";
-import { ThemeProvider, useTheme } from "./core/theme";
+import {
+  applyPrimaryColorToDom,
+  readCachedPublicBranding,
+  ThemeProvider,
+  useTheme,
+  writeCachedPublicBranding,
+} from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AuthForms } from "./features/auth/AuthForms";
 import { DashboardLayout } from "./features/dashboard/DashboardLayout";
@@ -80,12 +86,45 @@ const AppContent: React.FC = () => {
     if (!isDocsRoute && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
     }
+    const cachedColor = readCachedPublicBranding()?.primary_color;
     if (isDocsRoute) {
-      updateDocumentFavicon(IconBook);
+      updateDocumentFavicon(IconBook, cachedColor);
     } else if (isAuthRoute || !user) {
-      updateDocumentFavicon(IconBolt);
+      updateDocumentFavicon(IconBolt, cachedColor);
     }
   }, [pathname, isDocsRoute, isAuthRoute, isPublicAutoCadastro, user]);
+
+  // Garante que rotas públicas (/docs, /auto-cadastro, /login) também apliquem a cor primária do tenant
+  useEffect(() => {
+    const cached = readCachedPublicBranding();
+    if (cached?.primary_color) {
+      applyPrimaryColorToDom(cached.primary_color, cached.border_radius, cached.font_scale);
+    }
+    if ((!user || isDocsRoute || isPublicAutoCadastro) && typeof window !== "undefined" && typeof window.fetch === "function") {
+      let active = true;
+      Promise.resolve(
+        window.fetch("/api/v1/system/public-branding", {
+          headers: { Accept: "application/json" },
+        })
+      )
+        .then((res) => (res && res.ok ? res.json() : null))
+        .then((data) => {
+          if (!active || !data || typeof data !== "object" || !data.primary_color) return;
+          writeCachedPublicBranding(data);
+          if (isDocsRoute) {
+            updateDocumentFavicon(IconBook, data.primary_color);
+          } else if (isAuthRoute || isPublicAutoCadastro || !user) {
+            updateDocumentFavicon(IconBolt, data.primary_color);
+          }
+        })
+        .catch(() => {
+          // ignore
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [user, isDocsRoute, isAuthRoute, isPublicAutoCadastro]);
 
   useEffect(() => {
     if (isLoading || isDocsRoute || isPublicAutoCadastro) return;

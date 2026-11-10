@@ -229,11 +229,17 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
                     "requester_person_id": requester_id,
                     "requester_name": "ALLOHA FIBRA",
                     "code": "ATFX200237",
-                }
+                },
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX999999",
+                },
             ],
         },
     )
     assert mat_linked_resp.status_code == 200
+    mat_linked_id = mat_linked_resp.json()["id"]
 
     mat_unlinked_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/suprimentos/materials",
@@ -260,5 +266,132 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert len(inv["items_snapshot"]) == 1
     assert inv["items_snapshot"][0]["code"] == "MAT-ALLOHA-01"
     assert inv["items_snapshot"][0]["requester_code"] == "ATFX200237"
+
+    # 5. Reorder requester_codes to promote ATFX999999 as the new Principal code for ALLOHA FIBRA
+    upd_mat_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/materials/{mat_linked_id}",
+        headers=headers,
+        json={
+            "requester_codes": [
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX999999",
+                },
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX200237",
+                },
+            ]
+        },
+    )
+    assert upd_mat_resp.status_code == 200
+    assert upd_mat_resp.json()["requester_codes"][0]["code"] == "ATFX999999"
+
+    # Existing open inventory must immediately reflect the new Principal code
+    boot_after_reorder = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/bootstrap",
+        headers=headers,
+    )
+    assert boot_after_reorder.status_code == 200
+    inv_after = next(
+        i for i in boot_after_reorder.json()["inventories"] if i["id"] == inv["id"]
+    )
+    assert inv_after["items_snapshot"][0]["requester_code"] == "ATFX999999"
+
+    # 6. Feed negative requester_qty (-2), close inventory, and test 3. Justificar Faltas + .xlsx export
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/requester-balance",
+        headers=headers,
+        json={"items": [{"material_id": mat_linked_id, "requester_qty": -2.0}]},
+    )
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/count",
+        headers=headers,
+        json={
+            "items": [{"material_id": mat_linked_id, "counted_qty": 0.0}],
+            "close_and_adjust": True,
+        },
+    )
+
+    just_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_linked_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SK1ECE966382",
+                            "quantity": 1.0,
+                            "protocol": "26032026-75905",
+                            "work_order_ref": "ATRIX-264251",
+                            "occurrence_type": "APLICADO EM CAMPO",
+                            "notes": "https://app.redepronta.com/u/rfo/XV8Ksze?fls=11",
+                        },
+                        {
+                            "serial_number": "HEY091YDSZS",
+                            "quantity": 1.0,
+                            "protocol": "",
+                            "work_order_ref": "",
+                            "occurrence_type": "MATERIAL EM CARGA",
+                            "notes": "MATERIAL EM CARGA",
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert just_resp.status_code == 200
+    just_inv = just_resp.json()
+    assert just_inv["status"] == "CLOSED"
+    snap_item = just_inv["items_snapshot"][0]
+    assert snap_item["requester_qty"] == -2.0
+    assert snap_item["justified_qty"] == 2.0
+    assert snap_item["remaining_to_justify_qty"] == 0.0
+    assert len(snap_item["justifications"]) == 2
+    assert snap_item["justifications"][0]["protocol"] == "26032026-75905"
+    assert snap_item["justifications"][0]["occurrence_type"] == "APLICADO EM CAMPO"
+
+    # Export .xlsx and verify contents
+    xlsx_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv['id']}/justifications/export-xlsx",
+        headers=headers,
+    )
+    assert xlsx_resp.status_code == 200
+    assert (
+        xlsx_resp.headers["content-type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert len(xlsx_resp.content) > 500
+    from src.slices.storage.service import parse_spreadsheet_bytes
+
+    sheets = parse_spreadsheet_bytes(xlsx_resp.content, filename="justificativas.xlsx")
+    assert len(sheets) == 1
+    assert sheets[0].name == "JUSTIFICATIVAS"
+    rows = sheets[0].rows
+    assert rows[0][:8] == [
+        "DESCRIÇÃO DE MATERIAL",
+        "CÓDIGO",
+        "SERIAL",
+        "QTD",
+        "PROTOCOLO",
+        "OS",
+        "TIPO DA OCORRÊNCIA",
+        "OBSERVAÇÃO",
+    ]
+    assert rows[1][0] == "CABO OPTICO ASU 80 12FO"
+    assert rows[1][1] == "ATFX999999"
+    assert rows[1][3] == "-2"
+    assert rows[2][2] == "SK1ECE966382"
+    assert rows[2][3] == "1"
+    assert rows[2][4] == "26032026-75905"
+    assert rows[2][5] == "ATRIX-264251"
+    assert rows[2][6] == "APLICADO EM CAMPO"
+    assert rows[3][2] == "HEY091YDSZS"
+    assert rows[3][6] == "MATERIAL EM CARGA"
+
 
 

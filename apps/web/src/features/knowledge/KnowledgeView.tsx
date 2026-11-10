@@ -205,7 +205,7 @@ export const KnowledgeView: React.FC = () => {
 
         <Card className="border-border">
           <CardContent className="p-4 flex items-center gap-3">
-            <div className="p-2.5 rounded-lg bg-blue-500/10 text-blue-500">
+            <div className="p-2.5 rounded-lg bg-primary/10 text-primary">
               <IconDatabase className="h-5 w-5" />
             </div>
             <div>
@@ -404,7 +404,7 @@ export const KnowledgeView: React.FC = () => {
                           res.similarity >= 0.7
                             ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
                             : res.similarity >= 0.4
-                            ? "bg-blue-500/20 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                            ? "bg-primary/20 text-primary border-primary/30"
                             : "bg-muted text-muted-foreground"
                         }`}
                       >

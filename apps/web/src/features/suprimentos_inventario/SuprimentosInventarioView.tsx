@@ -4,8 +4,11 @@ import {
   IconArrowsSort,
   IconCheck,
   IconClipboardList,
+  IconCopy,
   IconDatabaseImport,
+  IconDownload,
   IconEdit,
+  IconFileSpreadsheet,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -19,7 +22,8 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import { DataTableCard } from "@/components/ui/data-table-card";
+import { ColumnSelector, registerTableBaseColumns } from "@/components/ui/column-selector";
+import { ConfigurableTable, DataTableCard } from "@/components/ui/data-table-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters } from "@/components/ui/listing-filters";
@@ -29,13 +33,16 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import {
+  INVENTORY_OCCURRENCE_TYPE_OPTIONS,
   SuprimentosBootstrapResponse,
   SuprimentosInventory,
+  SuprimentosInventoryJustificationLine,
   SuprimentosInventorySnapshotRow,
   brDateToIso,
   fetchSuprimentosBootstrap,
   formatPhysicalDepotLabel,
   formatQty,
+  getInventoryRowShortageInitialQty,
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
 
@@ -51,8 +58,44 @@ export const FEATURE_META = {
   showInSidebar: true,
 };
 
+const INV_COUNT_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-contagem";
+const INV_REQ_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-saldo-solicitante";
+const INV_JUST_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-justificar-faltas";
+
 export function SuprimentosInventarioView() {
   const { activeWorkspace } = useWorkspaces();
+
+  useEffect(() => {
+    registerTableBaseColumns(INV_REQ_MODAL_TABLE_KEY, [
+      { id: "sku", label: "SKU", visible: true },
+      { id: "cod-solicitante", label: "Cód. Solicitante", visible: true },
+      { id: "material", label: "Material", visible: true },
+      { id: "controle", label: "Controle", visible: true },
+      { id: "saldo-solicitante", label: "Saldo Solicitante", visible: true },
+    ]);
+    registerTableBaseColumns(INV_COUNT_MODAL_TABLE_KEY, [
+      { id: "sku", label: "SKU", visible: true },
+      { id: "cod-solicitante", label: "Cód. Solicitante", visible: true },
+      { id: "material", label: "Material", visible: true },
+      { id: "controle", label: "Controle", visible: true },
+      { id: "saldo-sistema", label: "Saldo Sistema", visible: true },
+      { id: "saldo-solicitante", label: "Saldo Solicitante", visible: true },
+      { id: "contagem-fisica", label: "Contagem Física", visible: true },
+      { id: "dif-sistema", label: "Dif. Sistema", visible: true },
+      { id: "dif-solicitante", label: "Dif. Solicitante", visible: true },
+    ]);
+    registerTableBaseColumns(INV_JUST_MODAL_TABLE_KEY, [
+      { id: "codigo", label: "CÓDIGO", visible: true },
+      { id: "descricao-de-material", label: "Descrição de Material", visible: true },
+      { id: "serial", label: "Serial", visible: true },
+      { id: "qtd", label: "QTD", visible: true },
+      { id: "protocolo", label: "Protocolo", visible: true },
+      { id: "os", label: "OS", visible: true },
+      { id: "tipo-da-ocorrencia", label: "Tipo da Ocorrência", visible: true },
+      { id: "observacao", label: "Observação", visible: true },
+      { id: "acao", label: "Ação", visible: true, locked: true },
+    ]);
+  }, []);
 
   const [data, setData] = useState<SuprimentosBootstrapResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -102,6 +145,13 @@ export function SuprimentosInventarioView() {
     | "requester_difference_qty"
   >("requester_code");
   const [countSortDir, setCountSortDir] = useState<"asc" | "desc">("asc");
+
+  // Modal de 3. Justificar Faltas (Tela Cheia)
+  const [justifyingInv, setJustifyingInv] = useState<SuprimentosInventory | null>(null);
+  const [justRows, setJustRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
+  const [justModalSearch, setJustModalSearch] = useState("");
+  const [justModalFilter, setJustModalFilter] = useState<"ALL" | "PENDING" | "JUSTIFIED">("ALL");
+  const [exportingXlsx, setExportingXlsx] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!activeWorkspace?.id) return;
@@ -434,6 +484,281 @@ export function SuprimentosInventarioView() {
     setCountSortDir("asc");
   };
 
+  const createBlankJustificationLine = (
+    indexHint = 1
+  ): SuprimentosInventoryJustificationLine => ({
+    id: `just-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${indexHint}`,
+    serial_number: "",
+    quantity: 0,
+    protocol: "",
+    work_order_ref: "",
+    occurrence_type: "APLICADO EM CAMPO",
+    notes: "",
+  });
+
+  const openJustificationsModal = (inv: SuprimentosInventory) => {
+    const shortageItems = (inv.items_snapshot || [])
+      .filter(
+        (r) =>
+          getInventoryRowShortageInitialQty(r) < -1e-6 ||
+          Boolean(r.justifications && r.justifications.length > 0)
+      )
+      .map((r) => {
+        const existingLines = (r.justifications || []).map((j, idx) => ({
+          id: j.id || `just-${idx + 1}`,
+          serial_number: j.serial_number || "",
+          quantity: Number(j.quantity ?? 0),
+          protocol: j.protocol || "",
+          work_order_ref: j.work_order_ref || "",
+          occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
+          notes: j.notes || "",
+        }));
+        return {
+          ...r,
+          justifications:
+            existingLines.length > 0
+              ? existingLines
+              : [createBlankJustificationLine(1)],
+        };
+      });
+    setJustifyingInv(inv);
+    setJustRows(shortageItems);
+    setJustModalSearch("");
+    setJustModalFilter("ALL");
+  };
+
+  const addJustificationLine = (materialId: string, afterIndex?: number) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const currentLines = row.justifications || [];
+        const newLine = createBlankJustificationLine(currentLines.length + 1);
+        if (typeof afterIndex === "number" && afterIndex >= 0 && afterIndex < currentLines.length) {
+          const next = [...currentLines];
+          next.splice(afterIndex + 1, 0, newLine);
+          return { ...row, justifications: next };
+        }
+        return {
+          ...row,
+          justifications: [...currentLines, newLine],
+        };
+      })
+    );
+  };
+
+  const duplicateJustificationLine = (materialId: string, lineIndex: number) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const currentLines = row.justifications || [];
+        const source = currentLines[lineIndex];
+        if (!source) return row;
+        const cloned: SuprimentosInventoryJustificationLine = {
+          ...source,
+          id: `just-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${currentLines.length + 1}`,
+          serial_number: "",
+        };
+        const next = [...currentLines];
+        next.splice(lineIndex + 1, 0, cloned);
+        return { ...row, justifications: next };
+      })
+    );
+  };
+
+  const clearMaterialJustifications = (materialId: string) => {
+    setJustRows((prev) =>
+      prev.map((row) =>
+        row.material_id === materialId
+          ? { ...row, justifications: [createBlankJustificationLine(1)] }
+          : row
+      )
+    );
+  };
+
+  const updateJustificationLine = (
+    materialId: string,
+    lineIndex: number,
+    patch: Partial<SuprimentosInventoryJustificationLine>
+  ) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const nextLines = (row.justifications || []).map((l, idx) =>
+          idx === lineIndex ? { ...l, ...patch } : l
+        );
+        return {
+          ...row,
+          justifications: nextLines,
+        };
+      })
+    );
+  };
+
+  const removeJustificationLine = (materialId: string, lineIndex: number) => {
+    setJustRows((prev) =>
+      prev.map((row) => {
+        if (row.material_id !== materialId) return row;
+        const nextLines = (row.justifications || []).filter(
+          (_, idx) => idx !== lineIndex
+        );
+        return {
+          ...row,
+          justifications:
+            nextLines.length > 0 ? nextLines : [createBlankJustificationLine(1)],
+        };
+      })
+    );
+  };
+
+  const saveJustificationsInternal = async (): Promise<boolean> => {
+    if (!activeWorkspace?.id || !justifyingInv) return false;
+    setSaving(true);
+    try {
+      await AXIOS_INSTANCE.put(
+        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${justifyingInv.id}/justifications`,
+        {
+          items: justRows.map((r) => ({
+            material_id: r.material_id,
+            justifications: (r.justifications || [])
+              .filter(
+                (l) =>
+                  Math.max(0, Number(l.quantity || 0)) > 0 ||
+                  Boolean(l.serial_number.trim()) ||
+                  Boolean(l.protocol.trim()) ||
+                  Boolean(l.work_order_ref.trim()) ||
+                  Boolean(l.notes.trim())
+              )
+              .map((l) => ({
+                id: l.id,
+                serial_number: r.has_serial_number ? l.serial_number.trim() : "",
+                quantity: Math.max(0, Number(l.quantity || 0)),
+                protocol: l.protocol.trim(),
+                work_order_ref: l.work_order_ref.trim(),
+                occurrence_type: l.occurrence_type,
+                notes: l.notes.trim(),
+              })),
+          })),
+          notes: justifyingInv.notes,
+        }
+      );
+      await loadData();
+      return true;
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text: err?.response?.data?.detail || "Erro ao salvar justificativas de faltas.",
+      });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveJustifications = async () => {
+    const ok = await saveJustificationsInternal();
+    if (ok) {
+      setJustifyingInv(null);
+      setFeedback({
+        type: "success",
+        text: "Justificativas de faltas salvas com sucesso no inventário.",
+      });
+    }
+  };
+
+  const handleExportJustificationsXlsx = async () => {
+    if (!activeWorkspace?.id || !justifyingInv) return;
+    setExportingXlsx(true);
+    try {
+      const saved = await saveJustificationsInternal();
+      if (!saved) return;
+      const res = await AXIOS_INSTANCE.get(
+        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${justifyingInv.id}/justifications/export-xlsx`,
+        { responseType: "blob" }
+      );
+      const blob = new Blob([res.data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `JUSTIFICATIVA_FALTAS_${justifyingInv.protocol}_${justifyingInv.depot_code || "DEP"}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "Erro ao exportar planilha (.xlsx) de justificativas.",
+      });
+    } finally {
+      setExportingXlsx(false);
+    }
+  };
+
+  const justificationStats = useMemo(() => {
+    let totalShortage = 0;
+    let totalJustified = 0;
+    let pendingMaterials = 0;
+    let justifiedMaterials = 0;
+    for (const r of justRows) {
+      const initShortage = getInventoryRowShortageInitialQty(r);
+      const justSum = (r.justifications || []).reduce(
+        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        0
+      );
+      totalShortage += initShortage;
+      totalJustified += justSum;
+      const rem = initShortage + justSum;
+      if (rem < -1e-6) {
+        pendingMaterials += 1;
+      } else {
+        justifiedMaterials += 1;
+      }
+    }
+    return {
+      totalShortage,
+      totalJustified,
+      totalRemaining: totalShortage + totalJustified,
+      pendingMaterials,
+      justifiedMaterials,
+    };
+  }, [justRows]);
+
+  const filteredJustRows = useMemo(() => {
+    const q = justModalSearch.trim().toLowerCase();
+    return justRows.filter((r) => {
+      const initShortage = getInventoryRowShortageInitialQty(r);
+      const justSum = (r.justifications || []).reduce(
+        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        0
+      );
+      const rem = initShortage + justSum;
+      if (justModalFilter === "PENDING" && rem >= -1e-6) return false;
+      if (justModalFilter === "JUSTIFIED" && rem < -1e-6) return false;
+      if (!q) return true;
+      const matchMat =
+        String(r.requester_code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.code || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(r.name || "")
+          .toLowerCase()
+          .includes(q);
+      if (matchMat) return true;
+      return (r.justifications || []).some(
+        (l) =>
+          l.serial_number.toLowerCase().includes(q) ||
+          l.protocol.toLowerCase().includes(q) ||
+          l.work_order_ref.toLowerCase().includes(q) ||
+          l.occurrence_type.toLowerCase().includes(q) ||
+          l.notes.toLowerCase().includes(q)
+      );
+    });
+  }, [justRows, justModalSearch, justModalFilter]);
+
   const toggleReqSort = (
     field: "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
   ) => {
@@ -626,6 +951,12 @@ export function SuprimentosInventarioView() {
                           onClick={() => openRequesterBalanceModal(inv)}
                         >
                           2. Saldo do Solicitante
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconFileSpreadsheet size={14} />}
+                          onClick={() => openJustificationsModal(inv)}
+                        >
+                          3. Justificar Faltas
                         </ActionMenuItem>
                         <ActionMenuDivider />
                         <ActionMenuItem
@@ -866,6 +1197,7 @@ export function SuprimentosInventarioView() {
                 <span>Com Saldo:</span>
                 <strong className="font-mono text-foreground">{reqRowsWithBalanceCount}</strong>
               </div>
+              <ColumnSelector tableKey={INV_REQ_MODAL_TABLE_KEY} />
             </div>
           </div>
         }
@@ -935,7 +1267,8 @@ export function SuprimentosInventarioView() {
             </Button>
           </div>
         ) : (
-          <table className="w-full text-xs border-collapse sf-canonical-table">
+          <ConfigurableTable tableKey={INV_REQ_MODAL_TABLE_KEY}>
+            <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
@@ -1077,6 +1410,7 @@ export function SuprimentosInventarioView() {
               ))}
             </tbody>
           </table>
+          </ConfigurableTable>
         )}
       </Modal>
 
@@ -1171,6 +1505,7 @@ export function SuprimentosInventarioView() {
                   {divergentRowsCount}
                 </strong>
               </div>
+              <ColumnSelector tableKey={INV_COUNT_MODAL_TABLE_KEY} />
             </div>
           </div>
         }
@@ -1250,7 +1585,8 @@ export function SuprimentosInventarioView() {
             </Button>
           </div>
         ) : (
-          <table className="w-full text-xs border-collapse sf-canonical-table">
+          <ConfigurableTable tableKey={INV_COUNT_MODAL_TABLE_KEY}>
+            <table className="w-full text-xs border-collapse sf-canonical-table">
             <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <tr>
                 <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">
@@ -1499,6 +1835,483 @@ export function SuprimentosInventarioView() {
               })}
             </tbody>
           </table>
+          </ConfigurableTable>
+        )}
+      </Modal>
+
+      {/* Modal de 3. Justificar Faltas em Tela Cheia (100vw × 100vh) */}
+      <Modal
+        open={Boolean(justifyingInv)}
+        onClose={() => setJustifyingInv(null)}
+        size="full"
+        allowFullscreenToggle
+        icon={<IconFileSpreadsheet size={18} />}
+        title={
+          justifyingInv ? `3. Justificar Faltas — ${justifyingInv.protocol}` : ""
+        }
+        subtitle={
+          justifyingInv
+            ? `${formatPhysicalDepotLabel({
+                code: justifyingInv.depot_code,
+                name: justifyingInv.depot_name,
+              })}${
+                justifyingInv.requester_person_name
+                  ? ` • Solicitante: ${justifyingInv.requester_person_name}`
+                  : ""
+              } • Data: ${isoToBrDate(
+                justifyingInv.inventory_date
+              )} • Justifique os materiais com saldo negativo adicionando linhas (+) e exporte para planilha (.xlsx)`
+            : ""
+        }
+        subHeader={
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="w-72 sm:w-80">
+                <ClearableInput
+                  value={justModalSearch}
+                  onChange={(e) => setJustModalSearch(e.target.value)}
+                  onClear={() => setJustModalSearch("")}
+                  leftIcon={<IconSearch size={14} />}
+                  placeholder="Buscar por código, material, serial, protocolo ou OS..."
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
+                {[
+                  { id: "ALL", label: `Todos c/ Falta (${justRows.length})` },
+                  {
+                    id: "PENDING",
+                    label: `Pendentes (${justificationStats.pendingMaterials})`,
+                  },
+                  {
+                    id: "JUSTIFIED",
+                    label: `Justificados (${justificationStats.justifiedMaterials})`,
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() =>
+                      setJustModalFilter(tab.id as "ALL" | "PENDING" | "JUSTIFIED")
+                    }
+                    className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                      justModalFilter === tab.id
+                        ? "bg-background text-primary shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Materiais c/ Falta:</span>
+                <strong className="font-mono text-foreground">{justRows.length}</strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Falta Original:</span>
+                <strong className="font-mono text-destructive">
+                  {formatQty(justificationStats.totalShortage)}
+                </strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Justificado:</span>
+                <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                  +{formatQty(justificationStats.totalJustified)}
+                </strong>
+              </div>
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <span>Restante:</span>
+                <strong
+                  className={`font-mono ${
+                    justificationStats.totalRemaining < -1e-6
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {formatQty(justificationStats.totalRemaining)}
+                </strong>
+              </div>
+              <ColumnSelector tableKey={INV_JUST_MODAL_TABLE_KEY} />
+            </div>
+          </div>
+        }
+        bodyClassName="p-0"
+        footer={
+          justifyingInv ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Exibindo{" "}
+                <strong className="font-mono text-foreground">
+                  {filteredJustRows.length}
+                </strong>{" "}
+                de{" "}
+                <strong className="font-mono text-foreground">
+                  {justRows.length}
+                </strong>{" "}
+                materiais com falta •{" "}
+                <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                  +{formatQty(justificationStats.totalJustified)}
+                </strong>{" "}
+                justificado(s) • Restante a justificar:{" "}
+                <strong
+                  className={`font-mono ${
+                    justificationStats.totalRemaining < -1e-6
+                      ? "text-destructive"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {formatQty(justificationStats.totalRemaining)}
+                </strong>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setJustifyingInv(null)}
+                >
+                  Fechar
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving || exportingXlsx || justRows.length === 0}
+                  onClick={handleExportJustificationsXlsx}
+                >
+                  <IconDownload size={15} />
+                  <span>
+                    {exportingXlsx ? "Exportando..." : "Exportar Planilha (.xlsx)"}
+                  </span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={saving || exportingXlsx}
+                  onClick={handleSaveJustifications}
+                >
+                  <IconCheck size={15} />
+                  <span>{saving ? "Salvando..." : "Salvar Justificativas"}</span>
+                </Button>
+              </div>
+            </>
+          ) : null
+        }
+      >
+        {justRows.length === 0 ? (
+          <div className="p-10 text-center text-muted-foreground">
+            Nenhum material com quantidade negativa a justificar neste inventário.
+            Alimente primeiro o <strong>2. Saldo do Solicitante</strong>.
+          </div>
+        ) : filteredJustRows.length === 0 ? (
+          <div className="p-10 text-center space-y-2">
+            <p className="text-muted-foreground">
+              Nenhum material corresponde ao filtro ou busca atual.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setJustModalSearch("");
+                setJustModalFilter("ALL");
+              }}
+            >
+              Limpar Filtro
+            </Button>
+          </div>
+        ) : (
+          <ConfigurableTable tableKey={INV_JUST_MODAL_TABLE_KEY}>
+            <table className="w-full text-xs border-collapse sf-canonical-table">
+              <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="py-2.5 px-3 text-left w-36 whitespace-nowrap">
+                    CÓDIGO
+                  </th>
+                  <th className="py-2.5 px-3 text-left min-w-[260px]">
+                    Descrição de Material
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
+                    Serial
+                  </th>
+                  <th className="py-2.5 px-3 text-center w-36 whitespace-nowrap">
+                    QTD
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-44 whitespace-nowrap">
+                    Protocolo
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-40 whitespace-nowrap">
+                    OS
+                  </th>
+                  <th className="py-2.5 px-3 text-left w-64 whitespace-nowrap">
+                    Tipo da Ocorrência
+                  </th>
+                  <th className="py-2.5 px-3 text-left min-w-[240px]">
+                    Observação
+                  </th>
+                  <th
+                    data-col-locked={true}
+                    className="py-2.5 px-3 text-center w-16 whitespace-nowrap"
+                  >
+                    Ação
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredJustRows.map((r) => {
+                  const shortageInitial = getInventoryRowShortageInitialQty(r);
+                  const lines = r.justifications || [];
+                  const justifiedSum = lines.reduce(
+                    (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+                    0
+                  );
+                  const remaining = shortageInitial + justifiedSum;
+                  const displayCode = r.requester_code || r.code;
+                  const activeLinesCount = lines.filter(
+                    (l) =>
+                      Math.max(0, Number(l.quantity || 0)) > 0 ||
+                      Boolean(l.serial_number.trim()) ||
+                      Boolean(l.protocol.trim()) ||
+                      Boolean(l.work_order_ref.trim()) ||
+                      Boolean(l.notes.trim())
+                  ).length;
+
+                  return (
+                    <React.Fragment key={r.material_id}>
+                      {/* Linha-Mestre do Material (Amarelo Suave Fixo, sem zebrado) */}
+                      <tr
+                        data-row-role="master"
+                        className="transition-colors border-t-2 border-amber-300/60 dark:border-amber-700/50"
+                      >
+                        <td className="py-2 px-3 font-mono font-bold text-foreground whitespace-nowrap">
+                          {displayCode}
+                        </td>
+                        <td className="py-2 px-3 font-semibold text-foreground">
+                          {r.name}
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground text-[11px] whitespace-nowrap">
+                          {r.has_serial_number ? "Serializado" : "—"}
+                        </td>
+                        <td className="py-2 px-3 text-center whitespace-nowrap">
+                          <span
+                            className={`font-mono font-bold ${
+                              Math.abs(remaining) <= 1e-6
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : remaining < -1e-6
+                                  ? "text-destructive"
+                                  : "text-amber-600 dark:text-amber-400"
+                            }`}
+                          >
+                            {formatQty(Math.abs(remaining) <= 1e-6 ? 0 : remaining)}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground text-center">
+                          —
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground text-center">
+                          —
+                        </td>
+                        <td className="py-2 px-3 text-muted-foreground text-center">
+                          —
+                        </td>
+                        <td className="py-2 px-3 text-[11px] text-muted-foreground">
+                          {activeLinesCount > 0
+                            ? `Falta inicial: ${formatQty(shortageInitial)} • Justificado: +${formatQty(
+                                justifiedSum
+                              )} (${activeLinesCount} lançamento(s))`
+                            : `Falta inicial: ${formatQty(shortageInitial)} — preencha a linha abaixo para abater`}
+                        </td>
+                        <td className="py-2 px-3 text-center whitespace-nowrap">
+                          <ActionMenu>
+                            <ActionMenuItem
+                              icon={<IconPlus size={14} />}
+                              onClick={() => addJustificationLine(r.material_id)}
+                            >
+                              Adicionar Linha
+                            </ActionMenuItem>
+                            <ActionMenuDivider />
+                            <ActionMenuItem
+                              icon={<IconTrash size={14} />}
+                              variant="danger"
+                              onClick={() => clearMaterialJustifications(r.material_id)}
+                            >
+                              Limpar Justificativas
+                            </ActionMenuItem>
+                          </ActionMenu>
+                        </td>
+                      </tr>
+
+                      {/* Linhas Filhas de Justificativa (Zebradas por material) */}
+                      {lines.map((line, idx) => (
+                        <tr
+                          key={line.id || `${r.material_id}-just-${idx}`}
+                          data-row-role={idx % 2 === 0 ? "child-odd" : "child-even"}
+                          className="transition-colors"
+                        >
+                          <td className="py-1.5 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap pl-6">
+                            ↳ #{idx + 1}
+                          </td>
+                          <td className="py-1.5 px-3 text-[11px] text-muted-foreground truncate max-w-[260px]">
+                            {displayCode} • {r.name}
+                          </td>
+                          <td className="py-1.5 px-3 whitespace-nowrap">
+                            {r.has_serial_number ? (
+                              <ClearableInput
+                                value={line.serial_number}
+                                onChange={(e) =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    serial_number: e.target.value,
+                                  })
+                                }
+                                onClear={() =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    serial_number: "",
+                                  })
+                                }
+                                placeholder="Serial..."
+                                className="h-7 text-xs font-mono"
+                              />
+                            ) : (
+                              <span className="block text-center text-muted-foreground/50 select-none">
+                                —
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-3 whitespace-nowrap">
+                            <ClearableInput
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              placeholder="0"
+                              value={
+                                Number(line.quantity || 0) > 0
+                                  ? String(line.quantity)
+                                  : ""
+                              }
+                              onChange={(e) =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  quantity: Math.max(0, Number(e.target.value || 0)),
+                                })
+                              }
+                              onClear={() =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  quantity: 0,
+                                })
+                              }
+                              className="h-7 text-xs font-mono text-center"
+                            />
+                          </td>
+                          <td className="py-1.5 px-3 whitespace-nowrap">
+                            <ClearableInput
+                              value={line.protocol}
+                              onChange={(e) =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  protocol: e.target.value,
+                                })
+                              }
+                              onClear={() =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  protocol: "",
+                                })
+                              }
+                              placeholder="Ex.: 26032026-75905"
+                              className="h-7 text-xs font-mono"
+                            />
+                          </td>
+                          <td className="py-1.5 px-3 whitespace-nowrap">
+                            <ClearableInput
+                              value={line.work_order_ref}
+                              onChange={(e) =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  work_order_ref: e.target.value,
+                                })
+                              }
+                              onClear={() =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  work_order_ref: "",
+                                })
+                              }
+                              placeholder="Ex.: ATRIX-264251"
+                              className="h-7 text-xs font-mono"
+                            />
+                          </td>
+                          <td className="py-1.5 px-3 whitespace-nowrap">
+                            <select
+                              value={line.occurrence_type}
+                              onChange={(e) =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  occurrence_type: e.target.value,
+                                })
+                              }
+                              aria-label="Tipo da Ocorrência"
+                              className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                            >
+                              {INVENTORY_OCCURRENCE_TYPE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="py-1.5 px-3">
+                            <ClearableInput
+                              value={line.notes}
+                              onChange={(e) =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  notes: e.target.value,
+                                })
+                              }
+                              onClear={() =>
+                                updateJustificationLine(r.material_id, idx, {
+                                  notes: "",
+                                })
+                              }
+                              placeholder="Link RFO (https://...) ou observação..."
+                              className="h-7 text-xs"
+                            />
+                          </td>
+                          <td className="py-1.5 px-3 text-center whitespace-nowrap">
+                            <ActionMenu>
+                              <ActionMenuItem
+                                icon={<IconPlus size={14} />}
+                                onClick={() => addJustificationLine(r.material_id, idx)}
+                              >
+                                Adicionar Linha
+                              </ActionMenuItem>
+                              <ActionMenuItem
+                                icon={<IconCopy size={14} />}
+                                onClick={() =>
+                                  duplicateJustificationLine(r.material_id, idx)
+                                }
+                              >
+                                Duplicar Linha
+                              </ActionMenuItem>
+                              <ActionMenuDivider />
+                              <ActionMenuItem
+                                icon={<IconTrash size={14} />}
+                                variant="danger"
+                                onClick={() =>
+                                  removeJustificationLine(r.material_id, idx)
+                                }
+                              >
+                                Excluir Linha
+                              </ActionMenuItem>
+                            </ActionMenu>
+                          </td>
+                        </tr>
+                      ))}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+          </table>
+          </ConfigurableTable>
         )}
       </Modal>
     </div>
