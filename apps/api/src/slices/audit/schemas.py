@@ -63,3 +63,61 @@ class SystemIncidentListResponse(BaseModel):
     total: int = Field(..., description="Total de incidentes encontrados")
     page: int = Field(..., description="Página atual")
     page_size: int = Field(..., description="Tamanho da página")
+
+
+class ObserverPriorityItem(BaseModel):
+    """Item acionável detectado pelo Observador do SoftForge."""
+
+    id: str = Field(..., description="Identificador único da prioridade no relatório")
+    severity: str = Field(..., description="Severidade: high | medium | low")
+    title: str = Field(..., description="Título acionável do achado")
+    description: str = Field(..., description="Explicação técnica e evidência curta")
+    suggested_slice: str = Field("audit", description="Slice sugerida para criação de tarefa")
+    suggested_task_type: str = Field("bugfix", description="Tipo de tarefa sugerido: bugfix | refactor | chore | feature")
+    incident_ids: list[str] = Field(default_factory=list, description="Códigos INC-XXXX relacionados")
+    agent_prompt: str = Field(..., description="Prompt pronto para investigação nos agentes Gemini (Agy) ou Hermes")
+
+
+class ObserverRunRequest(BaseModel):
+    """Parâmetros opcionais para disparar uma nova observação sob demanda."""
+
+    trigger_source: str = Field("manual_ui", description="Origem do disparo: manual_ui | cli_skill")
+
+
+class ObserverReportResponse(BaseModel):
+    """Relatório completo de uma execução do Observador (Produção + Dev + Guardrails)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID | None = None
+    triggered_by_user_id: uuid.UUID | None = None
+    triggered_by_email: str | None = None
+    trigger_source: str
+    overall_status: str
+    prod_status: str
+    prod_containers_healthy: int
+    prod_containers_total: int
+    prod_api_errors_24h: int
+    worker_j_failed: int
+    worker_j_retried: int
+    worker_j_complete: int
+    incidents_total_24h: int
+    incidents_500_24h: int
+    incidents_slow_24h: int
+    guardrails_passed: bool
+    guardrails_summary: str
+    summary_prod: str
+    summary_observe: str
+    summary_dev: str
+    priorities: list[ObserverPriorityItem] = Field(default_factory=list)
+    snapshot_payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ObserverReportListResponse(BaseModel):
+    """Histórico de relatórios do Observador e último relatório consolidado."""
+
+    items: list[ObserverReportResponse] = Field(..., description="Lista histórica ordenada do mais recente ao mais antigo")
+    total: int = Field(..., description="Total de relatórios registrados")
+    latest: ObserverReportResponse | None = Field(None, description="Relatório mais recente ativo")

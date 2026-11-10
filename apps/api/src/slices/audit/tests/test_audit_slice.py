@@ -302,3 +302,26 @@ async def test_system_incidents_api_rbac(client: AsyncClient, db_session: AsyncS
     )
     assert forbidden_res.status_code == 403
 
+    # 6. Consultar relatórios do Observador (auto-seed na primeira leitura) e disparar nova observação sob demanda
+    obs_list_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/observer/reports",
+        headers=owner_headers,
+    )
+    assert obs_list_res.status_code == 200
+    obs_data = obs_list_res.json()
+    assert obs_data["total"] >= 1
+    assert obs_data["latest"] is not None
+    assert "summary_prod" in obs_data["latest"]
+    assert "summary_observe" in obs_data["latest"]
+    assert "summary_dev" in obs_data["latest"]
+
+    obs_run_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/observer/run",
+        json={"trigger_source": "manual_ui"},
+        headers=owner_headers,
+    )
+    assert obs_run_res.status_code == 201
+    run_report = obs_run_res.json()
+    assert run_report["trigger_source"] == "manual_ui"
+    assert isinstance(run_report["priorities"], list)
+
