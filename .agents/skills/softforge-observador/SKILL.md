@@ -11,6 +11,8 @@ Skill que materializa o comando **`/observa-softforge.redepronta.com`**: rotina 
 
 **Regra de escopo (obrigatória):** o observador do SoftForge cobre **somente o SoftForge** (containers `softforge-*` prod e dev + infra adjacente LEVE: `softforge-prod-postgres`/`softforge-prod-redis`). **NÃO** varrer outros projetos, nem containers/volumes/redes fora do namespace `softforge`, nem fazer inventário do host todo — mesmo que o usuário peça algo genérico. Fora do diretório `/var/www/dev-softforge.redepronta.com` o escopo pode mudar; quando estiver aqui, é só SoftForge.
 
+**Falso-positivo de healthcheck (tratamento automático):** o bridge (`softforge-pty-bridge.py` no CoreDebian) marca `healthcheck_mismatch: true` em containers cujo healthcheck aponta para uma URL HTTP numa porta que o container **não expõe** (caso clássico: worker herdando o `/health` da API na 8000 — o worker não serve HTTP). O observador rebaixa isso para nota LOW de correção de compose, **não** para HIGH/CRITICAL — crítico fica reservado para `unhealthy` REAL (porta exposta e mesmo assim sem resposta). Sinais de `unhealthy` sem `healthcheck_mismatch` são reais e viram prioridade HIGH.
+
 ---
 
 ## Critério de monitoramento de logs (o que observar)
@@ -38,7 +40,7 @@ Ordem de varredura — **produção primeiro, dev em seguida**:
 
 | Sinal | Limiar | Ação (no relatório) |
 |---|---|---|
-| Container `unhealthy` (prod) | qualquer | Prioridade ALTA; distinguir falso-positivo vs real |
+| Container `unhealthy` (prod) | qualquer | Prioridade ALTA; **exceto** `healthcheck_mismatch` (falso-positivo detectado automaticamente → nota LOW de correção de compose) |
 | `j_failed` / `j_retried` > 0 sustentado | >0 em sucessivas leituras | MÉDIA; investigar fila |
 | Incidente `SLOW_REQUEST` novo | qualquer novo | MÉDIA; citar `INC-…` e `request_id` |
 | `ERROR` / 5xx em volume | >5/leitura em prod | ALTA |
