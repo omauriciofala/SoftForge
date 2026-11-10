@@ -9,6 +9,8 @@ Skill que materializa o comando **`/observa-softforge.redepronta.com`**: rotina 
 
 **Princípio central:** a verificação de logs contempla **produção primeiro** (uso do sistema em produção: containers `softforge-prod-*`, incidentes de negócio persistidos, erros 5xx/`unhealthy`), **depois desenvolvimento** (features novas, guardrails). Não é só "olhar o dev".
 
+**Regra de escopo (obrigatória):** o observador do SoftForge cobre **somente o SoftForge** (containers `softforge-*` prod e dev + infra adjacente LEVE: `softforge-prod-postgres`/`softforge-prod-redis`). **NÃO** varrer outros projetos, nem containers/volumes/redes fora do namespace `softforge`, nem fazer inventário do host todo — mesmo que o usuário peça algo genérico. Fora do diretório `/var/www/dev-softforge.redepronta.com` o escopo pode mudar; quando estiver aqui, é só SoftForge.
+
 ---
 
 ## Critério de monitoramento de logs (o que observar)
