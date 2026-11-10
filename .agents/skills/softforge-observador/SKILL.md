@@ -59,7 +59,11 @@ Formato mínimo do relatório (curto, PT-BR):
 
 ## Como executar (fluxo)
 
-1. Verificar status dos containers `docker ps --filter name=softforge --format '{{.Names}} {{.Status}}'` (prod e dev).
+1. Execute o utilitário oficial:
+   ```bash
+   python3 tools/scripts/observador.py
+   ```
+   Ele coleta ao vivo via Host Bridge o estado dos containers `softforge-prod-*` e `softforge-dev-*`, as métricas da fila do worker, os incidentes das últimas 24h do banco de Produção (`SystemIncident`) e o `sf audit-design`, persistindo automaticamente o relatório na tabela `observer_reports` (visível em `/auditoria/observador`).
 2. Para cada container com indício (unhealthy/erro): `docker logs --tail <N>` e interpretar (não colar log inteiro no relatório — citar evidência curta).
 3. Consultar incidentes persistidos de negócio e erros 5xx.
 4. Rodar guardrails de dev quando pertinente.
