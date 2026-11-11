@@ -1042,8 +1042,8 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     },
     {
       title: "Matriz Global de Permissões",
-      description: "Visão consolidada de cargos e acessos em /equipe/permissoes.",
-      href: "/equipe/permissoes",
+      description: "Visão consolidada de cargos e acessos em /pes/usuarios/permissoes.",
+      href: "/pes/usuarios/permissoes",
     },
   ];
   const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
@@ -2410,7 +2410,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
                   onClick={() => {
                     setActiveModal(null);
                     onClose();
-                    navigate("/equipe/permissoes");
+                    navigate("/pes/usuarios/permissoes");
                   }}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
                 >

@@ -1,12 +1,19 @@
-# Fatia: Convites de Equipe & Gestão de Membros (RBAC)
+# Fatia: Usuários no App Pessoas, Convites & RBAC (`/pes/usuarios`)
 
-> **Colaboração multi-usuário com convites por e-mail, tokens seguros com validade de 7 dias, controle hierárquico de cargos e proteção contra remoção de proprietário.**
+> **Gestão unificada de credenciais e permissões RBAC a partir do Cadastro Único de Pessoas (`/pes/usuarios/*`), com provisionamento imediato por senha inicial ou convite de 7 dias, vínculo 1:1 `PessoasPerson.user_id` e proteção integral do proprietário (`Owner`).**
 
 ---
 
 ## 1. Visão Geral da Fatia
 
-A expansão de gestão de equipes na fatia `workspaces` (`apps/api/src/slices/workspaces/`) implementa o ciclo de vida completo de colaboração do SoftForge:
+A seção **Usuários** reside no aplicativo **Pessoas** (`/pes/usuarios/membros`, `/pes/usuarios/convites`, `/pes/usuarios/papeis` e `/pes/usuarios/permissoes`, mantendo redirecionamento automático legado a partir de `/equipe/*`) e conecta o motor RBAC (`apps/api/src/slices/workspaces/`) diretamente ao Cadastro Único de Pessoas (`pessoas_persons`):
+
+- **Provisionamento a partir de Pessoas (2 Modos):**
+  1. **Acesso Imediato (Senha Inicial):** Cria (ou vincula) a conta `User`, registra `WorkspaceMember`, associa `pessoas_persons.user_id` (`1:1` por workspace) e marca `is_user = true`.
+  2. **Convite Seguro por Token (7 dias):** Emite `WorkspaceInvite` (`secrets.token_urlsafe(32)`) vinculado ao `person_id` correspondente.
+- **Ciclo de Vida Bidirecional Pessoa ↔ Usuário:**
+  - Bloquear, inativar ou enviar uma Pessoa para a Lixeira suspende imediatamente o acesso do usuário ao Workspace (`HTTP 403 Forbidden`), com trava de proteção que impede auto-bloqueio ou exclusão da Pessoa do `Owner`.
+  - Revogar um usuário em `/pes/usuarios/membros` remove a credencial do Workspace e limpa `user_id`/`is_user`, preservando o cadastro civil/comercial da Pessoa intacto.
 
 - **Convites Seguros por Token:** Administradores convidam novos colaboradores informando o e-mail corporativo e o papel inicial (Admin, Member, Viewer). Um token seguro de 32 bytes (`secrets.token_urlsafe(32)`) com validade padrão de 7 dias é gerado.
 - **Despacho Assíncrono de E-mail via Arq Worker:** O envio do e-mail com o link de ativação (`/invites/accept?token=...`) é enfileirado no Redis e processado em segundo plano com latência zero para a API.
@@ -62,9 +69,11 @@ sequenceDiagram
 | `GET` | `/api/v1/workspaces/{workspace_id}/invites` | Lista todos os convites pendentes do workspace | `Admin` |
 | `DELETE` | `/api/v1/workspaces/{workspace_id}/invites/{invite_id}` | Revoga imediatamente um convite pendente | `Admin` |
 | `POST` | `/api/v1/workspaces/invites/accept` | Aceita um convite de equipe via token criptográfico | `Autenticado` |
-| `GET` | `/api/v1/workspaces/{workspace_id}/members` | Lista todos os membros atuais do workspace | `Viewer` |
-| `PATCH` | `/api/v1/workspaces/{workspace_id}/members/{user_id}` | Altera o cargo RBAC de um membro | `Admin` |
-| `DELETE` | `/api/v1/workspaces/{workspace_id}/members/{user_id}` | Remove um membro do workspace | `Admin` |
+| `GET` | `/api/v1/workspaces/{workspace_id}/members` | Lista todos os membros atuais do workspace (com `person_id`, `person_code`, `access_suspended`) | `Viewer` |
+| `POST` | `/api/v1/workspaces/{workspace_id}/members` | Provisiona usuário imediato (com `initial_password` opcional e vínculo `person_id`) | `Admin` |
+| `PATCH` | `/api/v1/workspaces/{workspace_id}/members/{user_id}` | Altera o cargo RBAC de um membro (e permite reativar acesso suspenso) | `Admin` |
+| `POST` | `/api/v1/workspaces/{workspace_id}/members/{user_id}/reset-password` | Redefine administrativamente a senha de acesso do membro | `Admin` |
+| `DELETE` | `/api/v1/workspaces/{workspace_id}/members/{user_id}` | Revoga o acesso do membro mantendo o cadastro da Pessoa | `Admin` |
 
 ---
 

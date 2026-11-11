@@ -56,6 +56,28 @@ def require_workspace_role(
                 message=f"Esta ação requer papel mínimo '{min_role.value}'. Seu papel atual é '{member.role.value}'."
             )
 
+        if member.role != WorkspaceRole.OWNER:
+            try:
+                from src.slices.pessoas.models import PessoasPerson
+            except ImportError:
+                PessoasPerson = None  # type: ignore[assignment,misc]
+
+            if PessoasPerson is not None:
+                person_row = (
+                    await session.execute(
+                        select(PessoasPerson.status, PessoasPerson.is_trashed).where(
+                            PessoasPerson.workspace_id == workspace_id,
+                            PessoasPerson.user_id == current_user.id,
+                        )
+                    )
+                ).first()
+                if person_row is not None:
+                    p_status, p_trashed = person_row
+                    if p_trashed or p_status in ("blocked", "inactive"):
+                        raise ForbiddenException(
+                            message="Seu acesso a este workspace está suspenso pois o cadastro em Pessoas encontra-se inativo ou bloqueado."
+                        )
+
         return member
 
     return _checker

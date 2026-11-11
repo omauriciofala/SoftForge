@@ -324,10 +324,13 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
     slices_list = slices_list_res.json()
     projects_cfg = next(s for s in slices_list if s["slice_id"] == "projects")
     whatsapp_cfg = next(s for s in slices_list if s["slice_id"] == "whatsapp")
+    members_cfg = next(s for s in slices_list if s["slice_id"] == "members")
     assert projects_cfg["app_id"] == "core"
     assert projects_cfg["app_label"] == "SoftForge"
     assert whatsapp_cfg["app_id"] == "conversa"
     assert whatsapp_cfg["app_label"] == "Conversa"
+    assert members_cfg["app_id"] == "pessoas"
+    assert members_cfg["app_label"] == "Pessoas"
 
     slice_get_res = await client.get(
         f"/api/v1/workspaces/{workspace_id}/slices/projects/settings",
@@ -396,4 +399,146 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
         headers=owner_headers,
     )
     assert del_custom_res.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_provision_user_from_pessoas_lifecycle_and_password_reset(
+    client: AsyncClient,
+) -> None:
+    """Valida criação de usuário a partir de Pessoas (senha imediata e convite), reset de senha e suspensão."""
+    owner_email = f"owner_pes_{uuid.uuid4().hex[:6]}@company.com"
+    owner_reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": owner_email, "password": "Password123!", "full_name": "Owner Pessoas"},
+    )
+    assert owner_reg.status_code == 201
+    owner_user_id = owner_reg.json()["id"]
+    owner_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": owner_email, "password": "Password123!"},
+    )
+    owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+
+    ws_res = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Rede Pronta Pessoas Test"},
+        headers=owner_headers,
+    )
+    assert ws_res.status_code == 201
+    workspace_id = ws_res.json()["id"]
+
+    # 1. Cadastra Colaborador em Pessoas (sem e-mail inicialmente, como na base real)
+    person_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=owner_headers,
+        json={
+            "name": "Lucas Andrade",
+            "person_type": "PF",
+            "is_employee": True,
+        },
+    )
+    assert person_res.status_code == 200
+    person = person_res.json()
+    person_id = person["id"]
+    assert person["is_user"] is False
+
+    # 2. Cria Usuário com Acesso Imediato (senha inicial) a partir dessa Pessoa
+    colab_email = f"lucas_{uuid.uuid4().hex[:6]}@redepronta.com"
+    provision_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        headers=owner_headers,
+        json={
+            "email": colab_email,
+            "role": "admin",
+            "person_id": person_id,
+            "initial_password": "InitialPass123!",
+        },
+    )
+    assert provision_res.status_code == 201, provision_res.text
+    provisioned = provision_res.json()
+    assert provisioned["user_created"] is True
+    assert provisioned["person_id"] == person_id
+    assert provisioned["person_code"] == person["code"]
+    assert provisioned["full_name"] == "Lucas Andrade"
+    colab_user_id = provisioned["user_id"]
+
+    # 3. Novo usuário faz login imediatamente com a senha inicial
+    colab_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": colab_email, "password": "InitialPass123!"},
+    )
+    assert colab_login.status_code == 200
+    colab_headers = {"Authorization": f"Bearer {colab_login.json()['access_token']}"}
+
+    # 4. Admin não pode redefinir a senha do Owner (403 Forbidden)
+    forbidden_reset = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/members/{owner_user_id}/reset-password",
+        headers=colab_headers,
+        json={"new_password": "HackedOwnerPassword9!"},
+    )
+    assert forbidden_reset.status_code == 403
+
+    # 5. Owner redefine a senha do colaborador e valida novo login
+    ok_reset = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/members/{colab_user_id}/reset-password",
+        headers=owner_headers,
+        json={"new_password": "ResetPass456!"},
+    )
+    assert ok_reset.status_code == 200
+
+    relogin = await client.post(
+        "/api/v1/auth/login",
+        json={"email": colab_email, "password": "ResetPass456!"},
+    )
+    assert relogin.status_code == 200
+    colab_headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+
+    # 6. Bloquear a Pessoa em Pessoas suspende imediatamente o acesso ao Workspace (403)
+    block_res = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{person_id}",
+        headers=owner_headers,
+        json={"status": "blocked"},
+    )
+    assert block_res.status_code == 200
+    assert block_res.json()["access_suspended"] is True
+
+    suspended_check = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        headers=colab_headers,
+    )
+    assert suspended_check.status_code == 403
+
+    # 7. Reativar acesso via PATCH /members/{user_id} restaura acesso imediatamente
+    reactivate_res = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/members/{colab_user_id}",
+        headers=owner_headers,
+        json={"reactivate_person_access": True},
+    )
+    assert reactivate_res.status_code == 200
+    assert reactivate_res.json()["access_suspended"] is False
+
+    active_again = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        headers=colab_headers,
+    )
+    assert active_again.status_code == 200
+
+    # 8. Revogar acesso em Usuários preserva a Pessoa intacta em Pessoas com is_user=False
+    revoke_member_res = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/members/{colab_user_id}",
+        headers=owner_headers,
+    )
+    assert revoke_member_res.status_code == 204
+
+    persons_list_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list",
+        headers=owner_headers,
+    )
+    assert persons_list_res.status_code == 200
+    preserved_person = next(p for p in persons_list_res.json() if p["id"] == person_id)
+    assert preserved_person["name"] == "Lucas Andrade"
+    assert preserved_person["is_user"] is False
+    assert preserved_person["user_id"] is None
+    assert preserved_person["ct_main_email"] == colab_email
+
 

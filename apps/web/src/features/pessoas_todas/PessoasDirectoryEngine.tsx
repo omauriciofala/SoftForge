@@ -10,21 +10,26 @@ import {
   IconEye,
   IconFileText,
   IconIdBadge2,
+  IconKey,
   IconLink,
+  IconMail,
   IconMapPin,
   IconPaperclip,
   IconPhone,
   IconRefresh,
   IconRotateClockwise,
   IconSearch,
+  IconShieldCheck,
   IconSparkles,
   IconTrash,
   IconUpload,
   IconUser,
+  IconUserPlus,
   IconUsers,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -236,6 +241,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
   inviteTriggerCounter = 0,
 }) => {
   const { activeWorkspace } = useWorkspaces();
+  const { navigate } = useRouter();
   const [loading, setLoading] = useState(true);
   const [persons, setPersons] = useState<PessoasPerson[]>([]);
   const [groups, setGroups] = useState<PessoasGroup[]>([]);
@@ -250,6 +256,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
     customers_count: 0,
     suppliers_count: 0,
     employees_count: 0,
+    users_count: 0,
     groups_count: 0,
     whatsapp_linked_count: 0,
     financas_linked_count: 0,
@@ -408,6 +415,248 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
   useEffect(() => {
     fetchBootstrap();
   }, [fetchBootstrap]);
+
+  // Provisionamento & Gestão de Usuário de Acesso a partir de Pessoas
+  const [userAccessPerson, setUserAccessPerson] = useState<PessoasPerson | null>(null);
+  const [wsRolesList, setWsRolesList] = useState<
+    Array<{ role_key: string; name: string; base_role: "owner" | "admin" | "member" | "viewer"; is_system: boolean }>
+  >([]);
+  const [userAccessMode, setUserAccessMode] = useState<"direct" | "invite">("direct");
+  const [userAccessEmail, setUserAccessEmail] = useState("");
+  const [userAccessRoleKey, setUserAccessRoleKey] = useState("member");
+  const [userAccessPassword, setUserAccessPassword] = useState("");
+  const [userAccessNewResetPwd, setUserAccessNewResetPwd] = useState("");
+  const [userAccessSaving, setUserAccessSaving] = useState(false);
+  const [userAccessCopied, setUserAccessCopied] = useState<string | null>(null);
+
+  const generateSuggestedPassword = useCallback(() => {
+    const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const lower = "abcdefghijkmnopqrstuvwxyz";
+    const digits = "23456789";
+    const symbols = "@#$!";
+    const all = upper + lower + digits + symbols;
+    const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
+    const parts = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+    for (let i = 0; i < 8; i += 1) parts.push(pick(all));
+    return parts.join("");
+  }, []);
+
+  const handleOpenUserAccessModal = useCallback(
+    async (person: PessoasPerson) => {
+      if (!activeWorkspace) return;
+      setUserAccessPerson(person);
+      setUserAccessMode("direct");
+      setUserAccessEmail(person.user_email || person.ct_main_email || "");
+      setUserAccessRoleKey(
+        person.custom_role_key && person.custom_role_key !== "owner"
+          ? person.custom_role_key
+          : person.workspace_role && person.workspace_role !== "owner"
+            ? person.workspace_role
+            : "member"
+      );
+      setUserAccessPassword(generateSuggestedPassword());
+      setUserAccessNewResetPwd("");
+      try {
+        const res = await AXIOS_INSTANCE.get<
+          Array<{ role_key: string; name: string; base_role: "owner" | "admin" | "member" | "viewer"; is_system: boolean }>
+        >(`/api/v1/workspaces/${activeWorkspace.id}/roles`);
+        if (Array.isArray(res.data)) {
+          setWsRolesList(res.data);
+        }
+      } catch {
+        // Fallback para papéis nativos
+      }
+    },
+    [activeWorkspace, generateSuggestedPassword]
+  );
+
+  const wsRoleSelectOptions = useMemo(() => {
+    if (wsRolesList.length === 0) {
+      return [
+        { value: "admin", label: "Administrador (Admin)" },
+        { value: "member", label: "Colaborador (Member)" },
+        { value: "viewer", label: "Visualizador (Viewer)" },
+      ];
+    }
+    return wsRolesList
+      .filter((r) => r.role_key !== "owner")
+      .map((r) => ({
+        value: r.role_key,
+        label: r.name,
+        subtitle: r.is_system
+          ? `Nativo (${r.base_role.toUpperCase()})`
+          : `Customizado · Base ${r.base_role.toUpperCase()}`,
+      }));
+  }, [wsRolesList]);
+
+  const handleCopyAccessSecret = async (val: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(val);
+      setUserAccessCopied(key);
+      window.setTimeout(() => setUserAccessCopied(null), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleProvisionUserFromPerson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspace || !userAccessPerson || !userAccessEmail.trim()) return;
+    setUserAccessSaving(true);
+    setFeedback(null);
+
+    const matchedRole = wsRolesList.find((r) => r.role_key === userAccessRoleKey);
+    const baseRole = matchedRole ? matchedRole.base_role : "member";
+
+    try {
+      if (userAccessMode === "direct") {
+        const res = await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/members`,
+          {
+            email: userAccessEmail.trim(),
+            role: baseRole,
+            custom_role_key: userAccessRoleKey,
+            person_id: userAccessPerson.id,
+            initial_password: userAccessPassword.trim() || undefined,
+          }
+        );
+        setFeedback({
+          type: "success",
+          text: res.data?.user_created
+            ? `Usuário criado com senha inicial e vinculado a #${userAccessPerson.code} — ${userAccessPerson.name}!`
+            : `Conta existente vinculada com sucesso a #${userAccessPerson.code} — ${userAccessPerson.name}!`,
+        });
+      } else {
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/invites`,
+          {
+            email: userAccessEmail.trim(),
+            role: baseRole,
+            custom_role_key: userAccessRoleKey,
+            person_id: userAccessPerson.id,
+          }
+        );
+        setFeedback({
+          type: "success",
+          text: `Convite de 7 dias enviado para '${userAccessEmail.trim()}' vinculado a #${userAccessPerson.code} — ${userAccessPerson.name}!`,
+        });
+      }
+      setUserAccessPerson(null);
+      await fetchBootstrap();
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text:
+          err?.response?.data?.message ||
+          err?.response?.data?.detail ||
+          "Não foi possível criar/convidar o usuário para esta pessoa.",
+      });
+    } finally {
+      setUserAccessSaving(false);
+    }
+  };
+
+  const handleUpdatePersonWorkspaceRole = async () => {
+    if (!activeWorkspace || !userAccessPerson?.user_id) return;
+    setUserAccessSaving(true);
+    setFeedback(null);
+    const matchedRole = wsRolesList.find((r) => r.role_key === userAccessRoleKey);
+    const baseRole = matchedRole ? matchedRole.base_role : "member";
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${activeWorkspace.id}/members/${userAccessPerson.user_id}`,
+        {
+          role: baseRole,
+          custom_role_key: userAccessRoleKey,
+          reactivate_person_access: Boolean(userAccessPerson.access_suspended),
+        }
+      );
+      setFeedback({
+        type: "success",
+        text: `Papel RBAC de ${userAccessPerson.name} atualizado com sucesso!`,
+      });
+      setUserAccessPerson(null);
+      await fetchBootstrap();
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text:
+          err?.response?.data?.message ||
+          err?.response?.data?.detail ||
+          "Não foi possível atualizar o papel do usuário.",
+      });
+    } finally {
+      setUserAccessSaving(false);
+    }
+  };
+
+  const handleResetPersonUserPassword = async () => {
+    if (
+      !activeWorkspace ||
+      !userAccessPerson?.user_id ||
+      userAccessNewResetPwd.trim().length < 8
+    ) {
+      return;
+    }
+    setUserAccessSaving(true);
+    setFeedback(null);
+    try {
+      await AXIOS_INSTANCE.post(
+        `/api/v1/workspaces/${activeWorkspace.id}/members/${userAccessPerson.user_id}/reset-password`,
+        {
+          new_password: userAccessNewResetPwd.trim(),
+        }
+      );
+      setFeedback({
+        type: "success",
+        text: `Senha de acesso de ${userAccessPerson.name} redefinida com sucesso!`,
+      });
+      setUserAccessNewResetPwd("");
+      setUserAccessPerson(null);
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text:
+          err?.response?.data?.message ||
+          err?.response?.data?.detail ||
+          "Não foi possível redefinir a senha deste usuário.",
+      });
+    } finally {
+      setUserAccessSaving(false);
+    }
+  };
+
+  const handleRevokePersonUserAccess = async () => {
+    if (!activeWorkspace || !userAccessPerson?.user_id) return;
+    setUserAccessSaving(true);
+    setFeedback(null);
+    try {
+      await AXIOS_INSTANCE.delete(
+        `/api/v1/workspaces/${activeWorkspace.id}/members/${userAccessPerson.user_id}`
+      );
+      setFeedback({
+        type: "success",
+        text: `Acesso de usuário de ${userAccessPerson.name} revogado. O cadastro da Pessoa foi mantido.`,
+      });
+      setUserAccessPerson(null);
+      await fetchBootstrap();
+    } catch (err: any) {
+      setFeedback({
+        type: "error",
+        text:
+          err?.response?.data?.message ||
+          err?.response?.data?.detail ||
+          "Não foi possível revogar o acesso deste usuário.",
+      });
+    } finally {
+      setUserAccessSaving(false);
+    }
+  };
+
+  const editingPersonObj = useMemo(
+    () => (form.id ? persons.find((p) => p.id === form.id) || null : null),
+    [form.id, persons]
+  );
 
   // Listen to header buttons from parent View
   useEffect(() => {
@@ -820,7 +1069,9 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
             <span className="text-xl font-bold text-indigo-600 dark:text-indigo-400">
               {kpis.employees_count}
             </span>
-            <span className="text-[11px] text-muted-foreground">Equipe & Técnicos</span>
+            <span className="text-[11px] text-muted-foreground">
+              Usuários: {kpis.users_count ?? 0}
+            </span>
           </div>
         </div>
 
@@ -1067,6 +1318,25 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                           )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+                          {p.user_id && !showTrashed && (
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenUserAccessModal(p)}
+                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-medium transition-colors ${
+                                p.access_suspended
+                                  ? "border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/15"
+                                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/15"
+                              }`}
+                              title={`Credenciais vinculadas (${p.user_email || "usuário"}) — clique para gerenciar papel RBAC ou senha`}
+                            >
+                              <IconShieldCheck size={11} />
+                              <span>
+                                {p.access_suspended
+                                  ? "Acesso Suspenso"
+                                  : p.workspace_role_label || p.workspace_role || "Usuário"}
+                              </span>
+                            </button>
+                          )}
                           {p.financial_entries_count > 0 && (
                             <span>{p.financial_entries_count} título(s) no Finanças</span>
                           )}
@@ -1164,6 +1434,20 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                                 onClick={() => handleOpenEdit(p)}
                               >
                                 Editar Cadastro
+                              </ActionMenuItem>
+                              <ActionMenuItem
+                                icon={
+                                  p.user_id ? (
+                                    <IconShieldCheck className="h-4 w-4" />
+                                  ) : (
+                                    <IconUserPlus className="h-4 w-4" />
+                                  )
+                                }
+                                onClick={() => void handleOpenUserAccessModal(p)}
+                              >
+                                {p.user_id
+                                  ? "Gerenciar Usuário de Acesso"
+                                  : "Criar Usuário de Acesso"}
                               </ActionMenuItem>
                               <ActionMenuItem
                                 icon={<IconPaperclip className="h-4 w-4" />}
@@ -1455,6 +1739,62 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                         );
                       })}
                     </div>
+
+                    {editingPersonObj && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs">
+                        <div className="flex items-center gap-2.5">
+                          <IconShieldCheck
+                            size={16}
+                            className={
+                              editingPersonObj.user_id
+                                ? editingPersonObj.access_suspended
+                                  ? "text-destructive"
+                                  : "text-emerald-600 dark:text-emerald-400"
+                                : "text-muted-foreground"
+                            }
+                          />
+                          <div>
+                            <div className="font-semibold text-foreground">
+                              {editingPersonObj.user_id
+                                ? `Usuário Vinculado: ${editingPersonObj.user_email || editingPersonObj.ct_main_email || "Conta ativa"}`
+                                : "Sem credencial de acesso ao Workspace"}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {editingPersonObj.user_id
+                                ? `Papel RBAC: ${editingPersonObj.workspace_role_label || editingPersonObj.workspace_role || "Membro"}${
+                                    editingPersonObj.access_suspended
+                                      ? " · Acesso suspenso (Pessoa bloqueada/inativa)"
+                                      : ""
+                                  }`
+                                : "Provisione login com senha inicial ou envie convite de 7 dias em Pessoas › Usuários."}
+                            </div>
+                          </div>
+                        </div>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const target = editingPersonObj;
+                            setModalOpen(false);
+                            void handleOpenUserAccessModal(target);
+                          }}
+                        >
+                          {editingPersonObj.user_id ? (
+                            <>
+                              <IconShieldCheck size={14} className="mr-1.5" />
+                              Gerenciar Credenciais / RBAC
+                            </>
+                          ) : (
+                            <>
+                              <IconUserPlus size={14} className="mr-1.5" />
+                              Criar Usuário de Acesso
+                            </>
+                          )}
+                        </Button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Grupos Vinculados */}
@@ -2312,6 +2652,339 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                 </Button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL DE PROVISIONAMENTO & GESTÃO DE USUÁRIO / RBAC A PARTIR DE PESSOA
+         ===================================================================== */}
+      {userAccessPerson && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <IconShieldCheck size={18} className="text-primary" />
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">
+                    {userAccessPerson.user_id
+                      ? "Gerenciar Usuário de Acesso & RBAC"
+                      : "Criar Usuário de Acesso a partir de Pessoa"}
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    #{userAccessPerson.code} — {userAccessPerson.name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUserAccessPerson(null)}
+                className="rounded-md p-1 text-muted-foreground hover:text-foreground"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+
+            {!userAccessPerson.user_id ? (
+              <form onSubmit={handleProvisionUserFromPerson} className="p-5 space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setUserAccessMode("direct")}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      userAccessMode === "direct"
+                        ? "border-primary bg-primary/10 font-semibold text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <IconKey size={15} className="shrink-0 text-primary" />
+                    <div>
+                      <div>Acesso Imediato</div>
+                      <div className="text-[10px] font-normal text-muted-foreground">
+                        Cria login com senha inicial
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setUserAccessMode("invite")}
+                    className={`flex items-center gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                      userAccessMode === "invite"
+                        ? "border-primary bg-primary/10 font-semibold text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <IconMail size={15} className="shrink-0 text-primary" />
+                    <div>
+                      <div>Convite por Link (7 dias)</div>
+                      <div className="text-[10px] font-normal text-muted-foreground">
+                        Usuário define a própria senha
+                      </div>
+                    </div>
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block font-normal text-muted-foreground text-xs mb-1">
+                    E-mail de Login do Usuário <span className="text-destructive">*</span>
+                  </label>
+                  <ClearableInput
+                    type="email"
+                    value={userAccessEmail}
+                    onChange={(e) => setUserAccessEmail(e.target.value)}
+                    onClear={() => setUserAccessEmail("")}
+                    placeholder="usuario@empresa.com.br"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-normal text-muted-foreground text-xs mb-1">
+                    Papel & Cargo RBAC no Workspace
+                  </label>
+                  <SearchableSelect
+                    value={userAccessRoleKey}
+                    onChange={setUserAccessRoleKey}
+                    options={wsRoleSelectOptions}
+                    placeholder="Selecione o papel de acesso"
+                  />
+                </div>
+
+                {userAccessMode === "direct" && (
+                  <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-medium text-foreground text-xs">
+                        Senha Inicial de Acesso
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setUserAccessPassword(generateSuggestedPassword())}
+                        >
+                          <IconSparkles size={13} className="mr-1" />
+                          Gerar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!userAccessPassword}
+                          onClick={() =>
+                            void handleCopyAccessSecret(userAccessPassword, "prov_pwd")
+                          }
+                        >
+                          <IconCopy size={13} className="mr-1" />
+                          {userAccessCopied === "prov_pwd" ? "Copiado!" : "Copiar"}
+                        </Button>
+                      </div>
+                    </div>
+                    <ClearableInput
+                      value={userAccessPassword}
+                      onChange={(e) => setUserAccessPassword(e.target.value)}
+                      onClear={() => setUserAccessPassword("")}
+                      placeholder="Mínimo 8 caracteres (se o e-mail já tiver conta, ela será vinculada)"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      const pid = userAccessPerson.id;
+                      setUserAccessPerson(null);
+                      navigate(`/pes/usuarios/membros?personId=${pid}`);
+                    }}
+                  >
+                    Abrir em Pessoas › Usuários
+                  </Button>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setUserAccessPerson(null)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={userAccessSaving || !userAccessEmail.trim()}
+                    >
+                      <IconUserPlus size={14} className="mr-1.5" />
+                      {userAccessSaving
+                        ? "Salvando..."
+                        : userAccessMode === "direct"
+                          ? "Criar / Vincular Usuário"
+                          : "Gerar Convite de 7 Dias"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            ) : (
+              <div className="p-5 space-y-4 text-xs">
+                <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">
+                      {userAccessPerson.user_email || userAccessPerson.ct_main_email || "Conta vinculada"}
+                    </span>
+                    <span
+                      className={`font-medium ${
+                        userAccessPerson.access_suspended
+                          ? "text-destructive"
+                          : "text-emerald-600 dark:text-emerald-400"
+                      }`}
+                    >
+                      {userAccessPerson.access_suspended
+                        ? "Acesso Suspenso (Pessoa inativa/bloqueada)"
+                        : `Ativo · ${userAccessPerson.workspace_role_label || userAccessPerson.workspace_role || "Membro"}`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 1. Alterar Papel RBAC / Reativar Acesso */}
+                <div className="rounded-lg border border-border p-3.5 space-y-2.5">
+                  <div className="font-semibold text-foreground">
+                    Papel & Permissões no Workspace
+                  </div>
+                  {userAccessPerson.workspace_role === "owner" ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      Esta pessoa é a <strong>Proprietária (Owner)</strong> do Workspace e possui
+                      acesso total protegido.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="flex-1">
+                        <SearchableSelect
+                          value={userAccessRoleKey}
+                          onChange={setUserAccessRoleKey}
+                          options={wsRoleSelectOptions}
+                          placeholder="Selecione o papel RBAC"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={userAccessSaving}
+                        onClick={() => void handleUpdatePersonWorkspaceRole()}
+                      >
+                        {userAccessSaving ? "Salvando..." : "Salvar"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Redefinir Senha */}
+                {!(
+                  userAccessPerson.workspace_role === "owner" &&
+                  activeWorkspace?.role !== "owner"
+                ) && (
+                  <div className="rounded-lg border border-border p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">
+                        Redefinir Senha de Acesso
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setUserAccessNewResetPwd(generateSuggestedPassword())}
+                        >
+                          <IconSparkles size={13} className="mr-1" />
+                          Gerar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!userAccessNewResetPwd}
+                          onClick={() =>
+                            void handleCopyAccessSecret(userAccessNewResetPwd, "reset_pwd")
+                          }
+                        >
+                          <IconCopy size={13} className="mr-1" />
+                          {userAccessCopied === "reset_pwd" ? "Copiado!" : "Copiar"}
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="flex-1">
+                        <ClearableInput
+                          value={userAccessNewResetPwd}
+                          onChange={(e) => setUserAccessNewResetPwd(e.target.value)}
+                          onClear={() => setUserAccessNewResetPwd("")}
+                          placeholder="Nova senha (mínimo 8 caracteres)"
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={userAccessSaving || userAccessNewResetPwd.trim().length < 8}
+                        onClick={() => void handleResetPersonUserPassword()}
+                      >
+                        <IconKey size={14} className="mr-1.5" />
+                        Redefinir Senha
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Revogar Acesso (Preservando o Cadastro de Pessoa) */}
+                {userAccessPerson.workspace_role !== "owner" && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                    <div className="text-[11px] text-muted-foreground max-w-xs">
+                      Revoga o acesso ao Workspace mantendo o cadastro da Pessoa (#
+                      {userAccessPerson.code}) intacto no diretório.
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={userAccessSaving}
+                      onClick={() => void handleRevokePersonUserAccess()}
+                    >
+                      Revogar Acesso
+                    </Button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      const pid = userAccessPerson.id;
+                      setUserAccessPerson(null);
+                      navigate(`/pes/usuarios/membros?personId=${pid}`);
+                    }}
+                  >
+                    Abrir em Pessoas › Usuários
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setUserAccessPerson(null)}
+                  >
+                    Fechar
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

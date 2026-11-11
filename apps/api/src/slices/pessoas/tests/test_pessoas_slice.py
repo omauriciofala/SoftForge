@@ -43,7 +43,7 @@ async def _setup_workspace(client: AsyncClient) -> tuple[str, dict[str, str]]:
 async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) -> None:
     workspace_id, headers = await _setup_workspace(client)
 
-    # 1. Bootstrap (seeds default groups Clientes & Fornecedores)
+    # 1. Bootstrap (seeds default groups + syncs workspace Owner as PessoasPerson with is_user=True)
     boot_resp = await client.get(
         f"/api/v1/workspaces/{workspace_id}/pessoas/bootstrap?trashed=false",
         headers=headers,
@@ -51,7 +51,25 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert boot_resp.status_code == 200
     boot_data = boot_resp.json()
     assert len(boot_data["groups"]) >= 2
-    assert boot_data["kpis"]["total_active"] == 0
+    assert boot_data["kpis"]["total_active"] == 1
+    assert boot_data["kpis"]["users_count"] == 1
+    owner_person = boot_data["persons"][0]
+    assert owner_person["is_user"] is True
+    assert owner_person["workspace_role"] == "owner"
+
+    # Proteção do Proprietário (Owner): não pode enviar para lixeira nem bloquear
+    owner_trash_attempt = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{owner_person['id']}?permanent=false",
+        headers=headers,
+    )
+    assert owner_trash_attempt.status_code == 400
+
+    owner_block_attempt = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{owner_person['id']}",
+        headers=headers,
+        json={"status": "blocked"},
+    )
+    assert owner_block_attempt.status_code == 400
 
     # 2. Create PF Person (Cliente)
     create_resp = await client.post(

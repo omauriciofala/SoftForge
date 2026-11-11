@@ -215,6 +215,12 @@ class PessoasPersonRead(BaseModel):
     notes: str | None = None
 
     # Integrações
+    user_id: uuid.UUID | None = None
+    user_email: str | None = None
+    workspace_role: str | None = None
+    custom_role_key: str | None = None
+    workspace_role_label: str | None = None
+    access_suspended: bool = False
     financas_party_id: uuid.UUID | None = None
     whatsapp_contact_id: uuid.UUID | None = None
     whatsapp_contact_name: str | None = None
@@ -241,6 +247,7 @@ class PessoasOverviewKPIs(BaseModel):
     customers_count: int = 0
     suppliers_count: int = 0
     employees_count: int = 0
+    users_count: int = 0
     groups_count: int = 0
     whatsapp_linked_count: int = 0
     financas_linked_count: int = 0
