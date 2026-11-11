@@ -10,6 +10,7 @@ import {
   IconRefresh,
   IconShieldCheck,
   IconShieldLock,
+  IconSparkles,
   IconTrash,
   IconUserCheck,
   IconUserPlus,
@@ -26,10 +27,13 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import type { SlicePermissionFlags } from "@/components/ui/slice-settings-drawer";
+import { Switch } from "@/components/ui/switch";
 import {
   getAppMetadata,
   getFeatureBasePath,
+  getRegisteredApps,
   getRegisteredFeatures,
+  parseAppRouteSegments,
   type FeatureMetadata,
   type SubNavGroup,
 } from "@/features/registry";
@@ -37,19 +41,19 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export const MEMBERS_SUB_NAV: SubNavGroup[] = [
   {
-    id: "equipe-acesso",
-    label: "Equipe & Membros",
+    id: "usuarios-acesso",
+    label: "Usuários & Acesso",
     items: [
       {
         id: "membros",
-        title: "Membros Ativos",
-        summary: "Colaboradores ativos e atribuição de cargos no Workspace",
+        title: "Usuários Ativos",
+        summary: "Usuários com acesso ao Workspace, vínculo em Pessoas e cargos RBAC",
         icon: IconUsers,
       },
       {
         id: "convites",
         title: "Convites Pendentes",
-        summary: "Links de adesão enviados por e-mail e tokens ativos",
+        summary: "Links de adesão enviados por e-mail (7 dias) e tokens ativos",
         icon: IconMail,
       },
     ],
@@ -76,14 +80,15 @@ export const MEMBERS_SUB_NAV: SubNavGroup[] = [
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "members",
-  slug: "equipe",
-  aliases: ["members", "rbac"],
-  label: "Equipe & RBAC",
-  icon: IconUsers,
+  appId: "pessoas",
+  slug: "usuarios",
+  aliases: ["equipe", "members", "rbac", "membros", "usuarios-acesso"],
+  label: "Usuários",
+  icon: IconShieldCheck,
   category: "core",
-  order: 90,
+  order: 45,
   showInSidebar: true,
-  subNavSearchPlaceholder: "Filtrar seção de equipe...",
+  subNavSearchPlaceholder: "Filtrar seção de usuários...",
   subNav: MEMBERS_SUB_NAV,
 };
 
@@ -98,6 +103,13 @@ interface MemberItem {
   role: BaseRoleType;
   custom_role_key?: string | null;
   role_label?: string | null;
+  person_id?: string | null;
+  person_code?: number | null;
+  person_name?: string | null;
+  person_status?: string | null;
+  person_is_trashed?: boolean;
+  access_suspended?: boolean;
+  user_created?: boolean;
   created_at: string;
 }
 
@@ -105,6 +117,9 @@ interface InviteItem {
   id: string;
   workspace_id: string;
   invited_by_user_id: string;
+  person_id?: string | null;
+  person_code?: number | null;
+  person_name?: string | null;
   email: string;
   role: BaseRoleType;
   custom_role_key?: string | null;
@@ -129,11 +144,25 @@ interface RoleDefinitionItem {
   updated_at: string;
 }
 
+interface PersonDirectoryOption {
+  id: string;
+  code: number;
+  name: string;
+  doc_num?: string | null;
+  person_type: string;
+  status: string;
+  ct_main_email?: string | null;
+  ct_whatsapp_phone?: string | null;
+  is_employee?: boolean;
+  is_user?: boolean;
+  user_id?: string | null;
+}
+
 const BASE_ROLE_OPTIONS: SearchableOption[] = [
   {
     value: "admin",
     label: "Admin (Nível Administrador)",
-    subtitle: "Gestão de equipe, integrações, chaves de API e configurações operacionais",
+    subtitle: "Gestão de usuários, integrações, chaves de API e configurações operacionais",
   },
   {
     value: "member",
@@ -148,7 +177,7 @@ const BASE_ROLE_OPTIONS: SearchableOption[] = [
 ];
 
 const SLICE_LABELS_FALLBACK: Record<string, string> = {
-  ai_chat: "Início (Chat IA)",
+  ai_chat: "Assistente IA",
   projects: "Projetos",
   dev_tasks: "Tarefas",
   mcp: "Servidor MCP",
@@ -159,7 +188,7 @@ const SLICE_LABELS_FALLBACK: Record<string, string> = {
   audit: "Auditoria",
   webhooks: "Webhooks",
   apikeys: "Chaves de API",
-  members: "Equipe & RBAC",
+  members: "Usuários & RBAC",
   storage: "Arquivos & Storage",
   tenant_branding: "Empresa",
   themes: "Aparência",
@@ -167,12 +196,27 @@ const SLICE_LABELS_FALLBACK: Record<string, string> = {
   profile: "Meu Perfil",
 };
 
+function generateRandomPassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "@#$!";
+  const all = upper + lower + digits + symbols;
+  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
+  const parts = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  for (let i = 0; i < 8; i += 1) {
+    parts.push(pick(all));
+  }
+  return parts.join("");
+}
+
 export const MembersView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { segments, navigate } = useRouter();
+  const { segments, search, navigate } = useRouter();
 
   const activeSubPage = useMemo(() => {
-    const sub = (segments[1] || "membros").toLowerCase();
+    const parsed = parseAppRouteSegments(segments);
+    const sub = (parsed.subSegment || segments[segments.length - 1] || "membros").toLowerCase();
     if (["membros", "convites", "papeis", "permissoes"].includes(sub)) {
       return sub as "membros" | "convites" | "papeis" | "permissoes";
     }
@@ -180,6 +224,22 @@ export const MembersView: React.FC = () => {
   }, [segments]);
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
+  const registeredApps = useMemo(
+    () => getRegisteredApps(registeredFeatures),
+    [registeredFeatures]
+  );
+
+  const appFilterOptions = useMemo<SearchableOption[]>(
+    () => [
+      { value: "all", label: "Todos os Apps" },
+      ...registeredApps.map((app) => ({
+        value: app.id,
+        label: `App: ${app.label}`,
+      })),
+    ],
+    [registeredApps]
+  );
+
   const allCatalogSlices = useMemo(() => {
     const map = new Map<
       string,
@@ -198,7 +258,12 @@ export const MembersView: React.FC = () => {
     }
     for (const [id, label] of Object.entries(SLICE_LABELS_FALLBACK)) {
       if (!map.has(id)) {
-        const appId = id === "whatsapp" || id.startsWith("conversa_") ? "conversa" : "core";
+        const appId =
+          id === "members"
+            ? "pessoas"
+            : id === "whatsapp" || id.startsWith("conversa_")
+              ? "conversa"
+              : "core";
         const appMeta = getAppMetadata(appId);
         map.set(id, {
           id,
@@ -217,31 +282,45 @@ export const MembersView: React.FC = () => {
   const [members, setMembers] = useState<MemberItem[]>([]);
   const [invites, setInvites] = useState<InviteItem[]>([]);
   const [roles, setRoles] = useState<RoleDefinitionItem[]>([]);
+  const [personsList, setPersonsList] = useState<PersonDirectoryOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
 
-  // Filtros de Membros
-  const [memberTab, setMemberTab] = useState<"all" | "leadership" | "operational" | "viewer">(
-    "all"
-  );
+  // Filtros e criação de Usuários (/pes/usuarios/membros)
+  const [memberTab, setMemberTab] = useState<
+    "all" | "leadership" | "operational" | "viewer" | "suspended"
+  >("all");
   const [memberSearch, setMemberSearch] = useState("");
   const [showAddMemberCard, setShowAddMemberCard] = useState(false);
-  const [addMode, setAddMode] = useState<"invite" | "direct">("invite");
+  const [personSourceMode, setPersonSourceMode] = useState<"existing" | "quick">("existing");
+  const [selectedPersonId, setSelectedPersonId] = useState<string>("");
+  const [quickPersonName, setQuickPersonName] = useState("");
+  const [quickPersonDoc, setQuickPersonDoc] = useState("");
+  const [quickPersonWhatsapp, setQuickPersonWhatsapp] = useState("");
+  const [quickPersonIsEmployee, setQuickPersonIsEmployee] = useState(true);
+  const [addMode, setAddMode] = useState<"direct" | "invite">("direct");
   const [targetEmail, setTargetEmail] = useState("");
+  const [initialPassword, setInitialPassword] = useState(() => generateRandomPassword());
   const [selectedRoleKeyForAdd, setSelectedRoleKeyForAdd] = useState("member");
+  const [submittingMember, setSubmittingMember] = useState(false);
+
+  // Edição de Papel e Redefinição de Senha
   const [editingMember, setEditingMember] = useState<MemberItem | null>(null);
   const [editingMemberRoleKey, setEditingMemberRoleKey] = useState("member");
+  const [resetPasswordMember, setResetPasswordMember] = useState<MemberItem | null>(null);
+  const [newPasswordInput, setNewPasswordInput] = useState("");
+  const [savingPasswordReset, setSavingPasswordReset] = useState(false);
 
-  // Filtros de Convites
+  // Filtros de Convites (/pes/usuarios/convites)
   const [inviteSearch, setInviteSearch] = useState("");
   const [showInviteForm, setShowInviteForm] = useState(false);
   const [acceptTokenInput, setAcceptTokenInput] = useState("");
   const [showAcceptTokenCard, setShowAcceptTokenCard] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Gestão de Papéis (/equipe/papeis)
+  // Gestão de Papéis (/pes/usuarios/papeis)
   const [roleFilterTab, setRoleFilterTab] = useState<"all" | "system" | "custom">("all");
   const [roleSearch, setRoleSearch] = useState("");
   const [showRoleEditor, setShowRoleEditor] = useState(false);
@@ -252,7 +331,7 @@ export const MembersView: React.FC = () => {
   const [roleBaseInput, setRoleBaseInput] = useState<BaseRoleType>("member");
   const [savingRole, setSavingRole] = useState(false);
 
-  // Matriz de Permissões (/equipe/permissoes)
+  // Matriz de Permissões (/pes/usuarios/permissoes)
   const [matrixRoleKey, setMatrixRoleKey] = useState<string>("admin");
   const [matrixAppFilter, setMatrixAppFilter] = useState<string>("all");
   const [matrixSearch, setMatrixSearch] = useState("");
@@ -263,7 +342,7 @@ export const MembersView: React.FC = () => {
     if (!activeWorkspace) return;
     setLoading(true);
     try {
-      const [membersRes, invitesRes, rolesRes] = await Promise.all([
+      const [membersRes, invitesRes, rolesRes, personsRes] = await Promise.all([
         AXIOS_INSTANCE.get<MemberItem[] | { items: MemberItem[] }>(
           `/api/v1/workspaces/${activeWorkspace.id}/members`
         ),
@@ -272,6 +351,9 @@ export const MembersView: React.FC = () => {
         ).catch(() => ({ data: [] })),
         AXIOS_INSTANCE.get<RoleDefinitionItem[]>(
           `/api/v1/workspaces/${activeWorkspace.id}/roles`
+        ).catch(() => ({ data: [] })),
+        AXIOS_INSTANCE.get<PersonDirectoryOption[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/pessoas/list`
         ).catch(() => ({ data: [] })),
       ]);
 
@@ -282,12 +364,14 @@ export const MembersView: React.FC = () => {
         ? invitesRes.data
         : (invitesRes.data as { items?: InviteItem[] })?.items || [];
       const rList = Array.isArray(rolesRes.data) ? rolesRes.data : [];
+      const pList = Array.isArray(personsRes.data) ? personsRes.data : [];
 
       setMembers(mList);
       setInvites(iList);
       setRoles(rList);
+      setPersonsList(pList);
     } catch (err) {
-      console.error("Erro ao carregar dados de Equipe & RBAC:", err);
+      console.error("Erro ao carregar dados de Usuários & RBAC:", err);
     } finally {
       setLoading(false);
     }
@@ -297,7 +381,30 @@ export const MembersView: React.FC = () => {
     loadAllData();
   }, [loadAllData]);
 
-  // Sincroniza quando o Owner salva permissões pelo Drawer de Engrenagem de qualquer slice
+  // Deep-link ?personId=<uuid> vindo do diretório de Pessoas
+  useEffect(() => {
+    if (!search || personsList.length === 0) return;
+    try {
+      const params = new URLSearchParams(search);
+      const qPersonId = params.get("personId")?.trim();
+      if (!qPersonId) return;
+      const targetPerson = personsList.find((p) => p.id === qPersonId);
+      if (!targetPerson) return;
+
+      const existingMember = members.find((m) => m.person_id === qPersonId);
+      if (existingMember) {
+        setMemberSearch(existingMember.email);
+      } else {
+        setPersonSourceMode("existing");
+        setSelectedPersonId(targetPerson.id);
+        setTargetEmail(targetPerson.ct_main_email || "");
+        setShowAddMemberCard(true);
+      }
+    } catch {
+      // ignore invalid query params
+    }
+  }, [search, personsList, members]);
+
   useEffect(() => {
     const handler = () => {
       loadAllData();
@@ -306,7 +413,6 @@ export const MembersView: React.FC = () => {
     return () => window.removeEventListener("softforge:slice-settings-updated", handler);
   }, [loadAllData]);
 
-  // Atualiza rascunho da matriz quando o papel selecionado ou a lista de papéis muda
   useEffect(() => {
     const target = roles.find((r) => r.role_key === matrixRoleKey) || roles[0];
     if (target) {
@@ -316,6 +422,38 @@ export const MembersView: React.FC = () => {
       setMatrixDraft(target.permissions || {});
     }
   }, [roles, matrixRoleKey]);
+
+  const availablePersonOptions = useMemo<SearchableOption[]>(() => {
+    const linkedPersonIds = new Set(
+      members.map((m) => m.person_id).filter((id): id is string => Boolean(id))
+    );
+    return personsList
+      .filter((p) => !linkedPersonIds.has(p.id) && !p.user_id)
+      .map((p) => ({
+        value: p.id,
+        label: `#${p.code} — ${p.name}`,
+        subtitle: [
+          p.person_type,
+          p.is_employee ? "Colaborador" : null,
+          p.ct_main_email || "Sem e-mail cadastrado",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }));
+  }, [personsList, members]);
+
+  const selectedPersonRecord = useMemo(
+    () => personsList.find((p) => p.id === selectedPersonId) || null,
+    [personsList, selectedPersonId]
+  );
+
+  const handleSelectExistingPerson = (personId: string) => {
+    setSelectedPersonId(personId);
+    const found = personsList.find((p) => p.id === personId);
+    if (found && found.ct_main_email) {
+      setTargetEmail(found.ct_main_email);
+    }
+  };
 
   const roleOptionsForSelect: SearchableOption[] = useMemo(() => {
     if (roles.length === 0) {
@@ -357,39 +495,97 @@ export const MembersView: React.FC = () => {
     }
   };
 
-  // --- Handlers de Membros & Convites ---
+  const resetProvisionForm = () => {
+    setSelectedPersonId("");
+    setQuickPersonName("");
+    setQuickPersonDoc("");
+    setQuickPersonWhatsapp("");
+    setQuickPersonIsEmployee(true);
+    setTargetEmail("");
+    setInitialPassword(generateRandomPassword());
+  };
 
-  const handleAddOrInviteSubmit = async (e: React.FormEvent) => {
+  // --- Handlers de Usuários & Convites ---
+
+  const handleAddOrInviteSubmit = async (
+    e: React.FormEvent,
+    forcedMode?: "direct" | "invite"
+  ) => {
     e.preventDefault();
+    const effectiveMode = forcedMode || addMode;
     if (!activeWorkspace || !targetEmail.trim()) return;
+
+    if (
+      activeSubPage === "membros" &&
+      personSourceMode === "existing" &&
+      availablePersonOptions.length > 0 &&
+      !selectedPersonId
+    ) {
+      setFeedback({
+        type: "error",
+        text: "Selecione a Pessoa em Pessoas ou alterne para 'Cadastrar Nova Pessoa'.",
+      });
+      return;
+    }
+
+    if (personSourceMode === "quick" && !quickPersonName.trim()) {
+      setFeedback({
+        type: "error",
+        text: "Informe o nome completo para o cadastro rápido da Pessoa.",
+      });
+      return;
+    }
+
+    setSubmittingMember(true);
     setFeedback(null);
 
     const matchedRole = roles.find((r) => r.role_key === selectedRoleKeyForAdd);
     const baseRole: BaseRoleType = matchedRole ? matchedRole.base_role : "member";
 
+    const personPayload =
+      personSourceMode === "existing" && selectedPersonId
+        ? { person_id: selectedPersonId }
+        : personSourceMode === "quick" && quickPersonName.trim()
+          ? {
+              person_name: quickPersonName.trim(),
+              person_doc_num: quickPersonDoc.trim() || undefined,
+              person_whatsapp_phone: quickPersonWhatsapp.trim() || undefined,
+              person_is_employee: quickPersonIsEmployee,
+            }
+          : {};
+
     try {
-      if (addMode === "direct") {
-        await AXIOS_INSTANCE.post(`/api/v1/workspaces/${activeWorkspace.id}/members`, {
-          email: targetEmail.trim(),
-          role: baseRole,
-          custom_role_key: selectedRoleKeyForAdd,
-        });
+      if (effectiveMode === "direct") {
+        const res = await AXIOS_INSTANCE.post<MemberItem>(
+          `/api/v1/workspaces/${activeWorkspace.id}/members`,
+          {
+            email: targetEmail.trim(),
+            role: baseRole,
+            custom_role_key: selectedRoleKeyForAdd,
+            initial_password: initialPassword.trim() || undefined,
+            ...personPayload,
+          }
+        );
+        const createdInfo = res.data.user_created
+          ? "Conta criada com a senha inicial definida"
+          : "Conta existente vinculada";
         setFeedback({
           type: "success",
-          text: `Membro '${targetEmail.trim()}' adicionado diretamente ao Workspace!`,
+          text: `Usuário '${res.data.full_name || targetEmail.trim()}' habilitado com sucesso (${createdInfo})!`,
         });
       } else {
         await AXIOS_INSTANCE.post(`/api/v1/workspaces/${activeWorkspace.id}/invites`, {
           email: targetEmail.trim(),
           role: baseRole,
           custom_role_key: selectedRoleKeyForAdd,
+          ...personPayload,
         });
         setFeedback({
           type: "success",
           text: `Convite enviado para '${targetEmail.trim()}' com validade de 7 dias!`,
         });
       }
-      setTargetEmail("");
+      resetProvisionForm();
       setShowAddMemberCard(false);
       setShowInviteForm(false);
       await loadAllData();
@@ -400,8 +596,10 @@ export const MembersView: React.FC = () => {
         text:
           axiosErr?.response?.data?.message ||
           axiosErr?.response?.data?.detail ||
-          "Não foi possível processar a solicitação.",
+          "Não foi possível concluir o provisionamento do usuário.",
       });
+    } finally {
+      setSubmittingMember(false);
     }
   };
 
@@ -436,7 +634,66 @@ export const MembersView: React.FC = () => {
         text:
           axiosErr?.response?.data?.message ||
           axiosErr?.response?.data?.detail ||
-          "Erro ao atualizar papel do membro.",
+          "Erro ao atualizar papel do usuário.",
+      });
+    }
+  };
+
+  const handleResetMemberPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeWorkspace || !resetPasswordMember || newPasswordInput.trim().length < 8) return;
+    setSavingPasswordReset(true);
+    setFeedback(null);
+    try {
+      await AXIOS_INSTANCE.post(
+        `/api/v1/workspaces/${activeWorkspace.id}/members/${resetPasswordMember.user_id}/reset-password`,
+        {
+          new_password: newPasswordInput.trim(),
+        }
+      );
+      setFeedback({
+        type: "success",
+        text: `Senha de ${resetPasswordMember.full_name || resetPasswordMember.email} redefinida com sucesso!`,
+      });
+      setResetPasswordMember(null);
+      setNewPasswordInput("");
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { message?: string; detail?: string } } };
+      setFeedback({
+        type: "error",
+        text:
+          axiosErr?.response?.data?.message ||
+          axiosErr?.response?.data?.detail ||
+          "Não foi possível redefinir a senha deste usuário.",
+      });
+    } finally {
+      setSavingPasswordReset(false);
+    }
+  };
+
+  const handleReactivatePersonAccess = async (member: MemberItem) => {
+    if (!activeWorkspace) return;
+    setFeedback(null);
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${activeWorkspace.id}/members/${member.user_id}`,
+        {
+          reactivate_person_access: true,
+        }
+      );
+      setFeedback({
+        type: "success",
+        text: `Cadastro em Pessoas e acesso de ${member.full_name || member.email} reativados!`,
+      });
+      await loadAllData();
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { message?: string; detail?: string } } };
+      setFeedback({
+        type: "error",
+        text:
+          axiosErr?.response?.data?.message ||
+          axiosErr?.response?.data?.detail ||
+          "Não foi possível reativar o acesso da pessoa.",
       });
     }
   };
@@ -450,7 +707,7 @@ export const MembersView: React.FC = () => {
       );
       setFeedback({
         type: "success",
-        text: `Membro ${member.email} removido do Workspace.`,
+        text: `Acesso de usuário de ${member.email} revogado. O cadastro da Pessoa em Pessoas foi preservado.`,
       });
       await loadAllData();
     } catch (err: unknown) {
@@ -460,7 +717,7 @@ export const MembersView: React.FC = () => {
         text:
           axiosErr?.response?.data?.message ||
           axiosErr?.response?.data?.detail ||
-          "Erro ao remover membro do Workspace.",
+          "Erro ao revogar acesso do usuário.",
       });
     }
   };
@@ -497,6 +754,7 @@ export const MembersView: React.FC = () => {
         email: invite.email,
         role: invite.role,
         custom_role_key: invite.custom_role_key || invite.role,
+        person_id: invite.person_id || undefined,
       });
       setFeedback({
         type: "success",
@@ -538,7 +796,7 @@ export const MembersView: React.FC = () => {
     }
   };
 
-  // --- Handlers de Papéis Customizados (/equipe/papeis) ---
+  // --- Handlers de Papéis Customizados (/pes/usuarios/papeis) ---
 
   const openCreateRoleForm = () => {
     setEditingRoleKey(null);
@@ -632,7 +890,7 @@ export const MembersView: React.FC = () => {
     }
   };
 
-  // --- Handlers da Matriz de Permissões (/equipe/permissoes) ---
+  // --- Handlers da Matriz de Permissões (/pes/usuarios/permissoes) ---
 
   const activeMatrixRole = useMemo(
     () => roles.find((r) => r.role_key === matrixRoleKey) || roles[0],
@@ -715,16 +973,24 @@ export const MembersView: React.FC = () => {
 
   // --- Listas Filtradas ---
 
+  const suspendedCount = useMemo(
+    () => members.filter((m) => Boolean(m.access_suspended)).length,
+    [members]
+  );
+
   const filteredMembers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
     return members.filter((m) => {
       if (memberTab === "leadership" && m.role !== "owner" && m.role !== "admin") return false;
       if (memberTab === "operational" && m.role !== "member") return false;
       if (memberTab === "viewer" && m.role !== "viewer") return false;
+      if (memberTab === "suspended" && !m.access_suspended) return false;
       if (!q) return true;
       const roleTitle = getRoleDisplayName(m.role, m.custom_role_key, m.role_label).toLowerCase();
       return (
         (m.full_name || "").toLowerCase().includes(q) ||
+        (m.person_name || "").toLowerCase().includes(q) ||
+        String(m.person_code || "").includes(q) ||
         m.email.toLowerCase().includes(q) ||
         roleTitle.includes(q)
       );
@@ -737,6 +1003,7 @@ export const MembersView: React.FC = () => {
     return invites.filter(
       (i) =>
         i.email.toLowerCase().includes(q) ||
+        (i.person_name || "").toLowerCase().includes(q) ||
         i.role.toLowerCase().includes(q) ||
         (i.custom_role_key || "").toLowerCase().includes(q)
     );
@@ -770,6 +1037,8 @@ export const MembersView: React.FC = () => {
     });
   }, [allCatalogSlices, matrixAppFilter, matrixSearch]);
 
+  const isCurrentOperatorOwner = activeWorkspace?.role === "owner";
+
   return (
     <div className="space-y-6">
       {/* Banner de Feedback Operacional */}
@@ -793,87 +1062,257 @@ export const MembersView: React.FC = () => {
       )}
 
       {/* ==========================================================================
-          SUB-PÁGINA 1: /equipe/membros (Membros Ativos)
+          SUB-PÁGINA 1: /pes/usuarios/membros (Usuários Ativos)
          ========================================================================== */}
       {activeSubPage === "membros" && (
         <>
           <ListingHeader
-            title="Membros da Equipe"
-            subtitle="Colaboradores ativos e atribuição de papéis no Workspace."
-            primaryActionLabel="Adicionar ou Convidar"
+            title="Usuários do Sistema"
+            subtitle="Provisione acessos por Pessoas, senhas e papéis RBAC."
+            primaryActionLabel="Novo Usuário"
             primaryActionIcon={<IconUserPlus size={15} stroke={2} />}
-            onPrimaryAction={() => setShowAddMemberCard((v) => !v)}
+            onPrimaryAction={() => {
+              if (!showAddMemberCard && availablePersonOptions.length === 0) {
+                setPersonSourceMode("quick");
+              }
+              setShowAddMemberCard((v) => !v);
+            }}
           />
 
           {showAddMemberCard && (
             <Card className="border-primary/40 bg-card shadow-xs">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm sm:text-base font-bold">
-                  Adicionar Colaborador ou Enviar Convite
+                  Criar Usuário a partir de Pessoas
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Convide por link seguro de 7 dias ou vincule diretamente uma conta existente.
+                  Selecione uma pessoa cadastrada no App Pessoas (ou cadastre rapidamente) e escolha
+                  entre liberar acesso imediato com senha inicial ou enviar convite de 7 dias.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <form onSubmit={handleAddOrInviteSubmit} className="space-y-4">
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={addMode === "invite" ? "default" : "outline"}
-                      onClick={() => setAddMode("invite")}
-                      className="h-8 text-xs gap-1.5"
-                    >
-                      <IconMail size={14} />
-                      <span>Enviar Convite por E-mail (7 dias)</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={addMode === "direct" ? "default" : "outline"}
-                      onClick={() => setAddMode("direct")}
-                      className="h-8 text-xs gap-1.5"
-                    >
-                      <IconUserCheck size={14} />
-                      <span>Vincular Usuário Já Cadastrado</span>
-                    </Button>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        E-mail Corporativo
-                      </label>
-                      <ClearableInput
-                        type="email"
-                        required
-                        placeholder="colaborador@empresa.com"
-                        value={targetEmail}
-                        onChange={(e) => setTargetEmail(e.target.value)}
-                        onClear={() => setTargetEmail("")}
-                        className="h-8 text-xs"
-                      />
+                <form onSubmit={(e) => handleAddOrInviteSubmit(e)} className="space-y-4">
+                  {/* Origem da Pessoa */}
+                  <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        1. Vínculo no Cadastro Único de Pessoas
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={personSourceMode === "existing" ? "default" : "outline"}
+                          onClick={() => setPersonSourceMode("existing")}
+                          className="h-7 text-xs gap-1.5"
+                        >
+                          <IconUsers size={13} />
+                          <span>Selecionar de Pessoas ({availablePersonOptions.length})</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={personSourceMode === "quick" ? "default" : "outline"}
+                          onClick={() => setPersonSourceMode("quick")}
+                          className="h-7 text-xs gap-1.5"
+                        >
+                          <IconPlus size={13} />
+                          <span>Cadastrar Nova Pessoa</span>
+                        </Button>
+                      </div>
                     </div>
 
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Papel / Cargo RBAC (Nativo ou Customizado)
-                      </label>
-                      <SearchableSelect
-                        options={roleOptionsForSelect}
-                        value={selectedRoleKeyForAdd}
-                        onChange={(val: string) => setSelectedRoleKeyForAdd(val || "member")}
-                        placeholder="Selecionar papel..."
-                      />
+                    {personSourceMode === "existing" ? (
+                      <div className="space-y-1.5">
+                        <SearchableSelect
+                          options={availablePersonOptions}
+                          value={selectedPersonId}
+                          onChange={handleSelectExistingPerson}
+                          placeholder={
+                            availablePersonOptions.length > 0
+                              ? "Pesquisar pessoa por nome, #código ou e-mail..."
+                              : "Todas as pessoas ativas já possuem usuário — clique em 'Cadastrar Nova Pessoa'"
+                          }
+                        />
+                        {selectedPersonRecord && !selectedPersonRecord.ct_main_email && (
+                          <p className="text-[11px] text-muted-foreground">
+                            <strong>#{selectedPersonRecord.code} — {selectedPersonRecord.name}</strong>{" "}
+                            ainda não possui e-mail salvo em Pessoas. O e-mail informado abaixo será
+                            gravado automaticamente na ficha da pessoa.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                        <div className="md:col-span-5 space-y-1">
+                          <label className="text-xs font-normal text-muted-foreground">
+                            Nome Completo *
+                          </label>
+                          <ClearableInput
+                            required
+                            placeholder="Nome completo do colaborador ou usuário"
+                            value={quickPersonName}
+                            onChange={(e) => setQuickPersonName(e.target.value)}
+                            onClear={() => setQuickPersonName("")}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="md:col-span-3 space-y-1">
+                          <label className="text-xs font-normal text-muted-foreground">
+                            CPF / CNPJ (opcional)
+                          </label>
+                          <ClearableInput
+                            placeholder="000.000.000-00"
+                            value={quickPersonDoc}
+                            onChange={(e) => setQuickPersonDoc(e.target.value)}
+                            onClear={() => setQuickPersonDoc("")}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="md:col-span-4 space-y-1">
+                          <label className="text-xs font-normal text-muted-foreground">
+                            WhatsApp / Celular (opcional)
+                          </label>
+                          <ClearableInput
+                            placeholder="(11) 99999-9999"
+                            value={quickPersonWhatsapp}
+                            onChange={(e) => setQuickPersonWhatsapp(e.target.value)}
+                            onClear={() => setQuickPersonWhatsapp("")}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="md:col-span-12 flex items-center gap-2 pt-0.5">
+                          <Switch
+                            checked={quickPersonIsEmployee}
+                            onCheckedChange={setQuickPersonIsEmployee}
+                          />
+                          <span className="text-xs text-muted-foreground">
+                            Marcar também como <strong>Colaborador</strong> no App Pessoas
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Credenciais e Papel RBAC */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        2. Credenciais de Acesso & Papel RBAC
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={addMode === "direct" ? "default" : "outline"}
+                          onClick={() => setAddMode("direct")}
+                          className="h-7 text-xs gap-1.5"
+                        >
+                          <IconUserCheck size={13} />
+                          <span>Criar Acesso Imediato (Senha Inicial)</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={addMode === "invite" ? "default" : "outline"}
+                          onClick={() => setAddMode("invite")}
+                          className="h-7 text-xs gap-1.5"
+                        >
+                          <IconMail size={13} />
+                          <span>Enviar Convite por E-mail / Link (7 dias)</span>
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          E-mail de Login *
+                        </label>
+                        <ClearableInput
+                          type="email"
+                          required
+                          placeholder="usuario@empresa.com"
+                          value={targetEmail}
+                          onChange={(e) => setTargetEmail(e.target.value)}
+                          onClear={() => setTargetEmail("")}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Papel / Cargo RBAC
+                        </label>
+                        <SearchableSelect
+                          options={roleOptionsForSelect}
+                          value={selectedRoleKeyForAdd}
+                          onChange={(val: string) => setSelectedRoleKeyForAdd(val || "member")}
+                          placeholder="Selecionar papel..."
+                        />
+                      </div>
+
+                      {addMode === "direct" && (
+                        <div className="space-y-1">
+                          <label className="text-xs font-normal text-muted-foreground">
+                            Senha Inicial (mín. 8 caracteres)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <ClearableInput
+                              type="text"
+                              minLength={8}
+                              placeholder="Senha inicial de acesso"
+                              value={initialPassword}
+                              onChange={(e) => setInitialPassword(e.target.value)}
+                              onClear={() => setInitialPassword("")}
+                              containerClassName="flex-1"
+                              className="h-8 text-xs font-mono"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setInitialPassword(generateRandomPassword())}
+                              title="Gerar nova senha segura"
+                              className="h-8 px-2"
+                            >
+                              <IconSparkles size={14} />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleCopyText(initialPassword, "init-pwd")}
+                              disabled={!initialPassword}
+                              title="Copiar senha inicial"
+                              className="h-8 px-2"
+                            >
+                              {copiedId === "init-pwd" ? (
+                                <IconCheck size={14} className="text-emerald-600" />
+                              ) : (
+                                <IconCopy size={14} />
+                              )}
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 pt-1">
-                    <Button type="submit" size="sm" className="h-8 text-xs gap-1.5">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={submittingMember}
+                      className="h-8 text-xs gap-1.5"
+                    >
                       <IconCheck size={14} />
                       <span>
-                        {addMode === "invite" ? "Despachar Convite" : "Adicionar Membro"}
+                        {submittingMember
+                          ? "Processando..."
+                          : addMode === "direct"
+                            ? "Criar Usuário Agora"
+                            : "Despachar Convite"}
                       </span>
                     </Button>
                     <Button
@@ -898,7 +1337,7 @@ export const MembersView: React.FC = () => {
                   Alterar Papel RBAC de {editingMember.full_name || editingMember.email}
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Selecione um papel nativo ou customizado para atualizar as permissões deste membro.
+                  Selecione um papel nativo ou customizado para atualizar as permissões deste usuário.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -929,6 +1368,81 @@ export const MembersView: React.FC = () => {
             </Card>
           )}
 
+          {resetPasswordMember && (
+            <Card className="border-primary/40 bg-card shadow-xs">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-sm sm:text-base font-bold">
+                  Redefinir Senha de {resetPasswordMember.full_name || resetPasswordMember.email}
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  A nova senha entrará em vigor imediatamente e todas as sessões anteriores deste
+                  usuário serão revogadas por segurança.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleResetMemberPassword} className="space-y-4 max-w-xl">
+                  <div className="flex items-center gap-2">
+                    <ClearableInput
+                      type="text"
+                      required
+                      minLength={8}
+                      placeholder="Nova senha (mínimo 8 caracteres)"
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      onClear={() => setNewPasswordInput("")}
+                      containerClassName="flex-1"
+                      className="h-8 text-xs font-mono"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setNewPasswordInput(generateRandomPassword())}
+                      className="h-8 text-xs gap-1"
+                    >
+                      <IconSparkles size={14} />
+                      <span>Gerar</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={!newPasswordInput}
+                      onClick={() => handleCopyText(newPasswordInput, "reset-pwd")}
+                      className="h-8 text-xs gap-1"
+                    >
+                      <IconCopy size={14} />
+                      <span>{copiedId === "reset-pwd" ? "Copiada!" : "Copiar"}</span>
+                    </Button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={savingPasswordReset || newPasswordInput.trim().length < 8}
+                      className="h-8 text-xs gap-1.5"
+                    >
+                      <IconCheck size={14} />
+                      <span>{savingPasswordReset ? "Salvando..." : "Salvar"}</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setResetPasswordMember(null);
+                        setNewPasswordInput("");
+                      }}
+                      className="h-8 text-xs"
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+
           <ListingFilters
             tabs={[
               { id: "all", label: "Todos", count: members.length },
@@ -947,30 +1461,40 @@ export const MembersView: React.FC = () => {
                 label: "Leitura",
                 count: members.filter((m) => m.role === "viewer").length,
               },
+              ...(suspendedCount > 0
+                ? [{ id: "suspended", label: "Suspensos", count: suspendedCount }]
+                : []),
             ]}
             activeTab={memberTab}
             onTabChange={(id) =>
-              setMemberTab(id as "all" | "leadership" | "operational" | "viewer")
+              setMemberTab(
+                id as "all" | "leadership" | "operational" | "viewer" | "suspended"
+              )
             }
             searchValue={memberSearch}
             onSearchChange={setMemberSearch}
-            searchPlaceholder="Buscar por nome, e-mail ou papel..."
+            searchPlaceholder="Buscar por pessoa, #código, e-mail ou papel..."
             kebabMenu={
-              <ActionMenu title="Ações globais de membros">
+              <ActionMenu title="Ações globais de usuários">
                 <ActionMenuItem
                   icon={<IconRefresh size={14} />}
-                  label="Atualizar Lista de Membros"
+                  label="Atualizar Lista de Usuários"
                   onClick={loadAllData}
+                />
+                <ActionMenuItem
+                  icon={<IconUsers size={14} />}
+                  label="Abrir Diretório Todas as Pessoas"
+                  onClick={() => navigate("/pes/todas")}
                 />
                 <ActionMenuItem
                   icon={<IconShieldLock size={14} />}
                   label="Gerenciar Papéis & Cargos"
-                  onClick={() => navigate("/equipe/papeis")}
+                  onClick={() => navigate("/pes/usuarios/papeis")}
                 />
                 <ActionMenuItem
                   icon={<IconKey size={14} />}
                   label="Abrir Matriz de Permissões"
-                  onClick={() => navigate("/equipe/permissoes")}
+                  onClick={() => navigate("/pes/usuarios/permissoes")}
                 />
               </ActionMenu>
             }
@@ -987,16 +1511,17 @@ export const MembersView: React.FC = () => {
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   <th className="w-12 py-2.5 px-3 text-center">Ações</th>
-                  <th className="py-2.5 px-4">Colaborador</th>
-                  <th className="py-2.5 px-4">E-mail</th>
+                  <th className="py-2.5 px-4">Usuário & Vínculo em Pessoas</th>
+                  <th className="py-2.5 px-4">E-mail de Login</th>
                   <th className="py-2.5 px-4">Papel / Cargo Atribuído</th>
-                  <th className="py-2.5 px-4">Nível Base</th>
+                  <th className="py-2.5 px-4">Status de Acesso</th>
                   <th className="py-2.5 px-4">Ingresso</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-xs">
                 {filteredMembers.map((m, idx) => {
                   const isOwnerMember = m.role === "owner";
+                  const canResetThisPassword = !isOwnerMember || isCurrentOperatorOwner;
                   const roleTitle = getRoleDisplayName(
                     m.role,
                     m.custom_role_key,
@@ -1021,6 +1546,27 @@ export const MembersView: React.FC = () => {
                             }}
                           />
                           <ActionMenuItem
+                            icon={<IconKey size={14} />}
+                            label="Redefinir Senha de Acesso"
+                            disabled={!canResetThisPassword}
+                            onClick={() => {
+                              setResetPasswordMember(m);
+                              setNewPasswordInput(generateRandomPassword());
+                            }}
+                          />
+                          {m.access_suspended && (
+                            <ActionMenuItem
+                              icon={<IconUserCheck size={14} />}
+                              label="Reativar Acesso da Pessoa"
+                              onClick={() => handleReactivatePersonAccess(m)}
+                            />
+                          )}
+                          <ActionMenuItem
+                            icon={<IconUsers size={14} />}
+                            label="Ver Cadastro em Pessoas"
+                            onClick={() => navigate("/pes/todas")}
+                          />
+                          <ActionMenuItem
                             icon={<IconCopy size={14} />}
                             label={
                               copiedId === m.id ? "E-mail Copiado!" : "Copiar E-mail"
@@ -1030,30 +1576,58 @@ export const MembersView: React.FC = () => {
                           <ActionMenuSeparator />
                           <ActionMenuItem
                             icon={<IconTrash size={14} />}
-                            label="Remover do Workspace"
+                            label="Revogar Acesso de Usuário"
                             variant="danger"
                             disabled={isOwnerMember}
                             onClick={() => handleRemoveMember(m)}
                           />
                         </ActionMenu>
                       </td>
-                      <td className="py-2.5 px-4 font-semibold text-foreground">
-                        {m.full_name || "Membro da Equipe"}
+                      <td className="py-2.5 px-4">
+                        <div className="font-semibold text-foreground">
+                          {m.person_name || m.full_name || "Usuário"}
+                        </div>
+                        {m.person_code ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate("/pes/todas")}
+                            className="text-[11px] font-mono text-primary hover:underline"
+                          >
+                            Pessoa #{m.person_code} · {m.person_name || m.full_name}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">
+                            Conta vinculada
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 font-mono text-muted-foreground">
                         {m.email}
                       </td>
                       <td className="py-2.5 px-4">
                         <span className="font-semibold text-foreground">{roleTitle}</span>
-                        {m.custom_role_key &&
-                          m.custom_role_key !== m.role && (
-                            <span className="ml-1.5 font-mono text-[11px] text-primary">
-                              ({m.custom_role_key})
-                            </span>
-                          )}
+                        <span className="ml-1.5 font-mono text-[10px] uppercase text-muted-foreground">
+                          [{m.role}]
+                        </span>
                       </td>
-                      <td className="py-2.5 px-4 font-mono uppercase text-[11px] text-muted-foreground">
-                        {m.role}
+                      <td className="py-2.5 px-4">
+                        {m.access_suspended ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
+                            <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
+                            Suspenso (
+                            {m.person_is_trashed
+                              ? "Na Lixeira"
+                              : m.person_status === "blocked"
+                                ? "Bloqueado"
+                                : "Inativo"}
+                            )
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            Ativo
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 font-mono text-muted-foreground">
                         {new Date(m.created_at).toLocaleDateString("pt-BR")}
@@ -1066,9 +1640,9 @@ export const MembersView: React.FC = () => {
 
             {filteredMembers.length === 0 && !loading && (
               <EmptyState
-                title="Nenhum membro encontrado para este filtro"
-                description="Limpe a busca ou convide novos colaboradores para o Workspace."
-                actionLabel="Convidar Membro"
+                title="Nenhum usuário encontrado para este filtro"
+                description="Limpe a busca ou crie um novo usuário a partir do cadastro de Pessoas."
+                actionLabel="Novo Usuário"
                 onAction={() => setShowAddMemberCard(true)}
               />
             )}
@@ -1077,13 +1651,13 @@ export const MembersView: React.FC = () => {
       )}
 
       {/* ==========================================================================
-          SUB-PÁGINA 2: /equipe/convites (Convites Pendentes)
+          SUB-PÁGINA 2: /pes/usuarios/convites (Convites Pendentes)
          ========================================================================== */}
       {activeSubPage === "convites" && (
         <>
           <ListingHeader
             title="Convites Pendentes"
-            subtitle="Tokens de adesão enviados e controle de expiração."
+            subtitle="Tokens de adesão de 7 dias vinculados a Pessoas."
             primaryActionLabel="Novo Convite"
             primaryActionIcon={<IconMail size={15} stroke={2} />}
             onPrimaryAction={() => setShowInviteForm((v) => !v)}
@@ -1105,24 +1679,34 @@ export const MembersView: React.FC = () => {
             <Card className="border-primary/40 bg-card shadow-xs">
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm sm:text-base font-bold">
-                  Emitir Novo Convite de Equipe
+                  Emitir Novo Convite de Usuário
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Gera um token criptográfico válido por 7 dias e despacha e-mail via Arq Worker.
+                  Selecione opcionalmente uma Pessoa em Pessoas, gere um token criptográfico de 7
+                  dias e despache e-mail automático.
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <form
-                  onSubmit={(e) => {
-                    setAddMode("invite");
-                    handleAddOrInviteSubmit(e);
-                  }}
+                  onSubmit={(e) => handleAddOrInviteSubmit(e, "invite")}
                   className="space-y-4"
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="space-y-1">
                       <label className="text-xs font-normal text-muted-foreground">
-                        E-mail do Convidado
+                        Pessoa em Pessoas (opcional)
+                      </label>
+                      <SearchableSelect
+                        options={availablePersonOptions}
+                        value={selectedPersonId}
+                        onChange={handleSelectExistingPerson}
+                        placeholder="Vincular pessoa existente..."
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        E-mail do Convidado *
                       </label>
                       <ClearableInput
                         type="email"
@@ -1149,7 +1733,12 @@ export const MembersView: React.FC = () => {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <Button type="submit" size="sm" className="h-8 text-xs gap-1.5">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={submittingMember}
+                      className="h-8 text-xs gap-1.5"
+                    >
                       <IconCheck size={14} />
                       <span>Emitir Convite</span>
                     </Button>
@@ -1201,7 +1790,7 @@ export const MembersView: React.FC = () => {
             activeTab="pending"
             searchValue={inviteSearch}
             onSearchChange={setInviteSearch}
-            searchPlaceholder="Filtrar por e-mail ou papel..."
+            searchPlaceholder="Filtrar por pessoa, e-mail ou papel..."
             kebabMenu={
               <ActionMenu title="Ações de convites">
                 <ActionMenuItem
@@ -1224,7 +1813,7 @@ export const MembersView: React.FC = () => {
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   <th className="w-12 py-2.5 px-3 text-center">Ações</th>
-                  <th className="py-2.5 px-4">E-mail Convidado</th>
+                  <th className="py-2.5 px-4">E-mail & Pessoa</th>
                   <th className="py-2.5 px-4">Papel Proposto</th>
                   <th className="py-2.5 px-4">Token de Adesão</th>
                   <th className="py-2.5 px-4">Expira em</th>
@@ -1262,7 +1851,14 @@ export const MembersView: React.FC = () => {
                         />
                       </ActionMenu>
                     </td>
-                    <td className="py-2.5 px-4 font-semibold text-foreground">{inv.email}</td>
+                    <td className="py-2.5 px-4">
+                      <div className="font-semibold text-foreground">{inv.email}</div>
+                      {inv.person_name && (
+                        <div className="text-[11px] text-muted-foreground">
+                          Pessoa #{inv.person_code} · {inv.person_name}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2.5 px-4">
                       {getRoleDisplayName(inv.role, inv.custom_role_key)}
                     </td>
@@ -1283,7 +1879,7 @@ export const MembersView: React.FC = () => {
             {filteredInvites.length === 0 && !loading && (
               <EmptyState
                 title="Nenhum convite pendente no momento"
-                description="Envie um novo convite por e-mail para adicionar membros à equipe."
+                description="Envie um novo convite por e-mail ou crie acesso imediato na aba Usuários Ativos."
                 actionLabel="Emitir Novo Convite"
                 onAction={() => setShowInviteForm(true)}
               />
@@ -1293,7 +1889,7 @@ export const MembersView: React.FC = () => {
       )}
 
       {/* ==========================================================================
-          SUB-PÁGINA 3: /equipe/papeis (Papéis & Cargos)
+          SUB-PÁGINA 3: /pes/usuarios/papeis (Papéis & Cargos)
          ========================================================================== */}
       {activeSubPage === "papeis" && (
         <>
@@ -1426,7 +2022,7 @@ export const MembersView: React.FC = () => {
                 <ActionMenuItem
                   icon={<IconKey size={14} />}
                   label="Abrir Matriz de Permissões"
-                  onClick={() => navigate("/equipe/permissoes")}
+                  onClick={() => navigate("/pes/usuarios/permissoes")}
                 />
                 <ActionMenuItem
                   icon={<IconRefresh size={14} />}
@@ -1452,7 +2048,7 @@ export const MembersView: React.FC = () => {
                   <th className="py-2.5 px-4">Key</th>
                   <th className="py-2.5 px-4">Tipo & Nível Base</th>
                   <th className="py-2.5 px-4">Descrição de Escopo</th>
-                  <th className="py-2.5 px-4 text-center">Membros</th>
+                  <th className="py-2.5 px-4 text-center">Usuários</th>
                   <th className="py-2.5 px-4 text-center">Slices Ativos</th>
                 </tr>
               </thead>
@@ -1475,7 +2071,7 @@ export const MembersView: React.FC = () => {
                             label="Configurar Permissões na Matriz"
                             onClick={() => {
                               setMatrixRoleKey(r.role_key);
-                              navigate("/equipe/permissoes");
+                              navigate("/pes/usuarios/permissoes");
                             }}
                           />
                           <ActionMenuItem
@@ -1543,7 +2139,7 @@ export const MembersView: React.FC = () => {
       )}
 
       {/* ==========================================================================
-          SUB-PÁGINA 4: /equipe/permissoes (Matriz de Permissões por Slice)
+          SUB-PÁGINA 4: /pes/usuarios/permissoes (Matriz de Permissões por Slice)
          ========================================================================== */}
       {activeSubPage === "permissoes" && (
         <>
@@ -1578,16 +2174,14 @@ export const MembersView: React.FC = () => {
             onSearchChange={setMatrixSearch}
             searchPlaceholder="Filtrar app ou slice..."
             rightSlot={
-              <select
-                value={matrixAppFilter}
-                onChange={(e) => setMatrixAppFilter(e.target.value)}
-                aria-label="Filtrar slices por aplicativo"
-                className="h-8 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground shadow-2xs focus:outline-none focus:ring-1 focus:ring-primary"
-              >
-                <option value="all">Todos os Apps</option>
-                <option value="core">App: SoftForge</option>
-                <option value="conversa">App: Conversa</option>
-              </select>
+              <div className="w-48">
+                <SearchableSelect
+                  options={appFilterOptions}
+                  value={matrixAppFilter}
+                  onChange={(val) => setMatrixAppFilter(val || "all")}
+                  placeholder="Filtrar por App..."
+                />
+              </div>
             }
             kebabMenu={
               <ActionMenu title="Ações da matriz de permissões">
@@ -1595,7 +2189,7 @@ export const MembersView: React.FC = () => {
                   icon={<IconPlus size={14} />}
                   label="Criar Novo Papel Customizado"
                   onClick={() => {
-                    navigate("/equipe/papeis");
+                    navigate("/pes/usuarios/papeis");
                     openCreateRoleForm();
                   }}
                 />

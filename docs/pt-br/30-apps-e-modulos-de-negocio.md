@@ -6,11 +6,11 @@
 
 ## 1. Visão Geral dos Aplicativos Nativos
 
-Além do núcleo **`SoftForge`** (Dashboard, Projetos, Tarefas IA, Conhecimento, MCP, Terminal PTY, Membros, Aparência, Empresa, Auditoria, Design System) e do App **`Arquivos`** (`/app/arquivos/*`), a plataforma inclui 6 aplicativos de negócio completos:
+Além do núcleo **`SoftForge`** (Dashboard, Projetos, Conhecimento, MCP, Aparência, Empresa, Auditoria, Design System), do App **`Agêntico`** (`/ia/*`) e do App **`Arquivos`** (`/arq/*`), a plataforma inclui 6 aplicativos de negócio completos:
 
 | Aplicativo (`appId`) | Rota Base | Fatias de Backend (`apps/api/src/slices/`) | Finalidade Principal |
 | :--- | :--- | :--- | :--- |
-| **Pessoas** | `/app/pessoas/*` | `pessoas`, `brasilapi` | Cadastro unificado de Clientes, Fornecedores, Colaboradores e Grupos com consulta automática de CNPJ e CEP via BrasilAPI |
+| **Pessoas** | `/pes/*` | `pessoas`, `workspaces` (`members`), `brasilapi` | Cadastro unificado de Clientes, Fornecedores, Colaboradores, **Usuários & RBAC (`/pes/usuarios/*`)** e Grupos com consulta de CNPJ/CEP |
 | **Suprimentos** | `/app/suprimentos/*` | `suprimentos` | Gestão de Materiais, Serviços, Depósitos em 3 níveis (`P1`/`P2`/`P3`), Movimentações, Saldos, Seriais, Inventários e Auditoria de RAM |
 | **Finanças** | `/app/financas/*` | `financas` | Contas Bancárias/Caixas, Plano de Categorias, Centros de Custo, Contas a Pagar, Contas a Receber, Extrato e Fluxo de Caixa |
 | **Atendimento & Chamados** | `/app/tickets/*` | `tickets` | Central de Chamados (Helpdesk), Tarefas de Atendimento, Acionamentos de Campo (RFO), Canais & SLA, Segmentos, Status e Templates |
