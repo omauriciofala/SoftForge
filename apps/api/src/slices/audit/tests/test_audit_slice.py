@@ -312,10 +312,12 @@ async def test_system_incidents_api_rbac(client: AsyncClient, db_session: AsyncS
     assert obs_list_res.status_code == 200
     obs_data = obs_list_res.json()
     assert obs_data["total"] >= 1
-    assert obs_data["latest"] is not None
-    assert "summary_prod" in obs_data["latest"]
-    assert "summary_observe" in obs_data["latest"]
-    assert "summary_dev" in obs_data["latest"]
+    first_report = obs_data["latest"]
+    assert first_report is not None
+    assert first_report["is_resolved"] is False
+    assert "summary_prod" in first_report
+    assert "summary_observe" in first_report
+    assert "summary_dev" in first_report
 
     obs_run_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/observer/run",
@@ -325,7 +327,29 @@ async def test_system_incidents_api_rbac(client: AsyncClient, db_session: AsyncS
     assert obs_run_res.status_code == 201
     run_report = obs_run_res.json()
     assert run_report["trigger_source"] == "manual_ui"
+    assert run_report["is_resolved"] is False
     assert isinstance(run_report["priorities"], list)
+
+    # Verifica que a execução anterior foi automaticamente marcada como resolvida ao rodar a nova observação
+    obs_list_after = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/observer/reports",
+        headers=owner_headers,
+    )
+    assert obs_list_after.status_code == 200
+    after_items = obs_list_after.json()["items"]
+    prev_item = next(r for r in after_items if r["id"] == first_report["id"])
+    assert prev_item["is_resolved"] is True
+    assert prev_item["resolved_at"] is not None
+
+    # 7. Marca manualmente a execução atual como resolvida via endpoint dedicado
+    resolve_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/observer/reports/{run_report['id']}/resolve",
+        headers=owner_headers,
+    )
+    assert resolve_res.status_code == 200
+    resolved_report = resolve_res.json()
+    assert resolved_report["is_resolved"] is True
+    assert resolved_report["resolved_at"] is not None
 
 
 @pytest.mark.asyncio

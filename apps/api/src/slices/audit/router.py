@@ -19,6 +19,7 @@ from src.slices.audit.service import (
     list_audit_logs,
     list_observer_reports,
     list_system_incidents,
+    resolve_observer_report,
     run_observer_scan,
 )
 from src.slices.auth.dependencies import get_current_user
@@ -180,4 +181,34 @@ async def post_workspace_observer_run(
         triggered_by_email=current_user.email,
         trigger_source=trigger_src,
     )
+    return ObserverReportResponse.model_validate(report)
+
+
+@router.post(
+    "/{workspace_id}/observer/reports/{report_id}/resolve",
+    response_model=ObserverReportResponse,
+    summary="Marcar execução do Observador como resolvida",
+    description="Atualiza o status de uma execução do Observador para Resolvido, movendo-a da aba Atuais para Resolvidos.",
+)
+async def post_workspace_observer_report_resolve(
+    workspace_id: uuid.UUID,
+    report_id: uuid.UUID,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.ADMIN)),
+    ],
+) -> ObserverReportResponse:
+    report = await resolve_observer_report(
+        session=session,
+        workspace_id=workspace_id,
+        report_id=report_id,
+        resolved_by_email=current_user.email,
+    )
+    if not report:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Relatório do Observador não encontrado neste workspace.",
+        )
     return ObserverReportResponse.model_validate(report)

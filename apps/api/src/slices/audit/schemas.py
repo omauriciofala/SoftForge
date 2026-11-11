@@ -112,6 +112,9 @@ class ObserverReportResponse(BaseModel):
     summary_dev: str
     priorities: list[ObserverPriorityItem] = Field(default_factory=list)
     snapshot_payload: dict[str, Any] = Field(default_factory=dict)
+    is_resolved: bool = False
+    resolved_at: datetime | None = None
+    resolved_by_email: str | None = None
     created_at: datetime
 
 

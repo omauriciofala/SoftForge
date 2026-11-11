@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import Request
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import AsyncSessionLocal
@@ -664,6 +664,20 @@ async def run_observer_scan(
         "guardrails": guardrails,
     }
 
+    # Ao registrar uma nova execução, arquiva automaticamente todas as execuções anteriores abertas como resolvidas
+    await session.execute(
+        update(ObserverReport)
+        .where(
+            ((ObserverReport.workspace_id == workspace_id) | (ObserverReport.workspace_id.is_(None)))
+            & (ObserverReport.is_resolved.is_(False))
+        )
+        .values(
+            is_resolved=True,
+            resolved_at=now_utc,
+            resolved_by_email=triggered_by_email or "system@softforge.redepronta.com",
+        )
+    )
+
     report = ObserverReport(
         workspace_id=workspace_id,
         triggered_by_user_id=triggered_by_user_id,
@@ -687,11 +701,34 @@ async def run_observer_scan(
         summary_dev=summary_dev,
         priorities=priorities,
         snapshot_payload=snapshot_payload,
+        is_resolved=False,
     )
     session.add(report)
     await session.commit()
     await session.refresh(report)
     return report
+
+
+async def resolve_observer_report(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    report_id: uuid.UUID,
+    resolved_by_email: str | None = None,
+) -> ObserverReport | None:
+    """Marca manualmente uma execução do Observador como resolvida."""
+    q = select(ObserverReport).where(
+        (ObserverReport.id == report_id)
+        & ((ObserverReport.workspace_id == workspace_id) | (ObserverReport.workspace_id.is_(None)))
+    )
+    rep = (await session.execute(q)).scalar_one_or_none()
+    if not rep:
+        return None
+    rep.is_resolved = True
+    rep.resolved_at = datetime.now(UTC)
+    rep.resolved_by_email = resolved_by_email
+    await session.commit()
+    await session.refresh(rep)
+    return rep
 
 
 async def list_observer_reports(

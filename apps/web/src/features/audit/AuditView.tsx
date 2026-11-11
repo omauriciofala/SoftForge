@@ -193,6 +193,9 @@ interface ObserverReport {
   summary_dev: string;
   priorities: ObserverPriorityItem[];
   snapshot_payload: ObserverSnapshotPayload;
+  is_resolved?: boolean;
+  resolved_at?: string | null;
+  resolved_by_email?: string | null;
   created_at: string;
 }
 
@@ -234,6 +237,12 @@ export const AuditView: React.FC = () => {
   const [observerLoading, setObserverLoading] = useState(false);
   const [observerRunning, setObserverRunning] = useState(false);
   const [showContainersDetail, setShowContainersDetail] = useState(false);
+  const [observerHistoryTab, setObserverHistoryTab] = useState<
+    "atuais" | "resolvidos"
+  >("atuais");
+  const [resolvingReportId, setResolvingReportId] = useState<string | null>(
+    null
+  );
 
   // State: Modal Rápido de Criação de Tarefa (/app/agentico/tarefas/todas)
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -319,11 +328,23 @@ export const AuditView: React.FC = () => {
         { trigger_source: "manual_ui" }
       );
       const created = res.data;
+      const resolvedNow = new Date().toISOString();
       setObserverReports((prev) => [
         created,
-        ...prev.filter((r) => r.id !== created.id),
+        ...prev
+          .filter((r) => r.id !== created.id)
+          .map((r) =>
+            r.is_resolved
+              ? r
+              : {
+                  ...r,
+                  is_resolved: true,
+                  resolved_at: r.resolved_at || resolvedNow,
+                }
+          ),
       ]);
       setSelectedReportId(created.id);
+      setObserverHistoryTab("atuais");
     } catch (err) {
       console.error("Erro ao executar observação:", err);
       setActionError("Falha ao executar a varredura do Observador.");
@@ -331,6 +352,29 @@ export const AuditView: React.FC = () => {
       setObserverRunning(false);
     }
   }, [activeWorkspace]);
+
+  const handleResolveObserverReport = useCallback(
+    async (reportId: string) => {
+      if (!activeWorkspace) return;
+      setResolvingReportId(reportId);
+      setActionError(null);
+      try {
+        const res = await AXIOS_INSTANCE.post<ObserverReport>(
+          `/api/v1/workspaces/${activeWorkspace.id}/observer/reports/${reportId}/resolve`
+        );
+        const updated = res.data;
+        setObserverReports((prev) =>
+          prev.map((r) => (r.id === updated.id ? updated : r))
+        );
+      } catch (err) {
+        console.error("Erro ao marcar execução como resolvida:", err);
+        setActionError("Não foi possível marcar a execução como resolvida.");
+      } finally {
+        setResolvingReportId(null);
+      }
+    },
+    [activeWorkspace]
+  );
 
   useEffect(() => {
     if (activeSection === "compliance") {
@@ -356,6 +400,21 @@ export const AuditView: React.FC = () => {
       observerReports[0]
     );
   }, [observerReports, selectedReportId]);
+
+  const currentObserverReports = useMemo(
+    () => observerReports.filter((r) => !r.is_resolved),
+    [observerReports]
+  );
+
+  const resolvedObserverReports = useMemo(
+    () => observerReports.filter((r) => Boolean(r.is_resolved)),
+    [observerReports]
+  );
+
+  const displayedObserverReports =
+    observerHistoryTab === "atuais"
+      ? currentObserverReports
+      : resolvedObserverReports;
 
   // Mapa unificado de incidentes (Produção do snapshot + local do workspace) para clique imediato em qualquer INC-XXXX
   const incidentByCode = useMemo(() => {
@@ -1166,7 +1225,7 @@ export const AuditView: React.FC = () => {
                   {/* Bloco do Relatório Selecionado */}
                   <div className="rounded-lg border border-border overflow-hidden">
                     <div className="px-4 py-2.5 bg-muted/40 border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 font-semibold">
+                      <div className="flex items-center gap-2 font-semibold flex-wrap">
                         <IconRobot size={15} stroke={1.75} className="text-primary" />
                         <span>
                           Observação registrada em{" "}
@@ -1181,6 +1240,11 @@ export const AuditView: React.FC = () => {
                             : ""}
                           )
                         </span>
+                        {activeReport.is_resolved && (
+                          <span className="font-mono text-[10px] font-semibold uppercase text-emerald-600 dark:text-emerald-400">
+                            · RESOLVIDO
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1415,11 +1479,43 @@ export const AuditView: React.FC = () => {
             </CardContent>
           </Card>
 
-          {/* Tabela de Histórico de Observações Persistidas */}
+          {/* Tabela de Histórico de Observações Persistidas (Abas ATUAIS / RESOLVIDOS) */}
           <div className="space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Histórico de Execuções do Observador ({observerReports.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Histórico de Execuções do Observador ({observerReports.length})
+              </h3>
+              <div className="inline-flex items-center rounded-lg border border-border bg-muted/30 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setObserverHistoryTab("atuais")}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                    observerHistoryTab === "atuais"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span>ATUAIS</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    ({currentObserverReports.length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setObserverHistoryTab("resolvidos")}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                    observerHistoryTab === "resolvidos"
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span>RESOLVIDOS</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    ({resolvedObserverReports.length})
+                  </span>
+                </button>
+              </div>
+            </div>
             <DataTableCard tableKey="/auditoria:observador-history">
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
@@ -1436,18 +1532,26 @@ export const AuditView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {observerReports.length === 0 ? (
+                    {displayedObserverReports.length === 0 ? (
                       <tr>
                         <td
                           colSpan={8}
                           className="text-center py-8 text-muted-foreground"
                         >
-                          Nenhuma observação registrada. Clique em Executar acima.
+                          {observerHistoryTab === "atuais"
+                            ? "Nenhuma execução atual pendente. Clique em Executar acima ou consulte a aba RESOLVIDOS."
+                            : "Nenhuma execução resolvida registrada até o momento."}
                         </td>
                       </tr>
                     ) : (
-                      observerReports.map((rep) => {
+                      displayedObserverReports.map((rep) => {
                         const isSelected = activeReport?.id === rep.id;
+                        const originalStatusLabel =
+                          rep.overall_status === "critical"
+                            ? "CRÍTICO"
+                            : rep.overall_status === "warning"
+                            ? "ATENÇÃO"
+                            : "SAUDÁVEL";
                         return (
                           <tr
                             key={rep.id}
@@ -1464,21 +1568,28 @@ export const AuditView: React.FC = () => {
                               {renderTriggerSourceLabel(rep.trigger_source)}
                             </td>
                             <td className="py-3 px-4">
-                              <span
-                                className={`font-mono text-[11px] font-semibold uppercase ${
-                                  rep.overall_status === "critical"
-                                    ? "text-destructive"
-                                    : rep.overall_status === "warning"
-                                    ? "text-amber-600 dark:text-amber-400"
-                                    : "text-emerald-600 dark:text-emerald-400"
-                                }`}
-                              >
-                                {rep.overall_status === "critical"
-                                  ? "CRÍTICO"
-                                  : rep.overall_status === "warning"
-                                  ? "ATENÇÃO"
-                                  : "SAUDÁVEL"}
-                              </span>
+                              {rep.is_resolved ? (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono text-[11px] font-semibold uppercase text-emerald-600 dark:text-emerald-400">
+                                    RESOLVIDO
+                                  </span>
+                                  <span className="text-[10px] text-muted-foreground font-mono">
+                                    (era {originalStatusLabel})
+                                  </span>
+                                </div>
+                              ) : (
+                                <span
+                                  className={`font-mono text-[11px] font-semibold uppercase ${
+                                    rep.overall_status === "critical"
+                                      ? "text-destructive"
+                                      : rep.overall_status === "warning"
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-emerald-600 dark:text-emerald-400"
+                                  }`}
+                                >
+                                  {originalStatusLabel}
+                                </span>
+                              )}
                             </td>
                             <td className="py-3 px-4 font-mono text-muted-foreground">
                               {rep.prod_containers_healthy}/
@@ -1504,14 +1615,34 @@ export const AuditView: React.FC = () => {
                               </span>
                             </td>
                             <td className="py-3 px-4 text-right">
-                              <Button
-                                size="sm"
-                                variant={isSelected ? "default" : "outline"}
-                                onClick={() => setSelectedReportId(rep.id)}
-                                className="h-7 text-xs"
-                              >
-                                {isSelected ? "Visualizando" : "Visualizar"}
-                              </Button>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {!rep.is_resolved && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={resolvingReportId === rep.id}
+                                    onClick={() =>
+                                      void handleResolveObserverReport(rep.id)
+                                    }
+                                    className="h-7 text-xs gap-1"
+                                  >
+                                    <IconCheck
+                                      size={13}
+                                      stroke={2}
+                                      className="text-emerald-600 dark:text-emerald-400"
+                                    />
+                                    Resolver
+                                  </Button>
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant={isSelected ? "default" : "outline"}
+                                  onClick={() => setSelectedReportId(rep.id)}
+                                  className="h-7 text-xs"
+                                >
+                                  {isSelected ? "Visualizando" : "Visualizar"}
+                                </Button>
+                              </div>
                             </td>
                           </tr>
                         );
