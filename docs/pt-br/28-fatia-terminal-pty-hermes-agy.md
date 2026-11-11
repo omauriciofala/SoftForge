@@ -1,6 +1,6 @@
-# 28. Fatia: Terminal Web PTY Persistente (`/terminal` — Hermes & Antigravity CLI)
+# 28. App Agêntico & Terminal Web PTY Persistente (`/app/agentico/*` — Tarefas, Hermes & Antigravity CLI)
 
-> **Módulo Nativo:** `apps/api/src/slices/terminal/` + `apps/web/src/features/terminal/TerminalView.tsx`  
+> **Módulo Nativo:** `apps/api/src/slices/terminal/` + `apps/web/src/features/terminal/TerminalView.tsx` (integrado ao App **`Agêntico`** junto com `dev_tasks` em `/app/agentico/tarefas/todas`)  
 > **Host Daemon (`agy1`):** `/home/mol/Dev/CoreDebian/scripts/softforge-pty-bridge.py` (`softforge-pty-bridge.service` em `172.18.0.1:9129`)  
 > **Emulador Frontend:** `@xterm/xterm` v6.0 + `@xterm/addon-webgl` + `@xterm/addon-fit`
 
@@ -48,5 +48,5 @@ TUIs modernas baseadas em Go/BubbleTea (`agy`) e Node.js (`hermes --tui`) emitem
    - Bloqueio de relatórios de mouse SGR (`SGR_MOUSE_RE`) e de respostas automáticas tardias do `xterm.js` (`TERM_PROBE_REPLY_RE`).
    - Canvas do terminal sempre escuro (`#0b0f17`) para legibilidade perfeita das paletas ANSI 24-bit tanto no Tema Claro quanto no Tema Escuro, com barra de controles compacta (Copiar, Colar, Redesenhar `SIGWINCH` e Tela Cheia).
 4. **Abas Numeradas (`#01`, `#02`...) e Abertura Direta Sem Modal (`+ Nova Aba`):**
-   - Cada Agente/Terminal na Sidebar (`/app/terminal/agy`, `/app/terminal/hermes`, `/app/terminal/console`) possui seu cabeçalho fixo à esquerda da barra de abas e exibe as abas abertas exclusivamente com numeração sequencial de 2 dígitos (`#01`, `#02`, `#03`...).
+   - Cada Agente/Terminal na Sidebar do App `Agêntico` (`/app/agentico/agy`, `/app/agentico/hermes`, `/app/agentico/console`) possui seu cabeçalho fixo à esquerda da barra de abas e exibe as abas abertas exclusivamente com numeração sequencial de 2 dígitos (`#01`, `#02`, `#03`...).
    - Clicar em **`+ Nova Aba`** abre instantaneamente uma nova sessão do respectivo Agente ou Console selecionado na Sidebar, sem abrir modal redundante de escolha de perfil ou diretório, utilizando o `default_cwd` configurado na engrenagem da fatia (`SliceSettingsDrawer`).
