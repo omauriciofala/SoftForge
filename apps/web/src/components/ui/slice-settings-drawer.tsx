@@ -1063,7 +1063,12 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   )
     .trim()
     .replace(/\/+$/, "");
-  const resolvedWorkspaceRepoPath = `${resolvedServerRepoPath}/workspaces/${activeWorkspace.id}`;
+  const resolvedWorkspaceSlug = String(
+    activeWorkspace.slug || activeWorkspace.id.slice(0, 8)
+  )
+    .trim()
+    .toLowerCase();
+  const resolvedWorkspaceRepoPath = `${resolvedServerRepoPath}/ws/${resolvedWorkspaceSlug}`;
 
   const handleCopyServerPath = async (value: string, label: string) => {
     try {
