@@ -23,7 +23,7 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
+import { parseAppRouteSegments, type FeatureMetadata, type SubNavGroup } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
@@ -181,11 +181,8 @@ export const DevTasksView: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Filtro de Status controlado pela Sub-Sidebar esquerda (<SecondarySidebar />) via URL
-  // Suporta tanto /app/agentico/tarefas/<status> (segments[3]) quanto o fallback legado /tarefas/<status> (segments[1])
-  const activeSubRoute =
-    segments[0] === "app" || segments[0] === "apps"
-      ? segments[3] || "todas"
-      : segments[1] || "todas";
+  // Suporta /ia/tarefas/<status>, /app/agentico/tarefas/<status> e /tarefas/<status>
+  const activeSubRoute = parseAppRouteSegments(segments).subSegment || "todas";
   const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
 
   // Filtros e Paginação Canônica
@@ -342,7 +339,7 @@ export const DevTasksView: React.FC = () => {
     setTypeFilter("");
     setSearchQuery("");
     if (statusTab !== "all") {
-      navigate("/app/agentico/tarefas/todas");
+      navigate("/ia/tarefas/todas");
     }
   };
 

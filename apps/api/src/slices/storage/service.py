@@ -61,7 +61,7 @@ from src.slices.storage.schemas import (
     StoredFileResponse,
     StoredFileUpdateRequest,
 )
-from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
 
 TEXT_EDITABLE_EXTENSIONS = {
     ".txt",
@@ -199,8 +199,136 @@ def save_bytes(storage_path: str, data: bytes) -> None:
     target.write_bytes(data)
 
 
+_STORAGE_PREFIX_RE = re.compile(
+    r"^(?:[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|[0-9a-fA-F]{8})_"
+)
+
+
+def _strip_storage_prefix(basename: str) -> str:
+    """Remove prefixo UUID legado (36 chars) ou prefixo curto (8 chars) do nome físico no disco."""
+    return _STORAGE_PREFIX_RE.sub("", basename)
+
+
+async def _resolve_workspace_storage_segment(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> str:
+    """Retorna o segmento curto e legível `ws/<slug>` para o workspace (fallback `ws/<8chars>`)."""
+    raw_slug = await session.scalar(
+        select(Workspace.slug).where(Workspace.id == workspace_id)
+    )
+    if raw_slug and str(raw_slug).strip():
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "-", str(raw_slug).strip().lower()).strip("-")
+        if safe_slug:
+            return f"ws/{safe_slug}"
+    return f"ws/{workspace_id.hex[:8]}"
+
+
+_STORAGE_ENTITY_SHORT_SLUGS: dict[str, str] = {
+    "projects": "proj",
+    "project": "proj",
+    "dev_tasks": "ia",
+    "dev_task": "ia",
+    "knowledge": "rag",
+    "knowledge_document": "rag",
+    "tickets": "tkt",
+    "ticket": "tkt",
+    "suprimentos": "sup",
+    "financas": "fin",
+    "pessoas": "pes",
+    "person": "pes",
+    "whatsapp": "crm",
+    "conversa": "crm",
+    "tenant_branding": "empresa",
+    "general": "geral",
+}
+
+_STORAGE_SCOPE_SHORT_SLUGS: dict[str, str] = {
+    "personal": "meus",
+    "shared": "rede",
+    "module": "mod",
+}
+
+
+def _shorten_storage_folder_segment(effective_scope: str, entity_type: str | None) -> str:
+    """Converte escopo ou entity_type em subpasta curta canônica no disco (`meus`, `rede`, `sup`, `fin`, etc.)."""
+    if entity_type and entity_type.strip():
+        et = entity_type.strip().lower()
+        if et in _STORAGE_ENTITY_SHORT_SLUGS:
+            return _STORAGE_ENTITY_SHORT_SLUGS[et]
+        if et.startswith("tickets"):
+            return "tkt"
+        if et.startswith("suprimentos"):
+            return "sup"
+        if et.startswith("financas"):
+            return "fin"
+        if et.startswith("conversa"):
+            return "crm"
+        cleaned = re.sub(r"[^a-z0-9_-]", "", sanitize_filename(et).lower())[:12]
+        return cleaned or "mod"
+
+    sc = (effective_scope or "shared").strip().lower()
+    if sc in _STORAGE_SCOPE_SHORT_SLUGS:
+        return _STORAGE_SCOPE_SHORT_SLUGS[sc]
+    cleaned_sc = re.sub(r"[^a-z0-9_-]", "", sanitize_filename(sc).lower())[:12]
+    return cleaned_sc or "rede"
+
+
+def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> bytes | None:
+    """Procura e restaura automaticamente no caminho esperado caso uma cópia íntegra exista em /var/repo/."""
+    basename = target.name
+    if not basename:
+        return None
+    suffix_name = _strip_storage_prefix(basename) or basename
+
+    candidate_roots: list[Path] = []
+    env_fallbacks = os.environ.get("STORAGE_FALLBACK_DIRS", "").strip()
+    if env_fallbacks:
+        for raw_dir in env_fallbacks.split(os.pathsep):
+            if raw_dir.strip():
+                candidate_roots.append(Path(raw_dir.strip()))
+
+    candidate_roots.extend(
+        [
+            get_local_storage_root(),
+            Path("/var/repo/softforge.redepronta.com/uploads"),
+            Path("/var/repo/dev-softforge.redepronta.com/uploads"),
+        ]
+    )
+
+    seen_roots: set[str] = set()
+    for cand_root in candidate_roots:
+        try:
+            resolved_cand = cand_root.resolve()
+        except Exception:
+            continue
+        root_key = str(resolved_cand)
+        if root_key in seen_roots or not resolved_cand.is_dir():
+            continue
+        seen_roots.add(root_key)
+
+        direct = resolved_cand / storage_path
+        if direct.is_file() and direct != target and direct.stat().st_size > 0:
+            data = direct.read_bytes()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            return data
+
+        for pattern in (basename, f"*_{suffix_name}"):
+            try:
+                for match in resolved_cand.rglob(pattern):
+                    if match.is_file() and match != target and match.stat().st_size > 0:
+                        data = match.read_bytes()
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(data)
+                        return data
+            except Exception:
+                continue
+    return None
+
+
 def read_bytes(storage_path: str) -> bytes:
-    """Lê os bytes do arquivo a partir do storage."""
+    """Lê os bytes do arquivo a partir do storage (com auto-recuperação a partir de /var/repo/ quando aplicável)."""
     root = get_local_storage_root()
     target = (root / storage_path).resolve()
     if not target.is_relative_to(root):
@@ -209,6 +337,9 @@ def read_bytes(storage_path: str) -> bytes:
             status_code=400,
         )
     if not target.exists():
+        healed = _try_self_heal_missing_storage_file(storage_path, target)
+        if healed is not None:
+            return healed
         raise NotFoundException(message="Arquivo físico não encontrado no storage.")
     return target.read_bytes()
 
@@ -647,8 +778,9 @@ async def upload_workspace_file(
     file_id = uuid.uuid4()
     file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
     clean_name = sanitize_filename(filename)
-    folder_segment = sanitize_filename(entity_type) if entity_type else effective_scope
-    storage_path = f"workspaces/{workspace_id}/{folder_segment}/{file_id}_{clean_name}"
+    folder_segment = _shorten_storage_folder_segment(effective_scope, entity_type)
+    ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
+    storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
 
     save_bytes(storage_path, data)
     checksum = compute_sha256(data)
@@ -727,7 +859,7 @@ async def upload_user_avatar(
     file_id = uuid.uuid4()
     file_code = await generate_unique_file_code(session, workspace_id=None, file_id=file_id)
     clean_name = sanitize_filename(filename)
-    storage_path = f"avatars/{user.id}/{file_id}_{clean_name}"
+    storage_path = f"avatars/{user.id.hex[:8]}/{file_id.hex[:8]}_{clean_name}"
 
     save_bytes(storage_path, data)
     checksum = compute_sha256(data)
@@ -1715,7 +1847,8 @@ async def get_storage_explorer(
         else "/var/repo/softforge.redepronta.com/uploads"
     )
     host_repo_path = (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")
-    workspace_repo_path = f"{host_repo_path}/workspaces/{workspace_id}"
+    ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
+    workspace_repo_path = f"{host_repo_path}/{ws_segment}"
 
     stats = StorageExplorerStats(
         personal_bytes=personal_bytes,

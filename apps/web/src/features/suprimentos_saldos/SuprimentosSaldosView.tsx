@@ -159,7 +159,7 @@ export function SuprimentosSaldosView() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => navigate("/app/suprimentos/materiais")}
+              onClick={() => navigate("/sup/itens")}
             >
               <IconPackages size={15} />
               <span>Catálogo de Materiais</span>
@@ -167,7 +167,7 @@ export function SuprimentosSaldosView() {
             <Button
               type="button"
               size="sm"
-              onClick={() => navigate("/app/suprimentos/movimentacoes")}
+              onClick={() => navigate("/sup/mov")}
             >
               <IconPlus size={15} />
               <span>Nova Movimentação</span>
@@ -288,7 +288,7 @@ export function SuprimentosSaldosView() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => navigate("/app/suprimentos/depositos")}
+                  onClick={() => navigate("/sup/depositos")}
                 >
                   <IconBuildingWarehouse size={15} />
                   <span>Cadastrar Depósito</span>
@@ -296,7 +296,7 @@ export function SuprimentosSaldosView() {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => navigate("/app/suprimentos/materiais")}
+                  onClick={() => navigate("/sup/itens")}
                 >
                   <IconPlus size={15} />
                   <span>Cadastrar Material</span>
@@ -338,14 +338,14 @@ export function SuprimentosSaldosView() {
                           </ActionMenuItem>
                           <ActionMenuItem
                             icon={<IconArrowsLeftRight size={14} />}
-                            onClick={() => navigate("/app/suprimentos/movimentacoes")}
+                            onClick={() => navigate("/sup/mov")}
                           >
                             Ver Movimentações
                           </ActionMenuItem>
                           {row.has_serial_number && (
                             <ActionMenuItem
                               icon={<IconBarcode size={14} />}
-                              onClick={() => navigate("/app/suprimentos/seriais")}
+                              onClick={() => navigate("/sup/seriais")}
                             >
                               Ver Seriais
                             </ActionMenuItem>

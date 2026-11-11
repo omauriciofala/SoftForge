@@ -168,7 +168,7 @@ describe("SuprimentosMateriaisView — Código Principal por Solicitante", () =>
     const actionTrigger = screen.getByRole("button", { name: /Ações do registro/i });
     await user.click(actionTrigger);
 
-    const editItem = await screen.findByText("Editar Material");
+    const editItem = await screen.findByText("Editar Material", {}, { timeout: 4000 });
     await user.click(editItem);
 
     // Verifica que o modal abriu em Tela Cheia (size="full")

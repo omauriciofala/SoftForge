@@ -143,9 +143,10 @@ async def refresh(
         else request.cookies.get("access_token")
     )
     if access_candidate:
+        import uuid as _uuid
+
         from src.core.security import decode_token
         from src.slices.auth.service import get_user_by_id
-        import uuid as _uuid
 
         try:
             payload = decode_token(access_candidate)

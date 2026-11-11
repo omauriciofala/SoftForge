@@ -7,6 +7,19 @@ import zlib
 import pytest
 from httpx import AsyncClient
 
+from src.config import settings
+
+
+@pytest.fixture(autouse=True)
+def _isolate_storage_local_dir(
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Isola STORAGE_LOCAL_DIR em tmp_path para nunca poluir /var/repo/ durante o pytest."""
+    isolated = tmp_path / "isolated_uploads"
+    isolated.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated))
+
 
 def _make_png(width: int, height: int, rgb: tuple[int, int, int] = (37, 99, 235)) -> bytes:
     """Gera um PNG válido em memória com as dimensões solicitadas."""
@@ -39,14 +52,15 @@ async def test_storage_upload_download_and_delete_flow(client: AsyncClient) -> N
     )
     headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
+    ws_slug = f"storage-ws-{uuid.uuid4().hex[:6]}"
     ws_resp = await client.post(
         "/api/v1/workspaces",
-        json={"name": "Storage Workspace", "slug": f"storage-ws-{uuid.uuid4().hex[:6]}"},
+        json={"name": "Storage Workspace", "slug": ws_slug},
         headers=headers,
     )
     workspace_id = ws_resp.json()["id"]
 
-    # 2. Upload de arquivo binário / texto
+    # 2. Upload de arquivo binário / texto (deve usar caminho curto ws/<slug>/rede/<8chars>_<nome>)
     file_bytes = b"SoftForge AI Framework - Storage Vertical Slice Content"
     upload_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/storage/upload",
@@ -60,6 +74,21 @@ async def test_storage_upload_download_and_delete_flow(client: AsyncClient) -> N
     assert "download_url" in file_data
     assert file_data["checksum_sha256"] is not None
     file_id = file_data["id"]
+    short_file_id = file_id.replace("-", "")[:8].lower()
+    assert file_data["host_file_path"].endswith(
+        f"/ws/{ws_slug}/rede/{short_file_id}_relatorio_arquitetura.txt"
+    )
+    assert f"/workspaces/{workspace_id}/" not in file_data["host_file_path"]
+
+    # 2b. Alteração do slug do workspace via PATCH realoca o caminho físico para ws/<novo_slug>/rede/...
+    new_slug = f"rdp-{uuid.uuid4().hex[:4]}"
+    patch_ws = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}",
+        json={"slug": new_slug},
+        headers=headers,
+    )
+    assert patch_ws.status_code == 200
+    assert patch_ws.json()["slug"] == new_slug
 
     # 3. Listagem de arquivos do workspace
     list_resp = await client.get(
@@ -884,6 +913,44 @@ async def test_storage_server_repo_explorer_and_crud_operations(
         headers=headers,
     )
     assert del_resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_storage_read_bytes_self_healing_from_fallback_repo(
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que read_bytes auto-recupera arquivos ausentes no diretório primário quando existe cópia íntegra em STORAGE_FALLBACK_DIRS."""
+    from src.config import settings
+    from src.slices.storage.service import get_local_storage_root, read_bytes
+
+    primary_dir = tmp_path / "primary_uploads"
+    fallback_dir = tmp_path / "fallback_repo_uploads"
+    primary_dir.mkdir(parents=True, exist_ok=True)
+    fallback_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(primary_dir))
+    monkeypatch.setenv("STORAGE_FALLBACK_DIRS", str(fallback_dir))
+
+    sample_bytes = _make_sample_xlsx_bytes()
+    fallback_file = (
+        fallback_dir
+        / "workspaces/ws-other/personal/b15358a0-a2cd-4643-9517-c7f2ed74f011_CONTAGEM_INVENTARIO_B2B.xlsx"
+    )
+    fallback_file.parent.mkdir(parents=True, exist_ok=True)
+    fallback_file.write_bytes(sample_bytes)
+
+    missing_rel = (
+        "ws/rdp/meus/e8860d43_CONTAGEM_INVENTARIO_B2B.xlsx"
+    )
+    expected_primary_path = get_local_storage_root() / missing_rel
+    assert not expected_primary_path.exists()
+
+    recovered = read_bytes(missing_rel)
+    assert recovered == sample_bytes
+    assert expected_primary_path.exists()
+    assert expected_primary_path.read_bytes() == sample_bytes
+
 
 
 

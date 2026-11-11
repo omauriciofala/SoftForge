@@ -34,6 +34,7 @@ from src.slices.workspaces.schemas import (
     WorkspaceSliceConfigResponse,
     WorkspaceSliceSettingsResponse,
     WorkspaceSliceSettingsUpdate,
+    WorkspaceUpdate,
 )
 
 KNOWN_SLICES: list[str] = [
@@ -338,6 +339,105 @@ async def get_workspace(
     if not ws:
         raise NotFoundException(message="Workspace não encontrado")
     return ws
+
+
+async def update_workspace(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: WorkspaceUpdate,
+) -> Workspace:
+    ws = await get_workspace(session, workspace_id)
+
+    if req.name is not None and req.name.strip():
+        ws.name = req.name.strip()
+
+    if req.slug is not None and req.slug.strip():
+        new_slug = slugify(req.slug.strip())
+        if len(new_slug) < 2:
+            raise AppException(
+                message="Slug do workspace deve ter ao menos 2 caracteres.",
+                status_code=400,
+                code="INVALID_WORKSPACE_SLUG",
+            )
+        if new_slug != ws.slug:
+            existing = await session.execute(
+                select(Workspace).where(
+                    Workspace.slug == new_slug,
+                    Workspace.id != workspace_id,
+                )
+            )
+            if existing.scalar_one_or_none():
+                raise AppException(
+                    message=f"Já existe outro workspace utilizando o slug '{new_slug}'.",
+                    status_code=409,
+                    code="WORKSPACE_SLUG_ALREADY_EXISTS",
+                )
+            old_slug = ws.slug
+            ws.slug = new_slug
+            await _relocate_workspace_storage_on_slug_change(
+                session=session,
+                workspace_id=workspace_id,
+                old_slug=old_slug,
+                new_slug=new_slug,
+            )
+
+    session.add(ws)
+    await session.commit()
+    await session.refresh(ws)
+    return ws
+
+
+async def _relocate_workspace_storage_on_slug_change(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    old_slug: str,
+    new_slug: str,
+) -> None:
+    """Move arquivos físicos e caminhos em `stored_files` de `ws/<old_slug>/` para `ws/<new_slug>/`."""
+    import shutil
+
+    from src.slices.storage.models import StoredFile
+    from src.slices.storage.service import get_local_storage_root
+
+    old_prefix = f"ws/{old_slug}/"
+    new_prefix = f"ws/{new_slug}/"
+    root = get_local_storage_root()
+
+    res = await session.execute(
+        select(StoredFile).where(StoredFile.workspace_id == workspace_id)
+    )
+    for sf in res.scalars().all():
+        if sf.storage_path and sf.storage_path.startswith(old_prefix):
+            old_rel = sf.storage_path
+            new_rel = new_prefix + old_rel[len(old_prefix) :]
+            try:
+                src = (root / old_rel).resolve()
+                dst = (root / new_rel).resolve()
+                if src.is_relative_to(root) and dst.is_relative_to(root) and src.is_file():
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    if not dst.exists():
+                        shutil.move(str(src), str(dst))
+                    else:
+                        src.unlink()
+            except Exception:
+                pass
+            sf.storage_path = new_rel
+            if sf.thumbnail_path and sf.thumbnail_path.startswith(old_prefix):
+                old_th = sf.thumbnail_path
+                new_th = new_prefix + old_th[len(old_prefix) :]
+                try:
+                    src_t = (root / old_th).resolve()
+                    dst_t = (root / new_th).resolve()
+                    if src_t.is_relative_to(root) and dst_t.is_relative_to(root) and src_t.is_file():
+                        dst_t.parent.mkdir(parents=True, exist_ok=True)
+                        if not dst_t.exists():
+                            shutil.move(str(src_t), str(dst_t))
+                        else:
+                            src_t.unlink()
+                except Exception:
+                    pass
+                sf.thumbnail_path = new_th
+            session.add(sf)
 
 
 async def list_workspace_members(

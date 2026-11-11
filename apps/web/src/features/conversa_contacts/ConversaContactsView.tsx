@@ -188,7 +188,7 @@ export const ConversaContactsView: React.FC = () => {
           channel: contact.channel,
         }
       );
-      navigate("/app/conversa/caixa-de-entrada");
+      navigate("/crm/inbox");
     } catch (err) {
       console.error("Erro ao abrir conversa para o contato:", err);
     }

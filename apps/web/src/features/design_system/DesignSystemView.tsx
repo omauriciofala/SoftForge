@@ -13,7 +13,11 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
-import { getRegisteredFeatures, type FeatureMetadata } from "@/features/registry";
+import {
+  getFeatureBasePath,
+  getRegisteredFeatures,
+  type FeatureMetadata,
+} from "@/features/registry";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
@@ -344,7 +348,7 @@ export const DesignSystemView: React.FC = () => {
 
   useEffect(() => {
     if (!segments[1] || segments[1] !== activeSection.id) {
-      navigate(`/design-system/${activeSection.id}`, { replace: true });
+      navigate(`/design/${activeSection.id}`, { replace: true });
     }
   }, [segments, activeSection.id, navigate]);
 
@@ -543,7 +547,7 @@ export const DesignSystemView: React.FC = () => {
 
               <WireframeBlueprintSection
                 showOpenDedicatedButton={true}
-                onOpenDedicated={() => navigate("/design-system/wireframe")}
+                onOpenDedicated={() => navigate("/design/wireframe")}
               />
 
               <DesignMdDocumentBox
@@ -1803,7 +1807,7 @@ export const DesignSystemView: React.FC = () => {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => navigate(`/${feat.slug}`)}
+                              onClick={() => navigate(getFeatureBasePath(feat))}
                               className="h-7 px-2.5 text-[11px] gap-1"
                             >
                               <span>Abrir</span>
