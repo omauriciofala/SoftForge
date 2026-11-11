@@ -32,8 +32,8 @@ interface TableRegistryEntry {
 
 const registry = new Map<string, TableRegistryEntry>();
 
-const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
-  "/design-system/tabelas-grids": [
+const DEFAULT_ROUTE_COLUMNS_BASE: Record<string, TableColumnConfig[]> = {
+  "/design/tabelas-grids": [
     { id: "acoes", label: "Ações", visible: true, locked: true },
     { id: "protocolo", label: "Protocolo", visible: true },
     { id: "lpu", label: "LPU", visible: true },
@@ -43,7 +43,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "valor", label: "Valor", visible: true },
     { id: "status", label: "Status", visible: true },
   ],
-  "/app/suprimentos/materiais": [
+  "/sup/itens": [
     { id: "acoes", label: "Ações", visible: true, locked: true },
     { id: "codigo-sku", label: "Código SKU", visible: true },
     { id: "cod-solicitante", label: "Cód. Solicitante", visible: true },
@@ -54,7 +54,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "custo-unit", label: "Custo Unit.", visible: true },
     { id: "saldo-atual", label: "Saldo Atual", visible: true },
   ],
-  "/app/pessoas/todas": [
+  "/pes/todas": [
     { id: "id", label: "ID", visible: true },
     { id: "nome-razao-social", label: "Nome / Razão Social", visible: true },
     { id: "cpf-cnpj", label: "CPF / CNPJ", visible: true },
@@ -64,7 +64,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "status", label: "Status", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/tickets/chamados": [
+  "/tkt/chamados": [
     { id: "acoes", label: "Ações", visible: true, locked: true },
     { id: "protocolo", label: "Protocolo", visible: true },
     { id: "chamado-facilidade", label: "Chamado & Facilidade", visible: true },
@@ -75,7 +75,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "vinculos-360", label: "Vínculos 360°", visible: true },
     { id: "prazo-sla", label: "Prazo SLA", visible: true },
   ],
-  "/app/financas/fluxo-de-caixa": [
+  "/fin/fluxo": [
     { id: "data", label: "Data", visible: true },
     { id: "regime-status", label: "Regime / Status", visible: true },
     { id: "descricao-codigo", label: "Descrição & Código", visible: true },
@@ -85,7 +85,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "valor-r", label: "Valor (R$)", visible: true },
     { id: "saldo-acumulado", label: "Saldo Acumulado", visible: true },
   ],
-  "/app/financas/extrato": [
+  "/fin/extrato": [
     { id: "data-da-baixa", label: "Data da Baixa", visible: true },
     { id: "conta-carteira", label: "Conta / Carteira", visible: true },
     { id: "historico-documento", label: "Histórico & Documento", visible: true },
@@ -95,7 +95,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "saldo-apos-mov", label: "Saldo Após Mov.", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/financas/contas-a-pagar": [
+  "/fin/pagar": [
     { id: "vencimento", label: "Vencimento", visible: true },
     { id: "descricao-codigo", label: "Descrição & Código", visible: true },
     { id: "fornecedor", label: "Fornecedor", visible: true },
@@ -106,7 +106,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "situacao", label: "Situação", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/financas/contas-a-receber": [
+  "/fin/receber": [
     { id: "vencimento", label: "Vencimento", visible: true },
     { id: "descricao-codigo", label: "Descrição & Código", visible: true },
     { id: "cliente", label: "Cliente", visible: true },
@@ -117,7 +117,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "situacao", label: "Situação", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/inicio": [
+  "/arq/inicio": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
@@ -126,7 +126,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/meus-arquivos": [
+  "/arq/meus": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
@@ -135,7 +135,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/compartilhados": [
+  "/arq/rede": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
@@ -144,7 +144,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/modulos": [
+  "/arq/modulos": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
@@ -153,7 +153,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/repo": [
+  "/arq/repo": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
@@ -162,7 +162,7 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/lixeira": [
+  "/arq/lixo": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
@@ -171,13 +171,32 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/app/arquivos/links": [
+  "/arq/links": [
     { id: "item-compartilhado", label: "Item Compartilhado", visible: true },
     { id: "protecao", label: "Proteção", visible: true },
     { id: "downloads", label: "Downloads", visible: true },
     { id: "expira-em", label: "Expira em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
+};
+
+const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
+  ...DEFAULT_ROUTE_COLUMNS_BASE,
+  "/design-system/tabelas-grids": DEFAULT_ROUTE_COLUMNS_BASE["/design/tabelas-grids"],
+  "/app/suprimentos/materiais": DEFAULT_ROUTE_COLUMNS_BASE["/sup/itens"],
+  "/app/pessoas/todas": DEFAULT_ROUTE_COLUMNS_BASE["/pes/todas"],
+  "/app/tickets/chamados": DEFAULT_ROUTE_COLUMNS_BASE["/tkt/chamados"],
+  "/app/financas/fluxo-de-caixa": DEFAULT_ROUTE_COLUMNS_BASE["/fin/fluxo"],
+  "/app/financas/extrato": DEFAULT_ROUTE_COLUMNS_BASE["/fin/extrato"],
+  "/app/financas/contas-a-pagar": DEFAULT_ROUTE_COLUMNS_BASE["/fin/pagar"],
+  "/app/financas/contas-a-receber": DEFAULT_ROUTE_COLUMNS_BASE["/fin/receber"],
+  "/app/arquivos/inicio": DEFAULT_ROUTE_COLUMNS_BASE["/arq/inicio"],
+  "/app/arquivos/meus-arquivos": DEFAULT_ROUTE_COLUMNS_BASE["/arq/meus"],
+  "/app/arquivos/compartilhados": DEFAULT_ROUTE_COLUMNS_BASE["/arq/rede"],
+  "/app/arquivos/modulos": DEFAULT_ROUTE_COLUMNS_BASE["/arq/modulos"],
+  "/app/arquivos/repo": DEFAULT_ROUTE_COLUMNS_BASE["/arq/repo"],
+  "/app/arquivos/lixeira": DEFAULT_ROUTE_COLUMNS_BASE["/arq/lixo"],
+  "/app/arquivos/links": DEFAULT_ROUTE_COLUMNS_BASE["/arq/links"],
 };
 
 let currentUserId: string | null = null;

@@ -1,7 +1,11 @@
 import * as React from "react";
 import { IconPlus, IconSearch, IconSettings } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
-import { getFeatureBasePath, resolveFeatureBySlug } from "@/features/registry";
+import {
+  getFeatureBasePath,
+  parseAppRouteSegments,
+  resolveFeatureBySlug,
+} from "@/features/registry";
 import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
@@ -50,15 +54,16 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const { segments } = useRouter();
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
 
-  const isAppPrefixed =
-    (segments[0]?.toLowerCase() === "app" || segments[0]?.toLowerCase() === "apps") &&
-    segments.length >= 2;
-  const routeAppSlug = isAppPrefixed ? segments[1] : undefined;
-  const routeSliceSegment = isAppPrefixed ? segments[2] : segments[0];
+  const parsedSegments = React.useMemo(
+    () => parseAppRouteSegments(segments),
+    [segments]
+  );
+  const routeAppId = parsedSegments.matchedApp?.id;
+  const routeSliceSegment = parsedSegments.sliceSegment;
 
   const resolvedFeature = React.useMemo(
-    () => resolveFeatureBySlug(sliceId || routeSliceSegment, undefined, routeAppSlug),
-    [sliceId, routeSliceSegment, routeAppSlug]
+    () => resolveFeatureBySlug(sliceId || routeSliceSegment, undefined, routeAppId),
+    [sliceId, routeSliceSegment, routeAppId]
   );
 
   const effectiveSliceId =

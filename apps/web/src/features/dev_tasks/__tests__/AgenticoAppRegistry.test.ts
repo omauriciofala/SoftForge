@@ -4,35 +4,38 @@ import {
   getFeatureBasePath,
   getRegisteredApps,
   getRegisteredFeatures,
+  parseAppRouteSegments,
   resolveAppBySlug,
   resolveFeatureBySlug,
 } from "../../registry";
 import { writeSessionAppTabs } from "@/core/router";
 
-describe("App Agêntico — Catálogo, Sidebar e Compatibilidade de Rotas Legadas", () => {
-  it("resolve metadados canônicos do App Agêntico tanto por 'agentico' quanto pelo alias legado 'terminal'", () => {
+describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas Legadas", () => {
+  it("resolve metadados canônicos do App Agêntico (slug curto 'ia') tanto por 'agentico' quanto por 'terminal'", () => {
     const canonical = getAppMetadata("agentico");
     const legacy = getAppMetadata("terminal");
 
     expect(canonical.id).toBe("agentico");
-    expect(canonical.slug).toBe("agentico");
+    expect(canonical.slug).toBe("ia");
     expect(canonical.label).toBe("Agêntico");
     expect(canonical.subtitle).toBe("Tarefas Autônomas, Agentes IA & Terminais");
     expect(legacy).toEqual(canonical);
   });
 
-  it("posiciona Tarefas como 1ª tela padrão do App Agêntico (/app/agentico/tarefas/todas) e remove dev_tasks do Core", () => {
+  it("posiciona Tarefas como 1ª tela padrão do App Agêntico (/ia/tarefas/todas) e remove dev_tasks do Core", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
 
-    const agenticoBySlug = resolveAppBySlug("agentico", apps);
+    const agenticoByShortSlug = resolveAppBySlug("ia", apps);
+    const agenticoByLegacySlug = resolveAppBySlug("agentico", apps);
     const agenticoByLegacyAlias = resolveAppBySlug("terminal", apps);
 
-    expect(agenticoBySlug).toBeDefined();
+    expect(agenticoByShortSlug).toBeDefined();
+    expect(agenticoByLegacySlug?.id).toBe("agentico");
     expect(agenticoByLegacyAlias?.id).toBe("agentico");
-    expect(agenticoBySlug?.defaultPath).toBe("/app/agentico/tarefas/todas");
+    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/tarefas/todas");
 
-    const sidebarIds = (agenticoBySlug?.features || [])
+    const sidebarIds = (agenticoByShortSlug?.features || [])
       .filter((f) => f.showInSidebar !== false)
       .map((f) => f.id);
 
@@ -49,30 +52,50 @@ describe("App Agêntico — Catálogo, Sidebar e Compatibilidade de Rotas Legada
     expect(coreApp?.features.some((f) => f.id === "dev_tasks")).toBe(false);
   });
 
-  it("resolve rotas legadas /tarefas/* e /app/terminal/* para os caminhos canônicos de /app/agentico/*", () => {
+  it("resolve rotas curtas /ia/* e rotas legadas /app/agentico/*, /app/arquivos/* e /tarefas/*", () => {
     const features = getRegisteredFeatures();
+    const apps = getRegisteredApps(features);
+
     const devTasks = resolveFeatureBySlug("tarefas", features);
     expect(devTasks?.id).toBe("dev_tasks");
     expect(devTasks?.appId).toBe("agentico");
-    expect(getFeatureBasePath(devTasks!, "todas")).toBe("/app/agentico/tarefas/todas");
+    expect(getFeatureBasePath(devTasks!, "todas")).toBe("/ia/tarefas/todas");
 
     const agySlice = resolveFeatureBySlug("agy", features, "agentico");
     expect(agySlice?.id).toBe("terminal_agy");
-    expect(getFeatureBasePath(agySlice!)).toBe("/app/agentico/agy");
+    expect(getFeatureBasePath(agySlice!)).toBe("/ia/agy");
+
+    const cmdSlice = resolveFeatureBySlug("comandos", features, "agentico");
+    expect(cmdSlice?.id).toBe("terminal_comandos");
+    expect(cmdSlice?.slug).toBe("cmd");
+    expect(getFeatureBasePath(cmdSlice!)).toBe("/ia/cmd");
+
+    const parsedShort = parseAppRouteSegments(["arq", "meus"], apps);
+    expect(parsedShort.isAppRoute).toBe(true);
+    expect(parsedShort.matchedApp?.id).toBe("arquivos");
+    expect(parsedShort.sliceSegment).toBe("meus");
+
+    const parsedLegacy = parseAppRouteSegments(["app", "arquivos", "meus-arquivos"], apps);
+    expect(parsedLegacy.isAppRoute).toBe(true);
+    expect(parsedLegacy.isLegacyAppPrefix).toBe(true);
+    expect(parsedLegacy.matchedApp?.id).toBe("arquivos");
+    expect(parsedLegacy.sliceSegment).toBe("meus-arquivos");
   });
 
-  it("migra automaticamente abas de sessão legadas (app_id: terminal e last_path: /tarefas/*)", () => {
+  it("migra automaticamente abas de sessão legadas (/app/terminal/*, /app/arquivos/* e /tarefas/*)", () => {
     const normalized = writeSessionAppTabs(
       [
         { app_id: "terminal", last_path: "/app/terminal/agy" },
         { app_id: "core", last_path: "/tarefas/todas" },
+        { app_id: "arquivos", last_path: "/app/arquivos/meus-arquivos" },
       ],
       false
     );
 
     expect(normalized).toEqual([
-      { app_id: "agentico", last_path: "/app/agentico/agy" },
-      { app_id: "core", last_path: "/projetos" },
+      { app_id: "agentico", last_path: "/ia/agy" },
+      { app_id: "core", last_path: "/proj" },
+      { app_id: "arquivos", last_path: "/arq/meus-arquivos" },
     ]);
 
     const normalizedDirectTasks = writeSessionAppTabs(
@@ -81,7 +104,7 @@ describe("App Agêntico — Catálogo, Sidebar e Compatibilidade de Rotas Legada
     );
 
     expect(normalizedDirectTasks).toEqual([
-      { app_id: "agentico", last_path: "/app/agentico/tarefas/in_progress" },
+      { app_id: "agentico", last_path: "/ia/tarefas/in_progress" },
     ]);
   });
 });

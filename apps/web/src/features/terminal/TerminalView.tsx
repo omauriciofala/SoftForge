@@ -41,7 +41,7 @@ import {
 } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
-import type { FeatureMetadata } from "@/features/registry";
+import { parseAppRouteSegments, type FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -276,13 +276,7 @@ export function compactPromptForTokenEconomy(raw: string): {
 }
 
 function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
-  const first = segments[0]?.toLowerCase();
-  const raw =
-    first === "app" || first === "apps"
-      ? segments[2]?.toLowerCase() || "console"
-      : first === "terminal" || first === "agentico"
-        ? segments[1]?.toLowerCase() || "console"
-        : first || "console";
+  const raw = parseAppRouteSegments(segments).sliceSegment?.toLowerCase() || "console";
 
   if (["hermes", "hermes-tui", "agentes", "agentes-tui"].includes(raw)) {
     return "hermes";
@@ -290,7 +284,7 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
   if (["agy", "gemini", "antigravity", "agy-cli"].includes(raw)) {
     return "agy";
   }
-  if (["comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
+  if (["cmd", "comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
     return "comandos";
   }
   if (["perfis", "diretorios", "profiles", "cwds", "bridge"].includes(raw)) {
@@ -300,9 +294,9 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
 }
 
 function getSliceRouteForProfile(profile: TerminalProfileType): string {
-  if (profile === "hermes") return "/app/agentico/hermes";
-  if (profile === "agy") return "/app/agentico/agy";
-  return "/app/agentico/console";
+  if (profile === "hermes") return "/ia/hermes";
+  if (profile === "agy") return "/ia/agy";
+  return "/ia/console";
 }
 
 function getDefaultProfileForSlice(slice: TerminalAppSlice): TerminalProfileType {
@@ -3333,7 +3327,7 @@ export const TerminalView: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => navigate("/app/agentico/hermes")}
+                    onClick={() => navigate("/ia/hermes")}
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconRobot className="h-3.5 w-3.5 text-primary" />
@@ -3343,7 +3337,7 @@ export const TerminalView: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => navigate("/app/agentico/agy")}
+                    onClick={() => navigate("/ia/agy")}
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconSparkles className="h-3.5 w-3.5 text-primary" />
@@ -3353,7 +3347,7 @@ export const TerminalView: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => navigate("/app/agentico/console")}
+                    onClick={() => navigate("/ia/console")}
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconTerminal2 className="h-3.5 w-3.5" />
@@ -4390,7 +4384,7 @@ export const TerminalView: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIsQuickCommandsOpen(false);
-                    navigate("/app/agentico/comandos");
+                    navigate("/ia/cmd");
                   }}
                   className="text-[11px] font-medium text-primary hover:underline"
                 >

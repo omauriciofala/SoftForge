@@ -30,6 +30,7 @@ from src.slices.workspaces.schemas import (
     WorkspaceSliceConfigResponse,
     WorkspaceSliceSettingsResponse,
     WorkspaceSliceSettingsUpdate,
+    WorkspaceUpdate,
 )
 from src.slices.workspaces.service import (
     accept_workspace_invite,
@@ -47,6 +48,7 @@ from src.slices.workspaces.service import (
     list_workspace_slice_configs,
     remove_workspace_member,
     revoke_workspace_invite,
+    update_workspace,
     update_workspace_member_role,
     update_workspace_role,
     update_workspace_slice_settings,
@@ -153,6 +155,41 @@ async def get_workspace_details(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WorkspaceResponse:
     ws = await get_workspace(session, workspace_id)
+    return WorkspaceResponse(
+        id=ws.id,
+        name=ws.name,
+        slug=ws.slug,
+        owner_id=ws.owner_id,
+        role=membership.role,
+        custom_role_key=membership.custom_role_key,
+        created_at=ws.created_at,
+    )
+
+
+@router.patch(
+    "/{workspace_id}",
+    response_model=WorkspaceResponse,
+    summary="Atualizar nome ou slug curto do workspace",
+    description="Atualiza nome e/ou slug do workspace. Requer permissão mínima de Admin.",
+)
+async def patch_workspace_details(
+    workspace_id: uuid.UUID,
+    req: WorkspaceUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,
+) -> WorkspaceResponse:
+    ws = await update_workspace(session, workspace_id, req)
+    await log_audit_event(
+        action="workspace.updated",
+        resource_type="workspace",
+        resource_id=str(ws.id),
+        workspace_id=ws.id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
     return WorkspaceResponse(
         id=ws.id,
         name=ws.name,

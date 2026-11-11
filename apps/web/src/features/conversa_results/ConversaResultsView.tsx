@@ -15,7 +15,7 @@ import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
+import { parseAppRouteSegments, type FeatureMetadata, type SubNavGroup } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export const RESULTS_SUB_NAV: SubNavGroup[] = [
@@ -111,8 +111,7 @@ export const ConversaResultsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments } = useRouter();
 
-  const rawSub =
-    segments[0]?.toLowerCase() === "app" ? segments[3] : segments[1];
+  const rawSub = parseAppRouteSegments(segments).subSegment;
   const activeSubPage =
     rawSub === "performance-ia"
       ? "performance-ia"

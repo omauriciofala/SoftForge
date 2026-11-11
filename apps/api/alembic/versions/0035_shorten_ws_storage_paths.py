@@ -12,7 +12,7 @@ import re
 import shutil
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 revision: str = "0035_shorten_ws_storage_paths"
 down_revision: str | None = "0034_add_resolved_to_observer_reports"
@@ -55,6 +55,8 @@ def _prune_empty_dirs(target_dir: Path) -> None:
 
 
 def upgrade() -> None:
+    if context.is_offline_mode():
+        return
     conn = op.get_bind()
     storage_root = Path(os.environ.get("STORAGE_LOCAL_DIR", "uploads")).resolve()
 

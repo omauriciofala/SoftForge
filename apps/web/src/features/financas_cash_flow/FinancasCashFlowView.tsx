@@ -424,14 +424,14 @@ export const FinancasCashFlowView: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => navigate("/app/financas/contas-a-receber")}
+              onClick={() => navigate("/fin/receber")}
             >
               <IconArrowDownLeft className="mr-1.5 h-4 w-4 text-emerald-600" />
               Contas a Receber
             </Button>
             <Button
               size="sm"
-              onClick={() => navigate("/app/financas/contas-a-pagar")}
+              onClick={() => navigate("/fin/pagar")}
             >
               <IconArrowUpRight className="mr-1.5 h-4 w-4" />
               Contas a Pagar

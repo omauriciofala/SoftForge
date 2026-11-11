@@ -24,6 +24,13 @@ class WorkspaceUpdate(BaseModel):
     """Schema para atualização de dados do workspace."""
 
     name: str | None = Field(default=None, min_length=2, max_length=100)
+    slug: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=100,
+        pattern=r"^[a-z0-9-]+$",
+        description="Slug curto do workspace (ex.: rdp)",
+    )
 
 
 class WorkspaceResponse(BaseModel):

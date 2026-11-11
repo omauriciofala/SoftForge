@@ -76,6 +76,7 @@ import { ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
+import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AttachmentModal } from "./AttachmentModal";
 import {
@@ -518,22 +519,22 @@ export const StorageView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, search, navigate } = useRouter();
 
-  // Determina a seção ativa pela URL (/app/arquivos/<secao>)
+  // Determina a seção ativa pela URL (/arq/<secao> ou /app/arquivos/<secao>)
   const routeSliceSlug = useMemo<ExplorerSection>(() => {
-    const seg = (segments[0] === "app" ? segments[2] : segments[0])?.toLowerCase() || "inicio";
+    const seg = parseAppRouteSegments(segments).sliceSegment?.toLowerCase() || "inicio";
     if (seg === "inicio" || seg === "home" || seg === "painel" || seg === "recentes" || seg === "arquivos_inicio") {
       return "inicio";
     }
-    if (seg === "meus-arquivos" || seg === "pessoais" || seg === "personal" || seg === "arquivos_pessoais") {
+    if (seg === "meus" || seg === "meus-arquivos" || seg === "pessoais" || seg === "personal" || seg === "arquivos_pessoais") {
       return "meus-arquivos";
     }
-    if (seg === "compartilhados" || seg === "explorador" || seg === "shared" || seg === "storage") {
+    if (seg === "rede" || seg === "compartilhados" || seg === "explorador" || seg === "shared" || seg === "storage") {
       return "compartilhados";
     }
     if (seg === "repo" || seg === "servidor" || seg === "arquivos_repo") return "repo";
     if (seg === "modulos" || seg === "arquivos_modulos") return "modulos";
     if (seg === "links" || seg === "arquivos_links") return "links";
-    if (seg === "lixeira" || seg === "arquivos_lixeira") return "lixeira";
+    if (seg === "lixo" || seg === "lixeira" || seg === "arquivos_lixeira") return "lixeira";
     return "inicio";
   }, [segments]);
 
@@ -1141,8 +1142,8 @@ export const StorageView: React.FC = () => {
   };
 
   const navigateToFolder = (folder: { id: string; scope?: string }) => {
-    const targetSection = folder.scope === "personal" ? "meus-arquivos" : "compartilhados";
-    navigate(`/app/arquivos/${targetSection}?folder=${folder.id}`);
+    const targetSection = folder.scope === "personal" ? "meus" : "rede";
+    navigate(`/arq/${targetSection}?folder=${folder.id}`);
   };
 
   const repoFileToStoredFileItem = useCallback(
@@ -2807,11 +2808,11 @@ export const StorageView: React.FC = () => {
             </div>
           )}
 
-          {/* PAINEL DE USO & NAVEGAÇÃO RÁPIDA POR ESCOPO (/app/arquivos/inicio) */}
+          {/* PAINEL DE USO & NAVEGAÇÃO RÁPIDA POR ESCOPO (/arq/inicio) */}
           {activeSection === "inicio" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <Card
-                  onClick={() => navigate("/app/arquivos/meus-arquivos")}
+                  onClick={() => navigate("/arq/meus")}
                   className="cursor-pointer hover:border-primary/60 transition-colors"
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">
@@ -2832,7 +2833,7 @@ export const StorageView: React.FC = () => {
                 </Card>
 
                 <Card
-                  onClick={() => navigate("/app/arquivos/compartilhados")}
+                  onClick={() => navigate("/arq/rede")}
                   className="cursor-pointer hover:border-primary/60 transition-colors"
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">
@@ -2853,7 +2854,7 @@ export const StorageView: React.FC = () => {
                 </Card>
 
                 <Card
-                  onClick={() => navigate("/app/arquivos/modulos")}
+                  onClick={() => navigate("/arq/modulos")}
                   className="cursor-pointer hover:border-primary/60 transition-colors"
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">
@@ -2874,7 +2875,7 @@ export const StorageView: React.FC = () => {
                 </Card>
 
                 <Card
-                  onClick={() => navigate("/app/arquivos/links")}
+                  onClick={() => navigate("/arq/links")}
                   className="cursor-pointer hover:border-primary/60 transition-colors"
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">

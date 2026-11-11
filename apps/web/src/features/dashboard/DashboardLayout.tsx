@@ -27,7 +27,7 @@ import {
   getFeatureBasePath,
   getRegisteredApps,
   getRegisteredFeatures,
-  resolveAppBySlug,
+  parseAppRouteSegments,
   resolveFeatureBySlug,
 } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -114,42 +114,25 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   );
 
   // Resolução Multi-App a partir dos segmentos da URL:
-  // - `/app/<app_slug>/<slice_slug>[/<sub_slug>]` -> App dedicado (ex.: `/app/conversa/canais`)
+  // - `/<app_slug>/<slice_slug>[/<sub_slug>]` -> App dedicado (ex.: `/crm/wpp`, `/arq/meus`, `/ia/tarefas/todas`)
+  // - `/app/<app_slug>/<slice_slug>[/<sub_slug>]` -> Rota legada redirecionada automaticamente
   // - `/<slice_slug>[/<sub_slug>]` -> App Core (ou redirecionamento canônico caso o slice pertença a outro App)
   const routeResolution = useMemo(() => {
     const first = segments[0]?.toLowerCase();
-    const isAppPrefix = first === "app" || first === "apps";
+    const parsed = parseAppRouteSegments(segments, registeredApps);
 
-    if (isAppPrefix) {
-      const matchedApp =
-        resolveAppBySlug(segments[1], registeredApps) || registeredApps[0];
+    if (parsed.isAppRoute) {
+      const matchedApp = parsed.matchedApp || registeredApps[0];
       const targetAppId = matchedApp?.id || "core";
-      const sliceSeg = segments[2];
-      const subSeg = segments[3];
-      const restSegments = segments.slice(3);
-      const matchedFeature = resolveFeatureBySlug(
-        sliceSeg,
-        accessibleFeatures,
-        targetAppId
-      );
+      const matchedFeature = parsed.sliceSegment
+        ? resolveFeatureBySlug(parsed.sliceSegment, accessibleFeatures, targetAppId)
+        : undefined;
       return {
         appId: targetAppId,
         matchedFeature,
-        subSegment: subSeg,
-        restSegments,
+        subSegment: parsed.subSegment,
+        restSegments: parsed.restSegments,
         isExplicitAppRoute: true,
-      };
-    }
-
-    // Caso o usuário acesse `/conversa` diretamente na raiz, resolve como App `conversa`
-    const directApp = resolveAppBySlug(first, registeredApps);
-    if (directApp && directApp.id !== "core" && segments.length === 1) {
-      return {
-        appId: directApp.id,
-        matchedFeature: undefined,
-        subSegment: undefined,
-        restSegments: [] as string[],
-        isExplicitAppRoute: false,
       };
     }
 
@@ -313,7 +296,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         if (nextTab?.last_path) {
           navigate(nextTab.last_path);
         } else {
-          navigate("/app/home/inicio");
+          navigate("/home/inicio");
         }
       }
     },
@@ -914,7 +897,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               }
             />
             <NotificationBell
-              onOpenFullView={() => navigate("/notificacoes")}
+              onOpenFullView={() => navigate("/notifs")}
               triggerClassName={
                 isDevEnv
                   ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
@@ -935,8 +918,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             <div
               role="tab"
               aria-selected={activeAppId === "home"}
-              onClick={() => navigate("/app/home/inicio")}
-              title="Home (/app/home/inicio)"
+              onClick={() => navigate("/home/inicio")}
+              title="Home (/home/inicio)"
               className={`group inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
                 activeAppId === "home"
                   ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
