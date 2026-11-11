@@ -377,7 +377,9 @@ class SuprimentosService:
         return 0.0
 
     @staticmethod
-    def _normalize_justifications(raw_list: Any) -> list[dict[str, Any]]:
+    def _normalize_justifications(
+        raw_list: Any, *, has_serial_number: bool = False
+    ) -> list[dict[str, Any]]:
         if not isinstance(raw_list, list):
             return []
         normalized: list[dict[str, Any]] = []
@@ -385,11 +387,17 @@ class SuprimentosService:
             if not isinstance(item, dict):
                 continue
             j_id = str(item.get("id") or f"just-{idx + 1}").strip()
-            qty = round(max(0.0, float(item.get("quantity", 1.0) or 0.0)), 4)
+            serial_val = str(item.get("serial_number") or "").strip()
+            if has_serial_number:
+                if not serial_val:
+                    continue
+                qty = 1.0
+            else:
+                qty = round(max(0.0, float(item.get("quantity", 1.0) or 0.0)), 4)
             normalized.append(
                 {
                     "id": j_id,
-                    "serial_number": str(item.get("serial_number") or "").strip(),
+                    "serial_number": serial_val,
                     "quantity": qty,
                     "protocol": str(item.get("protocol") or "").strip(),
                     "work_order_ref": str(item.get("work_order_ref") or "").strip(),
@@ -440,12 +448,19 @@ class SuprimentosService:
             req_code = live_req_code or str(row.get("requester_code") or "").strip()
             if has_requester_bound_materials and not req_code:
                 continue
+            has_serial = (
+                bool(mat_obj.has_serial_number)
+                if mat_obj is not None
+                else bool(row.get("has_serial_number", False))
+            )
             expected = float(row.get("expected_qty", 0.0))
             requester_qty = float(row.get("requester_qty", 0.0))
             counted = float(row.get("counted_qty", 0.0))
             diff_sys = round(counted - expected, 4)
             diff_req = round(counted - requester_qty, 4)
-            justifications = self._normalize_justifications(row.get("justifications"))
+            justifications = self._normalize_justifications(
+                row.get("justifications"), has_serial_number=has_serial
+            )
             shortage_qty = self._compute_shortage_initial_qty(requester_qty, counted)
             justified_qty = round(sum(float(j["quantity"]) for j in justifications), 4)
             remaining_to_justify_qty = (
@@ -455,6 +470,7 @@ class SuprimentosService:
                 {
                     **row,
                     "requester_code": req_code,
+                    "has_serial_number": has_serial,
                     "expected_qty": expected,
                     "requester_qty": requester_qty,
                     "counted_qty": counted,
@@ -2367,8 +2383,38 @@ class SuprimentosService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
             )
 
+        mat_rows = list(
+            (
+                await db.execute(
+                    select(SuprimentosMaterial).where(
+                        SuprimentosMaterial.workspace_id == workspace_id
+                    )
+                )
+            ).scalars()
+        )
+        mat_by_str: dict[str, SuprimentosMaterial] = {str(m.id): m for m in mat_rows}
+        snap_by_str: dict[str, dict[str, Any]] = {
+            str(r.get("material_id", "")): r for r in list(inv.items_snapshot or [])
+        }
+
         just_map: dict[str, list[dict[str, Any]]] = {}
         for item_in in payload.items:
+            mat_key = str(item_in.material_id)
+            mat_obj = mat_by_str.get(mat_key)
+            snap_row = snap_by_str.get(mat_key, {})
+            is_serialized = (
+                bool(mat_obj.has_serial_number)
+                if mat_obj is not None
+                else bool(snap_row.get("has_serial_number", False))
+            )
+            mat_label = str(
+                snap_row.get("requester_code")
+                or snap_row.get("code")
+                or (mat_obj.code if mat_obj else "")
+                or snap_row.get("name")
+                or (mat_obj.name if mat_obj else "")
+                or mat_key
+            )
             lines_clean: list[dict[str, Any]] = []
             for idx, line in enumerate(item_in.justifications):
                 occ = line.occurrence_type.strip()
@@ -2377,27 +2423,84 @@ class SuprimentosService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"Tipo da ocorrência inválido: '{occ}'.",
                     )
+                serial_clean = line.serial_number.strip()
+                proto_clean = line.protocol.strip()
+                wo_clean = line.work_order_ref.strip()
+                notes_clean = line.notes.strip()
+                raw_qty = float(line.quantity if line.quantity is not None else 0.0)
+                if is_serialized:
+                    if (
+                        not serial_clean
+                        and not proto_clean
+                        and not wo_clean
+                        and not notes_clean
+                        and raw_qty <= 0.0
+                    ):
+                        continue
+                    if not serial_clean:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"O campo 'Serial' é obrigatório para justificar o "
+                                f"material serializado '{mat_label}'."
+                            ),
+                        )
+                    if abs(raw_qty - 1.0) > 1e-6:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"Para o material serializado '{mat_label}', a quantidade "
+                                f"(QTD) é imutável em 1."
+                            ),
+                        )
+                    qty_clean = 1.0
+                else:
+                    qty_clean = round(max(0.0, raw_qty), 4)
                 lines_clean.append(
                     {
                         "id": (line.id or f"just-{idx + 1}").strip(),
-                        "serial_number": line.serial_number.strip(),
-                        "quantity": round(max(0.0, float(line.quantity or 0.0)), 4),
-                        "protocol": line.protocol.strip(),
-                        "work_order_ref": line.work_order_ref.strip(),
+                        "serial_number": serial_clean,
+                        "quantity": qty_clean,
+                        "protocol": proto_clean,
+                        "work_order_ref": wo_clean,
                         "occurrence_type": occ,
-                        "notes": line.notes.strip(),
+                        "notes": notes_clean,
                     }
                 )
-            just_map[str(item_in.material_id)] = lines_clean
+            just_map[mat_key] = lines_clean
 
+        seen_serials: set[str] = set()
         updated_snapshot: list[dict[str, Any]] = []
         for row in list(inv.items_snapshot or []):
             mat_id_str = str(row.get("material_id", ""))
+            mat_obj = mat_by_str.get(mat_id_str)
+            is_serialized = (
+                bool(mat_obj.has_serial_number)
+                if mat_obj is not None
+                else bool(row.get("has_serial_number", False))
+            )
             justifications = (
                 just_map[mat_id_str]
                 if mat_id_str in just_map
-                else self._normalize_justifications(row.get("justifications"))
+                else self._normalize_justifications(
+                    row.get("justifications"), has_serial_number=is_serialized
+                )
             )
+            if is_serialized:
+                for j_item in justifications:
+                    s_val = str(j_item.get("serial_number") or "").strip()
+                    if not s_val:
+                        continue
+                    s_upper = s_val.upper()
+                    if s_upper in seen_serials:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"O serial '{s_val}' está duplicado nas justificativas "
+                                f"deste inventário."
+                            ),
+                        )
+                    seen_serials.add(s_upper)
             requester_qty = float(row.get("requester_qty", 0.0))
             counted = float(row.get("counted_qty", 0.0))
             shortage_qty = self._compute_shortage_initial_qty(requester_qty, counted)
@@ -2427,6 +2530,7 @@ class SuprimentosService:
             updated_snapshot.append(
                 {
                     **row,
+                    "has_serial_number": is_serialized,
                     "justifications": justifications,
                     "justified_qty": justified_qty,
                     "remaining_to_justify_qty": remaining_to_justify_qty,
@@ -2524,7 +2628,10 @@ class SuprimentosService:
             )
             xml_rows.append(f'<row r="{row_num}" ht="20" customHeight="1">{parent_cells}</row>')
 
-            for j_line in self._normalize_justifications(mat_row.get("justifications")):
+            for j_line in self._normalize_justifications(
+                mat_row.get("justifications"),
+                has_serial_number=bool(mat_row.get("has_serial_number", False)),
+            ):
                 row_num += 1
                 j_qty = float(j_line.get("quantity", 0.0))
                 child_cells = "".join(
