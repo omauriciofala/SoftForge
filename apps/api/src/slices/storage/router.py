@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 from typing import Annotated, Any
@@ -481,7 +482,7 @@ async def preview_uploaded_spreadsheet_endpoint(
     _ = workspace_id, membership
     raw = await file.read()
     fname = file.filename or "planilha.xlsx"
-    sheets = parse_spreadsheet_bytes(raw, filename=fname, max_rows=max_rows)
+    sheets = await asyncio.to_thread(parse_spreadsheet_bytes, raw, fname, max_rows)
     return StorageSpreadsheetPreviewResponse(
         file_id=uuid.UUID(int=0),
         code="PREVIEW",
@@ -1299,7 +1300,7 @@ async def read_repo_spreadsheet_endpoint(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
 ) -> StorageSpreadsheetPreviewResponse:
     _ = workspace_id, current_user, membership
-    return read_server_repo_spreadsheet(path=path, max_rows=max_rows)
+    return await asyncio.to_thread(read_server_repo_spreadsheet, path, max_rows)
 
 
 @router.post(

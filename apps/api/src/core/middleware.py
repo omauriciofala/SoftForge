@@ -155,7 +155,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                     logger.error(f"[FlightRecorder] Falha ao gravar incidente 500: {e}")
 
             # Trigger 2: Requisição lenta (>1000ms)
-            elif duration_ms > 1000 and not incident_id:
+            # Probes sintéticos de healthcheck (/health) são excluídos do gatilho SLOW_REQUEST
+            # para evitar falsos alertas em cold-start pós-deploy (erros >= 500 continuam no Trigger 1).
+            elif duration_ms > 1000 and not incident_id and request.url.path != "/health":
                 incident_id = generate_incident_id()
                 request.state.incident_id = incident_id
                 incident_data = {
