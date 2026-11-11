@@ -10,9 +10,9 @@
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
    - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/atualizar-produção`** (`/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh <dominio>`).
-2. **Abertura e Fechamento Obrigatórios em `/tarefas/todas` (`dev_tasks.py`):**
+2. **Abertura e Fechamento Obrigatórios no App `Agêntico` (`/app/agentico/tarefas/todas` — `dev_tasks.py`):**
    - **TODA tarefa técnica, nova funcionalidade, ajuste de UI ou correção de bug** executada por qualquer agente (`Antigravity` ou `Hermes`) neste repositório **DEVE obrigatoriamente**:
-     1. **Ao iniciar:** Criar e assumir a tarefa em `/tarefas/todas`:
+     1. **Ao iniciar:** Criar e assumir a tarefa em `/app/agentico/tarefas/todas` (ou via alias legado `/tarefas/todas`):
         ```bash
         python3 tools/scripts/dev_tasks.py create --slice "<slice>" --task-type "<feature|bugfix|refactor|doc|chore>" --priority "<medium|high|urgent>" --title "<título>" --instruction "<instrução>" --target-files "<arquivos>" --verify-cmd "./tools/sf-cli/target/release/sf audit-design"
         python3 tools/scripts/dev_tasks.py claim <numero> --agent "antigravity"

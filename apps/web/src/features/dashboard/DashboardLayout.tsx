@@ -254,7 +254,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         // Se o usuário abriu diretamente uma rota de módulo (activeAppId !== "home"), garante que ela esteja presente
         const merged = [...dbTabs];
         if (activeAppId !== "home" && pathname && pathname !== "/") {
-          const idx = merged.findIndex((t) => t.app_id === activeAppId);
+          const idx = merged.findIndex(
+            (t) => (t.app_id === "terminal" ? "agentico" : t.app_id) === activeAppId
+          );
           if (idx >= 0) {
             merged[idx] = { app_id: activeAppId, last_path: pathname };
           } else {
@@ -262,8 +264,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           }
         }
 
-        const written = writeSessionAppTabs(merged);
-        lastSavedTabsJsonRef.current = JSON.stringify(written);
+        writeSessionAppTabs(merged);
+        lastSavedTabsJsonRef.current = JSON.stringify(dbTabs);
         loadedWorkspaceTabsRef.current = wsId;
       } catch {
         if (!cancelled) {
@@ -420,7 +422,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   const isFixedViewportApp =
     activeFeature?.id === "conversa_inbox" ||
     activeFeature?.id === "conversa_groups" ||
-    activeFeature?.id === "terminal";
+    activeFeature?.id === "terminal" ||
+    Boolean(activeFeature?.id?.startsWith("terminal_"));
 
   const isDevEnv = isDevelopmentEnvironment();
 

@@ -189,14 +189,14 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconFolders,
     order: 7,
   },
-  terminal: {
-    id: "terminal",
-    slug: "terminal",
-    aliases: ["pty", "shell", "console", "hermes-terminal"],
-    label: "Terminal",
-    subtitle: "Consoles PTY, Agentes TUI & Snippets",
-    description: "Central de Terminais POSIX PTY, Agentes TUI (Hermes & Antigravity), Servidor & Containers, Comandos Rápidos e Perfis de Execução.",
-    icon: IconTerminal2,
+  agentico: {
+    id: "agentico",
+    slug: "agentico",
+    aliases: ["terminal", "agêntico", "agentes", "pty", "shell", "console", "hermes-terminal"],
+    label: "Agêntico",
+    subtitle: "Tarefas Autônomas, Agentes IA & Terminais",
+    description: "Central Agêntica de Tarefas Autônomas de IA, Agentes TUI (Hermes & Gemini/Agy), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
+    icon: IconRobot,
     order: 8,
   },
 };
@@ -239,11 +239,49 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: Terminal (`appId: "terminal"` — rotas `/app/terminal/<slug>`)
+  // APP: Agêntico (`appId: "agentico"` — rotas `/app/agentico/<slug>`)
   // =========================================================================
+  dev_tasks: {
+    id: "dev_tasks",
+    appId: "agentico",
+    slug: "tarefas",
+    aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
+    label: "Tarefas",
+    icon: IconListCheck,
+    exportName: "DevTasksView",
+    category: "addon",
+    order: 5,
+    showInSidebar: true,
+  },
+  terminal_hermes: {
+    id: "terminal_hermes",
+    appId: "agentico",
+    slug: "hermes",
+    aliases: ["agentes", "agentes-tui", "hermes-tui"],
+    label: "Hermes",
+    icon: IconRobot,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
+  terminal_agy: {
+    id: "terminal_agy",
+    appId: "agentico",
+    slug: "agy",
+    aliases: ["gemini", "antigravity", "agy-cli"],
+    label: "Gemini (Agy)",
+    icon: IconSparkles,
+    exportName: "TerminalView",
+    category: "addon",
+    order: 25,
+    showInSidebar: true,
+    customShellLayout: true,
+  },
   terminal: {
     id: "terminal",
-    appId: "terminal",
+    appId: "agentico",
     slug: "console",
     aliases: [
       "terminal",
@@ -262,39 +300,13 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     icon: IconTerminal2,
     exportName: "TerminalView",
     category: "addon",
-    order: 10,
-    showInSidebar: true,
-    customShellLayout: true,
-  },
-  terminal_hermes: {
-    id: "terminal_hermes",
-    appId: "terminal",
-    slug: "hermes",
-    aliases: ["agentes", "agentes-tui", "hermes-tui"],
-    label: "Hermes",
-    icon: IconRobot,
-    exportName: "TerminalView",
-    category: "addon",
-    order: 20,
-    showInSidebar: true,
-    customShellLayout: true,
-  },
-  terminal_agy: {
-    id: "terminal_agy",
-    appId: "terminal",
-    slug: "agy",
-    aliases: ["gemini", "antigravity", "agy-cli"],
-    label: "Gemini (Agy)",
-    icon: IconSparkles,
-    exportName: "TerminalView",
-    category: "addon",
-    order: 25,
+    order: 30,
     showInSidebar: true,
     customShellLayout: true,
   },
   terminal_comandos: {
     id: "terminal_comandos",
-    appId: "terminal",
+    appId: "agentico",
     slug: "comandos",
     aliases: ["snippets", "quick-commands", "atalhos"],
     label: "Comandos Rápidos",
@@ -307,7 +319,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   terminal_perfis: {
     id: "terminal_perfis",
-    appId: "terminal",
+    appId: "agentico",
     slug: "perfis",
     aliases: ["diretorios", "profiles", "cwds", "bridge"],
     label: "Perfis & Diretórios",
@@ -332,18 +344,6 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "ProjectsView",
     category: "addon",
     order: 10,
-    showInSidebar: true,
-  },
-  dev_tasks: {
-    id: "dev_tasks",
-    appId: "core",
-    slug: "tarefas",
-    aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
-    label: "Tarefas",
-    icon: IconRobot,
-    exportName: "DevTasksView",
-    category: "addon",
-    order: 20,
     showInSidebar: true,
   },
   mcp: {
@@ -1119,7 +1119,8 @@ function slugifySliceName(sliceId: string): string {
 }
 
 export function getAppMetadata(appId: string | undefined): AppMetadata {
-  const key = (appId || "core").trim().toLowerCase();
+  const rawKey = (appId || "core").trim().toLowerCase();
+  const key = rawKey === "terminal" ? "agentico" : rawKey;
   return (
     APP_CATALOG[key] || {
       id: key,
@@ -1252,7 +1253,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     }
   }
 
-  // Propaga as views virtuais do App `Terminal` reutilizando o componente `TerminalView`
+  // Propaga as views virtuais do App `Agêntico` reutilizando o componente `TerminalView`
   const terminalFeature = discovered.get("terminal");
   if (terminalFeature) {
     const virtualTerminalIds = [
@@ -1266,7 +1267,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
       if (entry && !discovered.has(vId)) {
         discovered.set(vId, {
           ...entry,
-          appId: entry.appId || "terminal",
+          appId: entry.appId || "agentico",
           Component: terminalFeature.Component,
         });
       }
@@ -1297,10 +1298,11 @@ export function getRegisteredApps(features?: RegisteredFeature[]): RegisteredApp
     const firstFeature = visibleFeatures[0] || sortedFeatures[0];
     if (!firstFeature) continue;
 
+    const firstDefaultSub = firstFeature.subNav?.[0]?.items?.[0]?.id;
     const meta = getAppMetadata(appId);
     apps.push({
       ...meta,
-      defaultPath: getFeatureBasePath(firstFeature),
+      defaultPath: getFeatureBasePath(firstFeature, firstDefaultSub),
       features: sortedFeatures,
     });
   }

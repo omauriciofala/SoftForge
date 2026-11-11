@@ -127,6 +127,25 @@ export function getAppWindowName(appId: string): string {
   return `softforge-app-${normalized}`;
 }
 
+function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): SessionAppTab | null {
+  let appId = rawAppId.trim().toLowerCase();
+  let lastPath = rawLastPath.trim();
+  if (!appId || !lastPath || appId === "home") return null;
+
+  if (appId === "terminal") {
+    appId = "agentico";
+  }
+  if (lastPath === "/app/terminal" || lastPath.startsWith("/app/terminal/")) {
+    lastPath = `/app/agentico${lastPath.slice("/app/terminal".length)}`;
+  } else if (appId === "agentico" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
+    lastPath = `/app/agentico${lastPath}`;
+  } else if (appId === "core" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
+    lastPath = "/projetos";
+  }
+
+  return { app_id: appId, last_path: lastPath };
+}
+
 export function readSessionAppTabs(): SessionAppTab[] {
   if (typeof window === "undefined") return [];
   if (inMemorySessionTabs) return inMemorySessionTabs;
@@ -145,11 +164,13 @@ export function readSessionAppTabs(): SessionAppTab[] {
     const valid: SessionAppTab[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== "object") continue;
-      const appId = String(item.app_id || "").trim().toLowerCase();
-      const lastPath = String(item.last_path || "").trim();
-      if (appId && lastPath && appId !== "home" && !seen.has(appId)) {
-        seen.add(appId);
-        valid.push({ app_id: appId, last_path: lastPath });
+      const normalized = normalizeLegacySessionTab(
+        String(item.app_id || ""),
+        String(item.last_path || "")
+      );
+      if (normalized && !seen.has(normalized.app_id)) {
+        seen.add(normalized.app_id);
+        valid.push(normalized);
       }
     }
     inMemorySessionTabs = valid;
@@ -168,11 +189,13 @@ export function writeSessionAppTabs(
   const seen = new Set<string>();
   const deduped: SessionAppTab[] = [];
   for (const item of tabs) {
-    const appId = String(item.app_id || "").trim().toLowerCase();
-    const lastPath = String(item.last_path || "").trim();
-    if (appId && lastPath && appId !== "home" && !seen.has(appId)) {
-      seen.add(appId);
-      deduped.push({ app_id: appId, last_path: lastPath });
+    const normalized = normalizeLegacySessionTab(
+      String(item.app_id || ""),
+      String(item.last_path || "")
+    );
+    if (normalized && !seen.has(normalized.app_id)) {
+      seen.add(normalized.app_id);
+      deduped.push(normalized);
     }
   }
   inMemorySessionTabs = deduped;

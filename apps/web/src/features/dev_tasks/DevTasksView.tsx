@@ -42,12 +42,13 @@ export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "dev_tasks",
+  appId: "agentico",
   slug: "tarefas",
   aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
   label: "Tarefas",
-  icon: IconRobot,
-  category: "core",
-  order: 8,
+  icon: IconListCheck,
+  category: "addon",
+  order: 5,
   showInSidebar: true,
   subNavSearchPlaceholder: "Filtrar status...",
   subNav: DEV_TASKS_SUB_NAV,
@@ -180,7 +181,11 @@ export const DevTasksView: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Filtro de Status controlado pela Sub-Sidebar esquerda (<SecondarySidebar />) via URL
-  const activeSubRoute = segments[1] || "todas";
+  // Suporta tanto /app/agentico/tarefas/<status> (segments[3]) quanto o fallback legado /tarefas/<status> (segments[1])
+  const activeSubRoute =
+    segments[0] === "app" || segments[0] === "apps"
+      ? segments[3] || "todas"
+      : segments[1] || "todas";
   const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
 
   // Filtros e Paginação Canônica
@@ -337,7 +342,7 @@ export const DevTasksView: React.FC = () => {
     setTypeFilter("");
     setSearchQuery("");
     if (statusTab !== "all") {
-      navigate("/tarefas/todas");
+      navigate("/app/agentico/tarefas/todas");
     }
   };
 

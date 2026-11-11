@@ -48,7 +48,7 @@ import { cn } from "@/lib/utils";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "terminal",
-  appId: "terminal",
+  appId: "agentico",
   slug: "console",
   aliases: [
     "terminal",
@@ -66,7 +66,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   label: "Console",
   icon: IconTerminal2,
   category: "addon",
-  order: 10,
+  order: 30,
   showInSidebar: true,
   customShellLayout: true,
 };
@@ -280,7 +280,7 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
   const raw =
     first === "app" || first === "apps"
       ? segments[2]?.toLowerCase() || "console"
-      : first === "terminal"
+      : first === "terminal" || first === "agentico"
         ? segments[1]?.toLowerCase() || "console"
         : first || "console";
 
@@ -300,9 +300,9 @@ function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
 }
 
 function getSliceRouteForProfile(profile: TerminalProfileType): string {
-  if (profile === "hermes") return "/app/terminal/hermes";
-  if (profile === "agy") return "/app/terminal/agy";
-  return "/app/terminal/console";
+  if (profile === "hermes") return "/app/agentico/hermes";
+  if (profile === "agy") return "/app/agentico/agy";
+  return "/app/agentico/console";
 }
 
 function getDefaultProfileForSlice(slice: TerminalAppSlice): TerminalProfileType {
@@ -683,7 +683,7 @@ export const TerminalView: React.FC = () => {
   const [sliceDefaultCwds, setSliceDefaultCwds] = useState<Record<string, string>>({});
   const [agySkipPermissions, setAgySkipPermissions] = useState<boolean>(true);
 
-  // Filtros e Modal de Snippets (`/app/terminal/comandos` + Drawer Rápido em Tela)
+  // Filtros e Modal de Snippets (`/app/agentico/comandos` + Drawer Rápido em Tela)
   const [snippetExecutorFilter, setSnippetExecutorFilter] = useState<string>("all");
   const [snippetCategoryFilter, setSnippetCategoryFilter] = useState<string>("all");
   const [snippetSearch, setSnippetSearch] = useState<string>("");
@@ -2370,7 +2370,7 @@ export const TerminalView: React.FC = () => {
     autoSpawnedSliceRef.current = null;
   }, [activeSlice]);
 
-  // Zero-click auto-spawn ao abrir os menus dedicados `/app/terminal/hermes`, `/app/terminal/agy` ou `/app/terminal/console`
+  // Zero-click auto-spawn ao abrir os menus dedicados `/app/agentico/hermes`, `/app/agentico/agy` ou `/app/agentico/console`
   useEffect(() => {
     if (
       !hasLoadedCatalog ||
@@ -3333,7 +3333,7 @@ export const TerminalView: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => navigate("/app/terminal/hermes")}
+                    onClick={() => navigate("/app/agentico/hermes")}
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconRobot className="h-3.5 w-3.5 text-primary" />
@@ -3343,7 +3343,7 @@ export const TerminalView: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => navigate("/app/terminal/agy")}
+                    onClick={() => navigate("/app/agentico/agy")}
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconSparkles className="h-3.5 w-3.5 text-primary" />
@@ -3353,7 +3353,7 @@ export const TerminalView: React.FC = () => {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => navigate("/app/terminal/console")}
+                    onClick={() => navigate("/app/agentico/console")}
                     className="h-8 gap-1.5 text-xs"
                   >
                     <IconTerminal2 className="h-3.5 w-3.5" />
@@ -3561,7 +3561,7 @@ export const TerminalView: React.FC = () => {
             )}
           </>
         ) : (
-          /* Fatia 5: Perfis & Diretórios (`/app/terminal/perfis`) */
+          /* Fatia 5: Perfis & Diretórios (`/app/agentico/perfis`) */
           <>
             <ListingHeader
               title="Perfis de Execução & Diretórios Homologados"
@@ -4390,7 +4390,7 @@ export const TerminalView: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIsQuickCommandsOpen(false);
-                    navigate("/app/terminal/comandos");
+                    navigate("/app/agentico/comandos");
                   }}
                   className="text-[11px] font-medium text-primary hover:underline"
                 >
