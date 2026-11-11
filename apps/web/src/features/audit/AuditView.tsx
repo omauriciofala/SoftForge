@@ -235,7 +235,7 @@ export const AuditView: React.FC = () => {
   const [observerRunning, setObserverRunning] = useState(false);
   const [showContainersDetail, setShowContainersDetail] = useState(false);
 
-  // State: Modal Rápido de Criação de Tarefa (/tarefas/todas)
+  // State: Modal Rápido de Criação de Tarefa (/app/agentico/tarefas/todas)
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskSlice, setTaskSlice] = useState("audit");
@@ -501,7 +501,7 @@ export const AuditView: React.FC = () => {
         setIsTaskModalOpen(false);
       } catch (err) {
         console.error("Erro ao criar tarefa:", err);
-        setActionError("Não foi possível criar a tarefa em /tarefas/todas.");
+        setActionError("Não foi possível criar a tarefa em /app/agentico/tarefas/todas.");
       } finally {
         setIsCreatingTask(false);
       }
@@ -550,13 +550,13 @@ export const AuditView: React.FC = () => {
 
         navigate(
           targetProfile === "agy"
-            ? "/app/terminal/agy"
-            : "/app/terminal/hermes"
+            ? "/app/agentico/agy"
+            : "/app/agentico/hermes"
         );
       } catch (err) {
-        console.error("Erro ao enviar para o agente no Terminal:", err);
+        console.error("Erro ao enviar para o agente no App Agêntico:", err);
         setActionError(
-          "Não foi possível enviar o comando para a sessão do agente no Terminal."
+          "Não foi possível enviar o comando para a sessão do agente no App Agêntico."
         );
       } finally {
         setDispatchingAgent(null);
@@ -760,7 +760,7 @@ export const AuditView: React.FC = () => {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => navigate("/tarefas/todas")}
+              onClick={() => navigate("/app/agentico/tarefas/todas")}
               className="h-7 text-xs gap-1"
             >
               <IconExternalLink size={13} stroke={1.75} />
@@ -1525,7 +1525,7 @@ export const AuditView: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL RÁPIDO DE REVISÃO PARA CRIAR TAREFA EM /TAREFAS/TODAS */}
+      {/* MODAL RÁPIDO DE REVISÃO PARA CRIAR TAREFA EM /APP/AGENTICO/TAREFAS/TODAS */}
       {isTaskModalOpen && (
         <div className="fixed inset-0 m-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-card text-card-foreground border border-border rounded-xl shadow-2xl max-w-xl w-full overflow-hidden">
@@ -1536,7 +1536,7 @@ export const AuditView: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-bold text-sm">
-                    Criar Tarefa de Desenvolvimento (/tarefas)
+                    Criar Tarefa Agêntica (/app/agentico/tarefas)
                   </h3>
                   <p className="text-xs text-muted-foreground">
                     Revise ou ajuste os campos antes de registrar a tarefa para os

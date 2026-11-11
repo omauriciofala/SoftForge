@@ -1,4 +1,4 @@
-# 28. Slice: Persistent Web PTY Terminal (`/terminal` — Hermes & Antigravity CLI)
+# 28. Agentic App & Persistent Web PTY Terminal (`/app/agentico/*` — Tasks, Hermes & Antigravity CLI)
 
 > **Native Module:** `apps/api/src/slices/terminal/` + `apps/web/src/features/terminal/TerminalView.tsx`  
 > **Host Daemon (`agy1`):** `/home/mol/Dev/CoreDebian/scripts/softforge-pty-bridge.py` (`172.18.0.1:9129`)  
@@ -16,4 +16,4 @@ The **`terminal`** slice (`/:workspace/terminal`) provides a multi-session web t
 - **`agy` (Antigravity CLI):** Runs `~/.local/bin/agy` on host `agy1` with instant visual feedback and `< 1ms` local capability probe responses (`_intercept_terminal_probes`) so `/dev/tty` probes (`XTVERSION`, `DA1`, `DECRQM`, `OSC 10/11`) never time out over WebSockets.
 - **`host_bash` (Host Linux Bash):** Full operator shell on `agy1`.
 - **`container_shell` (Container Shell):** Fallback shell inside the API container.
-- **Sequential Numbered Tabs (`#01`, `#02`...) & Zero-Modal `+ Nova Aba`:** Each terminal slice in the Sidebar (`/app/terminal/agy`, `/app/terminal/hermes`, `/app/terminal/console`) displays sequential 2-digit tab labels (`#01`, `#02`, `#03`...) and spawns new tabs immediately upon clicking `+ Nova Aba` without a redundant profile selection modal.
+- **Sequential Numbered Tabs (`#01`, `#02`...) & Zero-Modal `+ Nova Aba`:** Each terminal slice in the `Agêntico` App Sidebar (`/app/agentico/agy`, `/app/agentico/hermes`, `/app/agentico/console`) displays sequential 2-digit tab labels (`#01`, `#02`, `#03`...) and spawns new tabs immediately upon clicking `+ Nova Aba` without a redundant profile selection modal.

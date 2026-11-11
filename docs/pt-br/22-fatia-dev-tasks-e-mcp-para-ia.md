@@ -1,6 +1,6 @@
 # 22. Fatia: Gestor de Tarefas de Desenvolvimento & Servidor MCP para IA
 
-> **Módulo Nativo:** `apps/api/src/slices/dev_tasks/`  
+> **Módulo Nativo:** `apps/api/src/slices/dev_tasks/` (`https://<dominio>/app/agentico/tarefas/todas`)  
 > **Comando de Atalho:** `python tools/scripts/dev_tasks.py`  
 > **Protocolo MCP:** JSON-RPC 2.0 nativo sobre `stdio` (zero dependências externas)  
 > **Filosofia:** Andrej Karpathy Principle 4 (*Goal-Driven Execution & Automated Verification*)
