@@ -62,6 +62,74 @@ const INV_COUNT_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-contagem";
 const INV_REQ_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-saldo-solicitante";
 const INV_JUST_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-justificar-faltas";
 
+function createBlankJustificationLine(
+  indexHint = 1,
+  isSerialized = false
+): SuprimentosInventoryJustificationLine {
+  return {
+    id: `just-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${indexHint}`,
+    serial_number: "",
+    quantity: isSerialized ? 1 : 0,
+    protocol: "",
+    work_order_ref: "",
+    occurrence_type: "APLICADO EM CAMPO",
+    notes: "",
+  };
+}
+
+function getSerializedTargetLineCount(row: SuprimentosInventorySnapshotRow): number {
+  const shortageAbs = Math.abs(getInventoryRowShortageInitialQty(row));
+  return Math.max(1, Math.ceil(Math.round(shortageAbs * 10000) / 10000));
+}
+
+function buildInitialJustificationLines(
+  row: SuprimentosInventorySnapshotRow,
+  existingLines: SuprimentosInventoryJustificationLine[] = []
+): SuprimentosInventoryJustificationLine[] {
+  if (!row.has_serial_number) {
+    return existingLines.length > 0
+      ? existingLines
+      : [createBlankJustificationLine(1, false)];
+  }
+  const normalized: SuprimentosInventoryJustificationLine[] = existingLines
+    .filter((l) => Boolean(l.serial_number.trim()))
+    .map((l, idx) => ({
+      ...l,
+      id: l.id || `just-${idx + 1}`,
+      quantity: 1,
+    }));
+  const targetCount = Math.max(normalized.length, getSerializedTargetLineCount(row));
+  const padded: SuprimentosInventoryJustificationLine[] = [...normalized];
+  while (padded.length < targetCount) {
+    padded.push(createBlankJustificationLine(padded.length + 1, true));
+  }
+  return padded;
+}
+
+function getEffectiveLineJustifiedQty(
+  row: SuprimentosInventorySnapshotRow,
+  line: SuprimentosInventoryJustificationLine
+): number {
+  if (row.has_serial_number) {
+    return line.serial_number.trim().length > 0 ? 1 : 0;
+  }
+  return Math.max(0, Number(line.quantity || 0));
+}
+
+function isSerializedLineMissingSerial(
+  row: SuprimentosInventorySnapshotRow,
+  line: SuprimentosInventoryJustificationLine
+): boolean {
+  if (!row.has_serial_number || line.serial_number.trim().length > 0) {
+    return false;
+  }
+  return (
+    Boolean(line.protocol.trim()) ||
+    Boolean(line.work_order_ref.trim()) ||
+    Boolean(line.notes.trim())
+  );
+}
+
 export function SuprimentosInventarioView() {
   const { activeWorkspace } = useWorkspaces();
 
@@ -484,18 +552,6 @@ export function SuprimentosInventarioView() {
     setCountSortDir("asc");
   };
 
-  const createBlankJustificationLine = (
-    indexHint = 1
-  ): SuprimentosInventoryJustificationLine => ({
-    id: `just-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${indexHint}`,
-    serial_number: "",
-    quantity: 0,
-    protocol: "",
-    work_order_ref: "",
-    occurrence_type: "APLICADO EM CAMPO",
-    notes: "",
-  });
-
   const openJustificationsModal = (inv: SuprimentosInventory) => {
     const shortageItems = (inv.items_snapshot || [])
       .filter(
@@ -507,7 +563,7 @@ export function SuprimentosInventarioView() {
         const existingLines = (r.justifications || []).map((j, idx) => ({
           id: j.id || `just-${idx + 1}`,
           serial_number: j.serial_number || "",
-          quantity: Number(j.quantity ?? 0),
+          quantity: r.has_serial_number ? 1 : Number(j.quantity ?? 0),
           protocol: j.protocol || "",
           work_order_ref: j.work_order_ref || "",
           occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
@@ -515,10 +571,7 @@ export function SuprimentosInventarioView() {
         }));
         return {
           ...r,
-          justifications:
-            existingLines.length > 0
-              ? existingLines
-              : [createBlankJustificationLine(1)],
+          justifications: buildInitialJustificationLines(r, existingLines),
         };
       });
     setJustifyingInv(inv);
@@ -532,7 +585,10 @@ export function SuprimentosInventarioView() {
       prev.map((row) => {
         if (row.material_id !== materialId) return row;
         const currentLines = row.justifications || [];
-        const newLine = createBlankJustificationLine(currentLines.length + 1);
+        const newLine = createBlankJustificationLine(
+          currentLines.length + 1,
+          row.has_serial_number
+        );
         if (typeof afterIndex === "number" && afterIndex >= 0 && afterIndex < currentLines.length) {
           const next = [...currentLines];
           next.splice(afterIndex + 1, 0, newLine);
@@ -557,6 +613,7 @@ export function SuprimentosInventarioView() {
           ...source,
           id: `just-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${currentLines.length + 1}`,
           serial_number: "",
+          quantity: row.has_serial_number ? 1 : source.quantity,
         };
         const next = [...currentLines];
         next.splice(lineIndex + 1, 0, cloned);
@@ -569,7 +626,7 @@ export function SuprimentosInventarioView() {
     setJustRows((prev) =>
       prev.map((row) =>
         row.material_id === materialId
-          ? { ...row, justifications: [createBlankJustificationLine(1)] }
+          ? { ...row, justifications: buildInitialJustificationLines(row, []) }
           : row
       )
     );
@@ -584,7 +641,13 @@ export function SuprimentosInventarioView() {
       prev.map((row) => {
         if (row.material_id !== materialId) return row;
         const nextLines = (row.justifications || []).map((l, idx) =>
-          idx === lineIndex ? { ...l, ...patch } : l
+          idx === lineIndex
+            ? {
+                ...l,
+                ...patch,
+                quantity: row.has_serial_number ? 1 : (patch.quantity ?? l.quantity),
+              }
+            : l
         );
         return {
           ...row,
@@ -604,7 +667,9 @@ export function SuprimentosInventarioView() {
         return {
           ...row,
           justifications:
-            nextLines.length > 0 ? nextLines : [createBlankJustificationLine(1)],
+            nextLines.length > 0
+              ? nextLines
+              : [createBlankJustificationLine(1, row.has_serial_number)],
         };
       })
     );
@@ -613,7 +678,7 @@ export function SuprimentosInventarioView() {
   const fillRemainingJustificationLine = (materialId: string, lineIndex: number) => {
     setJustRows((prev) =>
       prev.map((row) => {
-        if (row.material_id !== materialId) return row;
+        if (row.material_id !== materialId || row.has_serial_number) return row;
         const shortageInitial = getInventoryRowShortageInitialQty(row);
         const currentLines = row.justifications || [];
         const otherLinesSum = currentLines.reduce(
@@ -636,12 +701,54 @@ export function SuprimentosInventarioView() {
     );
   };
 
+  const duplicateSerialKeys = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of justRows) {
+      if (!r.has_serial_number) continue;
+      for (const l of r.justifications || []) {
+        const key = l.serial_number.trim().toUpperCase();
+        if (!key) continue;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    const dupes = new Set<string>();
+    for (const [key, cnt] of counts.entries()) {
+      if (cnt > 1) dupes.add(key);
+    }
+    return dupes;
+  }, [justRows]);
+
   const saveJustificationsInternal = async (): Promise<boolean> => {
     if (!activeWorkspace?.id || !justifyingInv) return false;
+    for (const r of justRows) {
+      if (!r.has_serial_number) continue;
+      const label = r.requester_code || r.code || r.name;
+      const missingIdx = (r.justifications || []).findIndex((l) =>
+        isSerializedLineMissingSerial(r, l)
+      );
+      if (missingIdx >= 0) {
+        setFeedback({
+          type: "error",
+          text: `Informe o Serial obrigatório na linha #${missingIdx + 1} do material "${label}" (ou limpe os campos da linha) antes de salvar.`,
+        });
+        return false;
+      }
+      const dupLine = (r.justifications || []).find((l) => {
+        const key = l.serial_number.trim().toUpperCase();
+        return Boolean(key) && duplicateSerialKeys.has(key);
+      });
+      if (dupLine) {
+        setFeedback({
+          type: "error",
+          text: `O serial "${dupLine.serial_number.trim()}" está duplicado neste inventário. Corrija antes de salvar.`,
+        });
+        return false;
+      }
+    }
     const exceededRow = justRows.find((r) => {
       const initShortage = getInventoryRowShortageInitialQty(r);
       const justSum = (r.justifications || []).reduce(
-        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        (acc, l) => acc + getEffectiveLineJustifiedQty(r, l),
         0
       );
       return initShortage + justSum > 1e-6;
@@ -650,7 +757,7 @@ export function SuprimentosInventarioView() {
       const label = exceededRow.requester_code || exceededRow.code || exceededRow.name;
       setFeedback({
         type: "error",
-        text: `As justificativas do material "${label}" passaram de 0. Ajuste a QTD para não exceder a falta inicial.`,
+        text: `As justificativas do material "${label}" passaram de 0. Ajuste para não exceder a falta inicial.`,
       });
       return false;
     }
@@ -662,18 +769,18 @@ export function SuprimentosInventarioView() {
           items: justRows.map((r) => ({
             material_id: r.material_id,
             justifications: (r.justifications || [])
-              .filter(
-                (l) =>
-                  Math.max(0, Number(l.quantity || 0)) > 0 ||
-                  Boolean(l.serial_number.trim()) ||
-                  Boolean(l.protocol.trim()) ||
-                  Boolean(l.work_order_ref.trim()) ||
-                  Boolean(l.notes.trim())
+              .filter((l) =>
+                r.has_serial_number
+                  ? Boolean(l.serial_number.trim())
+                  : Math.max(0, Number(l.quantity || 0)) > 0 ||
+                    Boolean(l.protocol.trim()) ||
+                    Boolean(l.work_order_ref.trim()) ||
+                    Boolean(l.notes.trim())
               )
               .map((l) => ({
                 id: l.id,
                 serial_number: r.has_serial_number ? l.serial_number.trim() : "",
-                quantity: Math.max(0, Number(l.quantity || 0)),
+                quantity: r.has_serial_number ? 1 : Math.max(0, Number(l.quantity || 0)),
                 protocol: l.protocol.trim(),
                 work_order_ref: l.work_order_ref.trim(),
                 occurrence_type: l.occurrence_type,
@@ -744,12 +851,26 @@ export function SuprimentosInventarioView() {
     let pendingMaterials = 0;
     let justifiedMaterials = 0;
     let exceededMaterials = 0;
+    let missingSerialLinesCount = 0;
+    let duplicateSerialLinesCount = 0;
     for (const r of justRows) {
       const initShortage = getInventoryRowShortageInitialQty(r);
-      const justSum = (r.justifications || []).reduce(
-        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+      const lines = r.justifications || [];
+      const justSum = lines.reduce(
+        (acc, l) => acc + getEffectiveLineJustifiedQty(r, l),
         0
       );
+      if (r.has_serial_number) {
+        for (const l of lines) {
+          if (isSerializedLineMissingSerial(r, l)) {
+            missingSerialLinesCount += 1;
+          }
+          const sKey = l.serial_number.trim().toUpperCase();
+          if (sKey && duplicateSerialKeys.has(sKey)) {
+            duplicateSerialLinesCount += 1;
+          }
+        }
+      }
       totalShortage += initShortage;
       totalJustified += justSum;
       const rem = initShortage + justSum;
@@ -769,15 +890,21 @@ export function SuprimentosInventarioView() {
       pendingMaterials,
       justifiedMaterials,
       exceededMaterials,
+      missingSerialLinesCount,
+      duplicateSerialLinesCount,
+      hasBlockingErrors:
+        exceededMaterials > 0 ||
+        missingSerialLinesCount > 0 ||
+        duplicateSerialLinesCount > 0,
     };
-  }, [justRows]);
+  }, [justRows, duplicateSerialKeys]);
 
   const filteredJustRows = useMemo(() => {
     const q = justModalSearch.trim().toLowerCase();
     return justRows.filter((r) => {
       const initShortage = getInventoryRowShortageInitialQty(r);
       const justSum = (r.justifications || []).reduce(
-        (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+        (acc, l) => acc + getEffectiveLineJustifiedQty(r, l),
         0
       );
       const rem = initShortage + justSum;
@@ -2021,6 +2148,17 @@ export function SuprimentosInventarioView() {
                     (corrija antes de salvar)
                   </span>
                 )}
+                {justificationStats.duplicateSerialLinesCount > 0 && (
+                  <span className="ml-2 font-semibold text-destructive">
+                    • Serial duplicado detectado (corrija antes de salvar)
+                  </span>
+                )}
+                {justificationStats.missingSerialLinesCount > 0 && (
+                  <span className="ml-2 font-semibold text-destructive">
+                    • {justificationStats.missingSerialLinesCount} linha(s) sem Serial
+                    obrigatório
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -2040,7 +2178,7 @@ export function SuprimentosInventarioView() {
                     saving ||
                     exportingXlsx ||
                     justRows.length === 0 ||
-                    justificationStats.exceededMaterials > 0
+                    justificationStats.hasBlockingErrors
                   }
                   onClick={handleExportJustificationsXlsx}
                 >
@@ -2055,7 +2193,7 @@ export function SuprimentosInventarioView() {
                   disabled={
                     saving ||
                     exportingXlsx ||
-                    justificationStats.exceededMaterials > 0
+                    justificationStats.hasBlockingErrors
                   }
                   onClick={handleSaveJustifications}
                 >
@@ -2131,44 +2269,55 @@ export function SuprimentosInventarioView() {
                   const shortageInitial = getInventoryRowShortageInitialQty(r);
                   const lines = r.justifications || [];
                   const justifiedSum = lines.reduce(
-                    (acc, l) => acc + Math.max(0, Number(l.quantity || 0)),
+                    (acc, l) => acc + getEffectiveLineJustifiedQty(r, l),
                     0
                   );
                   const remaining = shortageInitial + justifiedSum;
                   const isZeroed = Math.abs(remaining) <= 1e-6;
                   const isExceeded = remaining > 1e-6;
                   const displayCode = r.requester_code || r.code;
-                  const activeLinesCount = lines.filter(
-                    (l) =>
-                      Math.max(0, Number(l.quantity || 0)) > 0 ||
-                      Boolean(l.serial_number.trim()) ||
-                      Boolean(l.protocol.trim()) ||
-                      Boolean(l.work_order_ref.trim()) ||
-                      Boolean(l.notes.trim())
+                  const activeLinesCount = lines.filter((l) =>
+                    r.has_serial_number
+                      ? Boolean(l.serial_number.trim())
+                      : Math.max(0, Number(l.quantity || 0)) > 0 ||
+                        Boolean(l.protocol.trim()) ||
+                        Boolean(l.work_order_ref.trim()) ||
+                        Boolean(l.notes.trim())
                   ).length;
+                  const rowHasDuplicateSerial =
+                    r.has_serial_number &&
+                    lines.some((l) => {
+                      const sKey = l.serial_number.trim().toUpperCase();
+                      return Boolean(sKey) && duplicateSerialKeys.has(sKey);
+                    });
+                  const rowMissingSerialCount = r.has_serial_number
+                    ? lines.filter((l) => isSerializedLineMissingSerial(r, l)).length
+                    : 0;
+                  const rowHasError =
+                    isExceeded || rowHasDuplicateSerial || rowMissingSerialCount > 0;
 
                   return (
                     <React.Fragment key={r.material_id}>
-                      {/* Linha-Mestre do Material (Amarelo quando pendente, Verde quando zerado, Vermelho se passar de 0) */}
+                      {/* Linha-Mestre do Material (Amarelo quando pendente, Verde quando zerado, Vermelho se houver erro/excesso) */}
                       <tr
                         data-row-role={
-                          isZeroed
-                            ? "master-ok"
-                            : isExceeded
-                              ? "master-error"
+                          rowHasError
+                            ? "master-error"
+                            : isZeroed
+                              ? "master-ok"
                               : "master"
                         }
                         className={`transition-colors border-t-2 ${
-                          isZeroed
-                            ? "border-emerald-300/60 dark:border-emerald-800/50"
-                            : isExceeded
-                              ? "border-destructive/50"
+                          rowHasError
+                            ? "border-destructive/50"
+                            : isZeroed
+                              ? "border-emerald-300/60 dark:border-emerald-800/50"
                               : "border-amber-200/50 dark:border-amber-800/40"
                         }`}
                       >
                         <td className="py-2 px-3 font-mono font-bold text-foreground whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5">
-                            {isZeroed && (
+                            {isZeroed && !rowHasError && (
                               <IconCheck
                                 size={14}
                                 className="text-emerald-600 dark:text-emerald-400 shrink-0"
@@ -2187,12 +2336,12 @@ export function SuprimentosInventarioView() {
                         <td className="py-2 px-3 text-center whitespace-nowrap">
                           <span
                             className={`inline-flex items-center justify-center gap-1 font-mono font-bold ${
-                              isZeroed
+                              isZeroed && !rowHasError
                                 ? "text-emerald-600 dark:text-emerald-400"
                                 : "text-destructive"
                             }`}
                           >
-                            {isZeroed && (
+                            {isZeroed && !rowHasError && (
                               <IconCheck
                                 size={14}
                                 className="shrink-0"
@@ -2219,7 +2368,7 @@ export function SuprimentosInventarioView() {
                         </td>
                         <td
                           className={`py-2 px-3 text-[11px] ${
-                            isExceeded
+                            rowHasError
                               ? "text-destructive font-semibold"
                               : "text-muted-foreground"
                           }`}
@@ -2228,11 +2377,17 @@ export function SuprimentosInventarioView() {
                             ? `Excedeu em +${formatQty(remaining)} (máx. permitido: ${formatQty(
                                 Math.abs(shortageInitial)
                               )}) — a justificativa não pode passar de 0`
-                            : activeLinesCount > 0
-                              ? `Falta inicial: ${formatQty(shortageInitial)} • Justificado: +${formatQty(
-                                  justifiedSum
-                                )} (${activeLinesCount} lançamento(s))`
-                              : `Falta inicial: ${formatQty(shortageInitial)} — preencha a linha abaixo para abater`}
+                            : rowHasDuplicateSerial
+                              ? "Serial duplicado informado — informe seriais únicos antes de salvar"
+                              : rowMissingSerialCount > 0
+                                ? `Informe o Serial obrigatório em ${rowMissingSerialCount} linha(s) preenchida(s) para contabilizar (+1)`
+                                : activeLinesCount > 0
+                                  ? `Falta inicial: ${formatQty(shortageInitial)} • Justificado: +${formatQty(
+                                      justifiedSum
+                                    )} (${activeLinesCount} lançamento(s))`
+                                  : r.has_serial_number
+                                    ? `Falta inicial: ${formatQty(shortageInitial)} — informe o serial nas linhas abaixo para abater`
+                                    : `Falta inicial: ${formatQty(shortageInitial)} — preencha a linha abaixo para abater`}
                         </td>
                         <td className="py-2 px-3 text-center whitespace-nowrap">
                           <ActionMenu>
@@ -2255,190 +2410,223 @@ export function SuprimentosInventarioView() {
                       </tr>
 
                       {/* Linhas Filhas de Justificativa (Zebradas por material) */}
-                      {lines.map((line, idx) => (
-                        <tr
-                          key={line.id || `${r.material_id}-just-${idx}`}
-                          data-row-role={idx % 2 === 0 ? "child-odd" : "child-even"}
-                          className="transition-colors"
-                        >
-                          <td className="py-1.5 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap pl-6">
-                            ↳ #{idx + 1}
-                          </td>
-                          <td className="py-1.5 px-3 text-[11px] text-muted-foreground truncate max-w-[260px]">
-                            {displayCode} • {r.name}
-                          </td>
-                          <td className="py-1.5 px-3 whitespace-nowrap">
-                            {r.has_serial_number ? (
+                      {lines.map((line, idx) => {
+                        const serialClean = line.serial_number.trim();
+                        const hasSerial = Boolean(serialClean);
+                        const isDupSerial =
+                          r.has_serial_number &&
+                          hasSerial &&
+                          duplicateSerialKeys.has(serialClean.toUpperCase());
+                        const isMissingSerial = isSerializedLineMissingSerial(r, line);
+
+                        return (
+                          <tr
+                            key={line.id || `${r.material_id}-just-${idx}`}
+                            data-row-role={idx % 2 === 0 ? "child-odd" : "child-even"}
+                            className="transition-colors"
+                          >
+                            <td className="py-1.5 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap pl-6">
+                              ↳ #{idx + 1}
+                            </td>
+                            <td className="py-1.5 px-3 text-[11px] text-muted-foreground truncate max-w-[260px]">
+                              {displayCode} • {r.name}
+                            </td>
+                            <td className="py-1.5 px-3 whitespace-nowrap">
+                              {r.has_serial_number ? (
+                                <ClearableInput
+                                  value={line.serial_number}
+                                  onChange={(e) =>
+                                    updateJustificationLine(r.material_id, idx, {
+                                      serial_number: e.target.value,
+                                    })
+                                  }
+                                  onClear={() =>
+                                    updateJustificationLine(r.material_id, idx, {
+                                      serial_number: "",
+                                    })
+                                  }
+                                  placeholder={
+                                    isMissingSerial ? "Serial obrigatório..." : "Serial..."
+                                  }
+                                  className={`h-7 text-xs font-mono ${
+                                    isDupSerial || isMissingSerial
+                                      ? "border-destructive text-destructive focus-visible:ring-destructive"
+                                      : ""
+                                  }`}
+                                />
+                              ) : (
+                                <span className="block text-center text-muted-foreground/50 select-none">
+                                  —
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-3 whitespace-nowrap">
+                              {r.has_serial_number ? (
+                                <span
+                                  className={`block text-center font-mono text-xs select-none ${
+                                    hasSerial
+                                      ? isExceeded
+                                        ? "font-bold text-destructive"
+                                        : "font-semibold text-foreground"
+                                      : "text-muted-foreground/50"
+                                  }`}
+                                  title="Item serializado: quantidade imutável em 1"
+                                >
+                                  1
+                                </span>
+                              ) : (
+                                <ClearableInput
+                                  type="number"
+                                  min="0"
+                                  max={Math.max(
+                                    0,
+                                    Math.round(
+                                      (Math.abs(shortageInitial) -
+                                        lines.reduce(
+                                          (acc, l, i) =>
+                                            i === idx
+                                              ? acc
+                                              : acc + Math.max(0, Number(l.quantity || 0)),
+                                          0
+                                        )) *
+                                        10000
+                                    ) / 10000
+                                  )}
+                                  step="0.01"
+                                  placeholder="0"
+                                  value={
+                                    Number(line.quantity || 0) > 0
+                                      ? String(line.quantity)
+                                      : ""
+                                  }
+                                  onChange={(e) =>
+                                    updateJustificationLine(r.material_id, idx, {
+                                      quantity: Math.max(0, Number(e.target.value || 0)),
+                                    })
+                                  }
+                                  onClear={() =>
+                                    updateJustificationLine(r.material_id, idx, {
+                                      quantity: 0,
+                                    })
+                                  }
+                                  className={`h-7 text-xs font-mono text-center ${
+                                    isExceeded
+                                      ? "border-destructive text-destructive focus-visible:ring-destructive"
+                                      : ""
+                                  }`}
+                                />
+                              )}
+                            </td>
+                            <td className="py-1.5 px-3 whitespace-nowrap">
                               <ClearableInput
-                                value={line.serial_number}
+                                value={line.protocol}
                                 onChange={(e) =>
                                   updateJustificationLine(r.material_id, idx, {
-                                    serial_number: e.target.value,
+                                    protocol: e.target.value,
                                   })
                                 }
                                 onClear={() =>
                                   updateJustificationLine(r.material_id, idx, {
-                                    serial_number: "",
+                                    protocol: "",
                                   })
                                 }
-                                placeholder="Serial..."
+                                placeholder="Ex.: 26032026-75905"
                                 className="h-7 text-xs font-mono"
                               />
-                            ) : (
-                              <span className="block text-center text-muted-foreground/50 select-none">
-                                —
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-1.5 px-3 whitespace-nowrap">
-                            <ClearableInput
-                              type="number"
-                              min="0"
-                              max={Math.max(
-                                0,
-                                Math.round(
-                                  (Math.abs(shortageInitial) -
-                                    lines.reduce(
-                                      (acc, l, i) =>
-                                        i === idx
-                                          ? acc
-                                          : acc + Math.max(0, Number(l.quantity || 0)),
-                                      0
-                                    )) *
-                                    10000
-                                ) / 10000
-                              )}
-                              step="0.01"
-                              placeholder="0"
-                              value={
-                                Number(line.quantity || 0) > 0
-                                  ? String(line.quantity)
-                                  : ""
-                              }
-                              onChange={(e) =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  quantity: Math.max(0, Number(e.target.value || 0)),
-                                })
-                              }
-                              onClear={() =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  quantity: 0,
-                                })
-                              }
-                              className={`h-7 text-xs font-mono text-center ${
-                                isExceeded
-                                  ? "border-destructive text-destructive focus-visible:ring-destructive"
-                                  : ""
-                              }`}
-                            />
-                          </td>
-                          <td className="py-1.5 px-3 whitespace-nowrap">
-                            <ClearableInput
-                              value={line.protocol}
-                              onChange={(e) =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  protocol: e.target.value,
-                                })
-                              }
-                              onClear={() =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  protocol: "",
-                                })
-                              }
-                              placeholder="Ex.: 26032026-75905"
-                              className="h-7 text-xs font-mono"
-                            />
-                          </td>
-                          <td className="py-1.5 px-3 whitespace-nowrap">
-                            <ClearableInput
-                              value={line.work_order_ref}
-                              onChange={(e) =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  work_order_ref: e.target.value,
-                                })
-                              }
-                              onClear={() =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  work_order_ref: "",
-                                })
-                              }
-                              placeholder="Ex.: ATRIX-264251"
-                              className="h-7 text-xs font-mono"
-                            />
-                          </td>
-                          <td className="py-1.5 px-3 whitespace-nowrap">
-                            <select
-                              value={line.occurrence_type}
-                              onChange={(e) =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  occurrence_type: e.target.value,
-                                })
-                              }
-                              aria-label="Tipo da Ocorrência"
-                              className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                            >
-                              {INVENTORY_OCCURRENCE_TYPE_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="py-1.5 px-3">
-                            <ClearableInput
-                              value={line.notes}
-                              onChange={(e) =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  notes: e.target.value,
-                                })
-                              }
-                              onClear={() =>
-                                updateJustificationLine(r.material_id, idx, {
-                                  notes: "",
-                                })
-                              }
-                              placeholder="Link RFO (https://...) ou observação..."
-                              className="h-7 text-xs"
-                            />
-                          </td>
-                          <td className="py-1.5 px-3 text-center whitespace-nowrap">
-                            <ActionMenu>
-                              <ActionMenuItem
-                                icon={<IconCheck size={14} />}
-                                onClick={() =>
-                                  fillRemainingJustificationLine(r.material_id, idx)
+                            </td>
+                            <td className="py-1.5 px-3 whitespace-nowrap">
+                              <ClearableInput
+                                value={line.work_order_ref}
+                                onChange={(e) =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    work_order_ref: e.target.value,
+                                  })
                                 }
-                              >
-                                Preencher
-                              </ActionMenuItem>
-                              <ActionMenuItem
-                                icon={<IconPlus size={14} />}
-                                onClick={() => addJustificationLine(r.material_id, idx)}
-                              >
-                                Adicionar Linha
-                              </ActionMenuItem>
-                              <ActionMenuItem
-                                icon={<IconCopy size={14} />}
-                                onClick={() =>
-                                  duplicateJustificationLine(r.material_id, idx)
+                                onClear={() =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    work_order_ref: "",
+                                  })
                                 }
-                              >
-                                Duplicar Linha
-                              </ActionMenuItem>
-                              <ActionMenuDivider />
-                              <ActionMenuItem
-                                icon={<IconTrash size={14} />}
-                                variant="danger"
-                                onClick={() =>
-                                  removeJustificationLine(r.material_id, idx)
+                                placeholder="Ex.: ATRIX-264251"
+                                className="h-7 text-xs font-mono"
+                              />
+                            </td>
+                            <td className="py-1.5 px-3 whitespace-nowrap">
+                              <select
+                                value={line.occurrence_type}
+                                onChange={(e) =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    occurrence_type: e.target.value,
+                                  })
                                 }
+                                aria-label="Tipo da Ocorrência"
+                                className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                               >
-                                Excluir Linha
-                              </ActionMenuItem>
-                            </ActionMenu>
-                          </td>
-                        </tr>
-                      ))}
+                                {INVENTORY_OCCURRENCE_TYPE_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-1.5 px-3">
+                              <ClearableInput
+                                value={line.notes}
+                                onChange={(e) =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    notes: e.target.value,
+                                  })
+                                }
+                                onClear={() =>
+                                  updateJustificationLine(r.material_id, idx, {
+                                    notes: "",
+                                  })
+                                }
+                                placeholder="Link RFO (https://...) ou observação..."
+                                className="h-7 text-xs"
+                              />
+                            </td>
+                            <td className="py-1.5 px-3 text-center whitespace-nowrap">
+                              <ActionMenu>
+                                {!r.has_serial_number && (
+                                  <ActionMenuItem
+                                    icon={<IconCheck size={14} />}
+                                    onClick={() =>
+                                      fillRemainingJustificationLine(r.material_id, idx)
+                                    }
+                                  >
+                                    Preencher
+                                  </ActionMenuItem>
+                                )}
+                                <ActionMenuItem
+                                  icon={<IconPlus size={14} />}
+                                  onClick={() => addJustificationLine(r.material_id, idx)}
+                                >
+                                  Adicionar Linha
+                                </ActionMenuItem>
+                                <ActionMenuItem
+                                  icon={<IconCopy size={14} />}
+                                  onClick={() =>
+                                    duplicateJustificationLine(r.material_id, idx)
+                                  }
+                                >
+                                  Duplicar Linha
+                                </ActionMenuItem>
+                                <ActionMenuDivider />
+                                <ActionMenuItem
+                                  icon={<IconTrash size={14} />}
+                                  variant="danger"
+                                  onClick={() =>
+                                    removeJustificationLine(r.material_id, idx)
+                                  }
+                                >
+                                  Excluir Linha
+                                </ActionMenuItem>
+                              </ActionMenu>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </React.Fragment>
                   );
                 })}

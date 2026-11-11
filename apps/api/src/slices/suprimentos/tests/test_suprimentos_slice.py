@@ -418,6 +418,148 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert exceed_resp.status_code == 400
     assert "não pode ultrapassar a falta inicial" in exceed_resp.json()["detail"]
 
+    # 7. Serialized material: QTD must be immutable at 1, Serial mandatory and unique
+    mat_serial_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/materials",
+        headers=headers,
+        json={
+            "name": "ROTEADOR BORDA MIKROTIK HEX S",
+            "code": "MAT-SERIAL-01",
+            "has_serial_number": True,
+            "requester_codes": [
+                {
+                    "requester_person_id": requester_id,
+                    "requester_name": "ALLOHA FIBRA",
+                    "code": "ATFX777001",
+                }
+            ],
+        },
+    )
+    assert mat_serial_resp.status_code == 200
+    mat_serial_id = mat_serial_resp.json()["id"]
+
+    inv2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories",
+        headers=headers,
+        json={"depot_id": p3_data["id"], "notes": "Inventário Serializados"},
+    )
+    assert inv2_resp.status_code == 200
+    inv2_id = inv2_resp.json()["id"]
+
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/requester-balance",
+        headers=headers,
+        json={"items": [{"material_id": mat_serial_id, "requester_qty": -3.0}]},
+    )
+
+    # 7a. Reject quantity != 1 on serialized material
+    bad_qty_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SN-MK-001",
+                            "quantity": 2.0,
+                            "occurrence_type": "APLICADO EM CAMPO",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert bad_qty_resp.status_code == 400
+    assert "imutável em 1" in bad_qty_resp.json()["detail"]
+
+    # 7b. Reject missing serial_number on serialized material
+    missing_sn_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "",
+                            "quantity": 1.0,
+                            "protocol": "26032026-99999",
+                            "occurrence_type": "FURTO / ROUBO / EXTRAVIO (B.O.)",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert missing_sn_resp.status_code == 400
+    assert "Serial" in missing_sn_resp.json()["detail"]
+
+    # 7c. Reject duplicate serial_number (case-insensitive)
+    dup_sn_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SN-MK-001",
+                            "quantity": 1.0,
+                            "occurrence_type": "APLICADO EM CAMPO",
+                        },
+                        {
+                            "serial_number": "sn-mk-001",
+                            "quantity": 1.0,
+                            "occurrence_type": "MATERIAL EM CARGA",
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert dup_sn_resp.status_code == 400
+    assert "duplicado" in dup_sn_resp.json()["detail"]
+
+    # 7d. Valid partial justification of 2 out of 3 serialized units (each immutable at 1)
+    ok_sn_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SN-MK-001",
+                            "quantity": 1.0,
+                            "protocol": "26032026-10001",
+                            "work_order_ref": "OS-101",
+                            "occurrence_type": "APLICADO EM CAMPO",
+                        },
+                        {
+                            "serial_number": "SN-MK-002",
+                            "quantity": 1.0,
+                            "occurrence_type": "MATERIAL EM CARGA",
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert ok_sn_resp.status_code == 200
+    serial_snap = next(
+        r for r in ok_sn_resp.json()["items_snapshot"] if r["material_id"] == mat_serial_id
+    )
+    assert serial_snap["has_serial_number"] is True
+    assert serial_snap["justified_qty"] == 2.0
+    assert serial_snap["remaining_to_justify_qty"] == -1.0
+    assert [j["quantity"] for j in serial_snap["justifications"]] == [1.0, 1.0]
+
+
 
 
 
