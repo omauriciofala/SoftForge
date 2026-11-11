@@ -886,5 +886,43 @@ async def test_storage_server_repo_explorer_and_crud_operations(
     assert del_resp.status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_storage_read_bytes_self_healing_from_fallback_repo(
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que read_bytes auto-recupera arquivos ausentes no diretório primário quando existe cópia íntegra em STORAGE_FALLBACK_DIRS."""
+    from src.config import settings
+    from src.slices.storage.service import get_local_storage_root, read_bytes
+
+    primary_dir = tmp_path / "primary_uploads"
+    fallback_dir = tmp_path / "fallback_repo_uploads"
+    primary_dir.mkdir(parents=True, exist_ok=True)
+    fallback_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(primary_dir))
+    monkeypatch.setenv("STORAGE_FALLBACK_DIRS", str(fallback_dir))
+
+    sample_bytes = _make_sample_xlsx_bytes()
+    fallback_file = (
+        fallback_dir
+        / "workspaces/ws-other/personal/b15358a0-a2cd-4643-9517-c7f2ed74f011_CONTAGEM_INVENTARIO_B2B.xlsx"
+    )
+    fallback_file.parent.mkdir(parents=True, exist_ok=True)
+    fallback_file.write_bytes(sample_bytes)
+
+    missing_rel = (
+        "workspaces/ws-prod/personal/e8860d43-b4e4-4828-b876-783f8bfb90b5_CONTAGEM_INVENTARIO_B2B.xlsx"
+    )
+    expected_primary_path = get_local_storage_root() / missing_rel
+    assert not expected_primary_path.exists()
+
+    recovered = read_bytes(missing_rel)
+    assert recovered == sample_bytes
+    assert expected_primary_path.exists()
+    assert expected_primary_path.read_bytes() == sample_bytes
+
+
+
 
 

@@ -199,8 +199,61 @@ def save_bytes(storage_path: str, data: bytes) -> None:
     target.write_bytes(data)
 
 
+def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> bytes | None:
+    """Procura e restaura automaticamente no caminho esperado caso uma cópia íntegra exista em /var/repo/."""
+    basename = target.name
+    if not basename:
+        return None
+    suffix_name = basename[37:] if len(basename) > 37 and basename[36] == "_" else basename
+
+    candidate_roots: list[Path] = []
+    env_fallbacks = os.environ.get("STORAGE_FALLBACK_DIRS", "").strip()
+    if env_fallbacks:
+        for raw_dir in env_fallbacks.split(os.pathsep):
+            if raw_dir.strip():
+                candidate_roots.append(Path(raw_dir.strip()))
+
+    candidate_roots.extend(
+        [
+            get_local_storage_root(),
+            Path("/var/repo/softforge.redepronta.com/uploads"),
+            Path("/var/repo/dev-softforge.redepronta.com/uploads"),
+        ]
+    )
+
+    seen_roots: set[str] = set()
+    for cand_root in candidate_roots:
+        try:
+            resolved_cand = cand_root.resolve()
+        except Exception:
+            continue
+        root_key = str(resolved_cand)
+        if root_key in seen_roots or not resolved_cand.is_dir():
+            continue
+        seen_roots.add(root_key)
+
+        direct = resolved_cand / storage_path
+        if direct.is_file() and direct != target and direct.stat().st_size > 0:
+            data = direct.read_bytes()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            return data
+
+        for pattern in (basename, f"*_{suffix_name}"):
+            try:
+                for match in resolved_cand.rglob(pattern):
+                    if match.is_file() and match != target and match.stat().st_size > 0:
+                        data = match.read_bytes()
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(data)
+                        return data
+            except Exception:
+                continue
+    return None
+
+
 def read_bytes(storage_path: str) -> bytes:
-    """Lê os bytes do arquivo a partir do storage."""
+    """Lê os bytes do arquivo a partir do storage (com auto-recuperação a partir de /var/repo/ quando aplicável)."""
     root = get_local_storage_root()
     target = (root / storage_path).resolve()
     if not target.is_relative_to(root):
@@ -209,6 +262,9 @@ def read_bytes(storage_path: str) -> bytes:
             status_code=400,
         )
     if not target.exists():
+        healed = _try_self_heal_missing_storage_file(storage_path, target)
+        if healed is not None:
+            return healed
         raise NotFoundException(message="Arquivo físico não encontrado no storage.")
     return target.read_bytes()
 
