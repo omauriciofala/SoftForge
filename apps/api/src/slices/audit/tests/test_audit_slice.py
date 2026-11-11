@@ -9,10 +9,12 @@ from src.core.flight_recorder import FlightRecorder, generate_incident_id
 from src.core.queue.client import get_fake_queue
 from src.core.queue.tasks import record_audit_log_task
 from src.slices.audit.service import (
+    _infer_slice_from_path,
     create_system_incident,
     get_system_incident,
     list_audit_logs,
     list_system_incidents,
+    run_observer_scan,
 )
 
 
@@ -324,4 +326,104 @@ async def test_system_incidents_api_rbac(client: AsyncClient, db_session: AsyncS
     run_report = obs_run_res.json()
     assert run_report["trigger_source"] == "manual_ui"
     assert isinstance(run_report["priorities"], list)
+
+
+@pytest.mark.asyncio
+async def test_observer_ignores_synthetic_health_slow_and_groups_distinct_routes(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Garante que probes sintéticos SLOW_REQUEST em /health sejam ignorados pelo Observador
+    e que múltiplos SLOW_REQUEST em rotas distintas detalhem suas próprias rotas e slices.
+    """
+    assert _infer_slice_from_path("/health") == "core"
+    assert _infer_slice_from_path("/api/v1/auth/refresh") == "auth"
+    assert _infer_slice_from_path("/api/v1/workspaces/5983cf75-c21c-439d-838d-6624ab57a95a/pessoas/list") == "pessoas"
+    assert (
+        _infer_slice_from_path(
+            "/api/v1/workspaces/5983cf75-c21c-439d-838d-6624ab57a95a/storage/files/47e00176-3ef1-4de9-a9e2-7e00ca8fd510/spreadsheet"
+        )
+        == "storage"
+    )
+    assert (
+        _infer_slice_from_path("/api/v1/workspaces/5983cf75-c21c-439d-838d-6624ab57a95a/observer/reports")
+        == "audit"
+    )
+
+    async def _fake_bridge_rpc(*_args: object, **_kwargs: object) -> dict[str, object]:
+        return {
+            "ok": True,
+            "prod_containers": [
+                {"name": "softforge-prod-api", "state": "running", "status": "Up (healthy)", "healthy": True},
+            ],
+            "dev_containers": [
+                {"name": "softforge-dev-api", "state": "running", "status": "Up", "healthy": True},
+            ],
+            "worker_queue": {"container": "softforge-prod-worker", "j_complete": 5, "j_failed": 0, "j_retried": 0},
+            "dev_worker_queue": {"container": "softforge-dev-worker", "j_complete": 2, "j_failed": 0, "j_retried": 0},
+            "prod_api_errors_24h": 0,
+            "prod_incidents_stats": {
+                "total_all": 3,
+                "total_24h": 3,
+                "errors_500_24h": 0,
+                "slow_24h": 3,
+            },
+            "prod_recent_incidents": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "incident_id": "INC-20261110-D82E",
+                    "incident_type": "SLOW_REQUEST",
+                    "status_code": 200,
+                    "duration_ms": 1094.47,
+                    "method": "GET",
+                    "path": "/health",
+                    "flight_logs": [],
+                },
+                {
+                    "id": str(uuid.uuid4()),
+                    "incident_id": "INC-20261110-B2A6",
+                    "incident_type": "SLOW_REQUEST",
+                    "status_code": 200,
+                    "duration_ms": 1022.01,
+                    "method": "GET",
+                    "path": "/api/v1/workspaces/5983cf75-c21c-439d-838d-6624ab57a95a/pessoas/list",
+                    "flight_logs": [],
+                },
+                {
+                    "id": str(uuid.uuid4()),
+                    "incident_id": "INC-20261110-BE19",
+                    "incident_type": "SLOW_REQUEST",
+                    "status_code": 200,
+                    "duration_ms": 1015.34,
+                    "method": "GET",
+                    "path": "/api/v1/workspaces/5983cf75-c21c-439d-838d-6624ab57a95a/storage/files/47e00176-3ef1-4de9-a9e2-7e00ca8fd510/spreadsheet",
+                    "flight_logs": [],
+                },
+            ],
+            "guardrails": {"passed": True, "summary": "100% conforme"},
+        }
+
+    monkeypatch.setattr("src.slices.audit.service._bridge_rpc", _fake_bridge_rpc)
+
+    report = await run_observer_scan(
+        session=db_session,
+        workspace_id=uuid.uuid4(),
+        trigger_source="cli_skill",
+    )
+
+    assert report.incidents_slow_24h == 2
+    assert report.incidents_total_24h == 2
+    assert "INC-20261110-D82E" not in report.summary_observe
+    assert "INC-20261110-B2A6" in report.summary_observe
+    assert "INC-20261110-BE19" in report.summary_observe
+
+    slow_prio = next((p for p in report.priorities if p["id"] == "prod-slow-requests"), None)
+    assert slow_prio is not None
+    assert slow_prio["suggested_slice"] == "pessoas"
+    assert "pessoas, storage" in slow_prio["title"]
+    assert "INC-20261110-D82E" not in slow_prio["incident_ids"]
+    assert "/pessoas/list" in slow_prio["description"]
+    assert "/spreadsheet" in slow_prio["description"]
+
 
