@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import hashlib
 import io
@@ -2402,6 +2403,16 @@ def parse_spreadsheet_bytes(
     )
 
 
+def _read_and_parse_spreadsheet_sync(
+    storage_path: str,
+    filename: str,
+    max_rows: int,
+) -> list[StorageSpreadsheetSheetPreview]:
+    """Lê os bytes em disco e realiza o parse ZIP/XML fora da thread do event loop."""
+    raw_bytes = read_bytes(storage_path)
+    return parse_spreadsheet_bytes(raw_bytes, filename=filename, max_rows=max_rows)
+
+
 async def read_spreadsheet_preview(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2427,9 +2438,13 @@ async def read_spreadsheet_preview(
         if not perms.can_view:
             raise ForbiddenException(message="Sem permissão para visualizar esta planilha.")
 
-    raw_bytes = read_bytes(file.storage_path)
     safe_max_rows = max(1, min(2000, int(max_rows or 500)))
-    sheets = parse_spreadsheet_bytes(raw_bytes, filename=file.filename, max_rows=safe_max_rows)
+    sheets = await asyncio.to_thread(
+        _read_and_parse_spreadsheet_sync,
+        file.storage_path,
+        file.filename,
+        safe_max_rows,
+    )
 
     return StorageSpreadsheetPreviewResponse(
         file_id=file.id,
