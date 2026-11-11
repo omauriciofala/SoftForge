@@ -158,8 +158,18 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
   if (appId === "agentico" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
     lastPath = `/ia${lastPath}`;
   } else if (
+    appId === "pessoas" &&
+    (lastPath === "/equipe" || lastPath.startsWith("/equipe/"))
+  ) {
+    const suffix = lastPath.slice("/equipe".length);
+    lastPath = `/pes/usuarios${suffix || "/membros"}`;
+  } else if (
     appId === "core" &&
-    (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/") || lastPath === "/projetos")
+    (lastPath === "/tarefas" ||
+      lastPath.startsWith("/tarefas/") ||
+      lastPath === "/projetos" ||
+      lastPath === "/equipe" ||
+      lastPath.startsWith("/equipe/"))
   ) {
     lastPath = "/proj";
   }

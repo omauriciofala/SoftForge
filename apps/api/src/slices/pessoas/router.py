@@ -99,6 +99,7 @@ async def create_pessoa(
 
 
 @ws_router.put("/items/{person_id}", response_model=PessoasPersonRead)
+@ws_router.patch("/items/{person_id}", response_model=PessoasPersonRead, include_in_schema=False)
 async def update_pessoa(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,

@@ -77,6 +77,12 @@ export interface PessoasPerson {
   notes: string | null;
 
   // Integrações
+  user_id?: string | null;
+  user_email?: string | null;
+  workspace_role?: string | null;
+  custom_role_key?: string | null;
+  workspace_role_label?: string | null;
+  access_suspended?: boolean;
   financas_party_id: string | null;
   whatsapp_contact_id: string | null;
   whatsapp_contact_name: string | null;
@@ -103,6 +109,7 @@ export interface PessoasOverviewKPIs {
   customers_count: number;
   suppliers_count: number;
   employees_count: number;
+  users_count?: number;
   groups_count: number;
   whatsapp_linked_count: number;
   financas_linked_count: number;

@@ -13,12 +13,21 @@ class PessoasPerson(Base):
     """Cadastro Único Mestre de Pessoas Físicas (PF) e Jurídicas (PJ) do Ecossistema SoftForge."""
 
     __tablename__ = "pessoas_persons"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_pessoas_person_workspace_user"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     code: Mapped[int] = mapped_column(Integer, default=1, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(255), index=True, nullable=False)

@@ -1,15 +1,16 @@
 import re
 import secrets
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, NotFoundException
 from src.core.queue import get_queue
-from src.slices.auth.models import User
+from src.core.security import get_password_hash
+from src.slices.auth.models import RefreshToken, User
 from src.slices.auth.service import get_user_by_email
 from src.slices.workspaces.models import (
     Workspace,
@@ -26,6 +27,7 @@ from src.slices.workspaces.schemas import (
     UpdateMemberRoleRequest,
     WorkspaceCreate,
     WorkspaceInviteCreate,
+    WorkspaceInviteResponse,
     WorkspaceMemberResponse,
     WorkspaceResponse,
     WorkspaceRoleDefinitionCreate,
@@ -65,12 +67,25 @@ KNOWN_SLICES: list[str] = [
 ]
 
 APP_LABELS: dict[str, str] = {
+    "home": "Home",
     "core": "SoftForge",
     "conversa": "Conversa",
+    "financas": "Finanças",
+    "pessoas": "Pessoas",
+    "suprimentos": "Suprimentos",
+    "tickets": "Tickets",
+    "arquivos": "Arquivos",
+    "agentico": "Agêntico",
 }
 
 SLICE_APP_MAP: dict[str, str] = {
+    "startpage": "home",
+    "ai_chat": "home",
     "whatsapp": "conversa",
+    "members": "pessoas",
+    "storage": "arquivos",
+    "dev_tasks": "agentico",
+    "terminal": "agentico",
 }
 
 
@@ -80,6 +95,18 @@ def resolve_slice_app_info(slice_id: str) -> tuple[str, str]:
         app_id = SLICE_APP_MAP[clean]
     elif clean.startswith("conversa_"):
         app_id = "conversa"
+    elif clean.startswith("financas_"):
+        app_id = "financas"
+    elif clean.startswith("pessoas_"):
+        app_id = "pessoas"
+    elif clean.startswith("suprimentos_"):
+        app_id = "suprimentos"
+    elif clean.startswith("tickets_"):
+        app_id = "tickets"
+    elif clean.startswith("arquivos_"):
+        app_id = "arquivos"
+    elif clean.startswith("terminal_"):
+        app_id = "agentico"
     else:
         app_id = "core"
     return app_id, APP_LABELS.get(app_id, app_id.capitalize())
@@ -440,12 +467,351 @@ async def _relocate_workspace_storage_on_slug_change(
             session.add(sf)
 
 
+def _get_pessoas_person_model() -> Any:
+    try:
+        from src.slices.pessoas.models import PessoasPerson
+
+        return PessoasPerson
+    except ImportError:
+        return None
+
+
+def _normalize_doc_digits(raw: str | None) -> str:
+    if not raw:
+        return ""
+    return re.sub(r"\D+", "", raw)
+
+
+def _infer_person_type(doc_digits: str) -> str:
+    if len(doc_digits) == 11:
+        return "PF"
+    if len(doc_digits) == 14:
+        return "PJ"
+    return "PF"
+
+
+def _is_person_access_suspended(person: Any, is_owner: bool) -> bool:
+    if is_owner or person is None:
+        return False
+    return bool(person.is_trashed or person.status in ("blocked", "inactive"))
+
+
+async def sync_workspace_members_with_persons(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> dict[uuid.UUID, Any]:
+    """Garante vínculo 1:1 entre membros do workspace e o Cadastro Mestre de Pessoas."""
+    PessoasPerson = _get_pessoas_person_model()
+    if PessoasPerson is None:
+        return {}
+
+    member_rows = (
+        await session.execute(
+            select(WorkspaceMember, User)
+            .join(User, WorkspaceMember.user_id == User.id)
+            .where(WorkspaceMember.workspace_id == workspace_id)
+            .order_by(WorkspaceMember.created_at.asc())
+        )
+    ).all()
+    if not member_rows:
+        return {}
+
+    persons = list(
+        (
+            await session.scalars(
+                select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
+            )
+        ).all()
+    )
+
+    by_user_id: dict[uuid.UUID, Any] = {
+        p.user_id: p for p in persons if p.user_id is not None
+    }
+    max_code = max((p.code for p in persons), default=100)
+    changed = False
+
+    for _member, user in member_rows:
+        email_clean = (user.email or "").strip().lower()
+        full_name_clean = (user.full_name or user.email.split("@")[0]).strip()
+
+        matched = by_user_id.get(user.id)
+        if matched is not None:
+            if not matched.is_user:
+                matched.is_user = True
+                changed = True
+            if email_clean and not (matched.ct_main_email or "").strip():
+                matched.ct_main_email = email_clean
+                changed = True
+            continue
+
+        # 1. Tenta parear por e-mail exato em pessoa ativa não vinculada
+        for p in persons:
+            if p.user_id is None and not p.is_trashed:
+                p_email = (p.ct_main_email or "").strip().lower()
+                if email_clean and p_email == email_clean:
+                    matched = p
+                    break
+
+        # 2. Se não encontrou por e-mail, tenta PF única sem e-mail com nome exato ou primeiro nome único
+        if matched is None and full_name_clean:
+            lower_full = full_name_clean.lower()
+            first_token = lower_full.split()[0] if lower_full.split() else ""
+            exact_candidates = [
+                p
+                for p in persons
+                if p.user_id is None
+                and not p.is_trashed
+                and p.person_type in ("PF", "ND")
+                and not (p.ct_main_email or "").strip()
+                and (p.name or "").strip().lower() == lower_full
+            ]
+            if len(exact_candidates) == 1:
+                matched = exact_candidates[0]
+            elif len(first_token) >= 3:
+                first_candidates = [
+                    p
+                    for p in persons
+                    if p.user_id is None
+                    and not p.is_trashed
+                    and p.person_type in ("PF", "ND")
+                    and not (p.ct_main_email or "").strip()
+                    and (p.name or "").strip().lower() == first_token
+                ]
+                if len(first_candidates) == 1:
+                    matched = first_candidates[0]
+
+        if matched is not None:
+            matched.user_id = user.id
+            matched.is_user = True
+            if email_clean and not (matched.ct_main_email or "").strip():
+                matched.ct_main_email = email_clean
+            by_user_id[user.id] = matched
+            changed = True
+        else:
+            max_code += 1
+            new_person = PessoasPerson(
+                workspace_id=workspace_id,
+                user_id=user.id,
+                code=max_code,
+                name=full_name_clean,
+                profile_name=full_name_clean,
+                person_type="PF",
+                status="active",
+                register_date=date.today(),
+                ct_main_email=email_clean or None,
+                is_employee=True,
+                is_user=True,
+            )
+            session.add(new_person)
+            persons.append(new_person)
+            by_user_id[user.id] = new_person
+            changed = True
+
+    if changed:
+        await session.flush()
+
+    return by_user_id
+
+
+async def _resolve_or_create_person_for_access(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    email: str,
+    target_user_id: uuid.UUID | None,
+    person_id: uuid.UUID | None,
+    person_name: str | None,
+    person_doc_num: str | None,
+    person_whatsapp_phone: str | None,
+    person_is_employee: bool,
+    fallback_name: str | None = None,
+) -> Any:
+    """Vincula ou cria uma Pessoa em Pessoas para provisionamento direto ou convite."""
+    PessoasPerson = _get_pessoas_person_model()
+    if PessoasPerson is None:
+        return None
+
+    email_clean = email.strip().lower()
+    active_member_user_ids = set(
+        (
+            await session.scalars(
+                select(WorkspaceMember.user_id).where(WorkspaceMember.workspace_id == workspace_id)
+            )
+        ).all()
+    )
+
+    person = None
+    if person_id is not None:
+        person = await session.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if person is None:
+            raise NotFoundException(message="Pessoa selecionada não foi encontrada neste workspace.")
+
+        if (
+            person.user_id is not None
+            and person.user_id != target_user_id
+            and person.user_id in active_member_user_ids
+        ):
+            raise AppException(
+                message="Esta pessoa já possui um usuário ativo vinculado neste workspace.",
+                status_code=409,
+                code="PERSON_ALREADY_LINKED",
+            )
+    else:
+        if target_user_id is not None:
+            person = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.user_id == target_user_id,
+                )
+            )
+
+        doc_digits = _normalize_doc_digits(person_doc_num)
+        if person is None and doc_digits:
+            by_doc = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.doc_num == doc_digits,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+            if by_doc is not None:
+                if (
+                    by_doc.user_id is not None
+                    and by_doc.user_id != target_user_id
+                    and by_doc.user_id in active_member_user_ids
+                ):
+                    raise AppException(
+                        message=f"Já existe pessoa com este CPF/CNPJ ({by_doc.name}) vinculada a outro usuário.",
+                        status_code=409,
+                        code="PERSON_DOC_ALREADY_LINKED",
+                    )
+                person = by_doc
+
+        if person is None and email_clean:
+            by_email = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    func.lower(PessoasPerson.ct_main_email) == email_clean,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+            if by_email is not None and (
+                by_email.user_id is None
+                or by_email.user_id == target_user_id
+                or by_email.user_id not in active_member_user_ids
+            ):
+                person = by_email
+
+        if person is None and (target_user_id is not None or (person_name or "").strip()):
+            max_code = (
+                await session.scalar(
+                    select(func.max(PessoasPerson.code)).where(
+                        PessoasPerson.workspace_id == workspace_id
+                    )
+                )
+                or 100
+            )
+            display_name = (
+                (person_name or "").strip()
+                or (fallback_name or "").strip()
+                or email_clean.split("@")[0]
+            )
+            person = PessoasPerson(
+                workspace_id=workspace_id,
+                user_id=None,
+                code=max_code + 1,
+                name=display_name,
+                profile_name=display_name,
+                doc_num=doc_digits or None,
+                person_type=_infer_person_type(doc_digits),
+                status="active",
+                register_date=date.today(),
+                ct_main_email=email_clean,
+                ct_mobile_phone=(person_whatsapp_phone or "").strip() or None,
+                ct_whatsapp_phone=(person_whatsapp_phone or "").strip() or None,
+                is_employee=person_is_employee,
+                is_user=bool(target_user_id),
+            )
+            session.add(person)
+            await session.flush()
+
+    if person is not None:
+        if email_clean and not (person.ct_main_email or "").strip():
+            person.ct_main_email = email_clean
+        if target_user_id is not None:
+            # Limpa vínculo anterior caso este user_id estivesse em outra Pessoa
+            prev_linked = (
+                await session.scalars(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.user_id == target_user_id,
+                        PessoasPerson.id != person.id,
+                    )
+                )
+            ).all()
+            for prev in prev_linked:
+                prev.user_id = None
+                prev.is_user = False
+            if prev_linked:
+                await session.flush()
+
+            person.user_id = target_user_id
+            person.is_user = True
+            person.is_trashed = False
+            person.deleted_at = None
+            person.deleted_by_name = None
+            if person.status in ("blocked", "inactive"):
+                person.status = "active"
+            await session.flush()
+
+    return person
+
+
+def _build_member_response(
+    member: WorkspaceMember,
+    *,
+    email: str,
+    full_name: str,
+    avatar_url: str | None,
+    role_name_by_key: dict[str, str],
+    person: Any = None,
+    is_owner: bool = False,
+    user_created: bool = False,
+) -> WorkspaceMemberResponse:
+    effective_key = member.custom_role_key or member.role.value
+    return WorkspaceMemberResponse(
+        id=member.id,
+        user_id=member.user_id,
+        email=email,
+        full_name=full_name,
+        avatar_url=avatar_url,
+        role=member.role,
+        custom_role_key=effective_key,
+        role_label=role_name_by_key.get(effective_key, member.role.value.upper()),
+        person_id=person.id if person is not None else None,
+        person_code=person.code if person is not None else None,
+        person_name=person.name if person is not None else None,
+        person_status=person.status if person is not None else None,
+        person_is_trashed=bool(person.is_trashed) if person is not None else False,
+        access_suspended=_is_person_access_suspended(person, is_owner),
+        user_created=user_created,
+        created_at=member.created_at,
+    )
+
+
 async def list_workspace_members(
     session: AsyncSession,
     workspace_id: uuid.UUID,
 ) -> list[WorkspaceMemberResponse]:
+    ws = await get_workspace(session, workspace_id)
     roles = await ensure_workspace_system_roles(session, workspace_id)
     role_name_by_key = {r.role_key: r.name for r in roles}
+    persons_by_user = await sync_workspace_members_with_persons(session, workspace_id)
 
     stmt = (
         select(WorkspaceMember, User.email, User.full_name, User.avatar_url)
@@ -457,18 +823,16 @@ async def list_workspace_members(
 
     members = []
     for member, email, full_name, avatar_url in results.all():
-        effective_key = member.custom_role_key or member.role.value
+        person = persons_by_user.get(member.user_id)
         members.append(
-            WorkspaceMemberResponse(
-                id=member.id,
-                user_id=member.user_id,
+            _build_member_response(
+                member,
                 email=email,
                 full_name=full_name,
                 avatar_url=avatar_url,
-                role=member.role,
-                custom_role_key=effective_key,
-                role_label=role_name_by_key.get(effective_key, member.role.value.upper()),
-                created_at=member.created_at,
+                role_name_by_key=role_name_by_key,
+                person=person,
+                is_owner=(ws.owner_id == member.user_id or member.role == WorkspaceRole.OWNER),
             )
         )
     return members
@@ -495,9 +859,46 @@ async def add_workspace_member(
     workspace_id: uuid.UUID,
     req: AddMemberRequest,
 ) -> WorkspaceMemberResponse:
-    user = await get_user_by_email(session, req.email)
+    ws = await get_workspace(session, workspace_id)
+    email = req.email.lower().strip()
+    PessoasPerson = _get_pessoas_person_model()
+
+    preselected_person = None
+    if req.person_id is not None and PessoasPerson is not None:
+        preselected_person = await session.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == req.person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if preselected_person is None:
+            raise NotFoundException(message="Pessoa selecionada não foi encontrada neste workspace.")
+
+    user = await get_user_by_email(session, email)
+    user_created = False
+
     if not user:
-        raise NotFoundException(message=f"Usuário com e-mail '{req.email}' não cadastrado")
+        if not req.initial_password:
+            raise NotFoundException(
+                message=f"Usuário com e-mail '{email}' não cadastrado. Defina uma senha inicial ou envie um convite."
+            )
+        resolved_full_name = (
+            (req.person_name or "").strip()
+            or (preselected_person.name.strip() if preselected_person is not None else "")
+            or email.split("@")[0]
+        )
+        user = User(
+            email=email,
+            hashed_password=get_password_hash(req.initial_password),
+            full_name=resolved_full_name,
+            is_active=True,
+        )
+        session.add(user)
+        await session.flush()
+        user_created = True
+    elif not user.is_active:
+        user.is_active = True
+        session.add(user)
 
     existing = await session.execute(
         select(WorkspaceMember).where(
@@ -516,6 +917,19 @@ async def add_workspace_member(
         session, workspace_id, req.role, req.custom_role_key
     )
 
+    person = await _resolve_or_create_person_for_access(
+        session,
+        workspace_id,
+        email=email,
+        target_user_id=user.id,
+        person_id=req.person_id,
+        person_name=req.person_name,
+        person_doc_num=req.person_doc_num,
+        person_whatsapp_phone=req.person_whatsapp_phone,
+        person_is_employee=req.person_is_employee,
+        fallback_name=user.full_name,
+    )
+
     membership = WorkspaceMember(
         workspace_id=workspace_id,
         user_id=user.id,
@@ -525,15 +939,18 @@ async def add_workspace_member(
     session.add(membership)
     await session.flush()
 
-    return WorkspaceMemberResponse(
-        id=membership.id,
-        user_id=user.id,
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+    role_name_by_key = {r.role_key: r.name for r in roles}
+
+    return _build_member_response(
+        membership,
         email=user.email,
         full_name=user.full_name,
         avatar_url=user.avatar_url,
-        role=membership.role,
-        custom_role_key=membership.custom_role_key,
-        created_at=membership.created_at,
+        role_name_by_key=role_name_by_key,
+        person=person,
+        is_owner=(ws.owner_id == user.id or membership.role == WorkspaceRole.OWNER),
+        user_created=user_created,
     )
 
 
@@ -559,6 +976,22 @@ async def remove_workspace_member(
     if result.rowcount == 0:
         raise NotFoundException(message="Membro não encontrado no workspace")
 
+    PessoasPerson = _get_pessoas_person_model()
+    if PessoasPerson is not None:
+        linked_persons = (
+            await session.scalars(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.user_id == target_user_id,
+                )
+            )
+        ).all()
+        for person in linked_persons:
+            person.user_id = None
+            person.is_user = False
+        if linked_persons:
+            await session.flush()
+
 
 async def update_workspace_member_role(
     session: AsyncSession,
@@ -567,11 +1000,28 @@ async def update_workspace_member_role(
     req: UpdateMemberRoleRequest,
     operator_user: User,
 ) -> WorkspaceMemberResponse:
-    """Atualiza o papel (RBAC base ou customizado) de um membro existente no workspace."""
+    """Atualiza o papel RBAC, vínculo de Pessoa ou reativação de acesso de um membro existente."""
     ws = await get_workspace(session, workspace_id)
-    effective_base_role, effective_key = await resolve_role_assignment(
-        session, workspace_id, req.role, req.custom_role_key
+
+    stmt = select(WorkspaceMember).where(
+        WorkspaceMember.workspace_id == workspace_id,
+        WorkspaceMember.user_id == target_user_id,
     )
+    result = await session.execute(stmt)
+    member = result.scalar_one_or_none()
+    if not member:
+        raise NotFoundException(message="Membro não encontrado neste workspace.")
+
+    if req.role is not None or req.custom_role_key is not None:
+        effective_base_role, effective_key = await resolve_role_assignment(
+            session,
+            workspace_id,
+            req.role if req.role is not None else member.role,
+            req.custom_role_key,
+        )
+    else:
+        effective_base_role = member.role
+        effective_key = member.custom_role_key or member.role.value
 
     if ws.owner_id == target_user_id and effective_base_role != WorkspaceRole.OWNER:
         raise AppException(
@@ -587,15 +1037,6 @@ async def update_workspace_member_role(
             code="ONLY_OWNER_CAN_TRANSFER",
         )
 
-    stmt = select(WorkspaceMember).where(
-        WorkspaceMember.workspace_id == workspace_id,
-        WorkspaceMember.user_id == target_user_id,
-    )
-    result = await session.execute(stmt)
-    member = result.scalar_one_or_none()
-    if not member:
-        raise NotFoundException(message="Membro não encontrado neste workspace.")
-
     member.role = effective_base_role
     member.custom_role_key = effective_key
     session.add(member)
@@ -604,23 +1045,164 @@ async def update_workspace_member_role(
         ws.owner_id = target_user_id
         session.add(ws)
 
-    await session.commit()
-    await session.refresh(member)
-
     user_stmt = select(User).where(User.id == target_user_id)
     user_res = await session.execute(user_stmt)
     user = user_res.scalar_one()
 
-    return WorkspaceMemberResponse(
-        id=member.id,
-        user_id=user.id,
+    PessoasPerson = _get_pessoas_person_model()
+    person = None
+    if PessoasPerson is not None:
+        if req.person_id is not None:
+            person = await _resolve_or_create_person_for_access(
+                session,
+                workspace_id,
+                email=user.email,
+                target_user_id=user.id,
+                person_id=req.person_id,
+                person_name=None,
+                person_doc_num=None,
+                person_whatsapp_phone=None,
+                person_is_employee=True,
+                fallback_name=user.full_name,
+            )
+        else:
+            person = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.user_id == target_user_id,
+                )
+            )
+
+        if req.reactivate_person_access and person is not None:
+            person.status = "active"
+            person.is_trashed = False
+            person.deleted_at = None
+            person.deleted_by_name = None
+            person.is_user = True
+            session.add(person)
+
+    await session.commit()
+    await session.refresh(member)
+
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+    role_name_by_key = {r.role_key: r.name for r in roles}
+
+    return _build_member_response(
+        member,
         email=user.email,
         full_name=user.full_name,
         avatar_url=user.avatar_url,
-        role=member.role,
-        custom_role_key=member.custom_role_key,
-        created_at=member.created_at,
+        role_name_by_key=role_name_by_key,
+        person=person,
+        is_owner=(ws.owner_id == user.id or member.role == WorkspaceRole.OWNER),
     )
+
+
+async def reset_workspace_member_password(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+    new_password: str,
+    operator_user: User,
+) -> WorkspaceMemberResponse:
+    """Redefine administrativamente a senha de um usuário do workspace e revoga sessões."""
+    ws = await get_workspace(session, workspace_id)
+
+    member = await session.scalar(
+        select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == target_user_id,
+        )
+    )
+    if not member:
+        raise NotFoundException(message="Membro não encontrado neste workspace.")
+
+    if ws.owner_id == target_user_id and ws.owner_id != operator_user.id:
+        raise AppException(
+            message="Apenas o proprietário (Owner) pode redefinir a própria senha.",
+            status_code=403,
+            code="CANNOT_RESET_OWNER_PASSWORD",
+        )
+
+    other_owned_ws = await session.scalar(
+        select(Workspace.id).where(
+            Workspace.owner_id == target_user_id,
+            Workspace.owner_id != operator_user.id,
+        )
+    )
+    if other_owned_ws is not None:
+        raise AppException(
+            message="Não é permitido redefinir a senha de um usuário proprietário de outro workspace.",
+            status_code=403,
+            code="CANNOT_RESET_EXTERNAL_OWNER_PASSWORD",
+        )
+
+    user = await session.scalar(select(User).where(User.id == target_user_id))
+    if not user:
+        raise NotFoundException(message="Conta de usuário não encontrada.")
+
+    user.hashed_password = get_password_hash(new_password)
+    user.is_active = True
+    session.add(user)
+
+    await session.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.user_id == target_user_id,
+            RefreshToken.revoked.is_(False),
+        )
+        .values(revoked=True)
+    )
+    await session.commit()
+    await session.refresh(member)
+
+    roles = await ensure_workspace_system_roles(session, workspace_id)
+    role_name_by_key = {r.role_key: r.name for r in roles}
+    persons_by_user = await sync_workspace_members_with_persons(session, workspace_id)
+    person = persons_by_user.get(target_user_id)
+
+    return _build_member_response(
+        member,
+        email=user.email,
+        full_name=user.full_name,
+        avatar_url=user.avatar_url,
+        role_name_by_key=role_name_by_key,
+        person=person,
+        is_owner=(ws.owner_id == user.id or member.role == WorkspaceRole.OWNER),
+    )
+
+
+async def serialize_workspace_invites(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    invites: list[WorkspaceInvite],
+) -> list[WorkspaceInviteResponse]:
+    if not invites:
+        return []
+    PessoasPerson = _get_pessoas_person_model()
+    persons_by_id: dict[uuid.UUID, Any] = {}
+    if PessoasPerson is not None:
+        pids = [i.person_id for i in invites if i.person_id is not None]
+        if pids:
+            rows = (
+                await session.scalars(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.id.in_(pids),
+                    )
+                )
+            ).all()
+            persons_by_id = {p.id: p for p in rows}
+
+    serialized: list[WorkspaceInviteResponse] = []
+    for inv in invites:
+        dto = WorkspaceInviteResponse.model_validate(inv)
+        person = persons_by_id.get(inv.person_id) if inv.person_id else None
+        if person is not None:
+            dto.person_code = person.code
+            dto.person_name = person.name
+        serialized.append(dto)
+    return serialized
 
 
 async def create_workspace_invite(
@@ -628,8 +1210,8 @@ async def create_workspace_invite(
     workspace_id: uuid.UUID,
     inviter_user: User,
     req: WorkspaceInviteCreate,
-) -> WorkspaceInvite:
-    """Emite um convite de equipe para o e-mail informado com token seguro de 7 dias."""
+) -> WorkspaceInviteResponse:
+    """Emite um convite de usuário para o e-mail informado (opcionalmente vinculado a uma Pessoa)."""
     email = req.email.lower().strip()
     effective_base_role, effective_key = await resolve_role_assignment(
         session, workspace_id, req.role, req.custom_role_key
@@ -651,6 +1233,19 @@ async def create_workspace_invite(
             code="USER_ALREADY_MEMBER",
         )
 
+    person = await _resolve_or_create_person_for_access(
+        session,
+        workspace_id,
+        email=email,
+        target_user_id=None,
+        person_id=req.person_id,
+        person_name=req.person_name,
+        person_doc_num=req.person_doc_num,
+        person_whatsapp_phone=req.person_whatsapp_phone,
+        person_is_employee=req.person_is_employee,
+        fallback_name=req.person_name,
+    )
+
     existing_invite_stmt = select(WorkspaceInvite).where(
         WorkspaceInvite.workspace_id == workspace_id,
         WorkspaceInvite.email == email,
@@ -668,11 +1263,14 @@ async def create_workspace_invite(
         existing_invite.custom_role_key = effective_key
         existing_invite.expires_at = expires_at
         existing_invite.invited_by_user_id = inviter_user.id
+        if person is not None:
+            existing_invite.person_id = person.id
         invite = existing_invite
     else:
         invite = WorkspaceInvite(
             workspace_id=workspace_id,
             invited_by_user_id=inviter_user.id,
+            person_id=person.id if person is not None else None,
             email=email,
             role=effective_base_role,
             custom_role_key=effective_key,
@@ -696,14 +1294,14 @@ async def create_workspace_invite(
     except Exception:
         pass
 
-    return invite
+    return (await serialize_workspace_invites(session, workspace_id, [invite]))[0]
 
 
 async def list_workspace_invites(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-) -> list[WorkspaceInvite]:
-    """Retorna todos os convites pendentes e não expirados do workspace."""
+) -> list[WorkspaceInviteResponse]:
+    """Retorna todos os convites pendentes do workspace com dados da Pessoa vinculada."""
     stmt = (
         select(WorkspaceInvite)
         .where(
@@ -713,14 +1311,15 @@ async def list_workspace_invites(
         .order_by(WorkspaceInvite.created_at.desc())
     )
     res = await session.execute(stmt)
-    return list(res.scalars().all())
+    invites = list(res.scalars().all())
+    return await serialize_workspace_invites(session, workspace_id, invites)
 
 
 async def revoke_workspace_invite(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     invite_id: uuid.UUID,
-) -> WorkspaceInvite:
+) -> WorkspaceInviteResponse:
     """Revoga imediatamente um convite de equipe pendente."""
     stmt = select(WorkspaceInvite).where(
         WorkspaceInvite.id == invite_id,
@@ -735,7 +1334,7 @@ async def revoke_workspace_invite(
     session.add(invite)
     await session.commit()
     await session.refresh(invite)
-    return invite
+    return (await serialize_workspace_invites(session, workspace_id, [invite]))[0]
 
 
 async def accept_workspace_invite(
@@ -743,7 +1342,7 @@ async def accept_workspace_invite(
     token: str,
     user: User,
 ) -> tuple[Workspace, WorkspaceMember]:
-    """Valida o token do convite e adiciona o usuário autenticado como membro do workspace."""
+    """Valida o token do convite, adiciona o usuário como membro e vincula a Pessoa."""
     stmt = select(WorkspaceInvite).where(
         WorkspaceInvite.token == token.strip(),
         WorkspaceInvite.status == "pending",
@@ -784,6 +1383,23 @@ async def accept_workspace_invite(
             custom_role_key=invite.custom_role_key or invite.role.value,
         )
         session.add(membership)
+        await session.flush()
+
+    if invite.person_id is not None:
+        await _resolve_or_create_person_for_access(
+            session,
+            invite.workspace_id,
+            email=user.email,
+            target_user_id=user.id,
+            person_id=invite.person_id,
+            person_name=None,
+            person_doc_num=None,
+            person_whatsapp_phone=None,
+            person_is_employee=True,
+            fallback_name=user.full_name,
+        )
+    else:
+        await sync_workspace_members_with_persons(session, invite.workspace_id)
 
     invite.status = "accepted"
     invite.accepted_at = now_utc

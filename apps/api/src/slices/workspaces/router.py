@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.core.ratelimit import check_rate_limit
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
@@ -13,6 +14,7 @@ from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 from src.slices.workspaces.schemas import (
     AddMemberRequest,
+    ResetMemberPasswordRequest,
     UpdateMemberRoleRequest,
     WorkspaceCreate,
     WorkspaceInviteAcceptRequest,
@@ -47,6 +49,7 @@ from src.slices.workspaces.service import (
     list_workspace_roles,
     list_workspace_slice_configs,
     remove_workspace_member,
+    reset_workspace_member_password,
     revoke_workspace_invite,
     update_workspace,
     update_workspace_member_role,
@@ -302,6 +305,53 @@ async def update_member_role(
     return member
 
 
+@router.post(
+    "/{workspace_id}/members/{user_id}/reset-password",
+    response_model=WorkspaceMemberResponse,
+    summary="Redefinir senha de usuário do workspace",
+    description="Permite que um Admin ou Owner redefina a senha de acesso de um usuário do workspace e revogue sessões ativas.",
+    dependencies=[
+        Depends(
+            check_rate_limit(
+                requests=20,
+                window_seconds=60,
+                by="ip",
+                action="member_reset_password",
+            )
+        )
+    ],
+)
+async def reset_member_password(
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    req: ResetMemberPasswordRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request = None,
+) -> WorkspaceMemberResponse:
+    _ = membership
+    member = await reset_workspace_member_password(
+        session,
+        workspace_id,
+        user_id,
+        req.new_password,
+        current_user,
+    )
+
+    await log_audit_event(
+        action="member.password_reset",
+        resource_type="workspace_member",
+        resource_id=str(user_id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+
+    return member
+
+
 @router.delete(
     "/{workspace_id}/members/{user_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -385,7 +435,7 @@ async def create_invite(
         },
     )
 
-    return WorkspaceInviteResponse.model_validate(invite)
+    return invite
 
 
 @router.get(
@@ -402,7 +452,7 @@ async def list_invites(
     _ = membership
     invites = await list_workspace_invites(session, workspace_id)
     return WorkspaceInviteListResponse(
-        items=[WorkspaceInviteResponse.model_validate(i) for i in invites],
+        items=invites,
         total=len(invites),
     )
 
@@ -434,7 +484,7 @@ async def revoke_invite(
         request=request,
     )
 
-    return WorkspaceInviteResponse.model_validate(invite)
+    return invite
 
 
 # --- Endpoints de Papéis (Roles), Matriz de Permissões e Configurações Centralizadas por Slice ---

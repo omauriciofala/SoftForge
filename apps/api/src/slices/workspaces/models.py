@@ -93,6 +93,11 @@ class WorkspaceInvite(Base):
         index=True,
         nullable=False,
     )
+    person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
     email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     role: Mapped[WorkspaceRole] = mapped_column(
         SQLEnum(WorkspaceRole, native_enum=False, length=20),

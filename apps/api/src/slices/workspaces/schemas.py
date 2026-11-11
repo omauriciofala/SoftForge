@@ -48,9 +48,9 @@ class WorkspaceResponse(BaseModel):
 
 
 class AddMemberRequest(BaseModel):
-    """Schema para adicionar ou convidar membro para o workspace."""
+    """Schema para criar/vincular usuário no workspace a partir de uma Pessoa."""
 
-    email: EmailStr = Field(description="E-mail do usuário a ser adicionado")
+    email: EmailStr = Field(description="E-mail do usuário a ser criado ou vinculado")
     role: WorkspaceRole = Field(
         default=WorkspaceRole.MEMBER, description="Nível de permissão base (RBAC)"
     )
@@ -59,21 +59,70 @@ class AddMemberRequest(BaseModel):
         max_length=60,
         description="Chave opcional de papel customizado do workspace",
     )
+    person_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID da Pessoa cadastrada em Pessoas vinculada a este usuário",
+    )
+    person_name: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Nome completo (usado para cadastro rápido de Pessoa e/ou criação da conta User)",
+    )
+    person_doc_num: str | None = Field(
+        default=None,
+        max_length=30,
+        description="CPF/CNPJ opcional para cadastro rápido da Pessoa",
+    )
+    person_whatsapp_phone: str | None = Field(
+        default=None,
+        max_length=40,
+        description="Telefone/WhatsApp opcional para cadastro rápido da Pessoa",
+    )
+    person_is_employee: bool = Field(
+        default=True,
+        description="Quando criar Pessoa rápida, marca como Colaborador por padrão",
+    )
+    initial_password: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=128,
+        description="Senha inicial para criar conta User imediatamente caso o e-mail ainda não possua conta",
+    )
 
 
 class UpdateMemberRoleRequest(BaseModel):
-    """Schema para alterar permissão de membro existente."""
+    """Schema para alterar papel RBAC, vínculo de Pessoa ou reativação de acesso de membro."""
 
-    role: WorkspaceRole = Field(description="Novo nível de permissão base")
+    role: WorkspaceRole | None = Field(
+        default=None, description="Novo nível de permissão base (opcional quando apenas reativando/vinculando)"
+    )
     custom_role_key: str | None = Field(
         default=None,
         max_length=60,
         description="Chave opcional de papel customizado do workspace",
     )
+    person_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID da Pessoa em Pessoas para vincular/trocar neste usuário",
+    )
+    reactivate_person_access: bool = Field(
+        default=False,
+        description="Restaura status='active' e remove da lixeira a Pessoa vinculada",
+    )
+
+
+class ResetMemberPasswordRequest(BaseModel):
+    """Schema para redefinição administrativa de senha de um usuário do workspace."""
+
+    new_password: str = Field(
+        min_length=8,
+        max_length=128,
+        description="Nova senha de acesso definida pelo administrador",
+    )
 
 
 class WorkspaceMemberResponse(BaseModel):
-    """Schema de detalhes de um membro do workspace."""
+    """Schema de detalhes de um usuário/membro do workspace e seu vínculo em Pessoas."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,6 +134,13 @@ class WorkspaceMemberResponse(BaseModel):
     role: WorkspaceRole
     custom_role_key: str | None = None
     role_label: str | None = None
+    person_id: uuid.UUID | None = None
+    person_code: int | None = None
+    person_name: str | None = None
+    person_status: str | None = None
+    person_is_trashed: bool = False
+    access_suspended: bool = False
+    user_created: bool = False
     created_at: datetime
 
 
@@ -96,7 +152,7 @@ class WorkspaceMemberListResponse(BaseModel):
 
 
 class WorkspaceInviteCreate(BaseModel):
-    """Schema para emissão de um novo convite de equipe."""
+    """Schema para emissão de um novo convite de usuário (opcionalmente vinculado a uma Pessoa)."""
 
     email: EmailStr = Field(description="E-mail corporativo da pessoa convidada")
     role: WorkspaceRole = Field(
@@ -108,6 +164,29 @@ class WorkspaceInviteCreate(BaseModel):
         max_length=60,
         description="Chave opcional de papel customizado atribuído ao convidado",
     )
+    person_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID da Pessoa em Pessoas associada a este convite",
+    )
+    person_name: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Nome para cadastro rápido de Pessoa caso person_id não seja informado",
+    )
+    person_doc_num: str | None = Field(
+        default=None,
+        max_length=30,
+        description="CPF/CNPJ opcional para cadastro rápido de Pessoa",
+    )
+    person_whatsapp_phone: str | None = Field(
+        default=None,
+        max_length=40,
+        description="WhatsApp opcional para cadastro rápido de Pessoa",
+    )
+    person_is_employee: bool = Field(
+        default=True,
+        description="Marca Pessoa rápida como Colaborador",
+    )
 
 
 class WorkspaceInviteResponse(BaseModel):
@@ -118,6 +197,9 @@ class WorkspaceInviteResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     invited_by_user_id: uuid.UUID
+    person_id: uuid.UUID | None = None
+    person_code: int | None = None
+    person_name: str | None = None
     email: str
     role: WorkspaceRole
     custom_role_key: str | None = None

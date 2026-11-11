@@ -6,9 +6,10 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.slices.auth.models import User
 from src.slices.conversa.models import ConversaContact
 from src.slices.financas.models import FinancasEntry, FinancasParty
 from src.slices.pessoas.models import (
@@ -38,7 +39,13 @@ from src.slices.pessoas.schemas import (
     PessoasPublicRegistrationResponse,
 )
 from src.slices.storage.models import StorageFilePersonLink, StoredFile
-from src.slices.workspaces.models import Workspace
+from src.slices.workspaces.models import (
+    Workspace,
+    WorkspaceMember,
+    WorkspaceRole,
+    WorkspaceRoleDefinition,
+)
+from src.slices.workspaces.service import sync_workspace_members_with_persons
 
 EDUCATION_LEVELS: list[str] = [
     "Ensino Fundamental Incompleto",
@@ -178,7 +185,19 @@ class PessoasService:
                     by_doc[doc_digits] = new_person
                 changed = True
 
-        # 3. Link with ConversaContact by phone digits when matching
+        # 3. Sync Workspace Members <-> PessoasPerson (1:1 user_id + is_user)
+        synced_members = await sync_workspace_members_with_persons(db, workspace_id)
+        if synced_members:
+            existing_persons = list(
+                (
+                    await db.scalars(
+                        select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
+                    )
+                ).all()
+            )
+            changed = True
+
+        # 4. Link with ConversaContact by phone digits when matching
         contacts = (
             await db.scalars(
                 select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
@@ -361,6 +380,40 @@ class PessoasService:
                 if pid:
                     doc_counts[pid] = int(cnt)
 
+        # Vínculo de Usuários & RBAC do Workspace (sem N+1)
+        ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
+        user_ids = [p.user_id for p in persons if p.user_id is not None]
+        member_by_user: dict[uuid.UUID, tuple[WorkspaceMember, str]] = {}
+        role_label_by_key: dict[str, str] = {
+            "owner": "Proprietário (Owner)",
+            "admin": "Administrador",
+            "member": "Membro",
+            "viewer": "Visualizador",
+        }
+        if user_ids:
+            role_defs = (
+                await db.scalars(
+                    select(WorkspaceRoleDefinition).where(
+                        WorkspaceRoleDefinition.workspace_id == workspace_id
+                    )
+                )
+            ).all()
+            for rdef in role_defs:
+                role_label_by_key[rdef.role_key] = rdef.name
+
+            member_rows = (
+                await db.execute(
+                    select(WorkspaceMember, User.email)
+                    .join(User, WorkspaceMember.user_id == User.id)
+                    .where(
+                        WorkspaceMember.workspace_id == workspace_id,
+                        WorkspaceMember.user_id.in_(user_ids),
+                    )
+                )
+            ).all()
+            for mem, u_email in member_rows:
+                member_by_user[mem.user_id] = (mem, u_email)
+
         result: list[PessoasPersonRead] = []
         for p in persons:
             dto = PessoasPersonRead.model_validate(p)
@@ -370,6 +423,20 @@ class PessoasService:
             dto.whatsapp_contact_name = wa_names.get(p.whatsapp_contact_id) if p.whatsapp_contact_id else None
             dto.financial_entries_count = fin_counts.get(p.financas_party_id, 0) if p.financas_party_id else 0
             dto.documents_count = doc_counts.get(p.id, 0)
+            if p.user_id is not None and p.user_id in member_by_user:
+                mem, u_email = member_by_user[p.user_id]
+                eff_key = mem.custom_role_key or mem.role.value
+                is_owner = (ws is not None and ws.owner_id == p.user_id) or mem.role == WorkspaceRole.OWNER
+                dto.user_id = p.user_id
+                dto.user_email = u_email
+                dto.workspace_role = mem.role.value
+                dto.custom_role_key = eff_key
+                dto.workspace_role_label = role_label_by_key.get(eff_key, mem.role.value.upper())
+                dto.access_suspended = (not is_owner) and bool(
+                    p.is_trashed or p.status in ("blocked", "inactive")
+                )
+            else:
+                dto.user_id = None
             result.append(dto)
         return result
 
@@ -403,6 +470,7 @@ class PessoasService:
             customers_count=sum(1 for p in active_persons if p.is_customer),
             suppliers_count=sum(1 for p in active_persons if p.is_supplier),
             employees_count=sum(1 for p in active_persons if p.is_employee),
+            users_count=sum(1 for p in active_persons if p.is_user or p.user_id is not None),
             groups_count=len(groups),
             whatsapp_linked_count=sum(1 for p in active_persons if p.whatsapp_contact_id is not None),
             financas_linked_count=sum(1 for p in active_persons if p.financas_party_id is not None),
@@ -602,6 +670,29 @@ class PessoasService:
         data = payload.model_dump(exclude_unset=True)
         group_ids = data.pop("group_ids", None)
 
+        ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
+        is_workspace_owner = bool(ws is not None and person.user_id is not None and ws.owner_id == person.user_id)
+
+        if is_workspace_owner:
+            if data.get("status") in ("inactive", "blocked"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Não é permitido inativar ou bloquear a Pessoa vinculada ao Proprietário (Owner) do workspace.",
+                )
+            if data.get("is_user") is False:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Não é permitido remover o papel de Usuário do Proprietário (Owner) do workspace.",
+                )
+        elif person.user_id is not None and data.get("is_user") is False:
+            await db.execute(
+                delete(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.user_id == person.user_id,
+                )
+            )
+            person.user_id = None
+
         if "doc_num" in data:
             doc_digits = normalize_digits(data["doc_num"]) or None
             if doc_digits and doc_digits != person.doc_num:
@@ -688,8 +779,12 @@ class PessoasService:
             or 0
         )
 
+        ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
         restrictions: list[str] = []
         movable: list[PessoasDependencyItem] = []
+
+        if ws is not None and person.user_id is not None and ws.owner_id == person.user_id:
+            restrictions.append("Esta pessoa está vinculada ao Proprietário (Owner) do workspace.")
 
         if fin_count > 0:
             restrictions.append(f"Possui {fin_count} lançamento(s) financeiro(s) no App Finanças.")
@@ -740,7 +835,7 @@ class PessoasService:
         movable.append(
             PessoasDependencyItem(
                 key="roles",
-                label="Unificar Papéis no Sistema (Cliente, Fornecedor, Colaborador, etc.)",
+                label="Unificar Papéis no Sistema (Cliente, Fornecedor, Colaborador, Usuário, etc.)",
                 count=1,
             )
         )
@@ -770,12 +865,26 @@ class PessoasService:
         if not person:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa não encontrada.")
 
+        ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
+        if ws is not None and person.user_id is not None and ws.owner_id == person.user_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Não é permitido mover para a lixeira ou excluir a Pessoa vinculada ao Proprietário (Owner) do workspace.",
+            )
+
         if permanent or person.is_trashed:
             deps = await self.get_person_dependencies(db, workspace_id, person_id)
             if not deps.can_hard_delete:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Não é possível excluir definitivamente pois existem lançamentos financeiros vinculados. Utilize 'Mover / Unificar' primeiro.",
+                )
+            if person.user_id is not None:
+                await db.execute(
+                    delete(WorkspaceMember).where(
+                        WorkspaceMember.workspace_id == workspace_id,
+                        WorkspaceMember.user_id == person.user_id,
+                    )
                 )
             await db.delete(person)
             await db.commit()
@@ -841,6 +950,8 @@ class PessoasService:
         if not source or not target:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa de origem ou destino não encontrada.")
 
+        ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
+
         moved_fin = 0
         moved_groups = 0
         moved_wa = False
@@ -857,7 +968,27 @@ class PessoasService:
             target.is_carrier = target.is_carrier or source.is_carrier
             target.is_requester = target.is_requester or source.is_requester
             target.is_user = target.is_user or source.is_user
+            if source.user_id is not None and target.user_id is None:
+                transferred_uid = source.user_id
+                source.user_id = None
+                source.is_user = False
+                await db.flush()
+                target.user_id = transferred_uid
+                target.is_user = True
+                if not (target.ct_main_email or "").strip() and (source.ct_main_email or "").strip():
+                    target.ct_main_email = source.ct_main_email
             merged_roles = True
+
+        if (
+            payload.trash_source
+            and ws is not None
+            and source.user_id is not None
+            and ws.owner_id == source.user_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Não é permitido mover para a lixeira a Pessoa vinculada ao Proprietário (Owner) sem transferir antes o papel de Usuário.",
+            )
 
         await self._sync_person_integrations(db, workspace_id, target)
 
