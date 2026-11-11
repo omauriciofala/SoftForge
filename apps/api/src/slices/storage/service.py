@@ -224,6 +224,56 @@ async def _resolve_workspace_storage_segment(
     return f"ws/{workspace_id.hex[:8]}"
 
 
+_STORAGE_ENTITY_SHORT_SLUGS: dict[str, str] = {
+    "projects": "proj",
+    "project": "proj",
+    "dev_tasks": "ia",
+    "dev_task": "ia",
+    "knowledge": "rag",
+    "knowledge_document": "rag",
+    "tickets": "tkt",
+    "ticket": "tkt",
+    "suprimentos": "sup",
+    "financas": "fin",
+    "pessoas": "pes",
+    "person": "pes",
+    "whatsapp": "crm",
+    "conversa": "crm",
+    "tenant_branding": "empresa",
+    "general": "geral",
+}
+
+_STORAGE_SCOPE_SHORT_SLUGS: dict[str, str] = {
+    "personal": "meus",
+    "shared": "rede",
+    "module": "mod",
+}
+
+
+def _shorten_storage_folder_segment(effective_scope: str, entity_type: str | None) -> str:
+    """Converte escopo ou entity_type em subpasta curta canônica no disco (`meus`, `rede`, `sup`, `fin`, etc.)."""
+    if entity_type and entity_type.strip():
+        et = entity_type.strip().lower()
+        if et in _STORAGE_ENTITY_SHORT_SLUGS:
+            return _STORAGE_ENTITY_SHORT_SLUGS[et]
+        if et.startswith("tickets"):
+            return "tkt"
+        if et.startswith("suprimentos"):
+            return "sup"
+        if et.startswith("financas"):
+            return "fin"
+        if et.startswith("conversa"):
+            return "crm"
+        cleaned = re.sub(r"[^a-z0-9_-]", "", sanitize_filename(et).lower())[:12]
+        return cleaned or "mod"
+
+    sc = (effective_scope or "shared").strip().lower()
+    if sc in _STORAGE_SCOPE_SHORT_SLUGS:
+        return _STORAGE_SCOPE_SHORT_SLUGS[sc]
+    cleaned_sc = re.sub(r"[^a-z0-9_-]", "", sanitize_filename(sc).lower())[:12]
+    return cleaned_sc or "rede"
+
+
 def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> bytes | None:
     """Procura e restaura automaticamente no caminho esperado caso uma cópia íntegra exista em /var/repo/."""
     basename = target.name
@@ -728,7 +778,7 @@ async def upload_workspace_file(
     file_id = uuid.uuid4()
     file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
     clean_name = sanitize_filename(filename)
-    folder_segment = sanitize_filename(entity_type) if entity_type else effective_scope
+    folder_segment = _shorten_storage_folder_segment(effective_scope, entity_type)
     ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
     storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
 

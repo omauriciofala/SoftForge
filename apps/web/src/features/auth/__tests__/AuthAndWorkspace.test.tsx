@@ -214,15 +214,17 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     });
   });
 
-  it("separa corretamente Apps macro (SoftForge Core vs Conversa) e rotas dedicadas /app/<app>/<slice>", () => {
+  it("separa corretamente Apps macro (SoftForge Core vs Conversa) e rotas curtas /<app>/<slice>", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
 
     const coreApp = resolveAppBySlug("core", apps);
-    const conversaApp = resolveAppBySlug("conversa", apps);
+    const conversaApp = resolveAppBySlug("crm", apps);
+    const conversaByLegacyAlias = resolveAppBySlug("conversa", apps);
 
     expect(coreApp).toBeDefined();
     expect(conversaApp).toBeDefined();
+    expect(conversaByLegacyAlias?.id).toBe("conversa");
     expect(coreApp?.label).toBe("SoftForge");
     expect(conversaApp?.label).toBe("Conversa");
 
@@ -230,11 +232,12 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     expect(coreApp?.features.every((f) => f.appId === "core")).toBe(true);
     expect(conversaApp?.features.every((f) => f.appId === "conversa")).toBe(true);
 
-    // O slice whatsapp pertence ao App Conversa e gera rota dedicada /app/conversa/canais
+    // O slice whatsapp pertence ao App Conversa e gera rota curta /crm/wpp (mantendo alias legado 'canais')
     const waFeature = resolveFeatureBySlug("canais", features, "conversa");
     expect(waFeature).toBeDefined();
     expect(waFeature?.appId).toBe("conversa");
-    expect(getFeatureBasePath(waFeature!)).toBe("/app/conversa/canais");
+    expect(waFeature?.slug).toBe("wpp");
+    expect(getFeatureBasePath(waFeature!)).toBe("/crm/wpp");
   });
 
   it("exibe skeleton neutro no /login sem cache local e aplica a cor configurada em --primary, --ring e --accent-foreground", async () => {

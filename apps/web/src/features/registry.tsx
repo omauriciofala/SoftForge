@@ -105,8 +105,8 @@ export interface RegisteredFeature extends FeatureMetadata {
 
 /**
  * Catálogo declarativo de Aplicativos do Sistema (Nível 1 — AppLauncher).
- * Um App agrupa múltiplos Slices (Nível 2 — Sidebar do App) e abre em rota dedicada
- * (`/app/<app.slug>/<slice.slug>`, ou `/<slice.slug>` para o App `core`).
+ * Um App agrupa múltiplos Slices (Nível 2 — Sidebar do App) e abre em rota curta
+ * (`/<app.slug>/<slice.slug>`, ou `/<slice.slug>` para o App `core`, mantendo `/app/...` como alias).
  */
 export const APP_CATALOG: Record<string, AppMetadata> = {
   home: {
@@ -131,8 +131,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   conversa: {
     id: "conversa",
-    slug: "conversa",
-    aliases: ["conversas", "conversa-crm", "vocero", "crm", "atendimento"],
+    slug: "crm",
+    aliases: ["conversa", "conversas", "conversa-crm", "vocero"],
     label: "Conversa",
     subtitle: "CRM & Atendimento",
     description: "Caixa de entrada omnichannel, WhatsApp, Social, Pipeline Kanban e Agente IA.",
@@ -141,8 +141,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   financas: {
     id: "financas",
-    slug: "financas",
-    aliases: ["fi", "financeiro", "gestao-financeira", "caixa"],
+    slug: "fin",
+    aliases: ["financas", "fi", "financeiro", "gestao-financeira", "caixa"],
     label: "Finanças",
     subtitle: "Gestão Financeira & Caixa",
     description: "Fluxo de Caixa, Extrato de Movimentações, Contas a Pagar/Receber, Carteiras, Centros de Custo e Categorias.",
@@ -151,8 +151,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   pessoas: {
     id: "pessoas",
-    slug: "pessoas",
-    aliases: ["in", "persons", "cadastro-unico", "clientes", "fornecedores", "colaboradores"],
+    slug: "pes",
+    aliases: ["pessoas", "in", "persons", "cadastro-unico"],
     label: "Pessoas",
     subtitle: "Cadastro Único PF / PJ",
     description: "Base mestra unificada de Pessoas Físicas e Jurídicas, Clientes, Fornecedores, Colaboradores e Grupos.",
@@ -161,8 +161,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   suprimentos: {
     id: "suprimentos",
-    slug: "suprimentos",
-    aliases: ["st", "estoque", "almoxarifado", "wms", "materiais", "stock"],
+    slug: "sup",
+    aliases: ["suprimentos", "st", "almoxarifado", "wms", "stock"],
     label: "Suprimentos",
     subtitle: "Estoque, Almoxarifado & WMS",
     description: "Saldos por depósito, movimentações, inventários, seriais, catálogos de materiais/serviços e auditoria de RAM.",
@@ -171,8 +171,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   tickets: {
     id: "tickets",
-    slug: "tickets",
-    aliases: ["om", "fss", "chamados", "acionamentos", "ocorrencias", "operacao"],
+    slug: "tkt",
+    aliases: ["tickets", "om", "fss", "operacao"],
     label: "Tickets",
     subtitle: "Chamados, Tarefas & Acionamentos",
     description: "Central de Operação & Manutenção: Chamados (OM), Tarefas de BackOffice e Acionamentos de Campo (FSM).",
@@ -181,8 +181,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   arquivos: {
     id: "arquivos",
-    slug: "arquivos",
-    aliases: ["files", "filebrowser", "drive", "pastas", "storage-app"],
+    slug: "arq",
+    aliases: ["arquivos", "files", "filebrowser", "drive", "pastas", "storage-app"],
     label: "Arquivos",
     subtitle: "Gerenciador de Arquivos & Pastas",
     description: "Explorador hierárquico de pastas e arquivos com permissões granulares (ACL), Meus Arquivos, Links Externos e Lixeira.",
@@ -191,8 +191,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
   },
   agentico: {
     id: "agentico",
-    slug: "agentico",
-    aliases: ["terminal", "agêntico", "agentes", "pty", "shell", "console", "hermes-terminal"],
+    slug: "ia",
+    aliases: ["agentico", "terminal", "agêntico", "agentes", "pty", "shell", "hermes-terminal"],
     label: "Agêntico",
     subtitle: "Tarefas Autônomas, Agentes IA & Terminais",
     description: "Central Agêntica de Tarefas Autônomas de IA, Agentes TUI (Hermes & Gemini/Agy), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
@@ -209,7 +209,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
  */
 const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
-  // APP: Home (`appId: "home"`)
+  // APP: Home (`appId: "home"` — rotas `/home/<slug>`)
   // =========================================================================
   startpage: {
     id: "startpage",
@@ -227,8 +227,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   ai_chat: {
     id: "ai_chat",
     appId: "home",
-    slug: "assistente",
-    aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
+    slug: "chat",
+    aliases: ["assistente", "ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
     label: "Assistente IA",
     icon: IconSparkles,
     exportName: "AiChatView",
@@ -239,7 +239,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: Agêntico (`appId: "agentico"` — rotas `/app/agentico/<slug>`)
+  // APP: Agêntico (`appId: "agentico"` — rotas `/ia/<slug>`)
   // =========================================================================
   dev_tasks: {
     id: "dev_tasks",
@@ -307,8 +307,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   terminal_comandos: {
     id: "terminal_comandos",
     appId: "agentico",
-    slug: "comandos",
-    aliases: ["snippets", "quick-commands", "atalhos"],
+    slug: "cmd",
+    aliases: ["comandos", "snippets", "quick-commands", "atalhos"],
     label: "Comandos Rápidos",
     icon: IconBolt,
     exportName: "TerminalView",
@@ -332,13 +332,13 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: SoftForge Core (`appId: "core"`)
+  // APP: SoftForge Core (`appId: "core"` — rotas `/<slug>`)
   // =========================================================================
   projects: {
     id: "projects",
     appId: "core",
-    slug: "projetos",
-    aliases: ["projects"],
+    slug: "proj",
+    aliases: ["projetos", "projects"],
     label: "Projetos",
     icon: IconFolders,
     exportName: "ProjectsView",
@@ -361,8 +361,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   knowledge: {
     id: "knowledge",
     appId: "core",
-    slug: "conhecimento",
-    aliases: ["knowledge", "pgvector"],
+    slug: "rag",
+    aliases: ["conhecimento", "knowledge", "pgvector"],
     label: "Conhecimento",
     icon: IconBrain,
     exportName: "KnowledgeView",
@@ -373,8 +373,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   billing: {
     id: "billing",
     appId: "core",
-    slug: "faturamento",
-    aliases: ["billing", "pix"],
+    slug: "pix",
+    aliases: ["faturamento", "billing"],
     label: "Billing & Pix",
     icon: IconCreditCard,
     exportName: "BillingView",
@@ -385,8 +385,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   notifications: {
     id: "notifications",
     appId: "core",
-    slug: "notificacoes",
-    aliases: ["notifications"],
+    slug: "notifs",
+    aliases: ["notificacoes", "notifications"],
     label: "Notificações",
     icon: IconBell,
     exportName: "NotificationsView",
@@ -397,8 +397,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   audit: {
     id: "audit",
     appId: "core",
-    slug: "auditoria",
-    aliases: ["audit"],
+    slug: "audit",
+    aliases: ["auditoria"],
     label: "Auditoria",
     icon: IconShieldCheck,
     exportName: "AuditView",
@@ -409,8 +409,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   webhooks: {
     id: "webhooks",
     appId: "core",
-    slug: "webhooks",
-    aliases: ["webhook"],
+    slug: "hooks",
+    aliases: ["webhooks", "webhook"],
     label: "Webhooks",
     icon: IconWebhook,
     exportName: "WebhooksView",
@@ -418,11 +418,23 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 70,
     showInSidebar: true,
   },
+  brasilapi: {
+    id: "brasilapi",
+    appId: "core",
+    slug: "br",
+    aliases: ["brasilapi", "brasil-api", "dados-publicos", "receita"],
+    label: "BrasilAPI",
+    icon: IconDatabase,
+    exportName: "BrasilApiView",
+    category: "core",
+    order: 75,
+    showInSidebar: true,
+  },
   apikeys: {
     id: "apikeys",
     appId: "core",
-    slug: "chaves-api",
-    aliases: ["apikeys", "api-keys"],
+    slug: "chaves",
+    aliases: ["chaves-api", "apikeys", "api-keys"],
     label: "Chaves de API",
     icon: IconKey,
     exportName: "ApiKeysView",
@@ -434,7 +446,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     id: "members",
     appId: "core",
     slug: "equipe",
-    aliases: ["members", "rbac"],
+    aliases: ["members", "rbac", "membros"],
     label: "Equipe & RBAC",
     icon: IconUsers,
     exportName: "MembersView",
@@ -458,8 +470,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   arquivos_pessoais: {
     id: "arquivos_pessoais",
     appId: "arquivos",
-    slug: "meus-arquivos",
-    aliases: ["pessoais", "personal", "meu-drive"],
+    slug: "meus",
+    aliases: ["meus-arquivos", "pessoais", "personal", "meu-drive"],
     label: "Meus Arquivos",
     icon: IconUser,
     exportName: "StorageView",
@@ -471,12 +483,11 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   storage: {
     id: "storage",
     appId: "arquivos",
-    slug: "compartilhados",
+    slug: "rede",
     aliases: [
+      "compartilhados",
       "storage",
-      "arquivos",
       "anexos",
-      "files",
       "explorer",
       "explorador",
       "shared",
@@ -532,8 +543,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   arquivos_lixeira: {
     id: "arquivos_lixeira",
     appId: "arquivos",
-    slug: "lixeira",
-    aliases: ["trash", "excluidos"],
+    slug: "lixo",
+    aliases: ["lixeira", "trash", "excluidos"],
     label: "Lixeira",
     icon: IconDatabase,
     exportName: "StorageView",
@@ -569,8 +580,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   design_system: {
     id: "design_system",
     appId: "core",
-    slug: "design-system",
-    aliases: ["design", "design_system", "design-md", "ui"],
+    slug: "design",
+    aliases: ["design-system", "design_system", "design-md", "ui"],
     label: "Design.md & UI",
     icon: IconLayout,
     exportName: "DesignSystemView",
@@ -592,13 +603,13 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: Conversa CRM (`appId: "conversa"` — rotas `/app/conversa/<slug>`)
+  // APP: Conversa CRM (`appId: "conversa"` — rotas `/crm/<slug>`)
   // =========================================================================
   conversa_inbox: {
     id: "conversa_inbox",
     appId: "conversa",
-    slug: "caixa-de-entrada",
-    aliases: ["inbox", "atendimento", "mensagens"],
+    slug: "inbox",
+    aliases: ["caixa-de-entrada", "atendimento", "mensagens"],
     label: "Caixa de Entrada",
     icon: IconInbox,
     exportName: "ConversaInboxView",
@@ -635,8 +646,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   conversa_pipeline: {
     id: "conversa_pipeline",
     appId: "conversa",
-    slug: "pipeline",
-    aliases: ["kanban", "funil", "leads"],
+    slug: "funil",
+    aliases: ["pipeline", "kanban", "leads"],
     label: "Pipeline Kanban",
     icon: IconLayoutKanban,
     exportName: "ConversaPipelineView",
@@ -648,7 +659,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     id: "conversa_contacts",
     appId: "conversa",
     slug: "contatos",
-    aliases: ["contacts", "clientes"],
+    aliases: ["contacts"],
     label: "Contatos",
     icon: IconUsers,
     exportName: "ConversaContactsView",
@@ -683,8 +694,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   conversa_results: {
     id: "conversa_results",
     appId: "conversa",
-    slug: "resultados",
-    aliases: ["results", "analytics", "capi", "atribuicao"],
+    slug: "metas",
+    aliases: ["resultados", "results", "analytics", "capi", "atribuicao"],
     label: "Resultados",
     icon: IconChartBar,
     exportName: "ConversaResultsView",
@@ -695,8 +706,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   whatsapp: {
     id: "whatsapp",
     appId: "conversa",
-    slug: "canais",
-    aliases: ["whatsapp", "wpp", "conexoes", "channels"],
+    slug: "wpp",
+    aliases: ["canais", "whatsapp", "channels"],
     label: "Canais & WhatsApp",
     icon: IconBrandWhatsapp,
     exportName: "WhatsAppView",
@@ -707,8 +718,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   conversa_channels: {
     id: "conversa_channels",
     appId: "conversa",
-    slug: "conexoes",
-    aliases: ["channels", "meta-cloud", "evolution-go"],
+    slug: "conex",
+    aliases: ["conexoes", "meta-cloud", "evolution-go"],
     label: "Canais & Conexões",
     icon: IconPlugConnected,
     exportName: "ConversaChannelsView",
@@ -718,13 +729,13 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: Finanças (`appId: "financas"` — rotas `/app/financas/<slug>`)
+  // APP: Finanças (`appId: "financas"` — rotas `/fin/<slug>`)
   // =========================================================================
   financas_cash_flow: {
     id: "financas_cash_flow",
     appId: "financas",
-    slug: "fluxo-de-caixa",
-    aliases: ["cash_flow", "cash-flow", "fluxo"],
+    slug: "fluxo",
+    aliases: ["fluxo-de-caixa", "cash_flow", "cash-flow"],
     label: "Fluxo de Caixa",
     icon: IconArrowsLeftRight,
     exportName: "FinancasCashFlowView",
@@ -736,7 +747,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     id: "financas_statement",
     appId: "financas",
     slug: "extrato",
-    aliases: ["statement", "extrato-movimentacoes", "movimentacoes"],
+    aliases: ["statement", "extrato-movimentacoes"],
     label: "Extrato",
     icon: IconFileSpreadsheet,
     exportName: "FinancasStatementView",
@@ -747,8 +758,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   financas_payables: {
     id: "financas_payables",
     appId: "financas",
-    slug: "contas-a-pagar",
-    aliases: ["payables", "despesas", "pagar"],
+    slug: "pagar",
+    aliases: ["contas-a-pagar", "payables", "despesas"],
     label: "Contas a Pagar",
     icon: IconArrowUpRight,
     exportName: "FinancasPayablesView",
@@ -759,8 +770,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   financas_receivables: {
     id: "financas_receivables",
     appId: "financas",
-    slug: "contas-a-receber",
-    aliases: ["receivables", "receitas", "receber"],
+    slug: "receber",
+    aliases: ["contas-a-receber", "receivables", "receitas"],
     label: "Contas a Receber",
     icon: IconArrowDownLeft,
     exportName: "FinancasReceivablesView",
@@ -783,8 +794,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   financas_cost_centers: {
     id: "financas_cost_centers",
     appId: "financas",
-    slug: "centros-de-custo",
-    aliases: ["costcenters", "cost_centers", "centro-de-custos"],
+    slug: "custos",
+    aliases: ["centros-de-custo", "costcenters", "cost_centers", "centro-de-custos"],
     label: "Centro de Custos",
     icon: IconChartPie,
     exportName: "FinancasCostCentersView",
@@ -795,8 +806,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   financas_categories: {
     id: "financas_categories",
     appId: "financas",
-    slug: "categorias",
-    aliases: ["categories", "financial_categories", "categorias-financeiras", "naturezas"],
+    slug: "categ",
+    aliases: ["categorias", "categories", "financial_categories", "categorias-financeiras", "naturezas"],
     label: "Categorias Financeiras",
     icon: IconFolders,
     exportName: "FinancasCategoriesView",
@@ -806,13 +817,13 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: Pessoas (`appId: "pessoas"` — rotas `/app/pessoas/<slug>`)
+  // APP: Pessoas (`appId: "pessoas"` — rotas `/pes/<slug>`)
   // =========================================================================
   pessoas_todas: {
     id: "pessoas_todas",
     appId: "pessoas",
     slug: "todas",
-    aliases: ["persons", "pessoas", "cadastro", "diretorio"],
+    aliases: ["persons", "cadastro", "diretorio"],
     label: "Todas as Pessoas",
     icon: IconUsers,
     exportName: "PessoasTodasView",
@@ -835,8 +846,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   pessoas_fornecedores: {
     id: "pessoas_fornecedores",
     appId: "pessoas",
-    slug: "fornecedores",
-    aliases: ["suppliers", "providers"],
+    slug: "fornec",
+    aliases: ["fornecedores", "suppliers", "providers"],
     label: "Fornecedores",
     icon: IconBuildingStore,
     exportName: "PessoasFornecedoresView",
@@ -847,8 +858,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   pessoas_colaboradores: {
     id: "pessoas_colaboradores",
     appId: "pessoas",
-    slug: "colaboradores",
-    aliases: ["employees", "workers", "funcionarios", "equipe-interna"],
+    slug: "colab",
+    aliases: ["colaboradores", "employees", "workers", "funcionarios", "equipe-interna"],
     label: "Colaboradores",
     icon: IconIdBadge2,
     exportName: "PessoasColaboradoresView",
@@ -883,8 +894,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_movimentacoes: {
     id: "suprimentos_movimentacoes",
     appId: "suprimentos",
-    slug: "movimentacoes",
-    aliases: ["stock_operations", "operacoes", "entradas-saidas"],
+    slug: "mov",
+    aliases: ["movimentacoes", "stock_operations", "operacoes", "entradas-saidas"],
     label: "Movimentações",
     icon: IconArrowsLeftRight,
     exportName: "SuprimentosMovimentacoesView",
@@ -895,8 +906,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_inventario: {
     id: "suprimentos_inventario",
     appId: "suprimentos",
-    slug: "inventario",
-    aliases: ["stock_inventory", "balanco", "inventario-depositos"],
+    slug: "inv",
+    aliases: ["inventario", "stock_inventory", "balanco", "inventario-depositos"],
     label: "Inventários",
     icon: IconClipboardList,
     exportName: "SuprimentosInventarioView",
@@ -919,8 +930,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_materiais: {
     id: "suprimentos_materiais",
     appId: "suprimentos",
-    slug: "materiais",
-    aliases: ["materials", "catalogo-materiais", "skus"],
+    slug: "itens",
+    aliases: ["materiais", "materials", "catalogo-materiais", "skus"],
     label: "Catálogo de Materiais",
     icon: IconPackages,
     exportName: "SuprimentosMateriaisView",
@@ -943,8 +954,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_auditoria_rfo: {
     id: "suprimentos_auditoria_rfo",
     appId: "suprimentos",
-    slug: "auditoria-ram",
-    aliases: ["auditoria-rfo", "stock_check_rfo", "ram", "rfo", "auditoria-baixas"],
+    slug: "ram",
+    aliases: ["auditoria-ram", "auditoria-rfo", "stock_check_rfo", "rfo", "auditoria-baixas"],
     label: "Auditoria de RAM",
     icon: IconFileCheck,
     exportName: "SuprimentosAuditoriaRfoView",
@@ -967,8 +978,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_departamentos: {
     id: "suprimentos_departamentos",
     appId: "suprimentos",
-    slug: "departamentos",
-    aliases: ["stock_departments", "setores"],
+    slug: "setores",
+    aliases: ["departamentos", "stock_departments"],
     label: "Departamentos / Setores",
     icon: IconFolders,
     exportName: "SuprimentosDepartamentosView",
@@ -979,8 +990,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_tipos_movimentacao: {
     id: "suprimentos_tipos_movimentacao",
     appId: "suprimentos",
-    slug: "tipos-movimentacao",
-    aliases: ["stock_operation_types", "naturezas-movimentacao"],
+    slug: "tipos",
+    aliases: ["tipos-movimentacao", "stock_operation_types", "naturezas-movimentacao"],
     label: "Tipos de Movimentação",
     icon: IconArrowsLeftRight,
     exportName: "SuprimentosTiposMovimentacaoView",
@@ -991,8 +1002,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_unidades: {
     id: "suprimentos_unidades",
     appId: "suprimentos",
-    slug: "unidades",
-    aliases: ["units", "unidades-de-medida"],
+    slug: "unid",
+    aliases: ["unidades", "units", "unidades-de-medida"],
     label: "Unidades de Medida",
     icon: IconScale,
     exportName: "SuprimentosUnidadesView",
@@ -1003,8 +1014,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   suprimentos_aplicacoes: {
     id: "suprimentos_aplicacoes",
     appId: "suprimentos",
-    slug: "aplicacoes",
-    aliases: ["materials_app_control", "aplicacoes-no-app"],
+    slug: "apps",
+    aliases: ["aplicacoes", "materials_app_control", "aplicacoes-no-app"],
     label: "Aplicações no App",
     icon: IconBoxMultiple,
     exportName: "SuprimentosAplicacoesView",
@@ -1014,7 +1025,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 
   // =========================================================================
-  // APP: Tickets (`appId: "tickets"`) — Chamados, Tarefas & Acionamentos FSM
+  // APP: Tickets (`appId: "tickets"` — rotas `/tkt/<slug>`)
   // =========================================================================
   tickets_chamados: {
     id: "tickets_chamados",
@@ -1043,8 +1054,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   tickets_acionamentos: {
     id: "tickets_acionamentos",
     appId: "tickets",
-    slug: "acionamentos",
-    aliases: ["fss", "field-occurs", "campo"],
+    slug: "campo",
+    aliases: ["acionamentos", "fss", "field-occurs"],
     label: "Acionamentos",
     icon: IconTruckDelivery,
     exportName: "TicketsAcionamentosView",
@@ -1055,8 +1066,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   tickets_segmentos: {
     id: "tickets_segmentos",
     appId: "tickets",
-    slug: "segmentos",
-    aliases: ["segmentos-categorias", "tickets-segments"],
+    slug: "seg",
+    aliases: ["segmentos", "segmentos-categorias", "tickets-segments"],
     label: "Segmentos & Categorias",
     icon: IconCategory,
     exportName: "TicketsSegmentosView",
@@ -1079,8 +1090,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   tickets_templates: {
     id: "tickets_templates",
     appId: "tickets",
-    slug: "templates-tarefas",
-    aliases: ["task-templates", "prompts-backoffice"],
+    slug: "modelos",
+    aliases: ["templates-tarefas", "task-templates", "prompts-backoffice"],
     label: "Templates de Tarefas & Prompts",
     icon: IconClipboardList,
     exportName: "TicketsTemplatesView",
@@ -1091,8 +1102,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   tickets_canais_sla: {
     id: "tickets_canais_sla",
     appId: "tickets",
-    slug: "canais-sla",
-    aliases: ["importacao-ofs", "tickets-channels"],
+    slug: "sla",
+    aliases: ["canais-sla", "importacao-ofs", "tickets-channels"],
     label: "Canais, SLA & Importação OFS",
     icon: IconPlugConnected,
     exportName: "TicketsCanaisSlaView",
@@ -1135,9 +1146,9 @@ export function getAppMetadata(appId: string | undefined): AppMetadata {
 }
 
 /**
- * Retorna o caminho canônico base de uma Feature levando em conta o seu App.
- * - App `core`: `/<feature.slug>` (ex.: `/inicio`, `/equipe`)
- * - Outros Apps (ex.: `conversa`): `/app/<app.slug>/<feature.slug>` (ex.: `/app/conversa/canais`)
+ * Retorna o caminho canônico curto de uma Feature levando em conta o seu App.
+ * - App `core`: `/<feature.slug>` (ex.: `/proj`, `/equipe`, `/audit`)
+ * - Outros Apps (ex.: `conversa` -> `crm`): `/<app.slug>/<feature.slug>` (ex.: `/crm/wpp`, `/arq/meus`)
  */
 export function getFeatureBasePath(
   feature: Pick<FeatureMetadata, "appId" | "slug">,
@@ -1145,7 +1156,7 @@ export function getFeatureBasePath(
 ): string {
   const appMeta = getAppMetadata(feature.appId);
   const base = appMeta.slug
-    ? `/app/${appMeta.slug}/${feature.slug}`
+    ? `/${appMeta.slug}/${feature.slug}`
     : `/${feature.slug}`;
   return subSlug ? `${base}/${subSlug}` : base;
 }
@@ -1201,10 +1212,12 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
                 ? "tickets"
                 : "core");
     const canonicalSlug =
-      customMeta.slug || catalogEntry?.slug || slugifySliceName(featureId);
+      catalogEntry?.slug || customMeta.slug || slugifySliceName(featureId);
     const aliasSet = new Set<string>([
       featureId.toLowerCase(),
       slugifySliceName(featureId),
+      ...(catalogEntry?.slug ? [catalogEntry.slug] : []),
+      ...(customMeta.slug ? [customMeta.slug] : []),
       ...(catalogEntry?.aliases || []),
       ...(customMeta.aliases || []),
     ]);
@@ -1323,6 +1336,62 @@ export function resolveAppBySlug(
       app.slug.toLowerCase() === normalized ||
       (app.aliases && app.aliases.some((a) => a.toLowerCase() === normalized))
   );
+}
+
+export interface ParsedAppRouteSegments {
+  isAppRoute: boolean;
+  isLegacyAppPrefix: boolean;
+  matchedApp?: RegisteredApp;
+  appSegment?: string;
+  sliceSegment?: string;
+  subSegment?: string;
+  restSegments: string[];
+}
+
+export function parseAppRouteSegments(
+  segments: string[],
+  apps?: RegisteredApp[]
+): ParsedAppRouteSegments {
+  const first = segments[0]?.toLowerCase();
+  if (!first) {
+    return { isAppRoute: false, isLegacyAppPrefix: false, restSegments: [] };
+  }
+
+  if (first === "app" || first === "apps") {
+    const matchedApp = resolveAppBySlug(segments[1], apps);
+    return {
+      isAppRoute: true,
+      isLegacyAppPrefix: true,
+      matchedApp,
+      appSegment: segments[1],
+      sliceSegment: segments[2],
+      subSegment: segments[3],
+      restSegments: segments.slice(3),
+    };
+  }
+
+  const directApp = resolveAppBySlug(first, apps);
+  if (directApp && directApp.id !== "core") {
+    return {
+      isAppRoute: true,
+      isLegacyAppPrefix: false,
+      matchedApp: directApp,
+      appSegment: segments[0],
+      sliceSegment: segments[1],
+      subSegment: segments[2],
+      restSegments: segments.slice(2),
+    };
+  }
+
+  return {
+    isAppRoute: false,
+    isLegacyAppPrefix: false,
+    matchedApp: undefined,
+    appSegment: undefined,
+    sliceSegment: segments[0],
+    subSegment: segments[1],
+    restSegments: segments.slice(1),
+  };
 }
 
 export function resolveFeatureBySlug(

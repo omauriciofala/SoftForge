@@ -53,6 +53,7 @@ export function TenantBrandingView() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [fullProfile, setFullProfile] = useState<TenantProfileData | null>(null);
+  const [workspaceSlug, setWorkspaceSlug] = useState("");
   const [tradeName, setTradeName] = useState("");
   const [legalName, setLegalName] = useState("");
   const [cnpj, setCnpj] = useState("");
@@ -73,6 +74,7 @@ export function TenantBrandingView() {
       );
       const d = res.data;
       setFullProfile(d);
+      setWorkspaceSlug(activeWorkspace.slug || "");
       setTradeName(d.trade_name || activeWorkspace.name || "");
       setLegalName(d.legal_name || d.trade_name || activeWorkspace.name || "");
       setCnpj(d.cnpj || "");
@@ -134,6 +136,18 @@ export function TenantBrandingView() {
         allow_public_register: Boolean(fullProfile?.allow_public_register),
         show_docs_link: Boolean(fullProfile?.show_docs_link),
       };
+
+      const cleanSlug = workspaceSlug
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]/g, "-")
+        .replace(/-+/g, "-")
+        .replace(/^-|-$/g, "");
+      if (cleanSlug && cleanSlug.length >= 2 && cleanSlug !== activeWorkspace.slug) {
+        await AXIOS_INSTANCE.patch(`/api/v1/workspaces/${activeWorkspace.id}`, {
+          slug: cleanSlug,
+        });
+      }
 
       const res = await AXIOS_INSTANCE.put<TenantProfileData>(
         `/api/v1/workspaces/${activeWorkspace.id}/tenant-profile`,
@@ -268,7 +282,7 @@ export function TenantBrandingView() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="text-xs font-normal text-muted-foreground block mb-1">
                   Nome Fantasia / Exibição *
@@ -279,6 +293,21 @@ export function TenantBrandingView() {
                   onClear={() => setTradeName("")}
                   placeholder="Ex.: Rede Pronta"
                   required
+                />
+              </div>
+              <div>
+                <label className="text-xs font-normal text-muted-foreground block mb-1">
+                  Slug Curto (`/ws/&lt;slug&gt;/`)
+                </label>
+                <ClearableInput
+                  value={workspaceSlug}
+                  onChange={(e) =>
+                    setWorkspaceSlug(
+                      e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")
+                    )
+                  }
+                  onClear={() => setWorkspaceSlug("")}
+                  placeholder="Ex.: rdp"
                 />
               </div>
               <div>

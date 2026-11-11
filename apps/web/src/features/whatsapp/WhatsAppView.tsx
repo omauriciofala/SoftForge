@@ -30,7 +30,7 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
-import type { FeatureMetadata } from "@/features/registry";
+import { parseAppRouteSegments, type FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
@@ -39,8 +39,8 @@ import type { WhatsAppInstance } from "./types";
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "whatsapp",
   appId: "conversa",
-  slug: "canais",
-  aliases: ["whatsapp", "wpp", "conexoes", "channels"],
+  slug: "wpp",
+  aliases: ["canais", "whatsapp", "channels"],
   label: "Canais",
   icon: IconPlugConnected,
   category: "addon",
@@ -137,8 +137,7 @@ export const WhatsAppView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, navigate } = useRouter();
 
-  const rawSub =
-    segments[0]?.toLowerCase() === "app" ? segments[3] : segments[1];
+  const rawSub = parseAppRouteSegments(segments).subSegment;
   const resolvedSub: CanaisSubTab =
     rawSub === "whatsapp" ||
     rawSub === "instagram" ||
@@ -217,7 +216,7 @@ export const WhatsAppView: React.FC = () => {
   }, [resolvedSub]);
 
   const navigateSubTab = (tab: CanaisSubTab) => {
-    navigate(`/app/conversa/canais/${tab}`);
+    navigate(`/crm/wpp/${tab}`);
   };
 
   const fetchInstances = useCallback(async () => {
@@ -264,11 +263,11 @@ export const WhatsAppView: React.FC = () => {
   }, [fetchInstances, fetchCloudChannelsAndTemplates, activeSubTab]);
 
   const handleOpenChat = (_instanceId?: string) => {
-    navigate("/app/conversa/caixa-de-entrada");
+    navigate("/crm/inbox");
   };
 
   const handleOpenSocial = () => {
-    navigate("/app/conversa/social");
+    navigate("/crm/social");
   };
 
   const handleOpenConnect = (instance: WhatsAppInstance) => {

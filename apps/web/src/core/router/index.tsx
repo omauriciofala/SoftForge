@@ -127,6 +127,18 @@ export function getAppWindowName(appId: string): string {
   return `softforge-app-${normalized}`;
 }
 
+const LEGACY_APP_PATH_PREFIXES: Record<string, string> = {
+  "/app/terminal": "/ia",
+  "/app/agentico": "/ia",
+  "/app/conversa": "/crm",
+  "/app/financas": "/fin",
+  "/app/pessoas": "/pes",
+  "/app/suprimentos": "/sup",
+  "/app/tickets": "/tkt",
+  "/app/arquivos": "/arq",
+  "/app/home": "/home",
+};
+
 function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): SessionAppTab | null {
   let appId = rawAppId.trim().toLowerCase();
   let lastPath = rawLastPath.trim();
@@ -135,12 +147,21 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
   if (appId === "terminal") {
     appId = "agentico";
   }
-  if (lastPath === "/app/terminal" || lastPath.startsWith("/app/terminal/")) {
-    lastPath = `/app/agentico${lastPath.slice("/app/terminal".length)}`;
-  } else if (appId === "agentico" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
-    lastPath = `/app/agentico${lastPath}`;
-  } else if (appId === "core" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
-    lastPath = "/projetos";
+
+  for (const [legacyPrefix, shortPrefix] of Object.entries(LEGACY_APP_PATH_PREFIXES)) {
+    if (lastPath === legacyPrefix || lastPath.startsWith(`${legacyPrefix}/`)) {
+      lastPath = `${shortPrefix}${lastPath.slice(legacyPrefix.length)}`;
+      break;
+    }
+  }
+
+  if (appId === "agentico" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
+    lastPath = `/ia${lastPath}`;
+  } else if (
+    appId === "core" &&
+    (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/") || lastPath === "/projetos")
+  ) {
+    lastPath = "/proj";
   }
 
   return { app_id: appId, last_path: lastPath };

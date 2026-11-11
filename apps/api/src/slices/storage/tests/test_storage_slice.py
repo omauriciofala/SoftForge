@@ -60,7 +60,7 @@ async def test_storage_upload_download_and_delete_flow(client: AsyncClient) -> N
     )
     workspace_id = ws_resp.json()["id"]
 
-    # 2. Upload de arquivo binário / texto (deve usar caminho curto ws/<slug>/shared/<8chars>_<nome>)
+    # 2. Upload de arquivo binário / texto (deve usar caminho curto ws/<slug>/rede/<8chars>_<nome>)
     file_bytes = b"SoftForge AI Framework - Storage Vertical Slice Content"
     upload_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/storage/upload",
@@ -76,9 +76,19 @@ async def test_storage_upload_download_and_delete_flow(client: AsyncClient) -> N
     file_id = file_data["id"]
     short_file_id = file_id.replace("-", "")[:8].lower()
     assert file_data["host_file_path"].endswith(
-        f"/ws/{ws_slug}/shared/{short_file_id}_relatorio_arquitetura.txt"
+        f"/ws/{ws_slug}/rede/{short_file_id}_relatorio_arquitetura.txt"
     )
     assert f"/workspaces/{workspace_id}/" not in file_data["host_file_path"]
+
+    # 2b. Alteração do slug do workspace via PATCH realoca o caminho físico para ws/<novo_slug>/rede/...
+    new_slug = f"rdp-{uuid.uuid4().hex[:4]}"
+    patch_ws = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}",
+        json={"slug": new_slug},
+        headers=headers,
+    )
+    assert patch_ws.status_code == 200
+    assert patch_ws.json()["slug"] == new_slug
 
     # 3. Listagem de arquivos do workspace
     list_resp = await client.get(
@@ -931,7 +941,7 @@ async def test_storage_read_bytes_self_healing_from_fallback_repo(
     fallback_file.write_bytes(sample_bytes)
 
     missing_rel = (
-        "ws/rede-pronta/personal/e8860d43_CONTAGEM_INVENTARIO_B2B.xlsx"
+        "ws/rdp/meus/e8860d43_CONTAGEM_INVENTARIO_B2B.xlsx"
     )
     expected_primary_path = get_local_storage_root() / missing_rel
     assert not expected_primary_path.exists()

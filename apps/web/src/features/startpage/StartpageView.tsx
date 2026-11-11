@@ -434,10 +434,10 @@ export const StartpageView: React.FC = () => {
   const handleAskAssistant = () => {
     const q = search.trim();
     if (!q) {
-      navigate("/app/home/assistente");
+      navigate("/home/chat");
       return;
     }
-    navigate(`/app/home/assistente?q=${encodeURIComponent(q)}`);
+    navigate(`/home/chat?q=${encodeURIComponent(q)}`);
   };
 
   const firstName = useMemo(() => {

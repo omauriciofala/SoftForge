@@ -609,8 +609,8 @@ export const AuditView: React.FC = () => {
 
         navigate(
           targetProfile === "agy"
-            ? "/app/agentico/agy"
-            : "/app/agentico/hermes"
+            ? "/ia/agy"
+            : "/ia/hermes"
         );
       } catch (err) {
         console.error("Erro ao enviar para o agente no App Agêntico:", err);
@@ -819,7 +819,7 @@ export const AuditView: React.FC = () => {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => navigate("/app/agentico/tarefas/todas")}
+              onClick={() => navigate("/ia/tarefas/todas")}
               className="h-7 text-xs gap-1"
             >
               <IconExternalLink size={13} stroke={1.75} />
