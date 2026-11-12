@@ -17,7 +17,12 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { AXIOS_INSTANCE } from "@/lib/api-client";
+import {
+  AUTH_SESSION_EXPIRED_EVENT,
+  AUTH_TOKEN_REFRESHED_EVENT,
+  AXIOS_INSTANCE,
+  ensureFreshAccessTokenOnActivity,
+} from "@/lib/api-client";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -61,6 +66,37 @@ export const FEATURE_META = {
 const INV_COUNT_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-contagem";
 const INV_REQ_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-saldo-solicitante";
 const INV_JUST_MODAL_TABLE_KEY = "/app/suprimentos/inventario:modal-justificar-faltas";
+const INV_JUST_DRAFT_PREFIX = "softforge_inv_just_draft:";
+const INV_JUST_REOPEN_PREFIX = "softforge_inv_reopen_just:";
+
+interface InventoryJustificationsLocalDraft {
+  updatedAt: number;
+  materials: Record<string, SuprimentosInventoryJustificationLine[]>;
+}
+
+function getInventoryJustDraftKey(workspaceId: string, inventoryId: string): string {
+  return `${INV_JUST_DRAFT_PREFIX}${workspaceId}:${inventoryId}`;
+}
+
+function getInventoryJustReopenKey(workspaceId: string): string {
+  return `${INV_JUST_REOPEN_PREFIX}${workspaceId}`;
+}
+
+function readInventoryJustificationsDraft(
+  workspaceId?: string | null,
+  inventoryId?: string | null
+): InventoryJustificationsLocalDraft | null {
+  if (!workspaceId || !inventoryId || typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(getInventoryJustDraftKey(workspaceId, inventoryId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as InventoryJustificationsLocalDraft;
+    if (!parsed || typeof parsed !== "object" || !parsed.materials) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 function createBlankJustificationLine(
   indexHint = 1,
@@ -237,6 +273,56 @@ function serializePersistableLinesSignature(row: SuprimentosInventorySnapshotRow
   return JSON.stringify(lines);
 }
 
+function extractAllNonBlankLinesForDraft(
+  row: SuprimentosInventorySnapshotRow
+): SuprimentosInventoryJustificationLine[] {
+  return (row.justifications || [])
+    .filter((l) => !isJustificationLineCompletelyBlank(row, l))
+    .map((l) => ({
+      serial_number: l.serial_number.trim(),
+      quantity: row.has_serial_number ? 1 : Math.max(0, Number(l.quantity || 0)),
+      protocol: l.protocol.trim(),
+      work_order_ref: l.work_order_ref.trim(),
+      occurrence_type: l.occurrence_type.trim() || "APLICADO EM CAMPO",
+      notes: l.notes.trim(),
+    }));
+}
+
+function serializeDraftLinesSignature(row: SuprimentosInventorySnapshotRow): string {
+  return JSON.stringify(extractAllNonBlankLinesForDraft(row));
+}
+
+function syncInventoryJustificationsDraftToStorage(
+  workspaceId: string | null,
+  inventoryId: string | null,
+  rows: SuprimentosInventorySnapshotRow[],
+  serverBaseline: Map<string, string>
+): void {
+  if (!workspaceId || !inventoryId || typeof localStorage === "undefined") return;
+  try {
+    const key = getInventoryJustDraftKey(workspaceId, inventoryId);
+    const unsavedMaterials: Record<string, SuprimentosInventoryJustificationLine[]> = {};
+    for (const row of rows) {
+      const draftSig = serializeDraftLinesSignature(row);
+      const baselineSig = serverBaseline.get(row.material_id) ?? "[]";
+      if (draftSig !== baselineSig) {
+        unsavedMaterials[row.material_id] = extractAllNonBlankLinesForDraft(row);
+      }
+    }
+    if (Object.keys(unsavedMaterials).length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      const payload: InventoryJustificationsLocalDraft = {
+        updatedAt: Date.now(),
+        materials: unsavedMaterials,
+      };
+      localStorage.setItem(key, JSON.stringify(payload));
+    }
+  } catch {
+    // Ignora falhas de cota do navegador sem interromper a digitação
+  }
+}
+
 function computeDuplicateSerialKeys(
   rows: SuprimentosInventorySnapshotRow[]
 ): Set<string> {
@@ -371,9 +457,11 @@ export function SuprimentosInventarioView() {
   >("idle");
   const [justAutosaveError, setJustAutosaveError] = useState<string | null>(null);
   const justAutosaveTimerRef = useRef<number | null>(null);
+  const justRetryTimerRef = useRef<number | null>(null);
   const justSaveInFlightRef = useRef<Promise<boolean> | null>(null);
   const justQueuedAfterFlightRef = useRef<boolean>(false);
   const lastSavedByMaterialRef = useRef<Map<string, string>>(new Map());
+  const serverDraftBaselineRef = useRef<Map<string, string>>(new Map());
   const justLatestContextRef = useRef<{
     workspaceId: string | null;
     inv: SuprimentosInventory | null;
@@ -711,50 +799,111 @@ export function SuprimentosInventarioView() {
     setCountSortDir("asc");
   };
 
-  const openJustificationsModal = (inv: SuprimentosInventory) => {
-    if (justAutosaveTimerRef.current !== null) {
-      window.clearTimeout(justAutosaveTimerRef.current);
-      justAutosaveTimerRef.current = null;
-    }
-    const shortageItems = (inv.items_snapshot || [])
-      .filter(
-        (r) =>
-          getInventoryRowShortageInitialQty(r) < -1e-6 ||
-          Boolean(r.justifications && r.justifications.length > 0)
-      )
-      .map((r) => {
-        const existingLines = (r.justifications || []).map((j, idx) => ({
-          id: j.id || `just-${idx + 1}`,
-          serial_number: j.serial_number || "",
-          quantity: r.has_serial_number ? 1 : Number(j.quantity ?? 0),
-          protocol: j.protocol || "",
-          work_order_ref: j.work_order_ref || "",
-          occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
-          notes: j.notes || "",
-        }));
-        return {
-          ...r,
-          justifications: buildInitialJustificationLines(r, existingLines),
-        };
-      });
+  const openJustificationsModal = useCallback(
+    (inv: SuprimentosInventory) => {
+      if (justAutosaveTimerRef.current !== null) {
+        window.clearTimeout(justAutosaveTimerRef.current);
+        justAutosaveTimerRef.current = null;
+      }
+      if (justRetryTimerRef.current !== null) {
+        window.clearTimeout(justRetryTimerRef.current);
+        justRetryTimerRef.current = null;
+      }
+      void ensureFreshAccessTokenOnActivity();
 
-    const initialSignatures = new Map<string, string>();
-    for (const row of shortageItems) {
-      initialSignatures.set(row.material_id, serializePersistableLinesSignature(row));
+      const serverShortageItems = (inv.items_snapshot || [])
+        .filter(
+          (r) =>
+            getInventoryRowShortageInitialQty(r) < -1e-6 ||
+            Boolean(r.justifications && r.justifications.length > 0)
+        )
+        .map((r) => {
+          const existingLines = (r.justifications || []).map((j, idx) => ({
+            id: j.id || `just-${idx + 1}`,
+            serial_number: j.serial_number || "",
+            quantity: r.has_serial_number ? 1 : Number(j.quantity ?? 0),
+            protocol: j.protocol || "",
+            work_order_ref: j.work_order_ref || "",
+            occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
+            notes: j.notes || "",
+          }));
+          return {
+            ...r,
+            justifications: buildInitialJustificationLines(r, existingLines),
+          };
+        });
+
+      const initialPersistableSignatures = new Map<string, string>();
+      const initialDraftSignatures = new Map<string, string>();
+      for (const row of serverShortageItems) {
+        initialPersistableSignatures.set(
+          row.material_id,
+          serializePersistableLinesSignature(row)
+        );
+        initialDraftSignatures.set(row.material_id, serializeDraftLinesSignature(row));
+      }
+      lastSavedByMaterialRef.current = initialPersistableSignatures;
+      serverDraftBaselineRef.current = initialDraftSignatures;
+
+      // Restaura rascunho local pendente (se houver queda anterior de rede ou relogin após 7 dias)
+      const localDraft = readInventoryJustificationsDraft(activeWorkspace?.id, inv.id);
+      const mergedItems = localDraft
+        ? serverShortageItems.map((row) => {
+            const draftLines = localDraft.materials[row.material_id];
+            if (!Array.isArray(draftLines)) return row;
+            const normalizedDraft = draftLines.map((j, idx) => ({
+              id: j.id || `just-draft-${idx + 1}`,
+              serial_number: j.serial_number || "",
+              quantity: row.has_serial_number ? 1 : Number(j.quantity ?? 0),
+              protocol: j.protocol || "",
+              work_order_ref: j.work_order_ref || "",
+              occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
+              notes: j.notes || "",
+            }));
+            const candidateRow: SuprimentosInventorySnapshotRow = {
+              ...row,
+              justifications: reconcileJustificationLinesForRow(row, normalizedDraft),
+            };
+            const candidateDraftSig = serializeDraftLinesSignature(candidateRow);
+            if (candidateDraftSig === initialDraftSignatures.get(row.material_id)) {
+              return row;
+            }
+            return candidateRow;
+          })
+        : serverShortageItems;
+
+      justLatestContextRef.current = {
+        workspaceId: activeWorkspace?.id || null,
+        inv,
+        rows: mergedItems,
+      };
+      setJustAutosaveState("idle");
+      setJustAutosaveError(null);
+      setJustifyingInv(inv);
+      setJustRows(mergedItems);
+      setJustModalSearch("");
+      setJustModalFilter("ALL");
+    },
+    [activeWorkspace?.id]
+  );
+
+  // Reabre automaticamente o modal de justificativas e restaura o rascunho se o operador acabou de relogar após expiração de 7 dias
+  useEffect(() => {
+    if (!activeWorkspace?.id || !inventories.length || justifyingInv) return;
+    if (typeof localStorage === "undefined") return;
+    try {
+      const reopenKey = getInventoryJustReopenKey(activeWorkspace.id);
+      const reopenInvId = localStorage.getItem(reopenKey);
+      if (!reopenInvId) return;
+      const targetInv = inventories.find((item) => item.id === reopenInvId);
+      localStorage.removeItem(reopenKey);
+      if (targetInv) {
+        openJustificationsModal(targetInv);
+      }
+    } catch {
+      // Ignora
     }
-    lastSavedByMaterialRef.current = initialSignatures;
-    justLatestContextRef.current = {
-      workspaceId: activeWorkspace?.id || null,
-      inv,
-      rows: shortageItems,
-    };
-    setJustAutosaveState("idle");
-    setJustAutosaveError(null);
-    setJustifyingInv(inv);
-    setJustRows(shortageItems);
-    setJustModalSearch("");
-    setJustModalFilter("ALL");
-  };
+  }, [activeWorkspace?.id, inventories, justifyingInv, openJustificationsModal]);
 
   const addJustificationLine = (materialId: string, afterIndex?: number) => {
     setJustRows((prev) =>
@@ -813,6 +962,7 @@ export function SuprimentosInventarioView() {
     lineIndex: number,
     patch: Partial<SuprimentosInventoryJustificationLine>
   ) => {
+    void ensureFreshAccessTokenOnActivity();
     setJustRows((prev) =>
       prev.map((row) => {
         if (row.material_id !== materialId) return row;
@@ -893,6 +1043,10 @@ export function SuprimentosInventarioView() {
       window.clearTimeout(justAutosaveTimerRef.current);
       justAutosaveTimerRef.current = null;
     }
+    if (justRetryTimerRef.current !== null) {
+      window.clearTimeout(justRetryTimerRef.current);
+      justRetryTimerRef.current = null;
+    }
 
     if (justSaveInFlightRef.current) {
       justQueuedAfterFlightRef.current = true;
@@ -904,6 +1058,7 @@ export function SuprimentosInventarioView() {
 
     const dupKeys = computeDuplicateSerialKeys(ctx.rows);
     const validSignatures = new Map<string, string>();
+    const validDraftSignatures = new Map<string, string>();
     const validPayloadItems: Array<{
       material_id: string;
       justifications: ReturnType<typeof extractPersistableLinesForRow>;
@@ -914,6 +1069,7 @@ export function SuprimentosInventarioView() {
       if (!isInventoryRowValidForAutosave(r, dupKeys)) continue;
       const sig = serializePersistableLinesSignature(r);
       validSignatures.set(r.material_id, sig);
+      validDraftSignatures.set(r.material_id, serializeDraftLinesSignature(r));
       validPayloadItems.push({
         material_id: r.material_id,
         justifications: extractPersistableLinesForRow(r),
@@ -924,6 +1080,12 @@ export function SuprimentosInventarioView() {
     }
 
     if (changedCount === 0) {
+      syncInventoryJustificationsDraftToStorage(
+        ctx.workspaceId,
+        ctx.inv.id,
+        ctx.rows,
+        serverDraftBaselineRef.current
+      );
       setJustAutosaveState((prev) => (prev === "dirty" ? "saved" : prev));
       return true;
     }
@@ -943,6 +1105,18 @@ export function SuprimentosInventarioView() {
         for (const [matId, sig] of validSignatures.entries()) {
           lastSavedByMaterialRef.current.set(matId, sig);
         }
+        for (const [matId, draftSig] of validDraftSignatures.entries()) {
+          serverDraftBaselineRef.current.set(matId, draftSig);
+        }
+        const latestCtx = justLatestContextRef.current;
+        if (latestCtx.workspaceId && latestCtx.inv) {
+          syncInventoryJustificationsDraftToStorage(
+            latestCtx.workspaceId,
+            latestCtx.inv.id,
+            latestCtx.rows,
+            serverDraftBaselineRef.current
+          );
+        }
         if (res?.data?.id) {
           setData((prev) =>
             prev
@@ -958,10 +1132,25 @@ export function SuprimentosInventarioView() {
         setJustAutosaveState("saved");
         return true;
       } catch (err: any) {
-        const msg =
-          err?.response?.data?.detail || "Falha ao salvar justificativas automaticamente.";
+        const errStatus = err?.response?.status as number | undefined;
+        const isNetworkOrServerError = !errStatus || errStatus >= 500;
+        const apiMessage =
+          err?.response?.data?.message || err?.response?.data?.detail || null;
+        const msg = isNetworkOrServerError
+          ? "Sem conexão — rascunho salvo localmente (reenviando...)"
+          : apiMessage || "Falha ao salvar justificativas automaticamente.";
         setJustAutosaveState("error");
         setJustAutosaveError(msg);
+
+        if (isNetworkOrServerError && typeof window !== "undefined") {
+          if (justRetryTimerRef.current !== null) {
+            window.clearTimeout(justRetryTimerRef.current);
+          }
+          justRetryTimerRef.current = window.setTimeout(() => {
+            justRetryTimerRef.current = null;
+            void flushValidJustificationsAutosave();
+          }, 4000);
+        }
         return false;
       } finally {
         justSaveInFlightRef.current = null;
@@ -983,6 +1172,14 @@ export function SuprimentosInventarioView() {
       rows: justRows,
     };
     if (!activeWorkspace?.id || !justifyingInv) return;
+
+    // Persiste rascunho local imediatamente a cada edição antes mesmo do envio de rede
+    syncInventoryJustificationsDraftToStorage(
+      activeWorkspace.id,
+      justifyingInv.id,
+      justRows,
+      serverDraftBaselineRef.current
+    );
 
     const dupKeys = computeDuplicateSerialKeys(justRows);
     let hasChangedValid = false;
@@ -1014,7 +1211,71 @@ export function SuprimentosInventarioView() {
     };
   }, [justRows, justifyingInv, activeWorkspace?.id, flushValidJustificationsAutosave]);
 
+  // Retoma autosave automaticamente ao restabelecer internet, foco ou renovação de sessão; protege rascunho se expirar após 7 dias
+  useEffect(() => {
+    if (!activeWorkspace?.id || !justifyingInv || typeof window === "undefined") return;
+
+    const handleResumeAndFlush = () => {
+      void ensureFreshAccessTokenOnActivity();
+      void flushValidJustificationsAutosave();
+    };
+
+    const handleVisibilityResume = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        handleResumeAndFlush();
+      }
+    };
+
+    const handleSessionExpiredProtectDraft = () => {
+      const latestCtx = justLatestContextRef.current;
+      if (!latestCtx.workspaceId || !latestCtx.inv) return;
+      syncInventoryJustificationsDraftToStorage(
+        latestCtx.workspaceId,
+        latestCtx.inv.id,
+        latestCtx.rows,
+        serverDraftBaselineRef.current
+      );
+      try {
+        localStorage.setItem(
+          getInventoryJustReopenKey(latestCtx.workspaceId),
+          latestCtx.inv.id
+        );
+      } catch {
+        // Ignora
+      }
+    };
+
+    window.addEventListener("online", handleResumeAndFlush);
+    window.addEventListener("focus", handleResumeAndFlush);
+    window.addEventListener(AUTH_TOKEN_REFRESHED_EVENT, handleResumeAndFlush);
+    window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSessionExpiredProtectDraft);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityResume);
+    }
+
+    return () => {
+      if (justRetryTimerRef.current !== null) {
+        window.clearTimeout(justRetryTimerRef.current);
+        justRetryTimerRef.current = null;
+      }
+      window.removeEventListener("online", handleResumeAndFlush);
+      window.removeEventListener("focus", handleResumeAndFlush);
+      window.removeEventListener(AUTH_TOKEN_REFRESHED_EVENT, handleResumeAndFlush);
+      window.removeEventListener(
+        AUTH_SESSION_EXPIRED_EVENT,
+        handleSessionExpiredProtectDraft
+      );
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityResume);
+      }
+    };
+  }, [activeWorkspace?.id, justifyingInv, flushValidJustificationsAutosave]);
+
   const handleCloseJustificationsModal = () => {
+    if (justRetryTimerRef.current !== null) {
+      window.clearTimeout(justRetryTimerRef.current);
+      justRetryTimerRef.current = null;
+    }
     void flushValidJustificationsAutosave();
     setJustifyingInv(null);
   };
