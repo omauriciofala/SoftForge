@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconArrowsSort,
@@ -82,30 +82,6 @@ function getSerializedTargetLineCount(row: SuprimentosInventorySnapshotRow): num
   return Math.max(1, Math.ceil(Math.round(shortageAbs * 10000) / 10000));
 }
 
-function buildInitialJustificationLines(
-  row: SuprimentosInventorySnapshotRow,
-  existingLines: SuprimentosInventoryJustificationLine[] = []
-): SuprimentosInventoryJustificationLine[] {
-  if (!row.has_serial_number) {
-    return existingLines.length > 0
-      ? existingLines
-      : [createBlankJustificationLine(1, false)];
-  }
-  const normalized: SuprimentosInventoryJustificationLine[] = existingLines
-    .filter((l) => Boolean(l.serial_number.trim()))
-    .map((l, idx) => ({
-      ...l,
-      id: l.id || `just-${idx + 1}`,
-      quantity: 1,
-    }));
-  const targetCount = Math.max(normalized.length, getSerializedTargetLineCount(row));
-  const padded: SuprimentosInventoryJustificationLine[] = [...normalized];
-  while (padded.length < targetCount) {
-    padded.push(createBlankJustificationLine(padded.length + 1, true));
-  }
-  return padded;
-}
-
 function getEffectiveLineJustifiedQty(
   row: SuprimentosInventorySnapshotRow,
   line: SuprimentosInventoryJustificationLine
@@ -128,6 +104,176 @@ function isSerializedLineMissingSerial(
     Boolean(line.work_order_ref.trim()) ||
     Boolean(line.notes.trim())
   );
+}
+
+function isJustificationLineCompletelyBlank(
+  row: SuprimentosInventorySnapshotRow,
+  line: SuprimentosInventoryJustificationLine
+): boolean {
+  const hasText =
+    Boolean(line.serial_number.trim()) ||
+    Boolean(line.protocol.trim()) ||
+    Boolean(line.work_order_ref.trim()) ||
+    Boolean(line.notes.trim());
+  if (hasText) return false;
+  if (!row.has_serial_number && Math.max(0, Number(line.quantity || 0)) > 1e-6) {
+    return false;
+  }
+  return true;
+}
+
+function reconcileJustificationLinesForRow(
+  row: SuprimentosInventorySnapshotRow,
+  rawLines: SuprimentosInventoryJustificationLine[],
+  preserveLineIndex?: number
+): SuprimentosInventoryJustificationLine[] {
+  const shortageInitial = getInventoryRowShortageInitialQty(row);
+  const next = [...rawLines];
+  const justifiedSum = next.reduce(
+    (acc, l) => acc + getEffectiveLineJustifiedQty(row, l),
+    0
+  );
+  const remaining = shortageInitial + justifiedSum;
+
+  if (row.has_serial_number) {
+    const targetCount = getSerializedTargetLineCount(row);
+    if (remaining < -1e-6) {
+      while (next.length < targetCount) {
+        next.push(createBlankJustificationLine(next.length + 1, true));
+      }
+      if (!next.some((l) => !l.serial_number.trim())) {
+        next.push(createBlankJustificationLine(next.length + 1, true));
+      }
+    } else {
+      while (
+        next.length > targetCount &&
+        next.length > 1 &&
+        next.length - 1 !== preserveLineIndex &&
+        isJustificationLineCompletelyBlank(row, next[next.length - 1])
+      ) {
+        next.pop();
+      }
+    }
+    return next;
+  }
+
+  if (remaining < -1e-6) {
+    while (
+      next.length > 1 &&
+      next.length - 1 !== preserveLineIndex &&
+      isJustificationLineCompletelyBlank(row, next[next.length - 1]) &&
+      isJustificationLineCompletelyBlank(row, next[next.length - 2])
+    ) {
+      next.pop();
+    }
+    const hasLineWaitingForQty = next.some(
+      (l) => Math.max(0, Number(l.quantity || 0)) <= 1e-6
+    );
+    if (!hasLineWaitingForQty) {
+      next.push(createBlankJustificationLine(next.length + 1, false));
+    }
+    if (next.length === 0) {
+      next.push(createBlankJustificationLine(1, false));
+    }
+    return next;
+  }
+
+  const filtered = next.filter(
+    (l, idx) =>
+      idx === preserveLineIndex || !isJustificationLineCompletelyBlank(row, l)
+  );
+  return filtered.length > 0
+    ? filtered
+    : [createBlankJustificationLine(1, false)];
+}
+
+function buildInitialJustificationLines(
+  row: SuprimentosInventorySnapshotRow,
+  existingLines: SuprimentosInventoryJustificationLine[] = []
+): SuprimentosInventoryJustificationLine[] {
+  if (!row.has_serial_number) {
+    return reconcileJustificationLinesForRow(row, existingLines);
+  }
+  const normalized: SuprimentosInventoryJustificationLine[] = existingLines
+    .filter((l) => Boolean(l.serial_number.trim()))
+    .map((l, idx) => ({
+      ...l,
+      id: l.id || `just-${idx + 1}`,
+      quantity: 1,
+    }));
+  return reconcileJustificationLinesForRow(row, normalized);
+}
+
+function extractPersistableLinesForRow(row: SuprimentosInventorySnapshotRow) {
+  return (row.justifications || [])
+    .filter((l) =>
+      row.has_serial_number
+        ? Boolean(l.serial_number.trim())
+        : Math.max(0, Number(l.quantity || 0)) > 0 ||
+          Boolean(l.protocol.trim()) ||
+          Boolean(l.work_order_ref.trim()) ||
+          Boolean(l.notes.trim())
+    )
+    .map((l) => ({
+      id: l.id,
+      serial_number: row.has_serial_number ? l.serial_number.trim() : "",
+      quantity: row.has_serial_number ? 1 : Math.max(0, Number(l.quantity || 0)),
+      protocol: l.protocol.trim(),
+      work_order_ref: l.work_order_ref.trim(),
+      occurrence_type: l.occurrence_type,
+      notes: l.notes.trim(),
+    }));
+}
+
+function serializePersistableLinesSignature(row: SuprimentosInventorySnapshotRow): string {
+  const lines = extractPersistableLinesForRow(row).map((l) => ({
+    serial_number: l.serial_number,
+    quantity: l.quantity,
+    protocol: l.protocol,
+    work_order_ref: l.work_order_ref,
+    occurrence_type: l.occurrence_type,
+    notes: l.notes,
+  }));
+  return JSON.stringify(lines);
+}
+
+function computeDuplicateSerialKeys(
+  rows: SuprimentosInventorySnapshotRow[]
+): Set<string> {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.has_serial_number) continue;
+    for (const l of r.justifications || []) {
+      const key = l.serial_number.trim().toUpperCase();
+      if (!key) continue;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  const dupes = new Set<string>();
+  for (const [key, cnt] of counts.entries()) {
+    if (cnt > 1) dupes.add(key);
+  }
+  return dupes;
+}
+
+function isInventoryRowValidForAutosave(
+  row: SuprimentosInventorySnapshotRow,
+  dupSerialKeys: Set<string>
+): boolean {
+  if (row.has_serial_number) {
+    for (const l of row.justifications || []) {
+      if (isSerializedLineMissingSerial(row, l)) return false;
+      const key = l.serial_number.trim().toUpperCase();
+      if (key && dupSerialKeys.has(key)) return false;
+    }
+  }
+  const initShortage = getInventoryRowShortageInitialQty(row);
+  const justSum = (row.justifications || []).reduce(
+    (acc, l) => acc + getEffectiveLineJustifiedQty(row, l),
+    0
+  );
+  if (initShortage + justSum > 1e-6) return false;
+  return true;
 }
 
 export function SuprimentosInventarioView() {
@@ -214,12 +360,25 @@ export function SuprimentosInventarioView() {
   >("requester_code");
   const [countSortDir, setCountSortDir] = useState<"asc" | "desc">("asc");
 
-  // Modal de 3. Justificar Faltas (Tela Cheia)
+  // Modal de 3. Justificar Faltas (Tela Cheia) — Salvamento Automático
   const [justifyingInv, setJustifyingInv] = useState<SuprimentosInventory | null>(null);
   const [justRows, setJustRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
   const [justModalSearch, setJustModalSearch] = useState("");
   const [justModalFilter, setJustModalFilter] = useState<"ALL" | "PENDING" | "JUSTIFIED">("ALL");
   const [exportingXlsx, setExportingXlsx] = useState(false);
+  const [justAutosaveState, setJustAutosaveState] = useState<
+    "idle" | "dirty" | "saving" | "saved" | "error"
+  >("idle");
+  const [justAutosaveError, setJustAutosaveError] = useState<string | null>(null);
+  const justAutosaveTimerRef = useRef<number | null>(null);
+  const justSaveInFlightRef = useRef<Promise<boolean> | null>(null);
+  const justQueuedAfterFlightRef = useRef<boolean>(false);
+  const lastSavedByMaterialRef = useRef<Map<string, string>>(new Map());
+  const justLatestContextRef = useRef<{
+    workspaceId: string | null;
+    inv: SuprimentosInventory | null;
+    rows: SuprimentosInventorySnapshotRow[];
+  }>({ workspaceId: null, inv: null, rows: [] });
 
   const loadData = useCallback(async () => {
     if (!activeWorkspace?.id) return;
@@ -553,6 +712,10 @@ export function SuprimentosInventarioView() {
   };
 
   const openJustificationsModal = (inv: SuprimentosInventory) => {
+    if (justAutosaveTimerRef.current !== null) {
+      window.clearTimeout(justAutosaveTimerRef.current);
+      justAutosaveTimerRef.current = null;
+    }
     const shortageItems = (inv.items_snapshot || [])
       .filter(
         (r) =>
@@ -574,6 +737,19 @@ export function SuprimentosInventarioView() {
           justifications: buildInitialJustificationLines(r, existingLines),
         };
       });
+
+    const initialSignatures = new Map<string, string>();
+    for (const row of shortageItems) {
+      initialSignatures.set(row.material_id, serializePersistableLinesSignature(row));
+    }
+    lastSavedByMaterialRef.current = initialSignatures;
+    justLatestContextRef.current = {
+      workspaceId: activeWorkspace?.id || null,
+      inv,
+      rows: shortageItems,
+    };
+    setJustAutosaveState("idle");
+    setJustAutosaveError(null);
     setJustifyingInv(inv);
     setJustRows(shortageItems);
     setJustModalSearch("");
@@ -649,9 +825,14 @@ export function SuprimentosInventarioView() {
               }
             : l
         );
+        const reconciled = reconcileJustificationLinesForRow(
+          row,
+          nextLines,
+          lineIndex
+        );
         return {
           ...row,
-          justifications: nextLines,
+          justifications: reconciled,
         };
       })
     );
@@ -666,10 +847,7 @@ export function SuprimentosInventarioView() {
         );
         return {
           ...row,
-          justifications:
-            nextLines.length > 0
-              ? nextLines
-              : [createBlankJustificationLine(1, row.has_serial_number)],
+          justifications: reconcileJustificationLinesForRow(row, nextLines),
         };
       })
     );
@@ -695,130 +873,157 @@ export function SuprimentosInventarioView() {
         );
         return {
           ...row,
-          justifications: nextLines,
+          justifications: reconcileJustificationLinesForRow(
+            row,
+            nextLines,
+            lineIndex
+          ),
         };
       })
     );
   };
 
-  const duplicateSerialKeys = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const r of justRows) {
-      if (!r.has_serial_number) continue;
-      for (const l of r.justifications || []) {
-        const key = l.serial_number.trim().toUpperCase();
-        if (!key) continue;
-        counts.set(key, (counts.get(key) || 0) + 1);
-      }
-    }
-    const dupes = new Set<string>();
-    for (const [key, cnt] of counts.entries()) {
-      if (cnt > 1) dupes.add(key);
-    }
-    return dupes;
-  }, [justRows]);
+  const duplicateSerialKeys = useMemo(
+    () => computeDuplicateSerialKeys(justRows),
+    [justRows]
+  );
 
-  const saveJustificationsInternal = async (): Promise<boolean> => {
-    if (!activeWorkspace?.id || !justifyingInv) return false;
-    for (const r of justRows) {
-      if (!r.has_serial_number) continue;
-      const label = r.requester_code || r.code || r.name;
-      const missingIdx = (r.justifications || []).findIndex((l) =>
-        isSerializedLineMissingSerial(r, l)
-      );
-      if (missingIdx >= 0) {
-        setFeedback({
-          type: "error",
-          text: `Informe o Serial obrigatório na linha #${missingIdx + 1} do material "${label}" (ou limpe os campos da linha) antes de salvar.`,
-        });
-        return false;
-      }
-      const dupLine = (r.justifications || []).find((l) => {
-        const key = l.serial_number.trim().toUpperCase();
-        return Boolean(key) && duplicateSerialKeys.has(key);
+  const flushValidJustificationsAutosave = useCallback(async (): Promise<boolean> => {
+    if (justAutosaveTimerRef.current !== null) {
+      window.clearTimeout(justAutosaveTimerRef.current);
+      justAutosaveTimerRef.current = null;
+    }
+
+    if (justSaveInFlightRef.current) {
+      justQueuedAfterFlightRef.current = true;
+      return justSaveInFlightRef.current;
+    }
+
+    const ctx = justLatestContextRef.current;
+    if (!ctx.workspaceId || !ctx.inv) return true;
+
+    const dupKeys = computeDuplicateSerialKeys(ctx.rows);
+    const validSignatures = new Map<string, string>();
+    const validPayloadItems: Array<{
+      material_id: string;
+      justifications: ReturnType<typeof extractPersistableLinesForRow>;
+    }> = [];
+    let changedCount = 0;
+
+    for (const r of ctx.rows) {
+      if (!isInventoryRowValidForAutosave(r, dupKeys)) continue;
+      const sig = serializePersistableLinesSignature(r);
+      validSignatures.set(r.material_id, sig);
+      validPayloadItems.push({
+        material_id: r.material_id,
+        justifications: extractPersistableLinesForRow(r),
       });
-      if (dupLine) {
-        setFeedback({
-          type: "error",
-          text: `O serial "${dupLine.serial_number.trim()}" está duplicado neste inventário. Corrija antes de salvar.`,
-        });
-        return false;
+      if (lastSavedByMaterialRef.current.get(r.material_id) !== sig) {
+        changedCount += 1;
       }
     }
-    const exceededRow = justRows.find((r) => {
-      const initShortage = getInventoryRowShortageInitialQty(r);
-      const justSum = (r.justifications || []).reduce(
-        (acc, l) => acc + getEffectiveLineJustifiedQty(r, l),
-        0
-      );
-      return initShortage + justSum > 1e-6;
-    });
-    if (exceededRow) {
-      const label = exceededRow.requester_code || exceededRow.code || exceededRow.name;
-      setFeedback({
-        type: "error",
-        text: `As justificativas do material "${label}" passaram de 0. Ajuste para não exceder a falta inicial.`,
-      });
-      return false;
-    }
-    setSaving(true);
-    try {
-      await AXIOS_INSTANCE.put(
-        `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${justifyingInv.id}/justifications`,
-        {
-          items: justRows.map((r) => ({
-            material_id: r.material_id,
-            justifications: (r.justifications || [])
-              .filter((l) =>
-                r.has_serial_number
-                  ? Boolean(l.serial_number.trim())
-                  : Math.max(0, Number(l.quantity || 0)) > 0 ||
-                    Boolean(l.protocol.trim()) ||
-                    Boolean(l.work_order_ref.trim()) ||
-                    Boolean(l.notes.trim())
-              )
-              .map((l) => ({
-                id: l.id,
-                serial_number: r.has_serial_number ? l.serial_number.trim() : "",
-                quantity: r.has_serial_number ? 1 : Math.max(0, Number(l.quantity || 0)),
-                protocol: l.protocol.trim(),
-                work_order_ref: l.work_order_ref.trim(),
-                occurrence_type: l.occurrence_type,
-                notes: l.notes.trim(),
-              })),
-          })),
-          notes: justifyingInv.notes,
-        }
-      );
-      await loadData();
+
+    if (changedCount === 0) {
+      setJustAutosaveState((prev) => (prev === "dirty" ? "saved" : prev));
       return true;
-    } catch (err: any) {
-      setFeedback({
-        type: "error",
-        text: err?.response?.data?.detail || "Erro ao salvar justificativas de faltas.",
-      });
-      return false;
-    } finally {
-      setSaving(false);
     }
-  };
 
-  const handleSaveJustifications = async () => {
-    const ok = await saveJustificationsInternal();
-    if (ok) {
-      setJustifyingInv(null);
-      setFeedback({
-        type: "success",
-        text: "Justificativas de faltas salvas com sucesso no inventário.",
-      });
+    setJustAutosaveState("saving");
+    setJustAutosaveError(null);
+
+    const runPromise = (async (): Promise<boolean> => {
+      try {
+        const res = await AXIOS_INSTANCE.put<SuprimentosInventory>(
+          `/api/v1/workspaces/${ctx.workspaceId}/suprimentos/inventories/${ctx.inv!.id}/justifications`,
+          {
+            items: validPayloadItems,
+            notes: ctx.inv!.notes,
+          }
+        );
+        for (const [matId, sig] of validSignatures.entries()) {
+          lastSavedByMaterialRef.current.set(matId, sig);
+        }
+        if (res?.data?.id) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  inventories: prev.inventories.map((item) =>
+                    item.id === res.data.id ? res.data : item
+                  ),
+                }
+              : prev
+          );
+        }
+        setJustAutosaveState("saved");
+        return true;
+      } catch (err: any) {
+        const msg =
+          err?.response?.data?.detail || "Falha ao salvar justificativas automaticamente.";
+        setJustAutosaveState("error");
+        setJustAutosaveError(msg);
+        return false;
+      } finally {
+        justSaveInFlightRef.current = null;
+        if (justQueuedAfterFlightRef.current) {
+          justQueuedAfterFlightRef.current = false;
+          void flushValidJustificationsAutosave();
+        }
+      }
+    })();
+
+    justSaveInFlightRef.current = runPromise;
+    return runPromise;
+  }, []);
+
+  useEffect(() => {
+    justLatestContextRef.current = {
+      workspaceId: activeWorkspace?.id || null,
+      inv: justifyingInv,
+      rows: justRows,
+    };
+    if (!activeWorkspace?.id || !justifyingInv) return;
+
+    const dupKeys = computeDuplicateSerialKeys(justRows);
+    let hasChangedValid = false;
+    for (const r of justRows) {
+      if (!isInventoryRowValidForAutosave(r, dupKeys)) continue;
+      const sig = serializePersistableLinesSignature(r);
+      if (lastSavedByMaterialRef.current.get(r.material_id) !== sig) {
+        hasChangedValid = true;
+        break;
+      }
     }
+
+    if (!hasChangedValid) return;
+
+    setJustAutosaveState((prev) => (prev === "saving" ? "saving" : "dirty"));
+    if (justAutosaveTimerRef.current !== null) {
+      window.clearTimeout(justAutosaveTimerRef.current);
+    }
+    justAutosaveTimerRef.current = window.setTimeout(() => {
+      justAutosaveTimerRef.current = null;
+      void flushValidJustificationsAutosave();
+    }, 450);
+
+    return () => {
+      if (justAutosaveTimerRef.current !== null) {
+        window.clearTimeout(justAutosaveTimerRef.current);
+        justAutosaveTimerRef.current = null;
+      }
+    };
+  }, [justRows, justifyingInv, activeWorkspace?.id, flushValidJustificationsAutosave]);
+
+  const handleCloseJustificationsModal = () => {
+    void flushValidJustificationsAutosave();
+    setJustifyingInv(null);
   };
 
   const handleExportJustificationsXlsx = async () => {
-    if (!activeWorkspace?.id || !justifyingInv) return;
+    if (!activeWorkspace?.id || !justifyingInv || justificationStats.hasBlockingErrors) return;
     setExportingXlsx(true);
     try {
-      const saved = await saveJustificationsInternal();
+      const saved = await flushValidJustificationsAutosave();
       if (!saved) return;
       const res = await AXIOS_INSTANCE.get(
         `/api/v1/workspaces/${activeWorkspace.id}/suprimentos/inventories/${justifyingInv.id}/justifications/export-xlsx`,
@@ -899,6 +1104,21 @@ export function SuprimentosInventarioView() {
     };
   }, [justRows, duplicateSerialKeys]);
 
+  const materialExtraCodesMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const m of data?.materials || []) {
+      const codes: string[] = [];
+      if (m.code_own) codes.push(m.code_own.toLowerCase());
+      for (const rc of m.requester_codes || []) {
+        if (rc.code) codes.push(rc.code.toLowerCase());
+      }
+      if (codes.length > 0) {
+        map.set(m.id, codes);
+      }
+    }
+    return map;
+  }, [data?.materials]);
+
   const filteredJustRows = useMemo(() => {
     const q = justModalSearch.trim().toLowerCase();
     return justRows.filter((r) => {
@@ -911,6 +1131,7 @@ export function SuprimentosInventarioView() {
       if (justModalFilter === "PENDING" && Math.abs(rem) <= 1e-6) return false;
       if (justModalFilter === "JUSTIFIED" && Math.abs(rem) > 1e-6) return false;
       if (!q) return true;
+      const extraCodes = materialExtraCodesMap.get(r.material_id) || [];
       const matchMat =
         String(r.requester_code || "")
           .toLowerCase()
@@ -918,6 +1139,7 @@ export function SuprimentosInventarioView() {
         String(r.code || "")
           .toLowerCase()
           .includes(q) ||
+        extraCodes.some((c) => c.includes(q)) ||
         String(r.name || "")
           .toLowerCase()
           .includes(q);
@@ -931,7 +1153,7 @@ export function SuprimentosInventarioView() {
           l.notes.toLowerCase().includes(q)
       );
     });
-  }, [justRows, justModalSearch, justModalFilter]);
+  }, [justRows, justModalSearch, justModalFilter, materialExtraCodesMap]);
 
   const toggleReqSort = (
     field: "requester_code" | "code" | "name" | "has_serial_number" | "requester_qty"
@@ -2013,10 +2235,10 @@ export function SuprimentosInventarioView() {
         )}
       </Modal>
 
-      {/* Modal de 3. Justificar Faltas em Tela Cheia (100vw × 100vh) */}
+      {/* Modal de 3. Justificar Faltas em Tela Cheia (100vw × 100vh) — Salvamento Automático */}
       <Modal
         open={Boolean(justifyingInv)}
-        onClose={() => setJustifyingInv(null)}
+        onClose={handleCloseJustificationsModal}
         size="full"
         allowFullscreenToggle
         icon={<IconFileSpreadsheet size={18} />}
@@ -2034,7 +2256,7 @@ export function SuprimentosInventarioView() {
                   : ""
               } • Data: ${isoToBrDate(
                 justifyingInv.inventory_date
-              )} • Justifique os materiais com saldo negativo adicionando linhas (+) e exporte para planilha (.xlsx)`
+              )} • Salvamento automático ao digitar`
             : ""
         }
         subHeader={
@@ -2145,12 +2367,12 @@ export function SuprimentosInventarioView() {
                 {justificationStats.exceededMaterials > 0 && (
                   <span className="ml-2 font-semibold text-destructive">
                     • {justificationStats.exceededMaterials} material(is) passaram de 0
-                    (corrija antes de salvar)
+                    (ajuste para gravar)
                   </span>
                 )}
                 {justificationStats.duplicateSerialLinesCount > 0 && (
                   <span className="ml-2 font-semibold text-destructive">
-                    • Serial duplicado detectado (corrija antes de salvar)
+                    • Serial duplicado detectado (ajuste para gravar)
                   </span>
                 )}
                 {justificationStats.missingSerialLinesCount > 0 && (
@@ -2161,21 +2383,58 @@ export function SuprimentosInventarioView() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setJustifyingInv(null)}
-                >
-                  Fechar
-                </Button>
+              <div className="flex flex-wrap items-center gap-3">
+                {justificationStats.hasBlockingErrors ? (
+                  <span
+                    data-testid="just-autosave-status"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive"
+                  >
+                    <IconAlertTriangle size={14} />
+                    <span>Aguardando correção</span>
+                  </span>
+                ) : justAutosaveState === "saving" || justAutosaveState === "dirty" ? (
+                  <span
+                    data-testid="just-autosave-status"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+                  >
+                    <IconRefresh size={14} className="animate-spin" />
+                    <span>Salvando...</span>
+                  </span>
+                ) : justAutosaveState === "error" ? (
+                  <span
+                    data-testid="just-autosave-status"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive"
+                  >
+                    <IconAlertTriangle size={14} />
+                    <span>{justAutosaveError || "Falha ao gravar"}</span>
+                  </span>
+                ) : justAutosaveState === "saved" ? (
+                  <span
+                    data-testid="just-autosave-status"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+                  >
+                    <IconCheck size={14} />
+                    <span>Salvo automaticamente</span>
+                  </span>
+                ) : (
+                  <span
+                    data-testid="just-autosave-status"
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+                  >
+                    <IconCheck
+                      size={14}
+                      className="text-emerald-600 dark:text-emerald-400"
+                    />
+                    <span>Salvamento automático</span>
+                  </span>
+                )}
+
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={
-                    saving ||
+                    justAutosaveState === "saving" ||
                     exportingXlsx ||
                     justRows.length === 0 ||
                     justificationStats.hasBlockingErrors
@@ -2187,18 +2446,14 @@ export function SuprimentosInventarioView() {
                     {exportingXlsx ? "Exportando..." : "Exportar Planilha (.xlsx)"}
                   </span>
                 </Button>
+
                 <Button
                   type="button"
+                  variant="outline"
                   size="sm"
-                  disabled={
-                    saving ||
-                    exportingXlsx ||
-                    justificationStats.hasBlockingErrors
-                  }
-                  onClick={handleSaveJustifications}
+                  onClick={handleCloseJustificationsModal}
                 >
-                  <IconCheck size={15} />
-                  <span>{saving ? "Salvando..." : "Salvar"}</span>
+                  Fechar
                 </Button>
               </div>
             </>
@@ -2378,7 +2633,7 @@ export function SuprimentosInventarioView() {
                                 Math.abs(shortageInitial)
                               )}) — a justificativa não pode passar de 0`
                             : rowHasDuplicateSerial
-                              ? "Serial duplicado informado — informe seriais únicos antes de salvar"
+                              ? "Serial duplicado informado — informe seriais únicos para gravar automaticamente"
                               : rowMissingSerialCount > 0
                                 ? `Informe o Serial obrigatório em ${rowMissingSerialCount} linha(s) preenchida(s) para contabilizar (+1)`
                                 : activeLinesCount > 0
