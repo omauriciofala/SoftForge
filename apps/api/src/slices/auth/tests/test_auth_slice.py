@@ -295,5 +295,51 @@ async def test_refresh_keep_alive_without_body_token(client: AsyncClient) -> Non
     assert "refresh_token" in refreshed
 
 
+@pytest.mark.asyncio
+async def test_refresh_rotation_grace_window_and_cookie_fallback(client: AsyncClient) -> None:
+    """Garante tolerância multi-aba na rotação de refresh_token (30s) e bloqueio imediato após logout."""
+    email = "multitab_refresh@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Multi Tab Operator"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    rt_1 = login_resp.json()["refresh_token"]
+
+    # Aba 1 rotaciona rt_1 -> emite rt_2
+    client.cookies.clear()
+    tab1_resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt_1})
+    assert tab1_resp.status_code == 200
+    rt_2 = tab1_resp.json()["refresh_token"]
+    assert rt_2 != rt_1
+
+    # Aba 2 dispara logo em seguida ainda com rt_1 (dentro da janela de tolerância de 30s, sem access_token válido)
+    client.cookies.clear()
+    tab2_resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt_1})
+    assert tab2_resp.status_code == 200
+    rt_3 = tab2_resp.json()["refresh_token"]
+
+    # Fallback para cookie HttpOnly válido quando o refresh_token do body é inválido/antigo
+    client.cookies.set("refresh_token", rt_3)
+    cookie_fallback_resp = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": "invalid-or-very-old-body-token"},
+    )
+    assert cookie_fallback_resp.status_code == 200
+    rt_4 = cookie_fallback_resp.json()["refresh_token"]
+
+    # Após logout explícito, não há janela de tolerância: revogação é imediata
+    client.cookies.clear()
+    logout_resp = await client.post("/api/v1/auth/logout", json={"refresh_token": rt_4})
+    assert logout_resp.status_code == 200
+    after_logout_resp = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt_4})
+    assert after_logout_resp.status_code == 401
+
+
+
 
 
