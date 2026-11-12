@@ -4,7 +4,13 @@ import {
   hydrateUserTableColumnsConfig,
   type StoredColumnState,
 } from "@/components/ui/column-selector";
-import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
+import {
+  AUTH_SESSION_EXPIRED_EVENT,
+  AXIOS_INSTANCE,
+  ensureFreshAccessTokenOnActivity,
+  markSessionActivityBaseline,
+  refreshAccessTokenSilently,
+} from "@/lib/api-client";
 
 export interface User {
   id: string;
@@ -36,6 +42,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const applyUserSession = (userData: User | null) => {
     setUser(userData);
     if (userData) {
+      markSessionActivityBaseline();
       try {
         sessionStorage.setItem("softforge_cached_user", JSON.stringify(userData));
       } catch {
@@ -95,6 +102,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     fetchCurrentUser();
   }, []);
+
+  // Keep-alive global por atividade real do usuário (digitação em formulários, cliques, retorno de foco/aba ou reconexão)
+  useEffect(() => {
+    if (!user?.id || typeof window === "undefined") return;
+
+    const handleUserActivity = () => {
+      void ensureFreshAccessTokenOnActivity();
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        void ensureFreshAccessTokenOnActivity();
+      }
+    };
+
+    const handleDefinitiveSessionExpired = () => {
+      const isTerminalBusy =
+        localStorage.getItem("softforge_terminal_busy_lock") === "1";
+      if (isTerminalBusy) return;
+      localStorage.removeItem("softforge_access_token");
+      localStorage.removeItem("softforge_refresh_token");
+      applyUserSession(null);
+    };
+
+    window.addEventListener("keydown", handleUserActivity, { passive: true });
+    window.addEventListener("input", handleUserActivity, { passive: true });
+    window.addEventListener("pointerdown", handleUserActivity, { passive: true });
+    window.addEventListener("focus", handleUserActivity);
+    window.addEventListener("online", handleUserActivity);
+    window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleDefinitiveSessionExpired);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+
+    return () => {
+      window.removeEventListener("keydown", handleUserActivity);
+      window.removeEventListener("input", handleUserActivity);
+      window.removeEventListener("pointerdown", handleUserActivity);
+      window.removeEventListener("focus", handleUserActivity);
+      window.removeEventListener("online", handleUserActivity);
+      window.removeEventListener(
+        AUTH_SESSION_EXPIRED_EVENT,
+        handleDefinitiveSessionExpired
+      );
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+    };
+  }, [user?.id]);
 
   const login = (token: string, userData: User) => {
     localStorage.setItem("softforge_access_token", token);

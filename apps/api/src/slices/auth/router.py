@@ -123,17 +123,17 @@ async def refresh(
     session: Annotated[AsyncSession, Depends(get_db)],
     req: RefreshTokenRequest | None = None,
 ) -> TokenResponse:
-    refresh_token = (
-        (req.refresh_token if req and req.refresh_token else None)
-        or request.cookies.get("refresh_token")
-    )
-    if refresh_token:
+    body_refresh = req.refresh_token.strip() if req and req.refresh_token else None
+    cookie_refresh = request.cookies.get("refresh_token")
+    candidates = list(dict.fromkeys([t for t in (body_refresh, cookie_refresh) if t]))
+
+    for candidate in candidates:
         try:
-            tokens = await refresh_tokens(session, refresh_token)
+            tokens = await refresh_tokens(session, candidate)
             _set_auth_cookies(response, tokens)
             return tokens
         except Exception:
-            # Se o refresh_token falhar mas houver um access_token válido no header/cookie (keep-alive), tenta abaixo
+            # Se o candidato falhar (ex.: body defasado em outra aba), tenta o próximo candidato ou keep-alive
             pass
 
     auth_header = request.headers.get("Authorization", "")
@@ -159,7 +159,7 @@ async def refresh(
         except Exception:
             pass
 
-    tokens = await refresh_tokens(session, refresh_token or "")
+    tokens = await refresh_tokens(session, candidates[0] if candidates else "")
     _set_auth_cookies(response, tokens)
     return tokens
 

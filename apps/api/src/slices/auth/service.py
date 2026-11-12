@@ -1,12 +1,13 @@
 import hashlib
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from src.config import settings
 from src.core.errors import AppException, UnauthorizedException
 from src.core.security import (
     create_access_token,
@@ -25,6 +26,8 @@ from src.slices.auth.schemas import (
     UserRegisterRequest,
     UserTableColumnSingleUpdateRequest,
 )
+
+_REFRESH_ROTATION_GRACE_SECONDS = 30
 
 
 def _hash_token(token: str) -> str:
@@ -85,7 +88,7 @@ async def create_tokens_for_user(session: AsyncSession, user: User) -> TokenResp
     token_record = RefreshToken(
         user_id=user.id,
         token_hash=_hash_token(refresh_token),
-        expires_at=datetime.now(UTC),  # Validado pelo JWT payload
+        expires_at=datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
         revoked=False,
     )
     session.add(token_record)
@@ -170,20 +173,27 @@ async def refresh_tokens(session: AsyncSession, refresh_token_str: str) -> Token
     except Exception as err:
         raise UnauthorizedException(message="Token de refresh expirado ou corrompido") from err
 
-    # Verifica no banco se o token foi revogado
+    # Verifica no banco se o token foi revogado (com tolerância curta de 30s para rotação multi-aba)
     token_hash = _hash_token(refresh_token_str)
     result = await session.execute(
-        select(RefreshToken).where(
-            RefreshToken.token_hash == token_hash,
-            RefreshToken.revoked.is_(False),
-        )
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
     )
     token_record = result.scalar_one_or_none()
     if not token_record:
         raise UnauthorizedException(message="Sessão revogada ou inválida")
 
-    # Marca o token anterior como revogado (rotatividade de refresh token)
-    token_record.revoked = True
+    now_utc = datetime.now(UTC)
+    exp_at = token_record.expires_at
+    if exp_at.tzinfo is None:
+        exp_at = exp_at.replace(tzinfo=UTC)
+
+    if token_record.revoked:
+        if exp_at <= now_utc:
+            raise UnauthorizedException(message="Sessão revogada ou inválida")
+    else:
+        # Marca o token anterior como revogado com janela curta de tolerância contra corrida entre abas
+        token_record.revoked = True
+        token_record.expires_at = now_utc + timedelta(seconds=_REFRESH_ROTATION_GRACE_SECONDS)
 
     user = await get_user_by_id(session, user_id)
     if not user or not user.is_active:
@@ -197,14 +207,12 @@ async def revoke_refresh_token(session: AsyncSession, refresh_token_str: str) ->
     try:
         token_hash = _hash_token(refresh_token_str)
         result = await session.execute(
-            select(RefreshToken).where(
-                RefreshToken.token_hash == token_hash,
-                RefreshToken.revoked.is_(False),
-            )
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash)
         )
         token_record = result.scalar_one_or_none()
         if token_record:
             token_record.revoked = True
+            token_record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
             await session.commit()
             return True
         return False

@@ -417,4 +417,200 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
     getSpy.mockRestore();
     putSpy.mockRestore();
   });
+
+  it("protege rascunho local em queda de rede, reenvia ao reconectar (online) e reabre automaticamente após relogin", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+
+    const mockBootstrap = {
+      kpis: EMPTY_SUPRIMENTOS_KPIS,
+      units: [],
+      departments: [],
+      operation_types: [],
+      depots: [
+        {
+          id: "dep-p3-1",
+          workspace_id: "ws-sup-inv-1",
+          code: "P00306",
+          name: "ALMOXARIFADO CENTRAL",
+          position_level: 3,
+          parent_id: null,
+          parent_name: null,
+          department_id: null,
+          department_name: null,
+          responsible_person_id: null,
+          responsible_person_name: null,
+          requester_person_id: "req-1",
+          requester_person_name: "ALLOHA FIBRA",
+          owner_type: "PROPRIO",
+          zip_code: null,
+          street: null,
+          number: null,
+          complement: null,
+          neighborhood: null,
+          city: "BELO HORIZONTE",
+          state: "MG",
+          segments: [],
+          is_active: true,
+          notes: null,
+          children_count: 0,
+          total_balance_qty: 0,
+          serials_count: 0,
+          created_at: "2026-11-11T00:00:00Z",
+          updated_at: "2026-11-11T00:00:00Z",
+        },
+      ],
+      materials: [],
+      services: [],
+      balances: [],
+      operations: [],
+      serials: [],
+      rfo_checks: [],
+      persons: [],
+      inventories: [
+        {
+          id: "inv-003",
+          workspace_id: "ws-sup-inv-1",
+          protocol: "INV-0003",
+          depot_id: "dep-p3-1",
+          depot_code: "P00306",
+          depot_name: "ALMOXARIFADO CENTRAL",
+          requester_person_id: "req-1",
+          requester_person_name: "ALLOHA FIBRA",
+          responsible_person_id: null,
+          responsible_person_name: null,
+          inventory_date: "2026-11-12",
+          closed_at: "2026-11-12T10:00:00Z",
+          status: "CLOSED" as const,
+          is_unified: false,
+          material_total: 1,
+          material_counted: 1,
+          divergent_items: 1,
+          serial_total: 0,
+          serial_counted: 0,
+          divergent_serials: 0,
+          notes: null,
+          created_at: "2026-11-12T09:00:00Z",
+          updated_at: "2026-11-12T10:00:00Z",
+          items_snapshot: [
+            {
+              material_id: "mat-draft-1",
+              code: "AB99",
+              requester_code: "ATFX999",
+              name: "CABO DROP 1FO",
+              has_serial_number: false,
+              expected_qty: 0,
+              requester_qty: -20,
+              counted_qty: 0,
+              difference_qty: 0,
+              requester_difference_qty: 20,
+              justifications: [],
+              justified_qty: 0,
+              remaining_to_justify_qty: -20,
+            },
+          ],
+        },
+      ],
+    };
+
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockResolvedValue({ data: mockBootstrap });
+
+    let shouldFailOffline = true;
+    const putSpy = vi.spyOn(AXIOS_INSTANCE, "put").mockImplementation(async () => {
+      if (shouldFailOffline) {
+        throw new Error("Network Error");
+      }
+      return { data: mockBootstrap.inventories[0] };
+    });
+
+    const { unmount } = render(<SuprimentosInventarioView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("INV-0003")).toBeInTheDocument();
+    });
+
+    const invRow = screen.getByText("INV-0003").closest("tr")!;
+    await user.click(within(invRow).getByRole("button"));
+    await user.click(await screen.findByText("3. Justificar Faltas"));
+
+    await waitFor(() => {
+      expect(screen.getByText("3. Justificar Faltas — INV-0003")).toBeInTheDocument();
+    });
+
+    const draftKey = "softforge_inv_just_draft:ws-sup-inv-1:inv-003";
+    const qtyInputs = screen.getAllByPlaceholderText("0") as HTMLInputElement[];
+    await user.type(qtyInputs[0], "8");
+
+    // Rascunho local gravado imediatamente no localStorage e aviso de sem conexão exibido após tentativa
+    expect(localStorage.getItem(draftKey)).toBeTruthy();
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("just-autosave-status")).toHaveTextContent(
+          /Sem conexão — rascunho salvo localmente/i
+        );
+      },
+      { timeout: 2000 }
+    );
+
+    // Conexão retorna -> dispara evento 'online', salva automaticamente e limpa o rascunho local!
+    shouldFailOffline = false;
+    window.dispatchEvent(new Event("online"));
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("just-autosave-status")).toHaveTextContent(
+          /Salvo automaticamente/i
+        );
+        expect(localStorage.getItem(draftKey)).toBeNull();
+      },
+      { timeout: 2000 }
+    );
+
+    unmount();
+
+    // Cenário pós-relogin de 7 dias: rascunho + marcador de reabertura abrem o modal e sincronizam sozinho
+    putSpy.mockClear();
+    localStorage.setItem("softforge_inv_reopen_just:ws-sup-inv-1", "inv-003");
+    localStorage.setItem(
+      draftKey,
+      JSON.stringify({
+        updatedAt: Date.now(),
+        materials: {
+          "mat-draft-1": [
+            {
+              serial_number: "",
+              quantity: 15,
+              protocol: "PROTO-RELOGIN",
+              work_order_ref: "OS-77",
+              occurrence_type: "APLICADO EM CAMPO",
+              notes: "Recuperado",
+            },
+          ],
+        },
+      })
+    );
+
+    render(<SuprimentosInventarioView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("3. Justificar Faltas — INV-0003")).toBeInTheDocument();
+    });
+
+    await waitFor(
+      () => {
+        expect(putSpy).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId("just-autosave-status")).toHaveTextContent(
+          /Salvo automaticamente/i
+        );
+        expect(localStorage.getItem(draftKey)).toBeNull();
+      },
+      { timeout: 2000 }
+    );
+
+    getSpy.mockRestore();
+    putSpy.mockRestore();
+  });
 });
