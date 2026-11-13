@@ -394,12 +394,42 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert rows[3][6] == "MATERIAL EM CARGA"
 
     import io
+    import xml.etree.ElementTree as ET
     import zipfile
 
+    ns = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(io.BytesIO(xlsx_resp.content), "r") as zf:
         styles_content = zf.read("xl/styles.xml").decode("utf-8")
+        sheet_content = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
         assert 'fgColor rgb="FFD9D9D9"' in styles_content
         assert 'fgColor rgb="FFA6A6A6"' not in styles_content
+
+        styles_root = ET.fromstring(styles_content)
+        xf_nodes = styles_root.findall("./main:cellXfs/main:xf", ns)
+        xf_horiz = []
+        for xf in xf_nodes:
+            align = xf.find("main:alignment", ns)
+            xf_horiz.append(align.attrib.get("horizontal") if align is not None else None)
+
+        sheet_root = ET.fromstring(sheet_content)
+        col_a_node = sheet_root.find("./main:cols/main:col[@min='1']", ns)
+        assert col_a_node is not None
+        assert xf_horiz[int(col_a_node.attrib["style"])] == "left"
+
+        cell_styles = {
+            c.attrib["r"]: int(c.attrib["s"])
+            for c in sheet_root.findall(".//main:sheetData/main:row/main:c", ns)
+        }
+        # Linha 1 (cabeçalho verde A1) e Coluna B (CÓDIGO em B2) permanecem centralizados
+        assert xf_horiz[cell_styles["A1"]] == "center"
+        assert xf_horiz[cell_styles["B2"]] == "center"
+        # A partir da linha 2 (A2 em diante), toda a Coluna A fica alinhada à esquerda
+        col_a_rows_from_2 = [
+            ref for ref in cell_styles if ref.startswith("A") and ref[1:].isdigit() and int(ref[1:]) >= 2
+        ]
+        assert len(col_a_rows_from_2) >= 4
+        for ref in col_a_rows_from_2:
+            assert xf_horiz[cell_styles[ref]] == "left", f"Esperado left em {ref}"
 
     # Attempt to exceed 0 (shortage is -2.0, justifying 2.5 must be rejected with 400)
     exceed_resp = await client.put(
