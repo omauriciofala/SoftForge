@@ -22,6 +22,9 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryUpdateCount,
     SuprimentosInventoryUpdateJustifications,
     SuprimentosInventoryUpdateRequesterBalance,
+    SuprimentosJustificationTypeCreate,
+    SuprimentosJustificationTypeRead,
+    SuprimentosJustificationTypeUpdate,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
     SuprimentosMaterialUpdate,
@@ -200,6 +203,70 @@ async def delete_suprimentos_operation_type(
 ) -> dict[str, str]:
     _ = membership
     return await suprimentos_service.delete_operation_type(db, workspace_id, op_type_id)
+
+
+# 3b. Tipos de Justificativa de Inventário (/sup/justificativas)
+@router.get("/justification-types", response_model=list[SuprimentosJustificationTypeRead])
+async def list_suprimentos_justification_types(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> list[SuprimentosJustificationTypeRead]:
+    _ = membership
+    return await suprimentos_service.list_justification_types(db, workspace_id)
+
+
+@router.post("/justification-types", response_model=SuprimentosJustificationTypeRead)
+async def create_suprimentos_justification_type(
+    workspace_id: uuid.UUID,
+    payload: SuprimentosJustificationTypeCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> SuprimentosJustificationTypeRead:
+    _ = membership
+    return await suprimentos_service.create_justification_type(db, workspace_id, payload)
+
+
+@router.put(
+    "/justification-types/{just_type_id}",
+    response_model=SuprimentosJustificationTypeRead,
+)
+async def update_suprimentos_justification_type(
+    workspace_id: uuid.UUID,
+    just_type_id: uuid.UUID,
+    payload: SuprimentosJustificationTypeUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> SuprimentosJustificationTypeRead:
+    _ = membership
+    return await suprimentos_service.update_justification_type(
+        db, workspace_id, just_type_id, payload
+    )
+
+
+@router.delete("/justification-types/{just_type_id}")
+async def delete_suprimentos_justification_type(
+    workspace_id: uuid.UUID,
+    just_type_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await suprimentos_service.delete_justification_type(
+        db, workspace_id, just_type_id
+    )
 
 
 # 4. Depósitos Físicos (P1 -> P2 -> P3)

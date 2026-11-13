@@ -613,4 +613,151 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
     getSpy.mockRestore();
     putSpy.mockRestore();
   });
+
+  it("exibe coluna 'Tipo de Justificativa' (sem 'Tipo da Ocorrência'), pré-seleciona o tipo padrão do cadastro e preserva valores históricos inativados", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+
+    const mockBootstrap = {
+      kpis: EMPTY_SUPRIMENTOS_KPIS,
+      units: [],
+      departments: [],
+      operation_types: [],
+      justification_types: [
+        {
+          id: "jt-1",
+          workspace_id: "ws-sup-inv-1",
+          code: 1,
+          name: "APLICADO EM CAMPO",
+          description: "Aplicação em campo",
+          is_default: false,
+          is_active: true,
+          usages_count: 2,
+          created_at: "2026-11-13T10:00:00Z",
+          updated_at: "2026-11-13T10:00:00Z",
+        },
+        {
+          id: "jt-2",
+          workspace_id: "ws-sup-inv-1",
+          code: 2,
+          name: "SINISTRO CLIMÁTICO",
+          description: "Padrão customizado pelo workspace",
+          is_default: true,
+          is_active: true,
+          usages_count: 0,
+          created_at: "2026-11-13T10:00:00Z",
+          updated_at: "2026-11-13T10:00:00Z",
+        },
+        {
+          id: "jt-3",
+          workspace_id: "ws-sup-inv-1",
+          code: 3,
+          name: "MOTIVO LEGADO INATIVO",
+          description: "Inativado posteriormente",
+          is_default: false,
+          is_active: false,
+          usages_count: 1,
+          created_at: "2026-11-13T10:00:00Z",
+          updated_at: "2026-11-13T10:00:00Z",
+        },
+      ],
+      depots: [],
+      materials: [],
+      services: [],
+      balances: [],
+      operations: [],
+      serials: [],
+      rfo_checks: [],
+      persons: [],
+      inventories: [
+        {
+          id: "inv-004",
+          workspace_id: "ws-sup-inv-1",
+          protocol: "INV-0004",
+          depot_id: "dep-p3-1",
+          depot_code: "P00306",
+          depot_name: "ALMOXARIFADO CENTRAL",
+          requester_person_id: "req-1",
+          requester_person_name: "ALLOHA FIBRA",
+          responsible_person_id: null,
+          responsible_person_name: null,
+          inventory_date: "2026-11-13",
+          closed_at: "2026-11-13T10:00:00Z",
+          status: "CLOSED" as const,
+          is_unified: false,
+          material_total: 1,
+          material_counted: 1,
+          divergent_items: 1,
+          serial_total: 0,
+          serial_counted: 0,
+          divergent_serials: 0,
+          notes: null,
+          created_at: "2026-11-13T09:00:00Z",
+          updated_at: "2026-11-13T10:00:00Z",
+          items_snapshot: [
+            {
+              material_id: "mat-jt-1",
+              code: "MAT-JT",
+              requester_code: "ATFX9001",
+              name: "CONECTOR OPTICO APC",
+              has_serial_number: false,
+              expected_qty: 0,
+              requester_qty: -10,
+              counted_qty: 0,
+              difference_qty: 0,
+              requester_difference_qty: 10,
+              justifications: [
+                {
+                  id: "just-hist-1",
+                  serial_number: "",
+                  quantity: 4,
+                  protocol: "PROTO-HIST",
+                  work_order_ref: "",
+                  occurrence_type: "MOTIVO LEGADO INATIVO",
+                  notes: "",
+                },
+              ],
+              justified_qty: 4,
+              remaining_to_justify_qty: -6,
+            },
+          ],
+        },
+      ],
+    };
+
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockResolvedValue({ data: mockBootstrap });
+
+    render(<SuprimentosInventarioView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("INV-0004")).toBeInTheDocument();
+    });
+
+    const invRow = screen.getByText("INV-0004").closest("tr")!;
+    await user.click(within(invRow).getByRole("button"));
+    await user.click(await screen.findByText("3. Justificar Faltas"));
+
+    await waitFor(() => {
+      expect(screen.getByText("3. Justificar Faltas — INV-0004")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Tipo de Justificativa")).toBeInTheDocument();
+    expect(screen.queryByText("Tipo da Ocorrência")).not.toBeInTheDocument();
+
+    const selects = screen.getAllByLabelText("Tipo de Justificativa") as HTMLSelectElement[];
+    expect(selects).toHaveLength(2);
+    // Linha #1 já salva mantém o valor histórico mesmo estando inativo
+    expect(selects[0].value).toBe("MOTIVO LEGADO INATIVO");
+    // Linha #2 em branco já vem pré-selecionada com o padrão inicial do cadastro ('SINISTRO CLIMÁTICO')
+    expect(selects[1].value).toBe("SINISTRO CLIMÁTICO");
+    // E na linha #2 nova, o motivo inativo NÃO aparece como opção para novos lançamentos
+    const newLineOptions = Array.from(selects[1].options).map((o) => o.value);
+    expect(newLineOptions).toContain("APLICADO EM CAMPO");
+    expect(newLineOptions).toContain("SINISTRO CLIMÁTICO");
+    expect(newLineOptions).not.toContain("MOTIVO LEGADO INATIVO");
+
+    getSpy.mockRestore();
+  });
 });
