@@ -16,7 +16,7 @@ Guia de boas práticas e otimização de performance para o frontend do SoftForg
 
 Consulte e aplique estas diretrizes sempre que:
 - Criar ou refatorar componentes, páginas ou hooks em `apps/web/src/`.
-- Integrar dados de APIs e gerenciar estados assíncronos via TanStack Query (`src/api/generated/`).
+- Integrar dados de APIs via módulos tipados por fatia (`*Api.ts` sobre `@/lib/api-client`) e TanStack Query.
 - Otimizar re-renders, tempo de carregamento e tamanho de bundle da aplicação.
 - Fazer code review ou auditar performance e ergonomia no frontend.
 
@@ -47,9 +47,9 @@ const { data: user } = useGetUser();
 const { data: workspaces } = useListWorkspaces();
 ```
 
-#### `fetch-cache-stale` — Confie no cache do TanStack Query
-- **Incorreto:** Criar estados `useState` locais duplicados apenas para armazenar a resposta da API.
-- **Correto:** Consumir diretamente os dados de `data` retornados pelo hook gerado pelo Orval. O TanStack Query gerencia cache, invalidação e deduplicação automática de requisições idênticas.
+#### `fetch-cache-stale` — Confie no cache do TanStack Query + `*Api.ts`
+- **Incorreto:** Criar estados `useState` locais duplicados apenas para armazenar a resposta da API ou disparar `fetch` manual fora do `@/lib/api-client`.
+- **Correto:** Consumir diretamente os dados de `data` retornados por `useQuery` sobre funções tipadas de `<fatia>Api.ts` (com `workspaceId` na `queryKey`). O `apiClient` garante renovação silenciosa de JWT em `401` e o TanStack Query gerencia cache e deduplicação.
 
 ---
 
@@ -193,8 +193,8 @@ Antes de enviar ou aprovar alterações no frontend:
 - [ ] Não há `condition && <Component />` suscetível ao bug do número `0`?
 - [ ] O estado derivado não está sendo duplicado com `useState` + `useEffect`?
 - [ ] As atualizações de estado em callbacks utilizam a assinatura funcional `setState(prev => ...)` quando apropriado?
-- [ ] O código utiliza os hooks gerados do Orval/TanStack Query sem reinventar chamadas brutas de `fetch`?
+- [ ] O código utiliza `@/lib/api-client` (`*Api.ts` da fatia) sem chamadas brutas de `fetch`?
 - [ ] O comando de guardrail do projeto passou com sucesso?
   ```bash
-  python tools/scripts/verify.py
+  python3 tools/scripts/verify.py
   ```

@@ -1,3 +1,17 @@
+#!/usr/bin/env python3
+"""SoftForge — Pipeline Unificado de Guardrails para IA (`verify.py`).
+
+Suporta de forma transparente dois modos de execução:
+1. Ambiente local / CI com `.venv` em `apps/api/.venv` (execução 100% direta).
+2. Host Debian `agy1` (PEP 668, sem pacotes Python de backend no host): delega automaticamente
+   os passos Python da API (`export_openapi`, `pytest` das fatias, `tools/tests`, `migrate.py sql`
+   e `ruff check src`) ao container `softforge-dev-api` (ou `<slug>-dev-api`), mantendo
+   `sf audit-design`, `sync_docs_portal.py` e as validações de Frontend (`tsc`, `eslint`, `vitest`)
+   rodando nativamente no host.
+"""
+
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
@@ -11,7 +25,6 @@ if hasattr(sys.stdout, "reconfigure"):
 def run_step(name: str, cmd: list[str], cwd: Path | None = None) -> bool:
     print(f"\n[*] [{name}] Executando: {' '.join(cmd)}")
     try:
-        # No Windows, comandos como 'npm' são scripts .cmd
         exec_cmd = list(cmd)
         if sys.platform == "win32" and exec_cmd[0] in ("npm", "npx", "pnpm"):
             exec_cmd[0] = f"{exec_cmd[0]}.cmd"
@@ -30,16 +43,114 @@ def run_step(name: str, cmd: list[str], cwd: Path | None = None) -> bool:
             if res.stdout.strip():
                 print(res.stdout.strip())
             return True
-        else:
-            print(f"[FAIL] [{name}] Falhou com código {res.returncode}:")
-            if res.stdout:
-                print(res.stdout)
-            if res.stderr:
-                print(res.stderr)
-            return False
+
+        print(f"[FAIL] [{name}] Falhou com código {res.returncode}:")
+        if res.stdout:
+            print(res.stdout)
+        if res.stderr:
+            print(res.stderr)
+        return False
     except Exception as e:
         print(f"[FAIL] [{name}] Erro ao disparar processo: {e}")
         return False
+
+
+def _has_local_backend_deps(py_exec: str) -> bool:
+    try:
+        res = subprocess.run(
+            [py_exec, "-c", "import fastapi, pytest, alembic, ruff"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _detect_dev_api_container(root_dir: Path) -> str | None:
+    env_override = os.environ.get("SOFTFORGE_DEV_API_CONTAINER", "").strip()
+    candidates: list[str] = []
+    if env_override:
+        candidates.append(env_override)
+
+    repo_name = root_dir.name
+    for prefix in ("dev-", "dev."):
+        if repo_name.startswith(prefix):
+            repo_name = repo_name[len(prefix) :]
+            break
+    slug = repo_name.split(".")[0].strip()
+    if slug:
+        candidates.append(f"{slug}-dev-api")
+    if "softforge-dev-api" not in candidates:
+        candidates.append("softforge-dev-api")
+
+    for name in candidates:
+        try:
+            res = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}}", name],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
+            )
+            if res.returncode == 0 and res.stdout.strip() == "true":
+                return name
+        except Exception:
+            continue
+    return None
+
+
+def _run_container_tooling_tests(root_dir: Path, container: str) -> bool:
+    """Sincroniza `tools/{scripts,tests}` para `/tmp/sf_verify` no container e executa `pytest`."""
+    print(f"\n[*] [Tooling Tests] Executando tools/tests via container {container}")
+    prep = subprocess.run(
+        [
+            "docker",
+            "exec",
+            container,
+            "sh",
+            "-c",
+            "rm -rf /tmp/sf_verify && mkdir -p /tmp/sf_verify/apps /tmp/sf_verify/tools && ln -sfn /app /tmp/sf_verify/apps/api",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if prep.returncode != 0:
+        print(f"[FAIL] [Tooling Tests] Falha ao preparar sandbox em {container}: {prep.stderr}")
+        return False
+
+    for sub in ("scripts", "tests"):
+        src_path = root_dir / "tools" / sub
+        if src_path.exists():
+            cp_res = subprocess.run(
+                ["docker", "cp", str(src_path), f"{container}:/tmp/sf_verify/tools/"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if cp_res.returncode != 0:
+                print(f"[FAIL] [Tooling Tests] Falha ao copiar tools/{sub}: {cp_res.stderr}")
+                return False
+
+    return run_step(
+        "Tooling Tests (tools/tests)",
+        [
+            "docker",
+            "exec",
+            "-w",
+            "/tmp/sf_verify",
+            container,
+            "pytest",
+            "tools/tests",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=root_dir,
+    )
 
 
 def main() -> None:
@@ -47,7 +158,6 @@ def main() -> None:
     api_dir = root_dir / "apps" / "api"
     web_dir = root_dir / "apps" / "web"
 
-    # Seleciona o executável Python do ambiente virtual se existir
     venv_py_win = api_dir / ".venv" / "Scripts" / "python.exe"
     venv_py_nix = api_dir / ".venv" / "bin" / "python"
     if venv_py_win.exists():
@@ -57,45 +167,103 @@ def main() -> None:
     else:
         py_exec = sys.executable
 
-    print("=" * 60)
+    local_backend = _has_local_backend_deps(py_exec)
+    api_container = None if local_backend else _detect_dev_api_container(root_dir)
+
+    print("=" * 65)
     print("SoftForge - Pipeline Unificado de Guardrails para IA")
-    print("=" * 60)
+    if local_backend:
+        print(f"Modo Backend : Python local ({py_exec})")
+    elif api_container:
+        print(f"Modo Backend : Delegado ao container Docker ({api_container})")
+    else:
+        print("Modo Backend : [AVISO] Sem .venv local nem container *-dev-api ativo")
+    print("=" * 65)
 
     success = True
 
-    # 0. Auditoria Estática Nativa em Rust (sf audit-design — < 5ms)
+    # 0. Auditoria Estática Nativa em Rust (sf audit-design — < 200ms)
     sf_bin = shutil.which("sf") or str(root_dir / "tools" / "sf-cli" / "target" / "release" / "sf")
     if Path(sf_bin).exists():
-        if not run_step("Rust Static Design & Slice Audit (sf audit-design)", [sf_bin, "audit-design"], cwd=root_dir):
+        if not run_step(
+            "Rust Static Design & Slice Audit (sf audit-design)",
+            [sf_bin, "audit-design"],
+            cwd=root_dir,
+        ):
             success = False
 
     # 0.5 Sincronização Automática do Portal de Documentação (/docs/* <- docs/pt-br/*.md)
     sync_docs_script = root_dir / "tools" / "scripts" / "sync_docs_portal.py"
     if sync_docs_script.exists():
-        if not run_step("Docs Portal Sync (sync_docs_portal.py)", [py_exec, str(sync_docs_script)], cwd=root_dir):
+        if not run_step(
+            "Docs Portal Sync (sync_docs_portal.py)",
+            [py_exec, str(sync_docs_script)],
+            cwd=root_dir,
+        ):
             success = False
 
     # 1. Exportação e Validação Estática do OpenAPI 3.1
     export_script = root_dir / "tools" / "scripts" / "export_openapi.py"
-    if not run_step("OpenAPI Spec Export", [py_exec, str(export_script)]):
+    if not run_step("OpenAPI Spec Export", [py_exec, str(export_script)], cwd=root_dir):
         success = False
 
-    # 2. Testes de Integração do Backend (Pytest com SQLite in-memory)
-    if not run_step("Backend Integration Tests", [py_exec, "-m", "pytest", "-v"], cwd=api_dir):
-        success = False
-
-    # 2.1 Testes das ferramentas de desenvolvimento (tools/tests)
-    if not run_step("Tooling Tests", [py_exec, "-m", "pytest", "tools/tests", "-q", "-p", "no:cacheprovider"], cwd=root_dir):
+    # 2. Testes de Integração do Backend + Ferramental + Ruff
+    if local_backend:
+        if not run_step(
+            "Backend Integration Tests",
+            [py_exec, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+            cwd=api_dir,
+        ):
+            success = False
+        if not run_step(
+            "Tooling Tests",
+            [py_exec, "-m", "pytest", "tools/tests", "-q", "-p", "no:cacheprovider"],
+            cwd=root_dir,
+        ):
+            success = False
+    elif api_container:
+        if not run_step(
+            "Backend Integration Tests",
+            [
+                "docker",
+                "exec",
+                "-w",
+                "/app",
+                api_container,
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+            ],
+            cwd=root_dir,
+        ):
+            success = False
+        if not _run_container_tooling_tests(root_dir, api_container):
+            success = False
+    else:
+        print("[FAIL] [Backend Integration Tests] Ambiente Python de backend indisponível.")
         success = False
 
     # 3. Validação de Migrações do Banco de Dados (Alembic SQL DDL Check)
     migrate_script = root_dir / "tools" / "scripts" / "migrate.py"
-    if not run_step("Database Migrations Validation", [py_exec, str(migrate_script), "sql"]):
+    if not run_step(
+        "Database Migrations Validation",
+        [py_exec, str(migrate_script), "sql", "--summary"],
+        cwd=root_dir,
+    ):
         success = False
 
     # 4. Linter e Verificação de Código com Ruff
-    if not run_step("Backend Linter (Ruff)", [py_exec, "-m", "ruff", "check", "src"], cwd=api_dir):
-        success = False
+    if local_backend:
+        if not run_step("Backend Linter (Ruff)", [py_exec, "-m", "ruff", "check", "src"], cwd=api_dir):
+            success = False
+    elif api_container:
+        if not run_step(
+            "Backend Linter (Ruff)",
+            ["docker", "exec", "-w", "/app", api_container, "ruff", "check", "src"],
+            cwd=root_dir,
+        ):
+            success = False
 
     # 5. Validação do Frontend (Typecheck, Linter e Testes Vitest)
     if (web_dir / "node_modules" / ".bin").exists():
@@ -106,14 +274,14 @@ def main() -> None:
         if not run_step("Frontend Tests (Vitest)", ["npm", "test"], cwd=web_dir):
             success = False
 
-    print("\n" + "=" * 60)
+    print("\n" + "=" * 65)
     if success:
         print("[SUCESSO] TODOS OS GUARDRAILS FORAM ATENDIDOS COM SUCESSO!")
-        print("=" * 60)
+        print("=" * 65)
         sys.exit(0)
     else:
         print("[ALERTA] Foram detectadas falhas nas verificações de qualidade.")
-        print("=" * 60)
+        print("=" * 65)
         sys.exit(1)
 
 

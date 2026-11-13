@@ -1,6 +1,6 @@
 ---
-name: softforge-observador
-description: Rotina de observação e monitoramento de logs do SoftForge disparada sob demanda pelo comando /observa-softforge.redepronta.com. Varre PRODUÇÃO (uso real) antes de DESENVOLVIMENTO (features/guardrails), usando um critério objetivo de logs, e devolve um relatório curto com prioridades. Processo manual: só executa quando o usuário chama o comando (sem daemon/cron contínuo).
+name: observa-softforge.redepronta.com
+description: "Rotina de observação e monitoramento de logs do SoftForge disparada sob demanda pelo comando /observa-softforge.redepronta.com. Varre PRODUÇÃO (uso real) antes de DESENVOLVIMENTO (features/guardrails), usando um critério objetivo de logs, e devolve um relatório curto com prioridades. Processo manual: só executa quando o usuário chama o comando (sem daemon/cron contínuo)."
 ---
 
 # Observador do SoftForge — `/observa-softforge.redepronta.com`
@@ -28,7 +28,7 @@ Ordem de varredura — **produção primeiro, dev em seguida**:
 
 ### 2. Desenvolvimento
 - Containers `softforge-dev-*`: `unhealthy`, erros novos.
-- **Guardrails:** `sf audit-design` e `python tools/scripts/verify.py` — se falharem, regressão estrutural.
+- **Guardrails:** `./tools/sf-cli/target/release/sf audit-design` e `python3 tools/scripts/verify.py` — se falharem, regressão estrutural.
 
 ### 3. Infra adjacente (checagem leve)
 - `softforge-prod-postgres` / `softforge-prod-redis`: `healthy`.
@@ -68,7 +68,7 @@ Formato mínimo do relatório (curto, PT-BR):
    Ele coleta ao vivo via Host Bridge o estado dos containers `softforge-prod-*` e `softforge-dev-*`, as métricas da fila do worker, os incidentes das últimas 24h do banco de Produção (`SystemIncident`) e o `sf audit-design`, persistindo automaticamente o relatório na tabela `observer_reports` (visível em `/auditoria/observador`).
 2. Para cada container com indício (unhealthy/erro): `docker logs --tail <N>` e interpretar (não colar log inteiro no relatório — citar evidência curta).
 3. Consultar incidentes persistidos de negócio e erros 5xx.
-4. Rodar guardrails de dev quando pertinente.
+4. Rodar guardrails de dev (`python3 tools/scripts/verify.py`) quando pertinente.
 5. Entregar relatório curto com prioridades. **Não** abrir tarefa nem corrigir sem o usuário pedir.
 
 ## Registro

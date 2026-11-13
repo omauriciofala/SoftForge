@@ -17,14 +17,25 @@ def _setup_mock_repo(tmp_path: Path) -> Path:
     slices_dst = tmp_path / "apps" / "api" / "src" / "slices"
     web_dst = tmp_path / "apps" / "web" / "src" / "features"
     versions_dst = tmp_path / "apps" / "api" / "alembic" / "versions"
+    skills_dst = tmp_path / ".agents" / "skills"
 
     slices_dst.mkdir(parents=True)
     web_dst.mkdir(parents=True)
     versions_dst.mkdir(parents=True)
+    skills_dst.mkdir(parents=True)
 
-    for s in (*prune_slices.CORE_SLICES, *prune_slices.OPTIONAL_SLICES):
-        (slices_dst / s).mkdir()
-        (web_dst / s).mkdir()
+    for s in (*prune_slices.CORE_SLICES, *prune_slices.OPTIONAL_SLICES, "conversa"):
+        (slices_dst / s).mkdir(exist_ok=True)
+
+    for s in prune_slices.CORE_SLICES:
+        (web_dst / s).mkdir(exist_ok=True)
+    for feat_list in prune_slices.SLICE_WEB_FEATURES.values():
+        for feat_dir in feat_list:
+            (web_dst / feat_dir).mkdir(exist_ok=True)
+
+    (skills_dst / "observa-softforge.redepronta.com").mkdir()
+    (skills_dst / "dev-tasks").mkdir()
+    (skills_dst / "pytest-skill").mkdir()
 
     for mig in (real_root / "apps" / "api" / "alembic" / "versions").glob("*.py"):
         shutil.copy2(mig, versions_dst / mig.name)
@@ -32,7 +43,23 @@ def _setup_mock_repo(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_prune_minimal_keeps_only_core_and_consolidates_baseline(tmp_path: Path) -> None:
+def _extract_created_tables(code: str) -> set[str]:
+    tree = ast.parse(code)
+    tables: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "create_table"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            tables.add(node.args[0].value)
+    return tables
+
+
+def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path: Path) -> None:
     repo = _setup_mock_repo(tmp_path)
     removed = prune_slices.prune_slices(repo, keep_optional=set(), consolidate_migrations=True)
 
@@ -41,31 +68,56 @@ def test_prune_minimal_keeps_only_core_and_consolidates_baseline(tmp_path: Path)
         assert (repo / "apps" / "api" / "src" / "slices" / core_slice).exists()
     for opt_slice in prune_slices.OPTIONAL_SLICES:
         assert not (repo / "apps" / "api" / "src" / "slices" / opt_slice).exists()
-        assert not (repo / "apps" / "web" / "src" / "features" / opt_slice).exists()
+        for feat_dir in prune_slices.SLICE_WEB_FEATURES.get(opt_slice, (opt_slice,)):
+            assert not (repo / "apps" / "web" / "src" / "features" / feat_dir).exists()
+    assert not (repo / "apps" / "api" / "src" / "slices" / "conversa").exists()
+
+    # Skills exclusivas do host SoftForge e de dev_tasks removidas; skills gerais mantidas
+    assert not (repo / ".agents" / "skills" / "observa-softforge.redepronta.com").exists()
+    assert not (repo / ".agents" / "skills" / "dev-tasks").exists()
+    assert (repo / ".agents" / "skills" / "pytest-skill").exists()
 
     versions = list((repo / "apps" / "api" / "alembic" / "versions").glob("*.py"))
     assert len(versions) == 1
     assert versions[0].name == "0001_initial_baseline.py"
 
     baseline_code = versions[0].read_text(encoding="utf-8")
-    ast.parse(baseline_code)
-    assert '"projects"' not in baseline_code
-    assert '"billing_subscriptions"' not in baseline_code
-    assert '"whatsapp_instances"' not in baseline_code
-    assert '"users"' in baseline_code
-    assert '"workspaces"' in baseline_code
-    assert '"stored_files"' in baseline_code
+    created_tables = _extract_created_tables(baseline_code)
+    for optional_table in (
+        "projects",
+        "billing_subscriptions",
+        "whatsapp_instances",
+        "dev_tasks",
+        "financas_parties",
+        "conversa_contacts",
+        "suprimentos_materials",
+        "suprimentos_justification_types",
+        "tickets_items",
+        "knowledge_documents",
+        "chat_sessions",
+    ):
+        assert optional_table not in created_tables
+    for core_table in ("users", "workspaces", "pessoas_persons", "stored_files"):
+        assert core_table in created_tables
 
 
-def test_prune_selective_keeps_requested_addons(tmp_path: Path) -> None:
+def test_prune_selective_resolves_dependencies_and_keeps_addons(tmp_path: Path) -> None:
     repo = _setup_mock_repo(tmp_path)
+    # Ao manter tickets, suprimentos deve ser incluído automaticamente por dependência de FK
     prune_slices.prune_slices(
-        repo, keep_optional={"whatsapp", "knowledge"}, consolidate_migrations=True
+        repo,
+        keep_optional={"whatsapp", "knowledge", "tickets"},
+        consolidate_migrations=True,
     )
 
     assert (repo / "apps" / "api" / "src" / "slices" / "whatsapp").exists()
+    assert (repo / "apps" / "api" / "src" / "slices" / "conversa").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "knowledge").exists()
+    assert (repo / "apps" / "api" / "src" / "slices" / "tickets").exists()
+    assert (repo / "apps" / "api" / "src" / "slices" / "suprimentos").exists()
+    assert (repo / "apps" / "web" / "src" / "features" / "suprimentos_inventario").exists()
     assert not (repo / "apps" / "api" / "src" / "slices" / "billing").exists()
+    assert not (repo / "apps" / "api" / "src" / "slices" / "financas").exists()
 
     baseline_code = (
         repo / "apps" / "api" / "alembic" / "versions" / "0001_initial_baseline.py"
@@ -73,4 +125,7 @@ def test_prune_selective_keeps_requested_addons(tmp_path: Path) -> None:
     ast.parse(baseline_code)
     assert "whatsapp" in baseline_code
     assert "knowledge_documents" in baseline_code
+    assert "suprimentos_justification_types" in baseline_code
+    assert "DEFAULT_SEED_TYPES" in baseline_code
+    assert "tickets_items" in baseline_code
     assert "billing_subscriptions" not in baseline_code
