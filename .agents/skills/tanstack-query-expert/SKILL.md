@@ -1,123 +1,89 @@
 ---
 name: tanstack-query-expert
-description: "Expert em TanStack Query v5 no SoftForge (Vite SPA). Gerenciamento de estado assíncrono, hooks autogerados pelo Orval, Query Key Factories, mutações com Optimistic Updates e invalidação cirúrgica de cache."
+description: "Expert em TanStack Query v5 e Clientes HTTP por Fatia no SoftForge (Vite SPA). Módulos *Api.ts tipados sobre @/lib/api-client, Query Key Factories por workspace/fatia, mutações com Optimistic Updates e invalidação cirúrgica de cache."
 risk: safe
-source: community-adapted
+source: softforge-curated
 date_added: "2026-10-11"
 ---
 
-# TanStack Query Expert (SoftForge)
+# TanStack Query v5 & Slice API Clients (SoftForge)
 
-Guia definitivo de gerenciamento de estado assíncrono e cache para o frontend do SoftForge (**Vite 5 + React 18 SPA + TanStack Query v5 + Orval**).
+Guia oficial de comunicação HTTP, cache e estado assíncrono no frontend do SoftForge (**Vite 5 + React 18 SPA + TanStack Query v5 + `@/lib/api-client`**).
 
 ---
 
 ## 1. Princípios Inegociáveis
 
-1. **Nunca use `useEffect` + `useState` para data fetching:** Se os dados vêm da API do backend FastAPI, o TanStack Query é o único responsável por buscar, cachear e sincronizar esse estado.
-2. **Priorize os Hooks Autogerados pelo Orval:** Os contratos OpenAPI 3.1 do backend geram hooks tipados em `apps/web/src/api/generated/`. Nunca escreva `fetch` ou `axios` manuais quando houver hook gerado.
-3. **Não duplique dados em `useState`:** Consuma `data` diretamente do hook. Se precisar filtrar, ordenar ou transformar dados, faça-o inline durante o render ou com `useMemo`.
+1. **Clientes HTTP Tipados por Fatia (`*Api.ts` sobre `@/lib/api-client`):**
+   - Cada fatia declara seus tipos e funções HTTP em `apps/web/src/features/<fatia>/<fatia>Api.ts` usando exclusivamente o `apiClient` centralizado (`@/lib/api-client`), que injeta o `Authorization: Bearer`, renova o JWT silenciosamente em `HTTP 401` e propaga cabeçalhos de diagnóstico.
+   - **Não** importe `apps/web/src/api/generated/` (legado Orval em descontinuação conforme `ADR-0007`) nem use `fetch` / `axios.create` avulso sem os interceptors de sessão.
+2. **Isolamento Multi-Tenant na Query Key:**
+   - Toda `queryKey` de recurso de negócio **deve incluir `workspaceId`**, garantindo que a troca de Workspace no topo da tela nunca misture cache entre tenants.
+3. **Sem Estado Duplicado:**
+   - Não copie respostas de `useQuery` para `useState` apenas para filtrar ou ordenar; derive listas filtradas via `useMemo`.
 
 ---
 
-## 2. Consumo dos Hooks Gerados pelo Orval
-
-O Orval gera clientes fortemente tipados baseados no OpenAPI do FastAPI em `src/api/generated/<fatia>/`:
+## 2. Padrão Oficial: `<fatia>Api.ts` + Query Key Factory
 
 ```typescript
-import { 
-  useListWorkspacesApiV1WorkspacesGet,
-  useCreateWorkspaceApiV1WorkspacesPost,
-  getListWorkspacesApiV1WorkspacesGetQueryKey 
-} from '@/api/generated/workspaces-multi-tenancy/workspaces-multi-tenancy';
+// apps/web/src/features/projects/projectsApi.ts
+import { apiClient } from "@/lib/api-client";
 
-export function WorkspacesList() {
-  // Query automática com cache global de 5 minutos (configurado em App.tsx)
-  const { data: workspaces, isLoading, isError } = useListWorkspacesApiV1WorkspacesGet();
-  
-  if (isLoading) return <WorkspacesSkeleton />;
-  if (isError) return <ErrorMessage text="Erro ao carregar workspaces" />;
+export interface ProjectRead {
+  id: string;
+  workspace_id: string;
+  name: string;
+  status: "active" | "archived";
+}
 
-  return (
-    <ul>
-      {workspaces?.map((ws) => (
-        <li key={ws.id}>{ws.name}</li>
-      ))}
-    </ul>
+export const projectKeys = {
+  all: (workspaceId: string) => ["projects", workspaceId] as const,
+  detail: (workspaceId: string, projectId: string) =>
+    ["projects", workspaceId, projectId] as const,
+};
+
+export async function listProjects(workspaceId: string): Promise<ProjectRead[]> {
+  const { data } = await apiClient.get<ProjectRead[]>(
+    `/api/v1/workspaces/${workspaceId}/projects`,
   );
+  return data;
+}
+
+export async function createProject(
+  workspaceId: string,
+  payload: { name: string },
+): Promise<ProjectRead> {
+  const { data } = await apiClient.post<ProjectRead>(
+    `/api/v1/workspaces/${workspaceId}/projects`,
+    payload,
+  );
+  return data;
 }
 ```
 
 ---
 
-## 3. Mutações e Invalidação Cirúrgica de Cache
+## 3. Consumo e Invalidação Cirúrgica nas Views
 
-Ao criar, editar ou excluir dados no backend, invalide a chave de cache correspondente exportada pelo próprio Orval para que a UI sincronize automaticamente em segundo plano:
+```tsx
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createProject, listProjects, projectKeys } from "./projectsApi";
 
-```typescript
-import { useQueryClient } from '@tanstack/react-query';
-import { 
-  useCreateWorkspaceApiV1WorkspacesPost,
-  getListWorkspacesApiV1WorkspacesGetQueryKey 
-} from '@/api/generated/workspaces-multi-tenancy/workspaces-multi-tenancy';
-
-export function useCreateWorkspaceAction() {
-  const queryClient = useQueryClient();
-  const createMutation = useCreateWorkspaceApiV1WorkspacesPost({
-    mutation: {
-      onSuccess: () => {
-        // Invalida cirurgicamente a lista usando a QueryKey oficial do contrato
-        queryClient.invalidateQueries({
-          queryKey: getListWorkspacesApiV1WorkspacesGetQueryKey(),
-        });
-      },
-    },
+export function useProjects(workspaceId: string | undefined) {
+  return useQuery({
+    queryKey: projectKeys.all(workspaceId ?? ""),
+    queryFn: () => listProjects(workspaceId!),
+    enabled: Boolean(workspaceId),
   });
-
-  return createMutation;
 }
-```
 
----
-
-## 4. Optimistic Updates (Atualizações Otimistas)
-
-Para operações onde a interface deve responder instantaneamente ao clique do usuário (ex: alterar status de tarefa no slice de `dev_tasks`, renomear item ou marcar notificação como lida):
-
-```typescript
-import { useQueryClient } from '@tanstack/react-query';
-
-export function useOptimisticToggleTask() {
+export function useCreateProject(workspaceId: string) {
   const queryClient = useQueryClient();
-
-  return useUpdateTaskMutation({
-    mutation: {
-      onMutate: async (updatedTask) => {
-        // 1. Cancela queries em voo para evitar sobreposição
-        await queryClient.cancelQueries({ queryKey: ['tasks', updatedTask.id] });
-
-        // 2. Salva snapshot do valor anterior para rollback
-        const previousTask = queryClient.getQueryData(['tasks', updatedTask.id]);
-
-        // 3. Atualiza o cache imediatamente
-        queryClient.setQueryData(['tasks', updatedTask.id], (old: any) => ({
-          ...old,
-          ...updatedTask,
-        }));
-
-        // Retorna o contexto com o snapshot
-        return { previousTask };
-      },
-      onError: (err, newTodo, context) => {
-        // 4. Se falhar, reverte para o estado anterior
-        if (context?.previousTask) {
-          queryClient.setQueryData(['tasks', newTodo.id], context.previousTask);
-        }
-      },
-      onSettled: (data, error, variables) => {
-        // 5. Sempre refaz o fetch ao final para garantir consistência
-        queryClient.invalidateQueries({ queryKey: ['tasks', variables.id] });
-      },
+  return useMutation({
+    mutationFn: (payload: { name: string }) => createProject(workspaceId, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: projectKeys.all(workspaceId) });
     },
   });
 }
@@ -125,17 +91,37 @@ export function useOptimisticToggleTask() {
 
 ---
 
-## 5. Configurações Globais no SoftForge (`App.tsx`)
+## 4. Optimistic Updates com Rollback Seguro
 
-A instância mestre do `QueryClient` está centralizada em `apps/web/src/App.tsx`:
-- `staleTime: 1000 * 60 * 5` (dados são considerados frescos por 5 minutos; remounts de componentes não disparam requisições de rede desnecessárias).
-- `retry: 1` (apenas uma tentativa adicional em caso de falha de rede para evitar sobrecarga).
+Para ações instantâneas de UI (ex.: alternar `<Switch />` ativo/padrão ou reordenar itens):
+
+```typescript
+useMutation({
+  mutationFn: updateItem,
+  onMutate: async (patch) => {
+    const key = projectKeys.all(workspaceId);
+    await queryClient.cancelQueries({ queryKey: key });
+    const previous = queryClient.getQueryData<ProjectRead[]>(key);
+    queryClient.setQueryData<ProjectRead[]>(key, (old = []) =>
+      old.map((item) => (item.id === patch.id ? { ...item, ...patch } : item)),
+    );
+    return { previous };
+  },
+  onError: (_err, _patch, ctx) => {
+    if (ctx?.previous) {
+      queryClient.setQueryData(projectKeys.all(workspaceId), ctx.previous);
+    }
+  },
+  onSettled: () => {
+    queryClient.invalidateQueries({ queryKey: projectKeys.all(workspaceId) });
+  },
+});
+```
 
 ---
 
-## 6. Checklist de Boas Práticas
+## 5. Checklist Rápido
 
-- [ ] Os dados foram obtidos através dos hooks autogerados em `src/api/generated/`?
-- [ ] A mutação está usando a função `getQueryKey()` do Orval para invalidação?
-- [ ] Nenhum dado assíncrono foi copiado para um `useState` local redundante?
-- [ ] Operações críticas de UX utilizam `onMutate` com rollback seguro no `onError`?
+- [ ] Todas as chamadas passam por `@/lib/api-client` dentro do `<fatia>Api.ts` da fatia?
+- [ ] Toda `queryKey` de negócio inclui `workspaceId` e usa `enabled: Boolean(workspaceId)`?
+- [ ] Mutações invalidam exatamente o escopo afetado (`projectKeys.all(workspaceId)`)?

@@ -8,7 +8,7 @@ date_added: "2026-10-11"
 
 # PostgreSQL & SQLAlchemy Best Practices (SoftForge)
 
-Guia de engenharia de banco relacional **adaptado ao SoftForge** (SQLAlchemy 2.0 assíncrono + Alembic + Pydantic). O `AGENTS.md` e as `rules/` genéricas da Supabase tratam de RLS, connection pooling e tuning de infra **que não se aplicam** ao SoftForge: o multi-tenancy aqui é por `workspace_id` na aplicação (não RLS de banco), e o pool é gerenciado pelo `create_async_engine` do core. O que rege o código é o padrão abaixo.
+Guia de engenharia de banco relacional **adaptado ao SoftForge** (SQLAlchemy 2.0 assíncrono + Alembic + Pydantic). O multi-tenancy no SoftForge é aplicado por `workspace_id` na camada de aplicação (não por RLS de banco), e o pool de conexões é gerenciado pelo `create_async_engine` do core (`pool_pre_ping=True`).
 
 > **Regra de ouro:** use sempre o `Base` do `src.core.database`, os tipos do SQLAlchemy 2.0 tipado (`Mapped`/`mapped_column`) e o `Uuid` — nunca volte para o estilo `Column(...)` antigo.
 
@@ -138,10 +138,4 @@ tasks = (await session.scalars(stmt)).all()
 - [ ] Toda Foreign Key tem `index=True`; composições em `__table_args__`.
 - [ ] Consultas com relacionamento usam `selectinload`/`joinedload` (sem N+1).
 - [ ] Migração reversível (`downgrade()`), defaults `server_default` quando `NOT NULL` nova.
-- [ ] `make migrate` + `python tools/scripts/verify.py` passam.
-
----
-
-## 8. Note sobre as regras Supabase (AGENTS.md + rules/)
-
-O restante deste pacote (AGENTS.md, `rules/`) documenta Postgres genérico (RLS, pooling, VACUUM, `pg_stat_statements`, advisory locks). **Algumas não se aplicam ao SoftForge:** RLS (multi-tenancy é por `workspace_id` na aplicação, não por política de banco) e connection pooling de MLI (o core usa pool do `create_async_engine` com `pool_pre_ping`). Onde **aplicar** (índices, N+1, default não-bloqueante, ids) está coberto nas seções 1–6 acima — use-as como a fonte para o código SoftForge.
+- [ ] `python3 tools/scripts/migrate.py sql` + `python3 tools/scripts/verify.py` passam.

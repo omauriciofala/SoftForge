@@ -93,16 +93,14 @@ class PessoasPerson(Base):
 
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    # Vínculos Bidirecionais com Finanças e Conversa
+    # Vínculos Opcionais com Finanças e Conversa (soft-link Uuid sem FK dura para preservar Deletion Test — ADR-0007)
     financas_party_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("financas_parties.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )
     whatsapp_contact_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("conversa_contacts.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )

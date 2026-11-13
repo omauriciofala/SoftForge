@@ -31,7 +31,7 @@
      ```
 
 ### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Globais (`~/.agents/skills/`)
-- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`.
+- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `observa-softforge.redepronta.com`.
 - **Globais do servidor `agy1`:** `softforge-ops`, `diagnosing-bugs`, `code-review`, `codebase-design`, `domain-modeling`, `tdd`, `writing-for-agents`, `atualizar-producao`, `obsidian-second-brain`.
 
 ---

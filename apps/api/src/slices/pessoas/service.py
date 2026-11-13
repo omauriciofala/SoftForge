@@ -10,8 +10,18 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.auth.models import User
-from src.slices.conversa.models import ConversaContact
-from src.slices.financas.models import FinancasEntry, FinancasParty
+
+try:
+    from src.slices.conversa.models import ConversaContact
+except ModuleNotFoundError:  # pragma: no cover - quando conversa é podada
+    ConversaContact = None  # type: ignore[assignment,misc]
+
+try:
+    from src.slices.financas.models import FinancasEntry, FinancasParty
+except ModuleNotFoundError:  # pragma: no cover - quando financas é podada
+    FinancasEntry = None  # type: ignore[assignment,misc]
+    FinancasParty = None  # type: ignore[assignment,misc]
+
 from src.slices.pessoas.models import (
     PessoasGroup,
     PessoasPerson,
@@ -130,10 +140,14 @@ class PessoasService:
 
         # 2. Import / Sync any existing FinancasParty records not yet in PessoasPerson
         parties = (
-            await db.scalars(
-                select(FinancasParty).where(FinancasParty.workspace_id == workspace_id)
-            )
-        ).all()
+            (
+                await db.scalars(
+                    select(FinancasParty).where(FinancasParty.workspace_id == workspace_id)
+                )
+            ).all()
+            if FinancasParty is not None
+            else []
+        )
         existing_persons = (
             await db.scalars(
                 select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
@@ -199,10 +213,14 @@ class PessoasService:
 
         # 4. Link with ConversaContact by phone digits when matching
         contacts = (
-            await db.scalars(
-                select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
-            )
-        ).all()
+            (
+                await db.scalars(
+                    select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+                )
+            ).all()
+            if ConversaContact is not None
+            else []
+        )
         if contacts:
             contact_by_digits: dict[str, ConversaContact] = {}
             for c in contacts:
@@ -234,7 +252,9 @@ class PessoasService:
     ) -> None:
         """Sincroniza bidirecionalmente a Pessoa com `FinancasParty` e `ConversaContact`."""
         # 1. Sync with FinancasParty when customer/supplier or already linked
-        if person.is_customer or person.is_supplier or person.financas_party_id:
+        if FinancasParty is not None and (
+            person.is_customer or person.is_supplier or person.financas_party_id
+        ):
             party: FinancasParty | None = None
             if person.financas_party_id:
                 party = await db.scalar(
@@ -283,7 +303,7 @@ class PessoasService:
 
         # 2. Sync with ConversaContact by WhatsApp / Mobile phone
         wa_digits = normalize_digits(person.ct_whatsapp_phone or person.ct_mobile_phone)
-        if len(wa_digits) >= 10:
+        if ConversaContact is not None and len(wa_digits) >= 10:
             contacts = (
                 await db.scalars(
                     select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
@@ -335,7 +355,7 @@ class PessoasService:
         # WhatsApp contact names
         wa_ids = [p.whatsapp_contact_id for p in persons if p.whatsapp_contact_id]
         wa_names: dict[uuid.UUID, str] = {}
-        if wa_ids:
+        if wa_ids and ConversaContact is not None:
             wa_rows = (
                 await db.scalars(
                     select(ConversaContact).where(ConversaContact.id.in_(wa_ids))
@@ -346,7 +366,7 @@ class PessoasService:
         # Financial entries counts by financas_party_id
         party_ids = [p.financas_party_id for p in persons if p.financas_party_id]
         fin_counts: dict[uuid.UUID, int] = {}
-        if party_ids:
+        if party_ids and FinancasEntry is not None:
             rows_cnt = (
                 await db.execute(
                     select(FinancasEntry.party_id, func.count(FinancasEntry.id))
@@ -758,7 +778,7 @@ class PessoasService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pessoa não encontrada.")
 
         fin_count = 0
-        if person.financas_party_id:
+        if person.financas_party_id and FinancasEntry is not None:
             fin_count = int(
                 await db.scalar(
                     select(func.count(FinancasEntry.id)).where(
@@ -992,7 +1012,7 @@ class PessoasService:
 
         await self._sync_person_integrations(db, workspace_id, target)
 
-        if "financas_entries" in payload.move_keys and source.financas_party_id:
+        if "financas_entries" in payload.move_keys and source.financas_party_id and FinancasEntry is not None:
             if not target.financas_party_id:
                 target.is_customer = target.is_customer or source.is_customer or True
                 await self._sync_person_integrations(db, workspace_id, target)

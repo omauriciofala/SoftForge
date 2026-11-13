@@ -73,13 +73,13 @@ async def list_items(
 
 `require_workspace_role(min_role: WorkspaceRole = WorkspaceRole.VIEWER)`:
 - **Blinda o tenant:** verifica que o usuário é `WorkspaceMember` daquele `workspace_id` (403 = não-membro).
-- **Valida papel mínimo:** compara via `ROLE_HIERARCHY` (`VIEWER < OPERATOR < ADMIN`, etc.) — 403 com mensagem do papel exigido vs atual.
+- **Valida papel mínimo:** compara via `ROLE_HIERARCHY` (`VIEWER < MEMBER < ADMIN < OWNER`) — 403 com mensagem do papel exigido vs atual.
 - **M2M:** se for API Key, exige `api_key.workspace_id == workspace_id` (isolamento de tenant por chave).
 
 Anti-padrões:
 - ❌ Filtrar por `workspace_id` apenas na query sem a dependência (vaza dados entre tenants).
 - ❌ Confiar só em `get_current_user` numa rota que deveria ter RBAC (Broken Object/Function Level Authorization).
-- ❌ Escolher papel mínimo frouxo (ex.: `VIEWER` para exclusão) — eleve para `ADMIN`/`OPERATOR` conforme a operação.
+- ❌ Escolher papel mínimo frouxo (ex.: `VIEWER` para exclusão) — eleve para `ADMIN`/`MEMBER` conforme a operação.
 
 ---
 
@@ -171,6 +171,6 @@ Não duplique esses headers por rota. Configure o **CORS** na config global — 
 Para padrões de *desenho* de segurança além desta stack, consulte o **OWASP API Security Top 10** (https://owasp.org/www-project-api-security/) e o **RFC 8725** (JWT). A adaptação aqui presente (FastAPI/Pydantic, módulos do core) é o que deve guiar qualquer código no SoftForge.
 
 ## Related Skills
-- `@pytest-skill` — escrever os testes de cenários 401/403/422/429 da fatia
-- `@code-review` — revisar conformidade de segurança antes de entregar
-- `@systematic-debugging` — investigar falha de autorização/rate limit sem chutar
+- `pytest-skill` — escrever os testes de cenários 401/403/422/429 da fatia
+- `code-review` — revisar conformidade de segurança antes de entregar
+- `diagnosing-bugs` — investigar falha de autorização/rate limit sem chutar

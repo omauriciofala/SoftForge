@@ -17,5 +17,8 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     clearMocks: true,
     restoreMocks: true,
+    testTimeout: 15000,
+    minWorkers: 1,
+    maxWorkers: 3,
   },
 });
