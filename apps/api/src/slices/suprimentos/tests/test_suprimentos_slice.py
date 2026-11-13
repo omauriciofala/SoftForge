@@ -384,7 +384,7 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     ]
     assert rows[1][0] == "CABO OPTICO ASU 80 12FO"
     assert rows[1][1] == "ATFX999999"
-    assert rows[1][3] == "-2"
+    assert rows[1][3] == ""
     assert rows[2][2] == "SK1ECE966382"
     assert rows[2][3] == "1"
     assert rows[2][4] == "26032026-75905"
@@ -392,6 +392,14 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert rows[2][6] == "APLICADO EM CAMPO"
     assert rows[3][2] == "HEY091YDSZS"
     assert rows[3][6] == "MATERIAL EM CARGA"
+
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(xlsx_resp.content), "r") as zf:
+        styles_content = zf.read("xl/styles.xml").decode("utf-8")
+        assert 'fgColor rgb="FFD9D9D9"' in styles_content
+        assert 'fgColor rgb="FFA6A6A6"' not in styles_content
 
     # Attempt to exceed 0 (shortage is -2.0, justifying 2.5 must be rejected with 400)
     exceed_resp = await client.put(
@@ -696,6 +704,28 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
         },
     )
     assert hist_preserve_resp.status_code == 200
+
+    # 9. Exportação .xlsx omite materiais com falta que não receberam nenhuma justificativa preenchida
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/requester-balance",
+        headers=headers,
+        json={
+            "items": [
+                {"material_id": mat_serial_id, "requester_qty": -3.0},
+                {"material_id": mat_linked_id, "requester_qty": -5.0},
+            ]
+        },
+    )
+    xlsx2_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications/export-xlsx",
+        headers=headers,
+    )
+    assert xlsx2_resp.status_code == 200
+    sheets2 = parse_spreadsheet_bytes(xlsx2_resp.content, filename="justificativas2.xlsx")
+    flat_names2 = [r[0] for r in sheets2[0].rows if r]
+    assert "ROTEADOR BORDA MIKROTIK HEX S" in flat_names2
+    assert "CABO OPTICO ASU 80 12FO" not in flat_names2
+    assert sheets2[0].rows[1][3] == ""
 
 
 

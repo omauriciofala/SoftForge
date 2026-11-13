@@ -2886,15 +2886,23 @@ class SuprimentosService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
             )
 
-        shortage_rows = [
-            row
-            for row in inv_read.items_snapshot
-            if self._compute_shortage_initial_qty(
-                float(row.get("requester_qty", 0.0)), float(row.get("counted_qty", 0.0))
+        exportable_materials: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        for row in inv_read.items_snapshot:
+            normalized_lines = self._normalize_justifications(
+                row.get("justifications"),
+                has_serial_number=bool(row.get("has_serial_number", False)),
             )
-            < -1e-6
-            or bool(row.get("justifications"))
-        ]
+            valid_lines = [
+                j_line
+                for j_line in normalized_lines
+                if float(j_line.get("quantity", 0.0)) > 1e-6
+                or bool(str(j_line.get("serial_number") or "").strip())
+                or bool(str(j_line.get("protocol") or "").strip())
+                or bool(str(j_line.get("work_order_ref") or "").strip())
+                or bool(str(j_line.get("notes") or "").strip())
+            ]
+            if valid_lines:
+                exportable_materials.append((row, valid_lines))
 
         headers = [
             "DESCRIÇÃO DE MATERIAL",
@@ -2927,12 +2935,8 @@ class SuprimentosService:
         )
         xml_rows.append(f'<row r="{row_num}" ht="22" customHeight="1">{header_cells}</row>')
 
-        for mat_row in shortage_rows:
+        for mat_row, valid_lines in exportable_materials:
             row_num += 1
-            shortage_qty = self._compute_shortage_initial_qty(
-                float(mat_row.get("requester_qty", 0.0)),
-                float(mat_row.get("counted_qty", 0.0)),
-            )
             mat_code = str(mat_row.get("requester_code") or mat_row.get("code") or "").strip()
             mat_name = str(mat_row.get("name") or "").strip()
             parent_cells = "".join(
@@ -2940,7 +2944,7 @@ class SuprimentosService:
                     _cell_inline_str("A", row_num, mat_name, 2),
                     _cell_inline_str("B", row_num, mat_code, 3),
                     _cell_inline_str("C", row_num, "", 3),
-                    _cell_num("D", row_num, shortage_qty, 3),
+                    _cell_inline_str("D", row_num, "", 3),
                     _cell_inline_str("E", row_num, "", 3),
                     _cell_inline_str("F", row_num, "", 3),
                     _cell_inline_str("G", row_num, "", 3),
@@ -2949,10 +2953,7 @@ class SuprimentosService:
             )
             xml_rows.append(f'<row r="{row_num}" ht="20" customHeight="1">{parent_cells}</row>')
 
-            for j_line in self._normalize_justifications(
-                mat_row.get("justifications"),
-                has_serial_number=bool(mat_row.get("has_serial_number", False)),
-            ):
+            for j_line in valid_lines:
                 row_num += 1
                 j_qty = float(j_line.get("quantity", 0.0))
                 child_cells = "".join(
@@ -3005,7 +3006,7 @@ class SuprimentosService:
             '<fill><patternFill patternType="none"/></fill>'
             '<fill><patternFill patternType="gray125"/></fill>'
             '<fill><patternFill patternType="solid"><fgColor rgb="FF8CC63F"/><bgColor indexed="64"/></patternFill></fill>'
-            '<fill><patternFill patternType="solid"><fgColor rgb="FFA6A6A6"/><bgColor indexed="64"/></patternFill></fill>'
+            '<fill><patternFill patternType="solid"><fgColor rgb="FFD9D9D9"/><bgColor indexed="64"/></patternFill></fill>'
             "</fills>"
             '<borders count="2">'
             "<border><left/><right/><top/><bottom/><diagonal/></border>"
