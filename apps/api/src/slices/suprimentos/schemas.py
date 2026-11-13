@@ -110,6 +110,38 @@ class SuprimentosOperationTypeRead(BaseModel):
 
 
 # =========================================================================
+# 3b. Tipos de Justificativa de Inventário (/sup/justificativas)
+# =========================================================================
+class SuprimentosJustificationTypeCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    description: str | None = Field(default=None, max_length=280)
+    is_default: bool = False
+    is_active: bool = True
+
+
+class SuprimentosJustificationTypeUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    description: str | None = Field(default=None, max_length=280)
+    is_default: bool | None = None
+    is_active: bool | None = None
+
+
+class SuprimentosJustificationTypeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    code: int
+    name: str
+    description: str | None = None
+    is_default: bool = False
+    is_active: bool = True
+    usages_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+# =========================================================================
 # 4. Depósitos Físicos P1 -> P2 -> P3 (/app/suprimentos/depositos)
 # =========================================================================
 class SuprimentosDepotCreate(BaseModel):
@@ -642,6 +674,7 @@ class SuprimentosBootstrapResponse(BaseModel):
     units: list[SuprimentosUnitRead]
     departments: list[SuprimentosDepartmentRead]
     operation_types: list[SuprimentosOperationTypeRead]
+    justification_types: list[SuprimentosJustificationTypeRead] = Field(default_factory=list)
     depots: list[SuprimentosDepotRead]
     materials: list[SuprimentosMaterialRead]
     services: list[SuprimentosServiceRead]

@@ -409,6 +409,13 @@ const SLICE_RELATED_LINKS: Record<string, RelatedModuleCardLink[]> = {
       href: "/pes/todas",
     },
   ],
+  suprimentos_tipos_justificativa: [
+    {
+      title: "Inventários",
+      description: "Voltar para a listagem de inventários e 3. Justificar Faltas.",
+      href: "/sup/inv",
+    },
+  ],
   pessoas_grupos: [
     {
       title: "Todas as Pessoas",
@@ -486,6 +493,13 @@ const SUPRIMENTOS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
     description: "Entrada, saída, transferência e ajuste",
     href: "/sup/tipos",
     icon: IconArrowsLeftRight,
+  },
+  {
+    id: "suprimentos_tipos_justificativa",
+    title: "Cadastro de Tipo de Justificativa",
+    description: "Motivos de justificativa de faltas em inventário",
+    href: "/sup/justificativas",
+    icon: IconListDetails,
   },
   {
     id: "suprimentos_unidades",

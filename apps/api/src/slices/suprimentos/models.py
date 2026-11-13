@@ -97,6 +97,29 @@ class SuprimentosOperationType(Base):
     )
 
 
+class SuprimentosJustificationType(Base):
+    """Tipo de Justificativa de Faltas do Inventário (/sup/justificativas)."""
+
+    __tablename__ = "suprimentos_justification_types"
+    __table_args__ = (
+        Index("ix_suprimentos_justification_types_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    code: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class SuprimentosDepot(Base):
     """Árvore de Depósitos: P1 - Solicitante -> P2 - Regional -> P3 - Local Físico."""
 

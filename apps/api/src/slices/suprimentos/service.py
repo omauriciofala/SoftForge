@@ -17,6 +17,7 @@ from src.slices.suprimentos.models import (
     SuprimentosDepartment,
     SuprimentosDepot,
     SuprimentosInventory,
+    SuprimentosJustificationType,
     SuprimentosMaterial,
     SuprimentosOperation,
     SuprimentosOperationItem,
@@ -41,6 +42,9 @@ from src.slices.suprimentos.schemas import (
     SuprimentosInventoryUpdateCount,
     SuprimentosInventoryUpdateJustifications,
     SuprimentosInventoryUpdateRequesterBalance,
+    SuprimentosJustificationTypeCreate,
+    SuprimentosJustificationTypeRead,
+    SuprimentosJustificationTypeUpdate,
     SuprimentosMaterialCreate,
     SuprimentosMaterialRead,
     SuprimentosMaterialUpdate,
@@ -66,15 +70,50 @@ from src.slices.suprimentos.schemas import (
     SuprimentosUnitUpdate,
 )
 
-ALLOWED_INVENTORY_OCCURRENCE_TYPES: tuple[str, ...] = (
-    "APLICADO EM CAMPO",
-    "MATERIAL EM CARGA",
-    "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
-    "DEVOLUÇÃO / REVERSA",
-    "FURTO / ROUBO / EXTRAVIO (B.O.)",
-    "MATERIAL COM DEFEITO / RMA",
-    "ERRO DE LANÇAMENTO / SISTEMA",
-)
+DEFAULT_JUSTIFICATION_TYPES: list[tuple[int, str, str, bool]] = [
+    (
+        1,
+        "APLICADO EM CAMPO",
+        "Material instalado ou consumido em atendimento de campo",
+        True,
+    ),
+    (
+        2,
+        "MATERIAL EM CARGA",
+        "Material em posse/carga operacional de técnico ou equipe",
+        False,
+    ),
+    (
+        3,
+        "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
+        "Material movimentado por transferência entre depósitos",
+        False,
+    ),
+    (
+        4,
+        "DEVOLUÇÃO / REVERSA",
+        "Material devolvido ou em fluxo de logística reversa",
+        False,
+    ),
+    (
+        5,
+        "FURTO / ROUBO / EXTRAVIO (B.O.)",
+        "Sinistro ou extravio documentado com Boletim de Ocorrência",
+        False,
+    ),
+    (
+        6,
+        "MATERIAL COM DEFEITO / RMA",
+        "Material avariado ou encaminhado para garantia/RMA",
+        False,
+    ),
+    (
+        7,
+        "ERRO DE LANÇAMENTO / SISTEMA",
+        "Divergência decorrente de apontamento sistêmico ou lançamento",
+        False,
+    ),
+]
 
 DEFAULT_UNITS: list[tuple[int, str, str, bool]] = [
     (1, "UN", "Unidade", False),
@@ -213,6 +252,27 @@ class SuprimentosService:
                         is_system=True,
                         is_active=True,
                         description=desc,
+                    )
+                )
+            changed = True
+
+        just_type_count = (
+            await db.execute(
+                select(func.count(SuprimentosJustificationType.id)).where(
+                    SuprimentosJustificationType.workspace_id == workspace_id
+                )
+            )
+        ).scalar_one()
+        if just_type_count == 0:
+            for code, name, desc, is_default in DEFAULT_JUSTIFICATION_TYPES:
+                db.add(
+                    SuprimentosJustificationType(
+                        workspace_id=workspace_id,
+                        code=code,
+                        name=name,
+                        description=desc,
+                        is_default=is_default,
+                        is_active=True,
                     )
                 )
             changed = True
@@ -525,6 +585,18 @@ class SuprimentosService:
                 )
             ).scalars()
         )
+        just_types = list(
+            (
+                await db.execute(
+                    select(SuprimentosJustificationType)
+                    .where(SuprimentosJustificationType.workspace_id == workspace_id)
+                    .order_by(
+                        SuprimentosJustificationType.code.asc(),
+                        SuprimentosJustificationType.name.asc(),
+                    )
+                )
+            ).scalars()
+        )
         depots = list(
             (
                 await db.execute(
@@ -716,6 +788,34 @@ class SuprimentosService:
                 updated_at=d.updated_at,
             )
             for d in departments
+        ]
+
+        just_usages_by_name: dict[str, int] = {}
+        for inv_obj in inventories:
+            for snap_row in list(inv_obj.items_snapshot or []):
+                if not isinstance(snap_row, dict):
+                    continue
+                for j_line in list(snap_row.get("justifications") or []):
+                    if not isinstance(j_line, dict):
+                        continue
+                    occ_key = str(j_line.get("occurrence_type") or "").strip().upper()
+                    if occ_key:
+                        just_usages_by_name[occ_key] = just_usages_by_name.get(occ_key, 0) + 1
+
+        just_types_read = [
+            SuprimentosJustificationTypeRead(
+                id=jt.id,
+                workspace_id=jt.workspace_id,
+                code=jt.code,
+                name=jt.name,
+                description=jt.description,
+                is_default=jt.is_default,
+                is_active=jt.is_active,
+                usages_count=just_usages_by_name.get(jt.name.strip().upper(), 0),
+                created_at=jt.created_at,
+                updated_at=jt.updated_at,
+            )
+            for jt in just_types
         ]
 
         op_types_read = [
@@ -1120,6 +1220,7 @@ class SuprimentosService:
             units=units_read,
             departments=depts_read,
             operation_types=op_types_read,
+            justification_types=just_types_read,
             depots=depots_read,
             materials=materials_read,
             services=services_read,
@@ -1365,6 +1466,199 @@ class SuprimentosService:
                 detail="Tipo de movimentação não encontrado.",
             )
         await db.delete(ot)
+        await db.commit()
+        return {"status": "deleted"}
+
+    # =====================================================================
+    # 3b. Tipos de Justificativa de Inventário CRUD (/sup/justificativas)
+    # =====================================================================
+    async def _reconcile_default_justification_type(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        preferred_id: uuid.UUID | None = None,
+    ) -> None:
+        all_rows = list(
+            (
+                await db.execute(
+                    select(SuprimentosJustificationType)
+                    .where(SuprimentosJustificationType.workspace_id == workspace_id)
+                    .order_by(
+                        SuprimentosJustificationType.code.asc(),
+                        SuprimentosJustificationType.name.asc(),
+                    )
+                )
+            ).scalars()
+        )
+        if not all_rows:
+            return
+        active_rows = [r for r in all_rows if r.is_active]
+        for r in all_rows:
+            if not r.is_active and r.is_default:
+                r.is_default = False
+        if not active_rows:
+            return
+
+        chosen_id: uuid.UUID | None = None
+        if preferred_id is not None and any(r.id == preferred_id for r in active_rows):
+            chosen_id = preferred_id
+        else:
+            existing_defaults = [r for r in active_rows if r.is_default]
+            chosen_id = existing_defaults[0].id if existing_defaults else active_rows[0].id
+
+        for r in active_rows:
+            r.is_default = r.id == chosen_id
+
+    async def list_justification_types(
+        self, db: AsyncSession, workspace_id: uuid.UUID
+    ) -> list[SuprimentosJustificationTypeRead]:
+        await self.ensure_seed(db, workspace_id)
+        rows = list(
+            (
+                await db.execute(
+                    select(SuprimentosJustificationType)
+                    .where(SuprimentosJustificationType.workspace_id == workspace_id)
+                    .order_by(
+                        SuprimentosJustificationType.code.asc(),
+                        SuprimentosJustificationType.name.asc(),
+                    )
+                )
+            ).scalars()
+        )
+        return [SuprimentosJustificationTypeRead.model_validate(r) for r in rows]
+
+    async def create_justification_type(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        payload: SuprimentosJustificationTypeCreate,
+    ) -> SuprimentosJustificationTypeRead:
+        await self.ensure_seed(db, workspace_id)
+        clean_name = payload.name.strip()
+        dup = (
+            await db.execute(
+                select(SuprimentosJustificationType).where(
+                    SuprimentosJustificationType.workspace_id == workspace_id,
+                    func.lower(SuprimentosJustificationType.name) == clean_name.lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if dup is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Já existe um tipo de justificativa com este nome.",
+            )
+
+        max_code = (
+            await db.execute(
+                select(func.coalesce(func.max(SuprimentosJustificationType.code), 0)).where(
+                    SuprimentosJustificationType.workspace_id == workspace_id
+                )
+            )
+        ).scalar_one()
+        effective_active = True if payload.is_default else payload.is_active
+        jt = SuprimentosJustificationType(
+            workspace_id=workspace_id,
+            code=int(max_code) + 1,
+            name=clean_name,
+            description=payload.description.strip() if payload.description else None,
+            is_default=payload.is_default,
+            is_active=effective_active,
+        )
+        db.add(jt)
+        await db.flush()
+        await self._reconcile_default_justification_type(
+            db,
+            workspace_id,
+            preferred_id=jt.id if payload.is_default else None,
+        )
+        await db.commit()
+        await db.refresh(jt)
+        return SuprimentosJustificationTypeRead.model_validate(jt)
+
+    async def update_justification_type(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        just_type_id: uuid.UUID,
+        payload: SuprimentosJustificationTypeUpdate,
+    ) -> SuprimentosJustificationTypeRead:
+        await self.ensure_seed(db, workspace_id)
+        jt = (
+            await db.execute(
+                select(SuprimentosJustificationType).where(
+                    SuprimentosJustificationType.id == just_type_id,
+                    SuprimentosJustificationType.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not jt:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tipo de justificativa não encontrado.",
+            )
+
+        if payload.name is not None:
+            clean_name = payload.name.strip()
+            dup = (
+                await db.execute(
+                    select(SuprimentosJustificationType).where(
+                        SuprimentosJustificationType.workspace_id == workspace_id,
+                        SuprimentosJustificationType.id != just_type_id,
+                        func.lower(SuprimentosJustificationType.name) == clean_name.lower(),
+                    )
+                )
+            ).scalar_one_or_none()
+            if dup is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Já existe um tipo de justificativa com este nome.",
+                )
+            jt.name = clean_name
+        if payload.description is not None:
+            jt.description = payload.description.strip() or None
+        if payload.is_active is not None:
+            jt.is_active = payload.is_active
+        if payload.is_default is not None:
+            jt.is_default = payload.is_default
+            if payload.is_default:
+                jt.is_active = True
+        if not jt.is_active:
+            jt.is_default = False
+
+        jt.updated_at = datetime.now(UTC)
+        await db.flush()
+        await self._reconcile_default_justification_type(
+            db,
+            workspace_id,
+            preferred_id=jt.id if payload.is_default else None,
+        )
+        await db.commit()
+        await db.refresh(jt)
+        return SuprimentosJustificationTypeRead.model_validate(jt)
+
+    async def delete_justification_type(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        just_type_id: uuid.UUID,
+    ) -> dict[str, str]:
+        jt = (
+            await db.execute(
+                select(SuprimentosJustificationType).where(
+                    SuprimentosJustificationType.id == just_type_id,
+                    SuprimentosJustificationType.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not jt:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tipo de justificativa não encontrado.",
+            )
+        await db.delete(jt)
+        await db.flush()
+        await self._reconcile_default_justification_type(db, workspace_id)
         await db.commit()
         return {"status": "deleted"}
 
@@ -2383,6 +2677,21 @@ class SuprimentosService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Inventário não encontrado."
             )
 
+        await self.ensure_seed(db, workspace_id)
+
+        active_just_names = {
+            str(n).strip()
+            for n in (
+                await db.execute(
+                    select(SuprimentosJustificationType.name).where(
+                        SuprimentosJustificationType.workspace_id == workspace_id,
+                        SuprimentosJustificationType.is_active.is_(True),
+                    )
+                )
+            ).scalars()
+            if n and str(n).strip()
+        }
+
         mat_rows = list(
             (
                 await db.execute(
@@ -2396,6 +2705,18 @@ class SuprimentosService:
         snap_by_str: dict[str, dict[str, Any]] = {
             str(r.get("material_id", "")): r for r in list(inv.items_snapshot or [])
         }
+
+        historical_just_names: set[str] = set()
+        for snap_existing_row in list(inv.items_snapshot or []):
+            if not isinstance(snap_existing_row, dict):
+                continue
+            for existing_line in list(snap_existing_row.get("justifications") or []):
+                if isinstance(existing_line, dict):
+                    hist_occ = str(existing_line.get("occurrence_type") or "").strip()
+                    if hist_occ:
+                        historical_just_names.add(hist_occ)
+
+        allowed_justification_types = active_just_names | historical_just_names
 
         just_map: dict[str, list[dict[str, Any]]] = {}
         for item_in in payload.items:
@@ -2418,10 +2739,10 @@ class SuprimentosService:
             lines_clean: list[dict[str, Any]] = []
             for idx, line in enumerate(item_in.justifications):
                 occ = line.occurrence_type.strip()
-                if occ and occ not in ALLOWED_INVENTORY_OCCURRENCE_TYPES:
+                if occ and occ not in allowed_justification_types:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Tipo da ocorrência inválido: '{occ}'.",
+                        detail=f"Tipo de justificativa inválido: '{occ}'.",
                     )
                 serial_clean = line.serial_number.strip()
                 proto_clean = line.protocol.strip()
@@ -2582,7 +2903,7 @@ class SuprimentosService:
             "QTD",
             "PROTOCOLO",
             "OS",
-            "TIPO DA OCORRÊNCIA",
+            "TIPO DE JUSTIFICATIVA",
             "OBSERVAÇÃO",
         ]
         col_letters = ["A", "B", "C", "D", "E", "F", "G", "H"]
