@@ -2974,14 +2974,17 @@ class SuprimentosService:
 
             # Linha em branco separadora entre blocos de materiais (padrão OkSy)
             row_num += 1
-            blank_cells = "".join(_cell_inline_str(c_let, row_num, "", 0) for c_let in col_letters)
+            blank_cells = "".join(
+                _cell_inline_str(c_let, row_num, "", 6 if c_let == "A" else 0)
+                for c_let in col_letters
+            )
             xml_rows.append(f'<row r="{row_num}">{blank_cells}</row>')
 
         sheet_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
             "<cols>"
-            '<col min="1" max="1" width="46" customWidth="1"/>'
+            '<col min="1" max="1" width="46" customWidth="1" style="6"/>'
             '<col min="2" max="2" width="18" customWidth="1"/>'
             '<col min="3" max="3" width="22" customWidth="1"/>'
             '<col min="4" max="4" width="12" customWidth="1"/>'
@@ -3019,13 +3022,14 @@ class SuprimentosService:
             "</border>"
             "</borders>"
             '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-            '<cellXfs count="6">'
+            '<cellXfs count="7">'
             '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
             '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
-            '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
             '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
             '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
             '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>'
             "</cellXfs>"
             "</styleSheet>"
         )
