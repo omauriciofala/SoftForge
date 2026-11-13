@@ -12,7 +12,11 @@ from src.core.database import AsyncSessionLocal
 from src.core.flight_recorder import sanitize_data
 from src.core.queue import get_queue
 from src.slices.audit.models import AuditLog, ObserverReport, SystemIncident
-from src.slices.terminal.service import _bridge_rpc
+
+try:
+    from src.slices.terminal.service import _bridge_rpc
+except ModuleNotFoundError:  # pragma: no cover - quando terminal é podada em forks derivados
+    _bridge_rpc = None
 
 
 async def log_audit_event(
@@ -290,7 +294,11 @@ async def run_observer_scan(
     Executa uma varredura ao vivo de Produção primeiro, depois Desenvolvimento e Guardrails,
     seguindo os critérios objetivos de `/observa-softforge.redepronta.com`, e persiste o relatório.
     """
-    bridge_obs = await _bridge_rpc({"cmd": "observe_softforge"}, timeout=10.0)
+    bridge_obs = (
+        await _bridge_rpc({"cmd": "observe_softforge"}, timeout=10.0)
+        if _bridge_rpc is not None
+        else None
+    )
 
     now_utc = datetime.now(UTC)
     cutoff_24h = now_utc - timedelta(hours=24)

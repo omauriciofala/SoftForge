@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 import sqlalchemy as sa
 
-from alembic import op
+from alembic import context, op
 
 revision: str = "0038_add_suprimentos_justification_types"
 down_revision: str | None = "0037_link_pessoas_persons_to_users"
@@ -87,6 +87,9 @@ def upgrade() -> None:
         ["workspace_id"],
         unique=False,
     )
+
+    if context.is_offline_mode():
+        return
 
     bind = op.get_bind()
     ws_rows = bind.execute(sa.text("SELECT id FROM workspaces")).fetchall()

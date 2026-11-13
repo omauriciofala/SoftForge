@@ -532,7 +532,10 @@ async def enrich_conversa_contact_via_brasilapi(
     """
     Enriquece a Ficha de Qualificação de um Contato do Conversa usando CNPJ, CEP e/ou DDD do telefone.
     """
-    from src.slices.conversa.models import ConversaContact
+    try:
+        from src.slices.conversa.models import ConversaContact
+    except ModuleNotFoundError as exc:  # pragma: no cover - quando conversa é podada
+        raise NotFoundException(message="Módulo Conversa não habilitado neste projeto.") from exc
 
     stmt = select(ConversaContact).where(
         ConversaContact.workspace_id == workspace_id,

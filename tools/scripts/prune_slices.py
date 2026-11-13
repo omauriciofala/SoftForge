@@ -2,9 +2,9 @@
 """SoftForge — Podador Modular de Fatias Opcionais e Consolidador de Baseline (`prune_slices.py`).
 
 Permite que novos projetos gerados a partir do SoftForge (modo Boilerplate / Fork Independente)
-escolham exatamente quais fatias opcionais desejam manter (`whatsapp`, `billing`, `knowledge`,
-`projects`, `dev_tasks`), removendo o código backend/frontend das fatias descartadas e
-regerando uma migração única `0001_initial_baseline.py` limpa.
+escolham exatamente quais fatias/Apps opcionais desejam manter, removendo o código backend/frontend
+das fatias descartadas, limpando skills exclusivas do host SoftForge e regerando uma migração única
+`0001_initial_baseline.py` limpa e 100% compatível com o Deletion Test (ADR-0007).
 """
 
 from __future__ import annotations
@@ -22,6 +22,8 @@ if hasattr(sys.stdout, "reconfigure"):
 CORE_SLICES: tuple[str, ...] = (
     "auth",
     "workspaces",
+    "pessoas",
+    "brasilapi",
     "audit",
     "storage",
     "notifications",
@@ -36,60 +38,173 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "ai_chat",
     "projects",
     "dev_tasks",
+    "terminal",
     "knowledge",
     "whatsapp",
     "billing",
+    "financas",
+    "suprimentos",
+    "tickets",
 )
+
+# Aliases aceitos em --keep (ex.: --keep conversa mapeia para whatsapp)
+OPTIONAL_SLICE_ALIASES: dict[str, str] = {
+    "conversa": "whatsapp",
+}
+
+# Dependências entre fatias opcionais (ex.: tickets possui FK para suprimentos_depots)
+SLICE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
+    "tickets": ("suprimentos",),
+}
 
 APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "core": (
         "ai_chat",
         "projects",
-        "dev_tasks",
         "knowledge",
         "billing",
+    ),
+    "agentico": (
+        "dev_tasks",
+        "terminal",
     ),
     "conversa": (
         "whatsapp",
     ),
+    "financas": (
+        "financas",
+    ),
+    "suprimentos": (
+        "suprimentos",
+    ),
+    "tickets": (
+        "tickets",
+        "suprimentos",
+    ),
 }
 
-# Mapeamento das migrações originais do SoftForge por fatia opcional
+# Pastas de frontend (apps/web/src/features/*) associadas a cada fatia opcional
+SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
+    "ai_chat": ("ai_chat",),
+    "projects": ("projects",),
+    "dev_tasks": ("dev_tasks",),
+    "terminal": ("terminal",),
+    "knowledge": ("knowledge",),
+    "billing": ("billing",),
+    "whatsapp": (
+        "whatsapp",
+        "conversa_inbox",
+        "conversa_groups",
+        "conversa_social",
+        "conversa_contacts",
+        "conversa_channels",
+        "conversa_pipeline",
+        "conversa_bookings",
+        "conversa_agent",
+        "conversa_results",
+    ),
+    "financas": (
+        "financas_accounts",
+        "financas_cash_flow",
+        "financas_categories",
+        "financas_cost_centers",
+        "financas_payables",
+        "financas_receivables",
+        "financas_statement",
+    ),
+    "suprimentos": (
+        "suprimentos_aplicacoes",
+        "suprimentos_auditoria_rfo",
+        "suprimentos_departamentos",
+        "suprimentos_depositos",
+        "suprimentos_inventario",
+        "suprimentos_materiais",
+        "suprimentos_movimentacoes",
+        "suprimentos_saldos",
+        "suprimentos_seriais",
+        "suprimentos_servicos",
+        "suprimentos_tipos_justificativa",
+        "suprimentos_tipos_movimentacao",
+        "suprimentos_unidades",
+    ),
+    "tickets": (
+        "tickets_acionamentos",
+        "tickets_canais_sla",
+        "tickets_chamados",
+        "tickets_segmentos",
+        "tickets_status",
+        "tickets_tarefas",
+        "tickets_templates",
+    ),
+}
+
+# Mapeamento das migrações do SoftForge pertencentes a fatias opcionais
 MIGRATION_SLICE_MAP: dict[str, str] = {
     "0002_add_billing_subscriptions": "billing",
     "0012_add_dev_tasks": "dev_tasks",
     "0013_add_whatsapp_slice": "whatsapp",
     "0014_add_whatsapp_media_and_conversations": "whatsapp",
     "0016_add_knowledge_slice_and_pgvector": "knowledge",
+    "0018_add_dev_task_number_and_slice": "dev_tasks",
     "0020_add_ai_chat_slice": "ai_chat",
     "0022_add_conversa_phase2_slices": "whatsapp",
     "0023_add_conversa_phase3_slices": "whatsapp",
+    "0024_add_financas_app_slices": "financas",
+    "0026_add_suprimentos_app_slices": "suprimentos",
+    "0027_add_tickets_app_slices": "tickets",
+    "0038_add_suprimentos_justification_types": "suprimentos",
 }
+
+# Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
+HOST_ONLY_SKILLS: tuple[str, ...] = (
+    "observa-softforge.redepronta.com",
+    "softforge-observador",
+)
+
+_ALEMBIC_META_NAMES: frozenset[str] = frozenset(
+    {"revision", "down_revision", "branch_labels", "depends_on"}
+)
 
 
 def get_root_dir() -> Path:
     return Path(__file__).resolve().parent.parent.parent
 
 
+def resolve_slice_dependencies(keep_optional: set[str]) -> set[str]:
+    """Expande automaticamente dependências obrigatórias entre fatias opcionais."""
+    resolved = {OPTIONAL_SLICE_ALIASES.get(s, s) for s in keep_optional}
+    changed = True
+    while changed:
+        changed = False
+        for s in list(resolved):
+            for dep in SLICE_DEPENDENCIES.get(s, ()):
+                if dep not in resolved:
+                    print(f"[i] Incluindo automaticamente '{dep}' (dependência de '{s}')")
+                    resolved.add(dep)
+                    changed = True
+    return resolved
+
+
 def list_slices(root_dir: Path) -> None:
     slices_dir = root_dir / "apps" / "api" / "src" / "slices"
     web_dir = root_dir / "apps" / "web" / "src" / "features"
 
-    print("=" * 65)
+    print("=" * 70)
     print("SoftForge — Catálogo de Fatias (Core Fundacional vs. Add-ons)")
-    print("=" * 65)
-    print("\n[NÚCLEO FUNDACIONAL — Sempre Mantido]:")
+    print("=" * 70)
+    print("\n[NÚCLEO FUNDACIONAL — Sempre Mantido (12 fatias)]:")
     for s in CORE_SLICES:
         api_ok = (slices_dir / s).exists()
         print(f"  - {s:<18} [{'PRESENTE' if api_ok else 'AUSENTE'}]")
 
-    print("\n[FATIAS OPCIONAIS — Selecionáveis no Bootstrap]:")
+    print("\n[FATIAS / APPS OPCIONAIS — Selecionáveis no Bootstrap]:")
     for s in OPTIONAL_SLICES:
         api_ok = (slices_dir / s).exists()
-        web_ok = (web_dir / s).exists()
+        web_dirs = SLICE_WEB_FEATURES.get(s, (s,))
+        web_ok = any((web_dir / w).exists() for w in web_dirs)
         status = "ATIVA (API + Web)" if (api_ok and web_ok) else ("PARCIAL" if api_ok else "REMOVIDA")
         print(f"  - {s:<18} [{status}]")
-    print("=" * 65)
+    print("=" * 70)
 
 
 def _strip_projects_from_0001(source: str) -> str:
@@ -105,27 +220,64 @@ def _strip_projects_from_0001(source: str) -> str:
     return source
 
 
-def _extract_function_body(py_source: str, func_name: str) -> list[str]:
-    """Extrai as linhas internas de `def upgrade()` ou `def downgrade()` usando AST."""
+def _strip_optional_fks_from_0025(source: str) -> str:
+    """Remove FKs físicas para tabelas opcionais (`financas_parties`, `conversa_contacts`) em `0025`."""
+    source = re.sub(
+        r'\s*sa\.ForeignKey\("financas_parties\.id",\s*ondelete="SET NULL"\),',
+        "",
+        source,
+    )
+    source = re.sub(
+        r'\s*sa\.ForeignKey\("conversa_contacts\.id",\s*ondelete="SET NULL"\),',
+        "",
+        source,
+    )
+    return source
+
+
+def _extract_module_helpers_and_body(py_source: str, func_name: str) -> tuple[list[str], list[str]]:
+    """Extrai constantes/helpers de módulo e as linhas internas de `upgrade`/`downgrade`."""
     tree = ast.parse(py_source)
     lines = py_source.splitlines()
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == func_name:
-            if not node.body:
-                return []
-            start_line = node.body[0].lineno - 1
-            end_line = node.body[-1].end_lineno or len(lines)
-            return lines[start_line:end_line]
-    return []
+    helper_lines: list[str] = []
+    body_lines: list[str] = []
+
+    for idx, node in enumerate(tree.body):
+        # Ignora docstring de módulo e imports
+        if idx == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target_node = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            if isinstance(target_node, ast.Name) and target_node.id in _ALEMBIC_META_NAMES:
+                continue
+            start_l = node.lineno - 1
+            end_l = node.end_lineno or len(lines)
+            helper_lines.extend(lines[start_l:end_l])
+            continue
+        if isinstance(node, ast.FunctionDef):
+            if node.name == func_name:
+                if node.body:
+                    start_l = node.body[0].lineno - 1
+                    end_l = node.body[-1].end_lineno or len(lines)
+                    body_lines = lines[start_l:end_l]
+            elif node.name not in ("upgrade", "downgrade"):
+                start_l = node.lineno - 1
+                end_l = node.end_lineno or len(lines)
+                helper_lines.extend(lines[start_l:end_l])
+
+    return helper_lines, body_lines
 
 
 def consolidate_baseline_migration(root_dir: Path, kept_optional: set[str]) -> Path:
-    """Consolida as migrações mantidas em uma única `0001_initial_baseline.py` limpa."""
+    """Consolida as migrações mantidas em uma única `0001_initial_baseline.py` isolada por step."""
     versions_dir = root_dir / "apps" / "api" / "alembic" / "versions"
     migration_files = sorted(versions_dir.glob("*.py"), key=lambda p: p.name)
 
-    upgrade_blocks: list[str] = []
-    downgrade_blocks: list[str] = []
+    step_functions: list[str] = []
+    up_calls: list[str] = []
+    down_calls: list[str] = []
 
     for mig_file in migration_files:
         stem = mig_file.stem
@@ -134,42 +286,79 @@ def consolidate_baseline_migration(root_dir: Path, kept_optional: set[str]) -> P
             mig_file.unlink()
             continue
 
+        # Em baseline nova consolidada, 0025 já nasce sem as FKs opcionais, tornando 0039 redundante
+        if stem == "0039_decouple_pessoas_optional_slice_fks":
+            mig_file.unlink()
+            continue
+
         content = mig_file.read_text(encoding="utf-8")
         if stem == "0001_initial_baseline" and "projects" not in kept_optional:
             content = _strip_projects_from_0001(content)
+        if stem == "0025_add_pessoas_app_slices":
+            content = _strip_optional_fks_from_0025(content)
 
-        up_lines = _extract_function_body(content, "upgrade")
-        down_lines = _extract_function_body(content, "downgrade")
+        helpers, up_lines = _extract_module_helpers_and_body(content, "upgrade")
+        _, down_lines = _extract_module_helpers_and_body(content, "downgrade")
+
+        safe_id = re.sub(r"[^0-9a-zA-Z_]", "_", stem)
+        indented_helpers = ["    " + ln if ln.strip() else "" for ln in helpers]
 
         if up_lines:
-            upgrade_blocks.append(f"    # --- Origem: {stem} ---\n" + "\n".join(up_lines))
+            up_fn = f"_up_{safe_id}"
+            fn_body = ("\n".join(indented_helpers) + "\n" if indented_helpers else "") + "\n".join(
+                up_lines
+            )
+            step_functions.append(f"def {up_fn}() -> None:\n{fn_body}\n")
+            up_calls.append(f"    {up_fn}()")
+
         if down_lines:
-            downgrade_blocks.insert(0, f"    # --- Reversão: {stem} ---\n" + "\n".join(down_lines))
+            down_fn = f"_down_{safe_id}"
+            fn_body = ("\n".join(indented_helpers) + "\n" if indented_helpers else "") + "\n".join(
+                down_lines
+            )
+            step_functions.append(f"def {down_fn}() -> None:\n{fn_body}\n")
+            down_calls.insert(0, f"    {down_fn}()")
 
         if stem != "0001_initial_baseline":
             mig_file.unlink()
 
-    consolidated_upgrade = "\n\n".join(upgrade_blocks) if upgrade_blocks else "    pass"
-    consolidated_downgrade = "\n\n".join(downgrade_blocks) if downgrade_blocks else "    pass"
+    vector_import = (
+        "from pgvector.sqlalchemy import Vector  # noqa: F401\n"
+        if "knowledge" in kept_optional
+        else ""
+    )
+    steps_block = "\n\n".join(step_functions)
+    consolidated_upgrade = "\n".join(up_calls) if up_calls else "    pass"
+    consolidated_downgrade = "\n".join(down_calls) if down_calls else "    pass"
 
     baseline_path = versions_dir / "0001_initial_baseline.py"
     baseline_code = f'''"""Initial consolidated baseline migration for SoftForge derivative project.
 
 Revision ID: 0001_initial_baseline
 Revises:
-Create Date: 2026-10-23 00:00:00.000000
+Create Date: 2026-11-13 00:00:00.000000
 Kept Optional Slices: {", ".join(sorted(kept_optional)) or "none (core only)"}
 """
+from __future__ import annotations
+
+import os  # noqa: F401
+import re  # noqa: F401
+import shutil  # noqa: F401
+import uuid  # noqa: F401
 from collections.abc import Sequence
+from datetime import UTC, datetime  # noqa: F401
+from pathlib import Path  # noqa: F401
 
-import sqlalchemy as sa
-from alembic import op
-
+import sqlalchemy as sa  # noqa: F401
+from alembic import context, op  # noqa: F401
+{vector_import}
 revision: str = "0001_initial_baseline"
 down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = ("softforge",)
 depends_on: str | Sequence[str] | None = None
 
+
+{steps_block}
 
 def upgrade() -> None:
 {consolidated_upgrade}
@@ -188,31 +377,33 @@ def prune_slices(
     consolidate_migrations: bool = True,
     dry_run: bool = False,
 ) -> list[str]:
-    to_remove = [s for s in OPTIONAL_SLICES if s not in keep_optional]
+    keep_resolved = resolve_slice_dependencies(keep_optional)
+    to_remove = [s for s in OPTIONAL_SLICES if s not in keep_resolved]
     slices_dir = root_dir / "apps" / "api" / "src" / "slices"
     web_features_dir = root_dir / "apps" / "web" / "src" / "features"
+    skills_dir = root_dir / ".agents" / "skills"
 
-    print("=" * 65)
+    print("=" * 70)
     print(f"SoftForge — Poda Modular de Fatias (dry_run={dry_run})")
-    print(f"  Mantendo opcionais : {sorted(keep_optional) or ['(nenhuma — apenas Core)']}")
+    print(f"  Mantendo opcionais : {sorted(keep_resolved) or ['(nenhuma — apenas Core)']}")
     print(f"  Removendo opcionais: {to_remove or ['(nenhuma)']}")
-    print("=" * 65)
+    print("=" * 70)
 
     removed: list[str] = []
     for slice_name in to_remove:
         api_target = slices_dir / slice_name
-        web_target = web_features_dir / slice_name
-
         if api_target.exists():
             print(f"[-] Removendo fatia backend : {api_target.relative_to(root_dir)}")
             if not dry_run:
                 shutil.rmtree(api_target)
             removed.append(slice_name)
 
-        if web_target.exists():
-            print(f"[-] Removendo feature web   : {web_target.relative_to(root_dir)}")
-            if not dry_run:
-                shutil.rmtree(web_target)
+        for feat_folder in SLICE_WEB_FEATURES.get(slice_name, (slice_name,)):
+            web_target = web_features_dir / feat_folder
+            if web_target.exists():
+                print(f"[-] Removendo feature web   : {web_target.relative_to(root_dir)}")
+                if not dry_run:
+                    shutil.rmtree(web_target)
 
         if slice_name == "whatsapp":
             wa_service = root_dir / "services" / "whatsapp-gateway"
@@ -225,22 +416,6 @@ def prune_slices(
                 print(f"[-] Removendo fatia backend : {conversa_api.relative_to(root_dir)}")
                 if not dry_run:
                     shutil.rmtree(conversa_api)
-            for conv_feat in (
-                "conversa_inbox",
-                "conversa_groups",
-                "conversa_social",
-                "conversa_contacts",
-                "conversa_channels",
-                "conversa_pipeline",
-                "conversa_bookings",
-                "conversa_agent",
-                "conversa_results",
-            ):
-                conv_web = web_features_dir / conv_feat
-                if conv_web.exists():
-                    print(f"[-] Removendo feature web   : {conv_web.relative_to(root_dir)}")
-                    if not dry_run:
-                        shutil.rmtree(conv_web)
 
         if slice_name == "dev_tasks":
             dev_tasks_script = root_dir / "tools" / "scripts" / "dev_tasks.py"
@@ -248,9 +423,22 @@ def prune_slices(
                 print(f"[-] Removendo script CLI    : {dev_tasks_script.relative_to(root_dir)}")
                 if not dry_run:
                     dev_tasks_script.unlink()
+            dev_tasks_skill = skills_dir / "dev-tasks"
+            if dev_tasks_skill.exists():
+                print(f"[-] Removendo skill local   : {dev_tasks_skill.relative_to(root_dir)}")
+                if not dry_run:
+                    shutil.rmtree(dev_tasks_skill)
+
+    # Em qualquer fork derivado, remove skills exclusivas da instância-mãe softforge.redepronta.com
+    for host_skill_name in HOST_ONLY_SKILLS:
+        host_skill_path = skills_dir / host_skill_name
+        if host_skill_path.exists():
+            print(f"[-] Removendo skill host    : {host_skill_path.relative_to(root_dir)}")
+            if not dry_run:
+                shutil.rmtree(host_skill_path)
 
     if consolidate_migrations and not dry_run:
-        baseline_path = consolidate_baseline_migration(root_dir, keep_optional)
+        baseline_path = consolidate_baseline_migration(root_dir, keep_resolved)
         print(f"[+] Baseline consolidada gerada em: {baseline_path.relative_to(root_dir)}")
 
     return removed
@@ -269,18 +457,18 @@ def main() -> None:
         "--keep",
         type=str,
         default=None,
-        help="Lista separada por vírgula de fatias opcionais a manter (ex: whatsapp,knowledge,billing)",
+        help="Lista separada por vírgula de fatias opcionais a manter (ex: whatsapp,knowledge,suprimentos)",
     )
     parser.add_argument(
         "--keep-apps",
         type=str,
         default=None,
-        help="Lista separada por vírgula de Apps opcionais a manter (ex: core,conversa)",
+        help="Lista separada por vírgula de Apps opcionais a manter (ex: core,agentico,conversa,suprimentos)",
     )
     parser.add_argument(
         "--minimal",
         action="store_true",
-        help="Remove todas as 5 fatias opcionais, mantendo apenas as 9 fatias Core",
+        help="Remove todas as fatias opcionais, mantendo apenas as 12 fatias Core",
     )
     parser.add_argument(
         "--no-consolidate-migrations",
@@ -312,7 +500,11 @@ def main() -> None:
             sys.exit(1)
         keep_set = {s for a in raw_apps for s in APP_OPTIONAL_SLICES[a]}
     elif args.keep is not None:
-        raw_items = [item.strip().lower() for item in args.keep.split(",") if item.strip()]
+        raw_items = [
+            OPTIONAL_SLICE_ALIASES.get(item.strip().lower(), item.strip().lower())
+            for item in args.keep.split(",")
+            if item.strip()
+        ]
         invalid = [item for item in raw_items if item not in OPTIONAL_SLICES]
         if invalid:
             print(

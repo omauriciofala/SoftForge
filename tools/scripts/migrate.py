@@ -2,31 +2,25 @@
 """SoftForge — Script Unificado de Migrações do Banco de Dados (Alembic).
 
 Facilita o gerenciamento de migrações assíncronas no PostgreSQL para
-desenvolvedores humanos e Agentes Autônomos de IA.
-
-Uso:
-    python tools/scripts/migrate.py makemigrations "descricao_da_migracao"         # trilha softforge (framework)
-    python tools/scripts/migrate.py makemigrations "descricao_da_migracao" --app   # trilha app (produto)
-    python tools/scripts/migrate.py upgrade          # aplica as duas trilhas (alembic upgrade heads)
-    python tools/scripts/migrate.py downgrade -1
-    python tools/scripts/migrate.py current
-    python tools/scripts/migrate.py history
-    python tools/scripts/migrate.py sql
+desenvolvedores humanos e Agentes Autônomos de IA. Quando executado no host `agy1`
+sem `.venv` local, delega automaticamente ao container `*-dev-api`.
 """
 
+from __future__ import annotations
+
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 
-def get_paths() -> tuple[Path, Path, Path]:
+def get_paths() -> tuple[Path, Path, Path, Path]:
     """Retorna caminhos canônicos do monorepo."""
     repo_root = Path(__file__).resolve().parent.parent.parent
     api_dir = repo_root / "apps" / "api"
     alembic_ini = api_dir / "alembic.ini"
 
-    # Detecta executável do Python dentro do virtualenv
     if sys.platform == "win32":
         python_bin = api_dir / ".venv" / "Scripts" / "python.exe"
     else:
@@ -38,25 +32,104 @@ def get_paths() -> tuple[Path, Path, Path]:
     return repo_root, api_dir, alembic_ini, python_bin
 
 
-def run_alembic_command(args: list[str]) -> int:
-    """Executa o comando alembic apontando explicitamente para apps/api/alembic.ini."""
+def _has_local_alembic(python_bin: Path) -> bool:
+    try:
+        res = subprocess.run(
+            [str(python_bin), "-c", "import alembic, sqlalchemy"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _detect_dev_api_container(repo_root: Path) -> str | None:
+    env_override = os.environ.get("SOFTFORGE_DEV_API_CONTAINER", "").strip()
+    candidates: list[str] = []
+    if env_override:
+        candidates.append(env_override)
+
+    repo_name = repo_root.name
+    for prefix in ("dev-", "dev."):
+        if repo_name.startswith(prefix):
+            repo_name = repo_name[len(prefix) :]
+            break
+    slug = repo_name.split(".")[0].strip()
+    if slug:
+        candidates.append(f"{slug}-dev-api")
+    if "softforge-dev-api" not in candidates:
+        candidates.append("softforge-dev-api")
+
+    for name in candidates:
+        try:
+            res = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}}", name],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
+            )
+            if res.returncode == 0 and res.stdout.strip() == "true":
+                return name
+        except Exception:
+            continue
+    return None
+
+
+def run_alembic_command(args: list[str], quiet_sql: bool = False) -> int:
+    """Executa o comando alembic localmente (se houver `.venv`) ou via container `*-dev-api`."""
     repo_root, api_dir, alembic_ini, python_bin = get_paths()
 
     if not alembic_ini.exists():
         print(f"[ERRO] Arquivo de configuração não encontrado: {alembic_ini}", file=sys.stderr)
         return 1
 
-    cmd = [
-        str(python_bin),
-        "-m",
-        "alembic",
-        "-c",
-        str(alembic_ini),
-        *args,
-    ]
+    if _has_local_alembic(python_bin):
+        cmd = [str(python_bin), "-m", "alembic", "-c", str(alembic_ini), *args]
+        cwd = str(repo_root)
+    else:
+        container = _detect_dev_api_container(repo_root)
+        if not container:
+            print(
+                "[ERRO] Alembic nao instalado no Python local e nenhum container *-dev-api ativo.",
+                file=sys.stderr,
+            )
+            return 1
+        container_args = [
+            a.replace(str(api_dir) + "/", "") if a.startswith(str(api_dir)) else a for a in args
+        ]
+        cmd = [
+            "docker",
+            "exec",
+            "-w",
+            "/app",
+            container,
+            "python",
+            "-m",
+            "alembic",
+            "-c",
+            "alembic.ini",
+            *container_args,
+        ]
+        cwd = str(repo_root)
 
     print(f"[*] Executando Alembic: {' '.join(args)}")
-    result = subprocess.run(cmd, cwd=str(repo_root))
+    if quiet_sql:
+        res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            if res.stdout:
+                print(res.stdout)
+            if res.stderr:
+                print(res.stderr, file=sys.stderr)
+            return res.returncode
+        sql_lines = len(res.stdout.splitlines())
+        print(f"[OK] DDL SQL offline validado com sucesso ({sql_lines} linhas geradas).")
+        return 0
+
+    result = subprocess.run(cmd, cwd=cwd, check=False)
     return result.returncode
 
 
@@ -67,12 +140,7 @@ def revision_args(
     framework_head: str | None,
     app_version_path: str = "alembic/versions_app",
 ) -> list[str]:
-    """Monta os argumentos de `alembic revision` para a trilha correta.
-
-    - framework (upstream): encadeia em `softforge@head`, em alembic/versions
-    - produto (downstream): encadeia em `app@head`, em alembic/versions_app; a primeira
-      revisão cria o branch "app" dependendo do head atual do framework (FKs para users/workspaces)
-    """
+    """Monta os argumentos de `alembic revision` para a trilha correta."""
     base = ["revision", "--autogenerate", "-m", message]
     if not app:
         return [*base, "--head", "softforge@head"]
@@ -82,21 +150,42 @@ def revision_args(
         raise ValueError("Head da trilha softforge não encontrado para ancorar a trilha app.")
     return [
         *base,
-        "--head", "base",
-        "--branch-label", "app",
-        "--version-path", app_version_path,
-        "--depends-on", framework_head,
+        "--head",
+        "base",
+        "--branch-label",
+        "app",
+        "--version-path",
+        app_version_path,
+        "--depends-on",
+        framework_head,
     ]
 
 
 def get_framework_head() -> str | None:
-    """Revisão atual do head da trilha softforge (via API do Alembic no Python do venv)."""
-    _, api_dir, alembic_ini, python_bin = get_paths()
+    """Revisão atual do head da trilha softforge."""
+    repo_root, api_dir, alembic_ini, python_bin = get_paths()
+    if _has_local_alembic(python_bin):
+        code = (
+            "from alembic.config import Config; from alembic.script import ScriptDirectory; "
+            f"print(ScriptDirectory.from_config(Config(r'{alembic_ini}')).get_revision('softforge@head').revision)"
+        )
+        result = subprocess.run(
+            [str(python_bin), "-c", code], cwd=str(api_dir), capture_output=True, text=True
+        )
+        return result.stdout.strip() or None
+
+    container = _detect_dev_api_container(repo_root)
+    if not container:
+        return None
     code = (
         "from alembic.config import Config; from alembic.script import ScriptDirectory; "
-        f"print(ScriptDirectory.from_config(Config(r'{alembic_ini}')).get_revision('softforge@head').revision)"
+        "print(ScriptDirectory.from_config(Config('alembic.ini')).get_revision('softforge@head').revision)"
     )
-    result = subprocess.run([str(python_bin), "-c", code], cwd=str(api_dir), capture_output=True, text=True)
+    result = subprocess.run(
+        ["docker", "exec", "-w", "/app", container, "python", "-c", code],
+        capture_output=True,
+        text=True,
+    )
     return result.stdout.strip() or None
 
 
@@ -113,7 +202,6 @@ def main() -> int:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # makemigrations
     make_parser = subparsers.add_parser(
         "makemigrations",
         help="Gera uma nova revisão de migração baseada nas alterações dos models.py das fatias",
@@ -125,36 +213,36 @@ def main() -> int:
         help="Cria a revisão na trilha do PRODUTO (alembic/versions_app) em vez da trilha do framework",
     )
 
-    # upgrade
     upgrade_parser = subparsers.add_parser(
         "upgrade",
         help="Aplica as migrações pendentes das duas trilhas (padrão: heads)",
     )
     upgrade_parser.add_argument("revision", nargs="?", default="heads", help="Revisão alvo (padrão: heads)")
 
-    # downgrade
     downgrade_parser = subparsers.add_parser(
         "downgrade",
         help="Reverte migrações aplicadas no banco de dados (ex: -1)",
     )
     downgrade_parser.add_argument("revision", nargs="?", default="-1", help="Alvo de reversão (padrão: -1)")
 
-    # current
     subparsers.add_parser(
         "current",
         help="Exibe a revisão de migração atualmente aplicada no banco de dados",
     )
 
-    # history
     subparsers.add_parser(
         "history",
         help="Exibe o histórico cronológico de todas as migrações registradas",
     )
 
-    # sql
-    subparsers.add_parser(
+    sql_parser = subparsers.add_parser(
         "sql",
-        help="Gera e exibe o SQL puro das migrações offline sem conectar no banco",
+        help="Gera e valida o SQL puro das migrações offline sem conectar no banco",
+    )
+    sql_parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="Valida a geração completa do SQL exibindo apenas o resumo de linhas",
     )
 
     args = parser.parse_args()
@@ -181,7 +269,7 @@ def main() -> int:
     elif args.command == "history":
         return run_alembic_command(["history"])
     elif args.command == "sql":
-        return run_alembic_command(["upgrade", "heads", "--sql"])
+        return run_alembic_command(["upgrade", "heads", "--sql"], quiet_sql=bool(args.summary))
 
     return 0
 
