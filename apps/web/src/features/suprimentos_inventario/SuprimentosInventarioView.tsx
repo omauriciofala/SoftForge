@@ -38,7 +38,7 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import {
-  INVENTORY_OCCURRENCE_TYPE_OPTIONS,
+  INVENTORY_JUSTIFICATION_TYPE_OPTIONS,
   SuprimentosBootstrapResponse,
   SuprimentosInventory,
   SuprimentosInventoryJustificationLine,
@@ -100,7 +100,8 @@ function readInventoryJustificationsDraft(
 
 function createBlankJustificationLine(
   indexHint = 1,
-  isSerialized = false
+  isSerialized = false,
+  defaultJustificationType = "APLICADO EM CAMPO"
 ): SuprimentosInventoryJustificationLine {
   return {
     id: `just-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${indexHint}`,
@@ -108,7 +109,7 @@ function createBlankJustificationLine(
     quantity: isSerialized ? 1 : 0,
     protocol: "",
     work_order_ref: "",
-    occurrence_type: "APLICADO EM CAMPO",
+    occurrence_type: defaultJustificationType,
     notes: "",
   };
 }
@@ -161,7 +162,8 @@ function isJustificationLineCompletelyBlank(
 function reconcileJustificationLinesForRow(
   row: SuprimentosInventorySnapshotRow,
   rawLines: SuprimentosInventoryJustificationLine[],
-  preserveLineIndex?: number
+  preserveLineIndex?: number,
+  defaultJustificationType = "APLICADO EM CAMPO"
 ): SuprimentosInventoryJustificationLine[] {
   const shortageInitial = getInventoryRowShortageInitialQty(row);
   const next = [...rawLines];
@@ -175,10 +177,14 @@ function reconcileJustificationLinesForRow(
     const targetCount = getSerializedTargetLineCount(row);
     if (remaining < -1e-6) {
       while (next.length < targetCount) {
-        next.push(createBlankJustificationLine(next.length + 1, true));
+        next.push(
+          createBlankJustificationLine(next.length + 1, true, defaultJustificationType)
+        );
       }
       if (!next.some((l) => !l.serial_number.trim())) {
-        next.push(createBlankJustificationLine(next.length + 1, true));
+        next.push(
+          createBlankJustificationLine(next.length + 1, true, defaultJustificationType)
+        );
       }
     } else {
       while (
@@ -206,10 +212,12 @@ function reconcileJustificationLinesForRow(
       (l) => Math.max(0, Number(l.quantity || 0)) <= 1e-6
     );
     if (!hasLineWaitingForQty) {
-      next.push(createBlankJustificationLine(next.length + 1, false));
+      next.push(
+        createBlankJustificationLine(next.length + 1, false, defaultJustificationType)
+      );
     }
     if (next.length === 0) {
-      next.push(createBlankJustificationLine(1, false));
+      next.push(createBlankJustificationLine(1, false, defaultJustificationType));
     }
     return next;
   }
@@ -220,15 +228,21 @@ function reconcileJustificationLinesForRow(
   );
   return filtered.length > 0
     ? filtered
-    : [createBlankJustificationLine(1, false)];
+    : [createBlankJustificationLine(1, false, defaultJustificationType)];
 }
 
 function buildInitialJustificationLines(
   row: SuprimentosInventorySnapshotRow,
-  existingLines: SuprimentosInventoryJustificationLine[] = []
+  existingLines: SuprimentosInventoryJustificationLine[] = [],
+  defaultJustificationType = "APLICADO EM CAMPO"
 ): SuprimentosInventoryJustificationLine[] {
   if (!row.has_serial_number) {
-    return reconcileJustificationLinesForRow(row, existingLines);
+    return reconcileJustificationLinesForRow(
+      row,
+      existingLines,
+      undefined,
+      defaultJustificationType
+    );
   }
   const normalized: SuprimentosInventoryJustificationLine[] = existingLines
     .filter((l) => Boolean(l.serial_number.trim()))
@@ -237,7 +251,12 @@ function buildInitialJustificationLines(
       id: l.id || `just-${idx + 1}`,
       quantity: 1,
     }));
-  return reconcileJustificationLinesForRow(row, normalized);
+  return reconcileJustificationLinesForRow(
+    row,
+    normalized,
+    undefined,
+    defaultJustificationType
+  );
 }
 
 function extractPersistableLinesForRow(row: SuprimentosInventorySnapshotRow) {
@@ -391,7 +410,7 @@ export function SuprimentosInventarioView() {
       { id: "qtd", label: "QTD", visible: true },
       { id: "protocolo", label: "Protocolo", visible: true },
       { id: "os", label: "OS", visible: true },
-      { id: "tipo-da-ocorrencia", label: "Tipo da Ocorrência", visible: true },
+      { id: "tipo-da-ocorrencia", label: "Tipo de Justificativa", visible: true },
       { id: "observacao", label: "Observação", visible: true },
       { id: "acao", label: "Ação", visible: true, locked: true },
     ]);
@@ -490,6 +509,33 @@ export function SuprimentosInventarioView() {
     [depots]
   );
   const persons = data?.persons || [];
+
+  const justificationTypeOptions = useMemo(() => {
+    const rawTypes = data?.justification_types;
+    if (!Array.isArray(rawTypes)) {
+      return [...INVENTORY_JUSTIFICATION_TYPE_OPTIONS];
+    }
+    const activeNames = rawTypes
+      .filter((jt) => jt.is_active && Boolean(jt.name.trim()))
+      .map((jt) => jt.name.trim());
+    return [
+      { value: "", label: "Selecione o tipo..." },
+      ...activeNames.map((name) => ({ value: name, label: name })),
+    ];
+  }, [data?.justification_types]);
+
+  const defaultJustificationType = useMemo(() => {
+    const rawTypes = data?.justification_types;
+    if (!Array.isArray(rawTypes)) {
+      return "APLICADO EM CAMPO";
+    }
+    const activeDefault = rawTypes.find(
+      (jt) => jt.is_active && jt.is_default && Boolean(jt.name.trim())
+    );
+    if (activeDefault) return activeDefault.name.trim();
+    const firstActive = rawTypes.find((jt) => jt.is_active && Boolean(jt.name.trim()));
+    return firstActive ? firstActive.name.trim() : "";
+  }, [data?.justification_types]);
 
   const selectedPhysicalDepot = useMemo(
     () => physicalDepots.find((d) => d.id === depotId) || null,
@@ -824,12 +870,16 @@ export function SuprimentosInventarioView() {
             quantity: r.has_serial_number ? 1 : Number(j.quantity ?? 0),
             protocol: j.protocol || "",
             work_order_ref: j.work_order_ref || "",
-            occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
+            occurrence_type: j.occurrence_type || defaultJustificationType,
             notes: j.notes || "",
           }));
           return {
             ...r,
-            justifications: buildInitialJustificationLines(r, existingLines),
+            justifications: buildInitialJustificationLines(
+              r,
+              existingLines,
+              defaultJustificationType
+            ),
           };
         });
 
@@ -857,12 +907,17 @@ export function SuprimentosInventarioView() {
               quantity: row.has_serial_number ? 1 : Number(j.quantity ?? 0),
               protocol: j.protocol || "",
               work_order_ref: j.work_order_ref || "",
-              occurrence_type: j.occurrence_type || "APLICADO EM CAMPO",
+              occurrence_type: j.occurrence_type || defaultJustificationType,
               notes: j.notes || "",
             }));
             const candidateRow: SuprimentosInventorySnapshotRow = {
               ...row,
-              justifications: reconcileJustificationLinesForRow(row, normalizedDraft),
+              justifications: reconcileJustificationLinesForRow(
+                row,
+                normalizedDraft,
+                undefined,
+                defaultJustificationType
+              ),
             };
             const candidateDraftSig = serializeDraftLinesSignature(candidateRow);
             if (candidateDraftSig === initialDraftSignatures.get(row.material_id)) {
@@ -884,7 +939,7 @@ export function SuprimentosInventarioView() {
       setJustModalSearch("");
       setJustModalFilter("ALL");
     },
-    [activeWorkspace?.id]
+    [activeWorkspace?.id, defaultJustificationType]
   );
 
   // Reabre automaticamente o modal de justificativas e restaura o rascunho se o operador acabou de relogar após expiração de 7 dias
@@ -912,7 +967,8 @@ export function SuprimentosInventarioView() {
         const currentLines = row.justifications || [];
         const newLine = createBlankJustificationLine(
           currentLines.length + 1,
-          row.has_serial_number
+          row.has_serial_number,
+          defaultJustificationType
         );
         if (typeof afterIndex === "number" && afterIndex >= 0 && afterIndex < currentLines.length) {
           const next = [...currentLines];
@@ -951,7 +1007,14 @@ export function SuprimentosInventarioView() {
     setJustRows((prev) =>
       prev.map((row) =>
         row.material_id === materialId
-          ? { ...row, justifications: buildInitialJustificationLines(row, []) }
+          ? {
+              ...row,
+              justifications: buildInitialJustificationLines(
+                row,
+                [],
+                defaultJustificationType
+              ),
+            }
           : row
       )
     );
@@ -978,7 +1041,8 @@ export function SuprimentosInventarioView() {
         const reconciled = reconcileJustificationLinesForRow(
           row,
           nextLines,
-          lineIndex
+          lineIndex,
+          defaultJustificationType
         );
         return {
           ...row,
@@ -997,7 +1061,12 @@ export function SuprimentosInventarioView() {
         );
         return {
           ...row,
-          justifications: reconcileJustificationLinesForRow(row, nextLines),
+          justifications: reconcileJustificationLinesForRow(
+            row,
+            nextLines,
+            undefined,
+            defaultJustificationType
+          ),
         };
       })
     );
@@ -1026,7 +1095,8 @@ export function SuprimentosInventarioView() {
           justifications: reconcileJustificationLinesForRow(
             row,
             nextLines,
-            lineIndex
+            lineIndex,
+            defaultJustificationType
           ),
         };
       })
@@ -2767,7 +2837,7 @@ export function SuprimentosInventarioView() {
                     OS
                   </th>
                   <th className="py-2.5 px-3 text-left w-64 whitespace-nowrap">
-                    Tipo da Ocorrência
+                    Tipo de Justificativa
                   </th>
                   <th className="py-2.5 px-3 text-left min-w-[240px]">
                     Observação
@@ -3075,14 +3145,22 @@ export function SuprimentosInventarioView() {
                                     occurrence_type: e.target.value,
                                   })
                                 }
-                                aria-label="Tipo da Ocorrência"
+                                aria-label="Tipo de Justificativa"
                                 className="h-7 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                               >
-                                {INVENTORY_OCCURRENCE_TYPE_OPTIONS.map((opt) => (
+                                {justificationTypeOptions.map((opt) => (
                                   <option key={opt.value} value={opt.value}>
                                     {opt.label}
                                   </option>
                                 ))}
+                                {Boolean(line.occurrence_type.trim()) &&
+                                  !justificationTypeOptions.some(
+                                    (opt) => opt.value === line.occurrence_type
+                                  ) && (
+                                    <option value={line.occurrence_type}>
+                                      {line.occurrence_type}
+                                    </option>
+                                  )}
                               </select>
                             </td>
                             <td className="py-1.5 px-3">

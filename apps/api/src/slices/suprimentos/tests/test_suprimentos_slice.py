@@ -379,12 +379,12 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
         "QTD",
         "PROTOCOLO",
         "OS",
-        "TIPO DA OCORRÊNCIA",
+        "TIPO DE JUSTIFICATIVA",
         "OBSERVAÇÃO",
     ]
     assert rows[1][0] == "CABO OPTICO ASU 80 12FO"
     assert rows[1][1] == "ATFX999999"
-    assert rows[1][3] == "-2"
+    assert rows[1][3] == ""
     assert rows[2][2] == "SK1ECE966382"
     assert rows[2][3] == "1"
     assert rows[2][4] == "26032026-75905"
@@ -392,6 +392,14 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert rows[2][6] == "APLICADO EM CAMPO"
     assert rows[3][2] == "HEY091YDSZS"
     assert rows[3][6] == "MATERIAL EM CARGA"
+
+    import io
+    import zipfile
+
+    with zipfile.ZipFile(io.BytesIO(xlsx_resp.content), "r") as zf:
+        styles_content = zf.read("xl/styles.xml").decode("utf-8")
+        assert 'fgColor rgb="FFD9D9D9"' in styles_content
+        assert 'fgColor rgb="FFA6A6A6"' not in styles_content
 
     # Attempt to exceed 0 (shortage is -2.0, justifying 2.5 must be rejected with 400)
     exceed_resp = await client.put(
@@ -558,6 +566,167 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
     assert serial_snap["justified_qty"] == 2.0
     assert serial_snap["remaining_to_justify_qty"] == -1.0
     assert [j["quantity"] for j in serial_snap["justifications"]] == [1.0, 1.0]
+
+    # 8. Cadastro de Tipo de Justificativa (/sup/justificativas): seed, padrão único, uso dinâmico e preservação histórica
+    jt_list_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/justification-types",
+        headers=headers,
+    )
+    assert jt_list_resp.status_code == 200
+    jt_initial = jt_list_resp.json()
+    assert len(jt_initial) == 7
+    defaults_initial = [jt for jt in jt_initial if jt["is_default"]]
+    assert len(defaults_initial) == 1
+    assert defaults_initial[0]["name"] == "APLICADO EM CAMPO"
+
+    # Rejeita tipo não cadastrado com mensagem canônica 'Tipo de justificativa inválido'
+    invalid_type_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SN-MK-001",
+                            "quantity": 1.0,
+                            "occurrence_type": "MOTIVO INEXISTENTE",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+    assert invalid_type_resp.status_code == 400
+    assert "Tipo de justificativa inválido" in invalid_type_resp.json()["detail"]
+
+    # Cria novo Tipo de Justificativa marcado como Padrão Inicial -> desmarca o anterior
+    jt_create_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/justification-types",
+        headers=headers,
+        json={
+            "name": "SINISTRO CLIMÁTICO",
+            "description": "Danos severos por descarga elétrica ou vendaval",
+            "is_default": True,
+            "is_active": True,
+        },
+    )
+    assert jt_create_resp.status_code == 200
+    jt_custom = jt_create_resp.json()
+    assert jt_custom["code"] == 8
+    assert jt_custom["is_default"] is True
+
+    boot_after_jt = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/suprimentos/bootstrap",
+            headers=headers,
+        )
+    ).json()
+    assert len(boot_after_jt["justification_types"]) == 8
+    assert [
+        jt["name"] for jt in boot_after_jt["justification_types"] if jt["is_default"]
+    ] == ["SINISTRO CLIMÁTICO"]
+
+    # Salva justificativa usando o novo tipo customizado
+    custom_use_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SN-MK-001",
+                            "quantity": 1.0,
+                            "occurrence_type": "SINISTRO CLIMÁTICO",
+                        },
+                        {
+                            "serial_number": "SN-MK-002",
+                            "quantity": 1.0,
+                            "occurrence_type": "MATERIAL EM CARGA",
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert custom_use_resp.status_code == 200
+
+    # Inativa 'SINISTRO CLIMÁTICO': promove outro ativo a padrão, mas preserva histórico já salvo no snapshot
+    jt_disable_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/justification-types/{jt_custom['id']}",
+        headers=headers,
+        json={"is_active": False},
+    )
+    assert jt_disable_resp.status_code == 200
+    assert jt_disable_resp.json()["is_active"] is False
+    assert jt_disable_resp.json()["is_default"] is False
+
+    jt_after_disable = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/suprimentos/justification-types",
+            headers=headers,
+        )
+    ).json()
+    assert [jt["name"] for jt in jt_after_disable if jt["is_default"]] == [
+        "APLICADO EM CAMPO"
+    ]
+
+    # Inventário histórico que já continha 'SINISTRO CLIMÁTICO' continua aceitando atualização sem quebrar
+    hist_preserve_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications",
+        headers=headers,
+        json={
+            "items": [
+                {
+                    "material_id": mat_serial_id,
+                    "justifications": [
+                        {
+                            "serial_number": "SN-MK-001",
+                            "quantity": 1.0,
+                            "occurrence_type": "SINISTRO CLIMÁTICO",
+                        },
+                        {
+                            "serial_number": "SN-MK-002",
+                            "quantity": 1.0,
+                            "occurrence_type": "MATERIAL EM CARGA",
+                        },
+                        {
+                            "serial_number": "SN-MK-003",
+                            "quantity": 1.0,
+                            "occurrence_type": "APLICADO EM CAMPO",
+                        },
+                    ],
+                }
+            ]
+        },
+    )
+    assert hist_preserve_resp.status_code == 200
+
+    # 9. Exportação .xlsx omite materiais com falta que não receberam nenhuma justificativa preenchida
+    await client.put(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/requester-balance",
+        headers=headers,
+        json={
+            "items": [
+                {"material_id": mat_serial_id, "requester_qty": -3.0},
+                {"material_id": mat_linked_id, "requester_qty": -5.0},
+            ]
+        },
+    )
+    xlsx2_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/inventories/{inv2_id}/justifications/export-xlsx",
+        headers=headers,
+    )
+    assert xlsx2_resp.status_code == 200
+    sheets2 = parse_spreadsheet_bytes(xlsx2_resp.content, filename="justificativas2.xlsx")
+    flat_names2 = [r[0] for r in sheets2[0].rows if r]
+    assert "ROTEADOR BORDA MIKROTIK HEX S" in flat_names2
+    assert "CABO OPTICO ASU 80 12FO" not in flat_names2
+    assert sheets2[0].rows[1][3] == ""
+
 
 
 

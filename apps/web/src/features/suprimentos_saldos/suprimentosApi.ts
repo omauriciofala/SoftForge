@@ -43,6 +43,19 @@ export interface SuprimentosOperationType {
   updated_at: string;
 }
 
+export interface SuprimentosJustificationType {
+  id: string;
+  workspace_id: string;
+  code: number;
+  name: string;
+  description: string | null;
+  is_default: boolean;
+  is_active: boolean;
+  usages_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SuprimentosDepot {
   id: string;
   workspace_id: string;
@@ -234,25 +247,22 @@ export interface SuprimentosInventoryJustificationLine {
   notes: string;
 }
 
-export const INVENTORY_OCCURRENCE_TYPE_OPTIONS = [
-  { value: "", label: "Selecione o tipo..." },
-  { value: "APLICADO EM CAMPO", label: "APLICADO EM CAMPO" },
-  { value: "MATERIAL EM CARGA", label: "MATERIAL EM CARGA" },
-  {
-    value: "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
-    label: "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
-  },
-  { value: "DEVOLUÇÃO / REVERSA", label: "DEVOLUÇÃO / REVERSA" },
-  {
-    value: "FURTO / ROUBO / EXTRAVIO (B.O.)",
-    label: "FURTO / ROUBO / EXTRAVIO (B.O.)",
-  },
-  { value: "MATERIAL COM DEFEITO / RMA", label: "MATERIAL COM DEFEITO / RMA" },
-  {
-    value: "ERRO DE LANÇAMENTO / SISTEMA",
-    label: "ERRO DE LANÇAMENTO / SISTEMA",
-  },
+export const DEFAULT_INVENTORY_JUSTIFICATION_TYPES = [
+  "APLICADO EM CAMPO",
+  "MATERIAL EM CARGA",
+  "TRANSFERÊNCIA ENTRE DEPÓSITOS (TF)",
+  "DEVOLUÇÃO / REVERSA",
+  "FURTO / ROUBO / EXTRAVIO (B.O.)",
+  "MATERIAL COM DEFEITO / RMA",
+  "ERRO DE LANÇAMENTO / SISTEMA",
 ] as const;
+
+export const INVENTORY_JUSTIFICATION_TYPE_OPTIONS = [
+  { value: "", label: "Selecione o tipo..." },
+  ...DEFAULT_INVENTORY_JUSTIFICATION_TYPES.map((t) => ({ value: t, label: t })),
+] as const;
+
+export const INVENTORY_OCCURRENCE_TYPE_OPTIONS = INVENTORY_JUSTIFICATION_TYPE_OPTIONS;
 
 export interface SuprimentosInventorySnapshotRow {
   material_id: string;
@@ -375,6 +385,7 @@ export interface SuprimentosBootstrapResponse {
   units: SuprimentosUnit[];
   departments: SuprimentosDepartment[];
   operation_types: SuprimentosOperationType[];
+  justification_types?: SuprimentosJustificationType[];
   depots: SuprimentosDepot[];
   materials: SuprimentosMaterial[];
   services: SuprimentosServiceItem[];
