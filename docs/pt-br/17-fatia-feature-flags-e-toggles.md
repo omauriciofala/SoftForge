@@ -108,15 +108,21 @@ Caso o workspace não tenha a flag ativa, a API responderá instantaneamente:
 Ao trocar de workspace ou carregar o dashboard, consuma o endpoint de avaliação tipado:
 
 ```typescript
-import { useEvaluateWorkspaceFeatures } from "@/api/generated/featureFlagsToggles";
+import { useQuery } from "@tanstack/react-query";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 export function DashboardBanner({ workspaceId }: { workspaceId: string }) {
-  const { data } = useEvaluateWorkspaceFeatures(workspaceId);
+  const { data } = useQuery({
+    queryKey: ["feature-flags", workspaceId],
+    queryFn: async () =>
+      (await AXIOS_INSTANCE.get<{ flags: Record<string, boolean> }>(`/api/v1/workspaces/${workspaceId}/features/evaluate`)).data,
+    enabled: Boolean(workspaceId),
+  });
 
   if (!data?.flags?.["beta_dashboard"]) {
     return null; // Oculta visualmente se a flag estiver inativa
   }
 
-  return <div className="p-4 bg-primary/10 rounded-lg">🚀 Bem-vindo ao Beta!</div>;
+  return <div className="p-4 bg-primary/10 rounded-lg">Bem-vindo ao Beta!</div>;
 }
 ```

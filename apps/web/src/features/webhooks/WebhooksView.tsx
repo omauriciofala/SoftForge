@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { Eye, EyeOff, Trash2, Webhook } from "lucide-react";
+import { IconEye, IconEyeOff, IconTrash, IconWebhook } from "@tabler/icons-react";
 
 interface WebhookEndpoint {
   id: string;
@@ -155,7 +155,7 @@ export const WebhooksView: React.FC = () => {
       ) : endpoints.length === 0 ? (
         <Card className="text-center py-12 border-dashed">
           <CardContent className="space-y-2">
-            <Webhook className="h-10 w-10 text-muted-foreground mx-auto" />
+            <IconWebhook className="h-10 w-10 text-muted-foreground mx-auto" />
             <p className="text-sm font-medium text-muted-foreground">
               Nenhum endpoint de webhook configurado.
             </p>
@@ -187,7 +187,7 @@ export const WebhooksView: React.FC = () => {
                       onClick={() => handleDelete(ep.id)}
                       className="h-8 text-destructive hover:bg-destructive/10"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <IconTrash className="h-4 w-4" />
                     </Button>
                   </div>
                 </CardHeader>
@@ -213,7 +213,7 @@ export const WebhooksView: React.FC = () => {
                         className="h-6 w-6 p-0"
                         onClick={() => toggleSecret(ep.id)}
                       >
-                        {isSecretVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        {isSecretVisible ? <IconEyeOff className="h-3.5 w-3.5" /> : <IconEye className="h-3.5 w-3.5" />}
                       </Button>
                     </div>
                   </div>

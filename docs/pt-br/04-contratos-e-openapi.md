@@ -1,54 +1,37 @@
 # Contratos & OpenAPI 3.1
 
-> **Sincronização Tipada de Ponta a Ponta**  
-> *FastAPI, Pydantic v2, Orval e TanStack Query.*
+> **Sincronização Tipada de Ponta a Ponta (`ADR-0007`)**  
+> *FastAPI, Pydantic v2, Módulos `*Api.ts` sobre `@/lib/api-client` e TanStack Query v5.*
 
 ---
 
 ## 1. Fonte Única da Verdade
 
-No SoftForge, o frontend nunca cria tipos manuais ou URLs "chumbadas".
-Toda a comunicação é baseada no contrato **OpenAPI 3.1.0** gerado automaticamente a partir dos modelos Pydantic v2 do FastAPI.
+No SoftForge, toda a comunicação entre Backend e Frontend parte do contrato **OpenAPI 3.1.0** gerado automaticamente pelos schemas Pydantic v2 (`schemas.py`) de cada fatia vertical.
 
 ---
 
 ## 2. Extração Estática a Frio (`export_openapi.py`)
 
-Em frameworks tradicionais, para exportar a especificação OpenAPI você precisa rodar a API, subir banco de dados e bater em `http://localhost:8000/openapi.json`.
-
-No SoftForge, o script `tools/scripts/export_openapi.py` extrai a especificação completa **a frio**, em menos de 1 segundo, instanciando o objeto FastAPI diretamente com banco mockado:
+O script `tools/scripts/export_openapi.py` extrai a especificação completa **a frio** (ou delega automaticamente ao container `softforge-dev-api` no host `agy1`):
 ```bash
-python tools/scripts/export_openapi.py
+python3 tools/scripts/export_openapi.py
 ```
-Isso gera o arquivo canônico `apps/api/openapi.json`.
+Isso gera o contrato canônico `apps/api/openapi.json`.
 
 ---
 
-## 3. Geração Automática de Hooks no Frontend (`Orval`)
+## 3. Clientes HTTP Tipados por Fatia (`*Api.ts` + TanStack Query v5)
 
-O SoftForge integra o **Orval** diretamente ao ciclo de desenvolvimento do frontend. 
+Conforme o `ADR-0007`, cada fatia vertical no frontend (`apps/web/src/features/<fatia>/`) declara seu próprio módulo cliente coeso `<fatia>Api.ts` sobre `AXIOS_INSTANCE` (`@/lib/api-client`):
 
-### Execução Automática no `dev` e `build`
-Ao rodar qualquer um dos comandos abaixo em `apps/web/`, o Orval é disparado antes de iniciar o servidor ou compilar:
-```bash
-# Durante o desenvolvimento (roda codegen e inicia o Vite)
-npm run dev
-
-# Na compilação de produção (roda codegen, checa tipos com tsc e empacota o build)
-npm run build
-
-# Ou sob demanda:
-npm run codegen
-```
-
-O Orval gera:
-- **Modelos TypeScript 100% tipados** em `apps/web/src/api/generated/models/`.
-- **Hooks do TanStack Query** (`useQuery`, `useMutation`) para cada endpoint da API com gerenciamento automático de cache e estados de loading/error.
-- **Cliente Axios Pré-configurado** (`apps/web/src/lib/api-client.ts`) com envio seguro de cookies `HttpOnly` e interceptors para bearer tokens.
+- **DTOs TypeScript explícitos** espelhando `schemas.py` / `openapi.json`.
+- **Hooks do TanStack Query v5** (`useQuery`, `useMutation`) sempre incluindo `workspaceId` na `queryKey` para isolamento multi-tenant.
+- **Cliente Axios Central (`apps/web/src/lib/api-client.ts`)** com renovação silenciosa de JWT (`refresh_token` + cookies `HttpOnly`) e injeção automática de `Authorization: Bearer`.
+- **Zero codegen bloqueante:** `npm run dev` e `npm run build` iniciam diretamente o Vite e o `tsc`, mantendo os repositórios e forks leves.
 
 ---
 
 ## 4. Política de Git & Qualidade Contínua
 
-- **Diretório Ignorado no Git:** A pasta `apps/web/src/api/generated/` está listada no `.gitignore` para manter o histórico de commits limpo e livre de artefatos efêmeros gerados por máquina.
-- **Validação no Pipeline (`verify.py`):** O script `tools/scripts/verify.py` executa o typecheck completo do frontend (`npm run typecheck`), garantindo que qualquer quebra de contrato entre backend e frontend seja detectada imediatamente antes de qualquer entrega ou commit.
+- **Validação no Pipeline (`verify.py`):** O script `tools/scripts/verify.py` exporta o `openapi.json`, roda os testes das fatias e executa `npm run typecheck` + `npm run lint` + `npm test`, garantindo integridade de tipos antes de qualquer entrega.

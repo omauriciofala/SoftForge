@@ -25,7 +25,7 @@ flowchart LR
 | `deploy/caddy/Caddyfile` | Roteamento: `/api/*` → API, o resto → SPA |
 | `.env.prod.example` | Template dos segredos. O `.env.prod` real **nunca** é versionado |
 | `apps/api/Dockerfile` | Multi-stage: `dev` (reload) e `prod` (sem deps de dev, usuário não-root, healthcheck) |
-| `apps/web/Dockerfile` | Gera o OpenAPI → codegen Orval → build Vite → imagem Caddy |
+| `apps/web/Dockerfile` | Typecheck `tsc` → build Vite → imagem Caddy estática |
 
 ---
 

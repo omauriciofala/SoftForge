@@ -12,7 +12,7 @@ SoftForge was built on a single architectural principle: **every technology must
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        FRONTEND (apps/web)                             │
 │      React + TypeScript + Vite + Tailwind CSS + shadcn/ui             │
-│      TanStack Query (React Query v5) + Lucide Icons                    │
+│      TanStack Query (React Query v5) + Tabler Icons                    │
 └───────────────────────────────────▲────────────────────────────────────┘
                                     │
                        OpenAPI 3.1 Contract & DTOs
@@ -59,7 +59,7 @@ SoftForge was built on a single architectural principle: **every technology must
 | **Tailwind CSS** | `3.4+` | Utility CSS | Design system consistency, zero CSS file overhead, and collision-free styling. |
 | **shadcn/ui & Radix** | Standard | Component Library | Accessible (WAI-ARIA compliant), unstyled primitives with code living directly inside repo. |
 | **TanStack Query** | `v5` | Server State Management | Invalidation, caching, optimistic updates, and background re-fetching. |
-| **Lucide Icons** | Latest | Icon Set | Lightweight, tree-shakeable SVG icons. |
+| **Tabler Icons (`@tabler/icons-react`)** | `3.x` | Icon Set | Official icon set of the SoftForge Design System (`DESIGN.md` — Tabler standard). |
 
 ---
 

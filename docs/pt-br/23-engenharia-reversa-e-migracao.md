@@ -36,7 +36,7 @@ graph TD
 - Toda a interface no SoftForge é construída do zero em `apps/web/src/features/<fatia>/` utilizando:
   - Componentes oficiais em `apps/web/src/components/ui/` (Radix UI / Shadcn).
   - Classes utilitárias do Tailwind CSS v3 e tokens semânticos do tema ativo.
-  - Ícones do pacote `lucide-react`.
+  - Ícones do pacote `@tabler/icons-react`.
   - Cliente de requisições padronizado (`@/lib/api-client`).
 
 ---

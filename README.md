@@ -11,7 +11,7 @@ O **SoftForge** foi concebido do zero para permitir que desenvolvedores e **Agen
 
 ### Pilares Fundamentais:
 - **Vertical Slice Architecture:** Cada funcionalidade (domínio) agrupa seus contratos (Pydantic / OpenAPI), modelos de banco (SQLAlchemy Async), regras de negócio, rotas e testes em uma única fatia coesa.
-- **OpenAPI 3.1 como Fonte Única da Verdade:** O backend expõe contratos tipados estritos. O frontend gera hooks TanStack Query e tipos TypeScript automaticamente via Orval.
+- **OpenAPI 3.1 como Fonte Única da Verdade:** O backend expõe contratos tipados estritos (`openapi.json`), consumidos no frontend por módulos `*Api.ts` tipados por fatia sobre `@/lib/api-client` e TanStack Query v5.
 - **Guardrails Determinísticos para IA:** O diretório `.ai/` fornece o arquivo `AGENTS.md` e regras arquiteturais para orientar LLMs, além de comandos unificados de verificação (`make verify`).
 - **Docker-First & DevContainers:** Sem problemas de "na minha máquina funciona". Todo o ambiente roda em paridade total via Docker Compose.
 
@@ -24,7 +24,7 @@ O **SoftForge** foi concebido do zero para permitir que desenvolvedores e **Agen
 ├── .devcontainer/          # Ambiente padronizado de desenvolvimento
 ├── apps/
 │   ├── api/                # Backend FastAPI + SQLAlchemy 2.0 Async + Alembic
-│   └── web/                # Frontend Vite + React + Tailwind + shadcn/ui + Orval
+│   └── web/                # Frontend Vite + React + Tailwind + Radix UI + Tabler Icons
 ├── tools/                  # Scripts de scaffolding e exportação de contratos
 ├── docker-compose.yml      # Orquestração local (PostgreSQL, API, Web)
 └── Makefile                # Atalhos operacionais

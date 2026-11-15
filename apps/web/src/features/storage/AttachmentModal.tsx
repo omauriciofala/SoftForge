@@ -7,30 +7,26 @@ import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   IconCheck,
+  IconClipboard,
   IconCopy,
+  IconCrop,
+  IconDeviceFloppy,
+  IconDownload,
+  IconFileSpreadsheet,
+  IconFileText,
   IconMaximize,
   IconMinimize,
+  IconPhoto,
+  IconRotate2,
+  IconRotateClockwise,
+  IconSearch,
+  IconTrash,
+  IconUpload,
+  IconUsers,
+  IconX,
+  IconZoomIn,
+  IconZoomOut,
 } from "@tabler/icons-react";
-import {
-  Check,
-  ClipboardPaste,
-  Copy,
-  Crop,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  Image as ImageIcon,
-  RotateCcw,
-  RotateCw,
-  Save,
-  Search,
-  Trash2,
-  Upload,
-  Users,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
 import {
   brDateToIso,
   formatFileAgentReference,
@@ -983,9 +979,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-muted/40 border-b border-border text-xs">
             <div className="flex items-center gap-2 truncate min-w-0">
               {isSpreadsheet ? (
-                <FileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <IconFileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : (
-                <ImageIcon className="h-4 w-4 text-primary shrink-0" />
+                <IconPhoto className="h-4 w-4 text-primary shrink-0" />
               )}
               <span className="font-medium text-foreground truncate">
                 {filename || "Novo Arquivo (Ctrl+V ou Arrastar e Soltar)"}
@@ -1014,7 +1010,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 {activeSheet && (
                   <>
                     <div className="relative flex items-center">
-                      <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
+                      <IconSearch className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 pointer-events-none" />
                       <input
                         type="text"
                         value={sheetSearchQuery}
@@ -1029,7 +1025,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           className="absolute right-1.5 text-muted-foreground hover:text-foreground"
                           title="Limpar filtro"
                         >
-                          <X className="h-3 w-3" />
+                          <IconX className="h-3 w-3" />
                         </button>
                       )}
                     </div>
@@ -1059,7 +1055,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background text-foreground hover:bg-muted text-xs font-medium transition-colors"
                     title="Baixar arquivo original"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    <IconDownload className="h-3.5 w-3.5" />
                     Baixar
                   </a>
                 )}
@@ -1087,7 +1083,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
                     title="Fechar modal"
                   >
-                    <X className="h-4 w-4" />
+                    <IconX className="h-4 w-4" />
                   </Button>
                 )}
               </div>
@@ -1112,7 +1108,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="h-7 px-2 text-foreground hover:bg-muted"
                       title="Diminuir Zoom (ou use o scroll do mouse)"
                     >
-                      <ZoomOut className="h-3.5 w-3.5" />
+                      <IconZoomOut className="h-3.5 w-3.5" />
                     </Button>
                     <button
                       type="button"
@@ -1133,7 +1129,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="h-7 px-2 text-foreground hover:bg-muted"
                       title="Aumentar Zoom (ou use o scroll do mouse)"
                     >
-                      <ZoomIn className="h-3.5 w-3.5" />
+                      <IconZoomIn className="h-3.5 w-3.5" />
                     </Button>
 
                     <div className="h-4 w-px bg-border mx-0.5" />
@@ -1146,7 +1142,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="h-7 px-2 text-foreground hover:bg-muted"
                       title="Girar 90° para a esquerda (-90°)"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <IconRotate2 className="h-3.5 w-3.5" />
                     </Button>
                     <Button
                       type="button"
@@ -1156,7 +1152,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       className="h-7 px-2.5 gap-1.5 text-xs text-foreground hover:bg-muted"
                       title="Girar 90° para a direita (+90°)"
                     >
-                      <RotateCw className="h-3.5 w-3.5" />
+                      <IconRotateClockwise className="h-3.5 w-3.5" />
                       <span>Girar</span>
                     </Button>
 
@@ -1172,7 +1168,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       }}
                       className="h-7 px-2.5 gap-1.5 border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 text-xs"
                     >
-                      <Crop className="h-3.5 w-3.5" />
+                      <IconCrop className="h-3.5 w-3.5" />
                       Recortar
                     </Button>
 
@@ -1185,7 +1181,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                         className="h-7 px-2 text-amber-600 dark:text-amber-300 hover:bg-muted gap-1 text-xs"
                         title="Cancelar edição e restaurar estado original (Tecla ESC)"
                       >
-                        <RotateCcw className="h-3.5 w-3.5" />
+                        <IconRotate2 className="h-3.5 w-3.5" />
                         Original
                       </Button>
                     )}
@@ -1214,7 +1210,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                         className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
                         title="Fechar modal"
                       >
-                        <X className="h-4 w-4" />
+                        <IconX className="h-4 w-4" />
                       </Button>
                     )}
                   </>
@@ -1226,7 +1222,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       onClick={handleConfirmCrop}
                       className="h-7 px-3 gap-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs"
                     >
-                      <Check className="h-3.5 w-3.5" />
+                      <IconCheck className="h-3.5 w-3.5" />
                       Aplicar
                     </Button>
                     <Button
@@ -1262,7 +1258,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               /* Dropzone Ctrl+V */
               <div className="w-full max-w-xl border-2 border-dashed border-border hover:border-primary/70 transition-colors rounded-xl p-8 text-center bg-card space-y-4 shadow-sm">
                 <div className="mx-auto w-14 h-14 rounded-full bg-primary/15 flex items-center justify-center text-primary">
-                  <ClipboardPaste className="h-7 w-7" />
+                  <IconClipboard className="h-7 w-7" />
                 </div>
                 <div className="space-y-1.5">
                   <h3 className="text-base font-semibold text-foreground">
@@ -1282,7 +1278,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     onClick={() => fileInputRef.current?.click()}
                     className="gap-2"
                   >
-                    <Upload className="h-4 w-4" />
+                    <IconUpload className="h-4 w-4" />
                     Selecionar
                   </Button>
                 </div>
@@ -1291,7 +1287,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               /* Preview Interativo de Planilhas (.xlsx, .xlsm, .ods, .xls) */
               spreadsheetLoading ? (
                 <div className="p-8 rounded-xl bg-card border border-border text-center space-y-3 max-w-md shadow-sm">
-                  <FileSpreadsheet className="h-12 w-12 text-emerald-600 dark:text-emerald-400 mx-auto animate-pulse" />
+                  <IconFileSpreadsheet className="h-12 w-12 text-emerald-600 dark:text-emerald-400 mx-auto animate-pulse" />
                   <p className="font-semibold text-sm text-foreground">
                     Carregando preview da planilha...
                   </p>
@@ -1382,7 +1378,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                                 : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground border border-border/60"
                             }`}
                           >
-                            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                            <IconFileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
                             <span>{sheet.name}</span>
                             <span className="font-mono text-[10px] opacity-75">
                               ({sheet.total_rows}×{sheet.total_cols})
@@ -1409,7 +1405,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 </div>
               ) : (
                 <div className="p-8 rounded-xl bg-card border border-border text-center space-y-3 max-w-lg shadow-sm">
-                  <FileSpreadsheet className="h-14 w-14 text-emerald-600 dark:text-emerald-400 mx-auto" />
+                  <IconFileSpreadsheet className="h-14 w-14 text-emerald-600 dark:text-emerald-400 mx-auto" />
                   <p className="font-semibold text-sm text-foreground break-all">{filename}</p>
                   {spreadsheetError.toLowerCase().includes("físico") ? (
                     <div className="space-y-1.5 text-xs">
@@ -1441,7 +1437,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       onClick={() => fileInputRef.current?.click()}
                       className="gap-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 text-xs"
                     >
-                      <Upload className="h-3.5 w-3.5" />
+                      <IconUpload className="h-3.5 w-3.5" />
                       {spreadsheetError.toLowerCase().includes("físico")
                         ? "Restaurar"
                         : "Selecionar"}
@@ -1455,7 +1451,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-muted text-foreground text-xs font-medium hover:bg-muted/80"
                         >
-                          <Download className="h-3.5 w-3.5" />
+                          <IconDownload className="h-3.5 w-3.5" />
                           Baixar
                         </a>
                       )}
@@ -1547,7 +1543,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             ) : (
               /* Card de Documento Não-Imagem */
               <div className="p-8 rounded-xl bg-card border border-border text-center space-y-3 max-w-md shadow-sm">
-                <FileText className="h-14 w-14 text-primary mx-auto" />
+                <IconFileText className="h-14 w-14 text-primary mx-auto" />
                 <p className="font-semibold text-sm text-foreground break-all">{filename}</p>
                 <p className="text-xs text-muted-foreground">
                   {currentContentType || "Documento binário"} •{" "}
@@ -1562,7 +1558,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90"
                   >
-                    <Download className="h-4 w-4" />
+                    <IconDownload className="h-4 w-4" />
                     Baixar
                   </a>
                 )}
@@ -1603,7 +1599,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 onClick={() => fileInputRef.current?.click()}
                 className="h-7 text-xs text-muted-foreground hover:text-foreground hover:bg-muted gap-1.5"
               >
-                <Upload className="h-3.5 w-3.5" />
+                <IconUpload className="h-3.5 w-3.5" />
                 Substituir
               </Button>
             </div>
@@ -1627,7 +1623,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               </p>
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
-              <X className="h-4 w-4" />
+              <IconX className="h-4 w-4" />
             </Button>
           </div>
 
@@ -1653,9 +1649,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     title="Copiar Código + Link + Caminho Absoluto no Servidor"
                   >
                     {copiedCode ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <IconCheck className="h-3.5 w-3.5 text-emerald-500" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5" />
+                      <IconCopy className="h-3.5 w-3.5" />
                     )}
                     {copiedCode ? "Copiado" : "Copiar"}
                   </Button>
@@ -1683,7 +1679,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <Users className="h-3.5 w-3.5 text-primary" />
+                      <IconUsers className="h-3.5 w-3.5 text-primary" />
                       <span>Pessoas Vinculadas ({personLinks.length})</span>
                     </div>
                     <span className="text-[10px] text-muted-foreground">Vínculo N:N bidirecional</span>
@@ -1750,7 +1746,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                                 className="text-muted-foreground hover:text-destructive p-0.5"
                                 title="Remover vínculo desta pessoa"
                               >
-                                <X className="h-3.5 w-3.5" />
+                                <IconX className="h-3.5 w-3.5" />
                               </button>
                             </div>
 
@@ -1844,7 +1840,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   className="h-8 text-xs gap-1.5 flex-1"
                   title="Copiar URL direta do arquivo"
                 >
-                  {copiedUrl ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedUrl ? <IconCheck className="h-3.5 w-3.5 text-emerald-500" /> : <IconCopy className="h-3.5 w-3.5" />}
                   {copiedUrl ? "Copiado" : "Link"}
                 </Button>
                 <Button
@@ -1854,7 +1850,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   onClick={handleDeleteCurrent}
                   className="h-8 text-xs text-destructive hover:bg-destructive/10 gap-1.5"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <IconTrash className="h-3.5 w-3.5" />
                   Excluir
                 </Button>
               </div>
@@ -1897,7 +1893,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 title="Salvar (Ctrl + S)"
                 className="w-full h-9 text-xs font-semibold gap-2"
               >
-                <Save className="h-3.5 w-3.5" />
+                <IconDeviceFloppy className="h-3.5 w-3.5" />
                 <span>{saving ? "Salvando..." : "Salvar"}</span>
               </Button>
             ) : (
@@ -1919,7 +1915,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   title="Salvar (Ctrl + S)"
                   className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
                 >
-                  <Save className="h-3.5 w-3.5" />
+                  <IconDeviceFloppy className="h-3.5 w-3.5" />
                   <span>{saving ? "Salvando..." : "Salvar"}</span>
                 </Button>
               </div>

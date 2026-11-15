@@ -5,7 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { Check, CheckCircle2, Copy, QrCode, Shield, Zap } from "lucide-react";
+import {
+  IconBolt,
+  IconCheck,
+  IconCircleCheck,
+  IconCopy,
+  IconQrcode,
+  IconShield,
+} from "@tabler/icons-react";
 
 interface Plan {
   id: string;
@@ -106,7 +113,7 @@ export const BillingView: React.FC = () => {
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle className="text-lg flex items-center gap-2 text-primary">
-                <QrCode className="h-5 w-5" />
+                <IconQrcode className="h-5 w-5" />
                 Pague com Pix Instantâneo
               </CardTitle>
               <Button variant="ghost" size="sm" onClick={() => setPixModalData(null)}>
@@ -127,7 +134,7 @@ export const BillingView: React.FC = () => {
                 />
               ) : (
                 <div className="text-center p-4">
-                  <QrCode className="w-16 h-16 text-primary mx-auto mb-2" />
+                  <IconQrcode className="w-16 h-16 text-primary mx-auto mb-2" />
                   <span className="text-[10px] text-muted-foreground">Pix Transparente SoftForge</span>
                 </div>
               )}
@@ -145,12 +152,12 @@ export const BillingView: React.FC = () => {
                   className="w-full font-mono text-xs bg-background border rounded px-3 py-2"
                 />
                 <Button onClick={copyPixCode} variant="outline" className="shrink-0 gap-1.5">
-                  {copied ? <Check className="h-4 w-4 text-green-500" /> : <Copy className="h-4 w-4" />}
+                  {copied ? <IconCheck className="h-4 w-4 text-green-500" /> : <IconCopy className="h-4 w-4" />}
                   {copied ? "Copiado!" : "Copiar"}
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                <Shield className="h-3.5 w-3.5 text-primary" />
+                <IconShield className="h-3.5 w-3.5 text-primary" />
                 Pagamento seguro e processado com baixa latência pelo gateway do framework.
               </p>
             </div>
@@ -200,19 +207,19 @@ export const BillingView: React.FC = () => {
                 <CardContent className="space-y-4">
                   <div className="space-y-2 border-t pt-4 text-xs">
                     <div className="flex items-center gap-2">
-                      <Check className="h-4 w-4 text-primary shrink-0" />
+                      <IconCheck className="h-4 w-4 text-primary shrink-0" />
                       <span>Até {plan.max_projects} Projetos simultâneos</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Check className="h-4 w-4 text-primary shrink-0" />
+                      <IconCheck className="h-4 w-4 text-primary shrink-0" />
                       <span>Até {plan.max_members} Membros na equipe</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Check className="h-4 w-4 text-primary shrink-0" />
+                      <IconCheck className="h-4 w-4 text-primary shrink-0" />
                       <span>Integração de Contratos OpenAPI 3.1</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Check className="h-4 w-4 text-primary shrink-0" />
+                      <IconCheck className="h-4 w-4 text-primary shrink-0" />
                       <span>Webhooks & Notificações WebSocket</span>
                     </div>
                   </div>
@@ -226,12 +233,12 @@ export const BillingView: React.FC = () => {
                   >
                     {isCurrent ? (
                       <>
-                        <CheckCircle2 className="h-4 w-4 text-primary" />
+                        <IconCircleCheck className="h-4 w-4 text-primary" />
                         Plano Atual
                       </>
                     ) : (
                       <>
-                        <Zap className="h-4 w-4" />
+                        <IconBolt className="h-4 w-4" />
                         Assinar via Pix
                       </>
                     )}

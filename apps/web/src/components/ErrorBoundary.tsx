@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { IconAlertTriangle, IconRotate2 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -37,7 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <Card className="border-destructive/40 bg-destructive/5 my-4">
           <CardHeader>
             <div className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" />
+              <IconAlertTriangle className="h-5 w-5" />
               <CardTitle className="text-lg">
                 {this.props.fallbackTitle || "Ocorreu um erro ao carregar este módulo"}
               </CardTitle>
@@ -53,7 +53,7 @@ export class ErrorBoundary extends Component<Props, State> {
               onClick={this.handleReset}
               className="gap-2 text-xs"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <IconRotate2 className="h-3.5 w-3.5" />
               Tentar Novamente
             </Button>
           </CardContent>
