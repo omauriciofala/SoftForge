@@ -8,7 +8,7 @@ import { DataTableCard } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { AlertTriangle, Check, Copy } from "lucide-react";
+import { IconAlertTriangle, IconCheck, IconCopy } from "@tabler/icons-react";
 
 interface ApiKeyItem {
   id: string;
@@ -126,7 +126,7 @@ export const ApiKeysView: React.FC = () => {
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base flex items-center gap-2 text-yellow-700 dark:text-yellow-400">
-                <AlertTriangle className="h-5 w-5" />
+                <IconAlertTriangle className="h-5 w-5" />
                 Guarde sua Chave de API Agora
               </CardTitle>
               <Button variant="ghost" size="sm" onClick={() => setCreatedKeyData(null)}>
@@ -146,7 +146,7 @@ export const ApiKeysView: React.FC = () => {
                 className="w-full font-mono text-xs bg-background border rounded px-3 py-2 select-all"
               />
               <Button onClick={copyRawKey} variant="default" className="shrink-0 gap-1.5">
-                {copied ? <Check className="h-4 w-4 text-green-300" /> : <Copy className="h-4 w-4" />}
+                {copied ? <IconCheck className="h-4 w-4 text-green-300" /> : <IconCopy className="h-4 w-4" />}
                 {copied ? "Copiado!" : "Copiar Chave"}
               </Button>
             </div>

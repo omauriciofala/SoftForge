@@ -4,7 +4,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
-import { Check, CheckCheck, Filter, Radio, Sparkles } from "lucide-react";
+import {
+  IconBroadcast,
+  IconCheck,
+  IconChecks,
+  IconFilter,
+  IconSparkles,
+} from "@tabler/icons-react";
 
 interface NotificationItem {
   id: string;
@@ -90,13 +96,13 @@ export const NotificationsView: React.FC = () => {
               onClick={() => setUnreadOnly(!unreadOnly)}
               className="gap-1.5 h-8 text-xs"
             >
-              <Filter className="h-4 w-4" />
+              <IconFilter className="h-4 w-4" />
               {unreadOnly ? "Mostrando Apenas Não Lidas" : "Todas as Notificações"}
             </Button>
 
             {unreadCount > 0 && (
               <Button size="sm" onClick={handleMarkAllRead} className="gap-1.5 h-8 text-xs">
-                <CheckCheck className="h-4 w-4" />
+                <IconChecks className="h-4 w-4" />
                 Marcar Todas como Lidas
               </Button>
             )}
@@ -105,7 +111,7 @@ export const NotificationsView: React.FC = () => {
       />
 
       <div className="flex items-center gap-2 bg-muted/40 p-3 rounded-lg border text-xs text-muted-foreground">
-        <Radio className="h-4 w-4 text-green-500 animate-pulse" />
+        <IconBroadcast className="h-4 w-4 text-green-500 animate-pulse" />
         <span>
           Canal WebSocket ativo em <code>/api/v1/notifications/ws</code> com suporte multitela e reconexão automática.
         </span>
@@ -118,7 +124,7 @@ export const NotificationsView: React.FC = () => {
       ) : notifications.length === 0 ? (
         <Card className="text-center py-12 border-dashed">
           <CardContent className="space-y-2">
-            <Sparkles className="h-10 w-10 text-muted-foreground mx-auto" />
+            <IconSparkles className="h-10 w-10 text-muted-foreground mx-auto" />
             <p className="text-sm font-medium text-muted-foreground">
               Você não tem notificações {unreadOnly ? "não lidas" : ""}.
             </p>
@@ -154,7 +160,7 @@ export const NotificationsView: React.FC = () => {
                     className="h-8 text-xs shrink-0 gap-1 text-primary hover:text-primary"
                     onClick={() => handleMarkRead(item.id)}
                   >
-                    <Check className="h-3.5 w-3.5" />
+                    <IconCheck className="h-3.5 w-3.5" />
                     Lida
                   </Button>
                 )}

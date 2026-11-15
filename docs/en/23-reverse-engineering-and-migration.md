@@ -36,7 +36,7 @@ graph TD
 - Every user interface in SoftForge is built from scratch in `apps/web/src/features/<slice>/` using:
   - Official UI primitives in `apps/web/src/components/ui/` (Radix UI / Shadcn).
   - Tailwind CSS v3 utility classes and active theme tokens.
-  - Icons from `lucide-react`.
+  - Icons from `@tabler/icons-react`.
   - Standardized HTTP client (`@/lib/api-client`).
 
 ---

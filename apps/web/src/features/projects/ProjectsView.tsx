@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { Sparkles } from "lucide-react";
+import { IconSparkles } from "@tabler/icons-react";
 
 interface Task {
   id: string;
@@ -165,7 +165,7 @@ export const ProjectsView: React.FC = () => {
       ) : projects.length === 0 ? (
         <Card className="text-center py-12 border-dashed">
           <CardContent className="space-y-3">
-            <Sparkles className="h-10 w-10 text-muted-foreground mx-auto" />
+            <IconSparkles className="h-10 w-10 text-muted-foreground mx-auto" />
             <p className="text-sm font-medium text-muted-foreground">
               Nenhum projeto cadastrado neste workspace ainda.
             </p>

@@ -22,7 +22,7 @@ Este diretório (`staging/`) é a **área isolada de quarentena** para hospedar 
    - **Design System Frontend:** Toda a interface deve ser desenvolvida do zero em `apps/web/src/features/<fatia>/` utilizando **exclusivamente**:
      - Componentes base do SoftForge em `apps/web/src/components/ui/` (Radix UI / Shadcn).
      - Classes utilitárias do Tailwind CSS v3 e tokens semânticos do tema (`bg-background`, `text-foreground`, `border-border`).
-     - Ícones do `lucide-react`.
+     - Ícones do `@tabler/icons-react`.
      - Cliente de API padronizado (`@/lib/api-client`).
    - **Proibição Absoluta de Copiar/Colar UI Externa:** NUNCA traga folhas de estilo legadas (CSS, SCSS, Less), bibliotecas de terceiros (Bootstrap, Ant Design, MUI, Materialize, Bulma) ou scripts jQuery/Vanilla legados.
 

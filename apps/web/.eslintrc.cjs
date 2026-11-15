@@ -6,7 +6,7 @@ module.exports = {
     "plugin:@typescript-eslint/recommended",
     "plugin:react-hooks/recommended",
   ],
-  ignorePatterns: ["dist", "node_modules", ".eslintrc.cjs", "src/api/generated"],
+  ignorePatterns: ["dist", "node_modules", ".eslintrc.cjs"],
   parser: "@typescript-eslint/parser",
   rules: {
     "@typescript-eslint/no-explicit-any": "off",

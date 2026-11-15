@@ -75,7 +75,6 @@ Thumbs.db
 
 # Generated Specs & Local artifacts
 apps/api/openapi.json
-apps/web/src/api/generated/
 docs/.vitepress/cache
 docs/.vitepress/preview-dist/
 uploads/

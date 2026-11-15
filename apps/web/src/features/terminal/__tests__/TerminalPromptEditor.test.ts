@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
+import { resolveSliceSettings } from "@/features/settings-registry";
 import {
   compactPromptForTokenEconomy,
   estimatePromptTokens,
 } from "../TerminalView";
+
+describe("Terminal — SliceSettingsContribution autodiscovery", () => {
+  it("resolve presets e bloco informativo de terminal_agy", () => {
+    const agy = resolveSliceSettings("terminal_agy");
+    expect(agy.paramPresets.map((p) => p.key)).toEqual([
+      "default_cwd",
+      "skip_permissions",
+    ]);
+    expect(agy.topBlockRenderers).toHaveLength(1);
+  });
+});
 
 describe("Editor de Prompt — Curadoria e Economia de Tokens", () => {
   it("retorna 0 tokens para prompt vazio ou apenas espaços", () => {
