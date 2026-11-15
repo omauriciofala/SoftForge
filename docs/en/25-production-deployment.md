@@ -25,7 +25,7 @@ flowchart LR
 | `deploy/caddy/Caddyfile` | Routing: `/api/*` → API, everything else → SPA |
 | `.env.prod.example` | Secrets template. The real `.env.prod` is **never** committed |
 | `apps/api/Dockerfile` | Multi-stage: `dev` (reload) and `prod` (no dev deps, non-root user, healthcheck) |
-| `apps/web/Dockerfile` | Exports OpenAPI → Orval codegen → Vite build → Caddy image |
+| `apps/web/Dockerfile` | Runs `tsc` typecheck → Vite build → static Caddy image |
 
 ---
 

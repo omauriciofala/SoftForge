@@ -1,4 +1,4 @@
-.PHONY: help up down restart logs build migrate export-spec codegen test-api test-web test lint typecheck verify scaffold docs build-docs
+.PHONY: help up down restart logs build migrate export-spec test-api test-web test lint typecheck verify scaffold docs build-docs
 
 help: ## Exibe a lista de comandos disponíveis
 	@echo "SoftForge — AI-Native Framework"
@@ -24,9 +24,6 @@ migrate: ## Executa as migrações do Alembic no backend
 
 export-spec: ## Exporta openapi.json a frio da API
 	docker compose exec api python -m tools.scripts.export_openapi
-
-codegen: export-spec ## Gera hooks e tipos no frontend a partir do openapi.json
-	cd apps/web && npm run codegen
 
 test-api: ## Roda os testes unitários e de integração do backend
 	docker compose exec api pytest -v

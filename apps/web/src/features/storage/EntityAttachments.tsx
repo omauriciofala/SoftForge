@@ -3,7 +3,13 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { FileText, Image as ImageIcon, Paperclip, Plus, Trash2 } from "lucide-react";
+import {
+  IconFileText,
+  IconPaperclip,
+  IconPhoto,
+  IconPlus,
+  IconTrash,
+} from "@tabler/icons-react";
 import { AttachmentModal } from "./AttachmentModal";
 import {
   formatFileSize,
@@ -84,7 +90,7 @@ export const EntityAttachments: React.FC<EntityAttachmentsProps> = ({
     <div className="space-y-3 rounded-lg border border-border bg-card/50 p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Paperclip className="h-4 w-4 text-primary" />
+          <IconPaperclip className="h-4 w-4 text-primary" />
           <span className="text-xs font-bold uppercase tracking-wider text-foreground">
             {title}
           </span>
@@ -103,7 +109,7 @@ export const EntityAttachments: React.FC<EntityAttachmentsProps> = ({
           }}
           className="h-7 text-xs gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <IconPlus className="h-3.5 w-3.5" />
           Anexar (Ctrl+V)
         </Button>
       </div>
@@ -149,7 +155,7 @@ export const EntityAttachments: React.FC<EntityAttachmentsProps> = ({
                       className="h-full w-full object-cover group-hover:scale-105 transition-transform"
                     />
                   ) : (
-                    <FileText className="h-8 w-8 text-muted-foreground" />
+                    <IconFileText className="h-8 w-8 text-muted-foreground" />
                   )}
                   <button
                     type="button"
@@ -157,15 +163,15 @@ export const EntityAttachments: React.FC<EntityAttachmentsProps> = ({
                     className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1.5 right-1.5 h-6 w-6 rounded bg-black/70 text-red-400 hover:text-red-300 flex items-center justify-center"
                     title="Excluir anexo"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <IconTrash className="h-3.5 w-3.5" />
                   </button>
                 </div>
                 <div className="p-2 space-y-0.5">
                   <div className="flex items-center gap-1 text-[11px] font-semibold truncate">
                     {isImg ? (
-                      <ImageIcon className="h-3 w-3 text-primary shrink-0" />
+                      <IconPhoto className="h-3 w-3 text-primary shrink-0" />
                     ) : (
-                      <FileText className="h-3 w-3 text-orange-500 shrink-0" />
+                      <IconFileText className="h-3 w-3 text-orange-500 shrink-0" />
                     )}
                     <span className="truncate">{file.filename}</span>
                   </div>

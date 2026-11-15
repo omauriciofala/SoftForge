@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
-import { Bell, CheckCheck, Sparkles } from "lucide-react";
+import { IconBell, IconChecks, IconSparkles } from "@tabler/icons-react";
 
 interface NotificationItem {
   id: string;
@@ -131,7 +131,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         className={`relative h-8 w-8 p-0 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground ${triggerClassName}`}
         title={isConnected ? "WebSocket Ativo (Tempo Real)" : "Notificações"}
       >
-        <Bell className="h-4 w-4 text-current" />
+        <IconBell className="h-4 w-4 text-current" />
         {unreadCount > 0 && (
           <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow">
             {unreadCount > 9 ? "9+" : unreadCount}
@@ -156,7 +156,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                 onClick={handleMarkAllRead}
                 className="h-6 text-[11px] px-1.5 gap-1 text-muted-foreground hover:text-foreground"
               >
-                <CheckCheck className="h-3 w-3" />
+                <IconChecks className="h-3 w-3" />
                 Marcar lidas
               </Button>
             )}
@@ -165,7 +165,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
           <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
             {recentNotifications.length === 0 ? (
               <div className="py-6 text-center text-xs text-muted-foreground space-y-1">
-                <Sparkles className="h-6 w-6 text-muted-foreground mx-auto" />
+                <IconSparkles className="h-6 w-6 text-muted-foreground mx-auto" />
                 <p>Nenhuma notificação recente.</p>
               </div>
             ) : (

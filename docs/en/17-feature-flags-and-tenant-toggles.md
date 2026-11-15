@@ -108,15 +108,21 @@ If the workspace lacks this active feature, the API immediately responds:
 Fetch consolidated flags upon workspace selection or dashboard load:
 
 ```typescript
-import { useEvaluateWorkspaceFeatures } from "@/api/generated/featureFlagsToggles";
+import { useQuery } from "@tanstack/react-query";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 export function DashboardBanner({ workspaceId }: { workspaceId: string }) {
-  const { data } = useEvaluateWorkspaceFeatures(workspaceId);
+  const { data } = useQuery({
+    queryKey: ["feature-flags", workspaceId],
+    queryFn: async () =>
+      (await AXIOS_INSTANCE.get<{ flags: Record<string, boolean> }>(`/api/v1/workspaces/${workspaceId}/features/evaluate`)).data,
+    enabled: Boolean(workspaceId),
+  });
 
   if (!data?.flags?.["beta_dashboard"]) {
     return null; // Conditionally render based on active toggle
   }
 
-  return <div className="p-4 bg-primary/10 rounded-lg">🚀 Welcome to Beta Features!</div>;
+  return <div className="p-4 bg-primary/10 rounded-lg">Welcome to Beta Features!</div>;
 }
 ```
