@@ -92,7 +92,7 @@ Mapeamento das rotas antigas para contratos Pydantic v2 e endpoints FastAPI.
 ## 7. Jornada do Usuário & Interface (Design System SoftForge)
 
 > ⚠️ **ATENÇÃO:** NUNCA copie HTML, CSS, Bootstrap, Materialize ou arquivos de estilo do sistema legado.  
-> A UI no SoftForge deve ser 100% nativa em React + Tailwind CSS + componentes de `@/components/ui/` + ícones `@tabler/icons-react` (ou `lucide-react`).
+> A UI no SoftForge deve ser 100% nativa em React + Tailwind CSS + componentes de `@/components/ui/` + ícones `@tabler/icons-react`.
 
 ### Telas a Criar em `apps/web/src/features/{TARGET_SLICE}/`:
 - [ ] **Visão Principal (`{TARGET_SLICE_PASCAL}View.tsx`):**
