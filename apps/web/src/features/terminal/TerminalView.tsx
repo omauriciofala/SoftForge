@@ -35,7 +35,6 @@ import { ListingFilters, type FilterShortcutTab } from "@/components/ui/listing-
 import { ListingHeader } from "@/components/ui/listing-header";
 import { Modal } from "@/components/ui/modal";
 import {
-  getDefaultTerminalCwd,
   SliceSettingsDrawer,
   type WorkspaceSliceSettingsData,
 } from "@/components/ui/slice-settings-drawer";
@@ -45,6 +44,7 @@ import { parseAppRouteSegments, type FeatureMetadata } from "@/features/registry
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { getDefaultTerminalCwd } from "./settings";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "terminal",

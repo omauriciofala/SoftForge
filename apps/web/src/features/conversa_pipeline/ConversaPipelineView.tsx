@@ -15,16 +15,16 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import type { WorkspaceSliceSettingsData } from "@/components/ui/slice-settings-drawer";
+import type { FeatureMetadata } from "@/features/registry";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   DEFAULT_LOSS_REASONS,
   DEFAULT_PIPELINE_SOURCES,
   DEFAULT_PIPELINE_STAGES,
   type PipelineStageConfigItem,
   type SimpleCatalogOption,
-  type WorkspaceSliceSettingsData,
-} from "@/components/ui/slice-settings-drawer";
-import type { FeatureMetadata } from "@/features/registry";
-import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+} from "./settings";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "conversa_pipeline",
