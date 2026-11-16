@@ -4,19 +4,31 @@
 
 ---
 
-## 1. Visão Geral do App `Arquivos` (`/app/arquivos/*`)
+## 1. Visão Geral do App `Arquivos` (`/arq/*`)
 
-A fatia `storage` (`apps/api/src/slices/storage/` e `apps/web/src/features/storage/`) atua em duas frentes complementares no SoftForge:
-1. **App Dedicado `Arquivos` (`/app/arquivos/*` no `AppLauncher`):** Gerenciador completo de documentos e mídias inspirado no **FileBrowser Quantum** e no **Obsidian**, com protagonismo para o espaço privado do usuário (**`Meus Arquivos`**) e pastas compartilhadas da equipe (**`Compartilhados`**).
-2. **Hub Polimórfico de Anexos (`<EntityAttachments />`):** Central unificada consumida por qualquer módulo (`projects`, `dev_tasks`, `tickets`, `suprimentos`, `financas`, `whatsapp`, `knowledge`) sem duplicar tabelas de upload.
+A fatia `storage` (`apps/api/src/slices/storage/` e `apps/web/src/features/storage/`) atua como o **Hub Único Físico e Lógico de Arquivos e Mídias** do SoftForge (`ADR-0008`):
+1. **App Dedicado `Arquivos` (`/arq/*` no `AppLauncher`):** Gerenciador completo de documentos e mídias inspirado no **FileBrowser Quantum** e no **Obsidian**, com protagonismo para o espaço privado do usuário (**`Meus Arquivos`**), pastas compartilhadas da equipe (**`Compartilhados`**) e árvore automática de **Anexos de Módulos (`/arq/modulos`)**.
+2. **Hub Polimórfico Multi-Origem (`storage_file_module_links` + `<EntityAttachments />`):** Central unificada consumida por `Conversa`/`WhatsApp`, `Tickets`, `Suprimentos`, `Finanças`, `Pessoas`, `Projetos`, `Agêntico › Tarefas` e `Conhecimento` sem duplicar tabelas de upload nem pastas paralelas em `/var/repo/`.
 
 ### Navegação Principal do App `Arquivos`
-1. **Início (`/app/arquivos/inicio`):** Painel de boas-vindas com barra **"Novos Arquivos & Criação Rápida"** (apontando por padrão para `Meus Arquivos` ou qualquer pasta escolhida), card em destaque **"Meus Arquivos"** (acesso direto às pastas pessoais e arquivos pessoais recentes), 4 cards de resumo de armazenamento por escopo e listagem **"Arquivos Recentes & Novos no Workspace"** com filtro por tipo de mídia.
-2. **Meus Arquivos (`/app/arquivos/meus-arquivos`):** Espaço 100% privado do usuário logado (`visibility = "private"`) com sub-sidebar estilo Obsidian exibindo a árvore hierárquica de pastas/subpastas pessoais.
-3. **Compartilhados (`/app/arquivos/compartilhados`):** Diretórios e arquivos compartilhados no workspace (`visibility = "workspace"`) com controle granular de permissões ACL (`viewer`, `editor`, `manager`) por pasta.
-4. **Anexos de Módulos (`/app/arquivos/modulos`):** Visão consolidada dos arquivos anexados a tarefas, projetos, chamados e operações de módulos.
-5. **Links Externos (`/app/arquivos/links`):** Gestão de links públicos temporários (`/s/{token}`) com expiração, limite de downloads e revogação imediata.
-6. **Lixeira (`/app/arquivos/lixeira`):** Arquivos movidos para exclusão lógica (`is_trashed = true`) com restauração em 1 clique ou exclusão permanente.
+1. **Início (`/arq/inicio`):** Painel de boas-vindas com barra **"Novos Arquivos & Criação Rápida"** (apontando por padrão para `Meus Arquivos` ou qualquer pasta escolhida), card em destaque **"Meus Arquivos"**, 4 cards de resumo de armazenamento por escopo e listagem **"Arquivos Recentes & Novos no Workspace"** (incluindo mídias baixadas/enviadas no `Conversa`).
+2. **Meus Arquivos (`/arq/meus-arquivos`):** Espaço 100% privado do usuário logado (`visibility = "private"`) com sub-sidebar estilo Obsidian exibindo a árvore hierárquica de pastas/subpastas pessoais.
+3. **Compartilhados (`/arq/compartilhados`):** Diretórios e arquivos compartilhados no workspace (`visibility = "workspace"`) com controle granular de permissões ACL (`viewer`, `editor`, `manager`) por pasta.
+4. **Anexos de Módulos (`/arq/modulos`):** Árvore automática de todos os Módulos Instalados no workspace (mesmo com `0` anexos na raiz), com subpastas automáticas no **Conversa** (`Conversas 1:1 › <Contato>` e `Grupos › <Grupo>`), filtro por contexto (`context_group` e `context_id`) e rastreabilidade bidirecional (`target_route`).
+5. **Links Externos (`/arq/links`):** Gestão de links públicos temporários (`/s/{token}`) com expiração, limite de downloads e revogação imediata.
+6. **Lixeira (`/arq/lixeira`):** Arquivos movidos para exclusão lógica (`is_trashed = true`) com restauração em 1 clique ou exclusão permanente.
+
+---
+
+## 1.1 Anexos de Módulos (`/arq/modulos`) & Deduplicação SHA-256 Multi-Origem (`ADR-0008`)
+
+- **Tabela Core `storage_file_module_links` (*Deletion Test* 100% preservado):** Cada ocorrência de um arquivo em um módulo ou conversa grava um vínculo (`module_key`, `context_group`, `context_id`, `context_label`, `target_route`, `external_ref`, `sender_name`, `caption`, `occurred_at`) sem chaves estrangeiras SQL rígidas para fatias opcionais.
+- **Deduplicação SHA-256 Intra-Workspace:** Quando a mesma imagem, PDF, vídeo, áudio ou figurinha é encaminhada em múltiplas conversas 1:1 ou grupos do mesmo Workspace, o motor `module_hub.py` reaproveita o mesmo `StoredFile` (`ARQ-XXXX`) e um único arquivo físico em `/var/repo/<dominio>/uploads/ws/<slug>/<mod_slug>/...`, registrando todas as origens em `module_links`.
+- **Organização Livre sem Perder Vínculo:** Mover um anexo de módulo para qualquer pasta de `Compartilhados` preserva seus registros em `storage_file_module_links` — o arquivo continua visível no registro original, na conversa e em `/arq/modulos`.
+- **Rastreabilidade Bidirecional (`Conversa` ↔ `Arquivos` ↔ `Pessoas`):**
+  - Mídias do WhatsApp/Conversa vinculam automaticamente a `Pessoa` correspondente (`/pes`) por `whatsapp_contact_id` ou telefone celular/WhatsApp.
+  - O modal de detalhes (`AttachmentModal`) exibe todas as **Origens nos Módulos** com botão **"Abrir na Conversa"** (`/crm/inbox?thread=<id>` ou `/crm/grupos?group=<id>`).
+  - Dentro do `Conversa`, cada bolha de mídia exibe o código `ARQ-XXXX` para abrir o estúdio completo (zoom, rotação, recorte WebP, vínculos) e o compositor oferece `StorageFilePickerModal` (**"Escolher de Arquivos"**) para enviar documentos/imagens do repositório sem novo upload.
 
 ---
 

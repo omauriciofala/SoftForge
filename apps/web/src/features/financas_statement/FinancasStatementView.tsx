@@ -8,6 +8,7 @@ import {
   IconChevronRight,
   IconFileSpreadsheet,
   IconHelpCircle,
+  IconPaperclip,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -15,7 +16,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -23,7 +24,9 @@ import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingHeader } from "@/components/ui/page-header";
+import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export { FEATURE_META } from "./meta";
@@ -108,6 +111,7 @@ export const FinancasStatementView: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [payload, setPayload] = useState<any | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [attachmentRow, setAttachmentRow] = useState<any | null>(null);
 
   // Popovers de Período e Mais Filtros
   const [showPeriodDropdown, setShowPeriodDropdown] = useState(false);
@@ -1146,6 +1150,13 @@ export const FinancasStatementView: React.FC = () => {
                       <td className="px-4 py-3 text-right">
                         <ActionMenu align="right" title="Ações da Movimentação">
                           <ActionMenuItem
+                            icon={<IconPaperclip className="h-4 w-4" />}
+                            onClick={() => setAttachmentRow(r)}
+                          >
+                            Comprovantes & Anexos
+                          </ActionMenuItem>
+                          <ActionMenuDivider />
+                          <ActionMenuItem
                             icon={<IconTrash className="h-4 w-4" />}
                             variant="danger"
                             onClick={() => handleReverseSettlement(r.settlement_id)}
@@ -1162,6 +1173,31 @@ export const FinancasStatementView: React.FC = () => {
           </div>
         )}
       </DataTableCard>
+
+      <Modal
+        open={Boolean(attachmentRow)}
+        onClose={() => setAttachmentRow(null)}
+        size="lg"
+        closeOnBackdrop
+        title={
+          attachmentRow
+            ? `Comprovantes & Anexos — ${attachmentRow.code || attachmentRow.description}`
+            : "Comprovantes da Movimentação"
+        }
+        subtitle="Recibos, notas e comprovantes vinculados ao lançamento."
+      >
+        {attachmentRow && (
+          <EntityAttachments
+            entityType="financas"
+            entityId={String(attachmentRow.entry_id || attachmentRow.settlement_id)}
+            entityLabel={`${attachmentRow.code ? `${attachmentRow.code} — ` : ""}${attachmentRow.description}`}
+            contextGroup="lancamentos"
+            targetRoute="/fin/extrato"
+            defaultCategory="comprovante"
+            title="Comprovantes, Recibos e Documentos da Movimentação"
+          />
+        )}
+      </Modal>
     </div>
   );
 };

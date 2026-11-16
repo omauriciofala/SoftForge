@@ -59,6 +59,27 @@ class StorageFilePersonsReplaceRequest(BaseModel):
     links: list[StorageFilePersonLinkInput] = Field(default_factory=list)
 
 
+class StorageFileModuleLinkResponse(BaseModel):
+    """Representação de uma origem/ocorrência de módulo vinculada a um arquivo (ADR-0008)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    file_id: uuid.UUID
+    module_key: str
+    module_label: str = ""
+    context_group: str = "entity"
+    context_group_label: str = ""
+    context_id: str = ""
+    context_label: str | None = None
+    target_route: str | None = None
+    external_ref: str | None = None
+    sender_name: str | None = None
+    caption: str | None = None
+    occurred_at: datetime | None = None
+    created_at: datetime | None = None
+
+
 class StoredFileResponse(BaseModel):
     """Schema de metadados, vínculo polimórfico e URLs de um arquivo ou mídia armazenado."""
 
@@ -96,6 +117,10 @@ class StoredFileResponse(BaseModel):
     linked_persons: list[StorageFilePersonLinkResponse] = Field(
         default_factory=list,
         description="Lista de Pessoas vinculadas a este documento (N:N enriquecido)",
+    )
+    module_links: list[StorageFileModuleLinkResponse] = Field(
+        default_factory=list,
+        description="Lista de origens/ocorrências nos módulos de negócio (Conversa 1:1, Grupos, Tickets, Suprimentos, etc.)",
     )
 
     download_url: str = Field(description="URL para download ou streaming do arquivo")
@@ -198,11 +223,32 @@ class StorageBreadcrumbItem(BaseModel):
     scope: str
 
 
+class StorageModuleContextItem(BaseModel):
+    context_group: str
+    context_group_label: str
+    context_id: str
+    context_label: str
+    target_route: str | None = None
+    files_count: int = 0
+    total_bytes: int = 0
+    last_activity_at: datetime | None = None
+
+
+class StorageModuleGroupSummary(BaseModel):
+    context_group: str
+    context_group_label: str
+    files_count: int = 0
+    total_bytes: int = 0
+    items: list[StorageModuleContextItem] = Field(default_factory=list)
+
+
 class StorageModuleBucketSummary(BaseModel):
     module_key: str
+    module_slug: str = ""
     module_label: str
     files_count: int
     total_bytes: int
+    groups: list[StorageModuleGroupSummary] = Field(default_factory=list)
 
 
 class StorageExplorerStats(BaseModel):

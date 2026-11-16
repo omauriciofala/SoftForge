@@ -57,6 +57,9 @@ flowchart LR
   * Envio e recebimento de mídias (fotos, vídeos, áudios PTT nativos e documentos).
   * Fallbacks resilientes e compatibilidade com mock para testes.
   * Processador de eventos de webhook para atualização automática de status e mensagens recebidas.
+* **`media_storage_bridge.py` (`ADR-0008` — Unificação de Mídias em `Arquivos`):**
+  * Toda mídia recebida ou enviada no WhatsApp/Conversa (`image`, `document`, `video`, `audio`/PTT `.ogg` e `sticker` `.webp`) é ingerida diretamente em `stored_files` (`/var/repo/<dominio>/uploads/ws/<slug>/crm/...`) com código curto `ARQ-XXXX`, hash `checksum_sha256` (deduplicando encaminhamentos idênticos no workspace via `storage_file_module_links`), miniatura WebP, vínculo automático com `Pessoas` (`/pes`) e remoção imediata do arquivo temporário do sidecar Go.
+  * Suporta envio de arquivos já catalogados em `Arquivos` via `stored_file_id` (`StorageFilePickerModal`), compatibilidade retroativa na rota `/api/v1/whatsapp/media/{instance_id}/{filename}`, sinalização discreta `media_deleted` quando um arquivo é excluído permanentemente em `Arquivos` e migração histórica idempotente via `python tools/scripts/backfill_whatsapp_media_to_storage.py --cleanup-gateway-files`.
 * **`router.py`:**
   * Endpoints RESTful protegidos por RBAC (`require_workspace_role`).
 

@@ -30,6 +30,23 @@ export const PERSON_DOCUMENT_ROLE_OPTIONS: Array<{ value: string; label: string 
   { value: "Outro", label: "Outro Vínculo" },
 ];
 
+export interface StorageFileModuleLinkItem {
+  id: string;
+  file_id: string;
+  module_key: string;
+  module_label: string;
+  context_group: string;
+  context_group_label: string;
+  context_id: string;
+  context_label?: string | null;
+  target_route?: string | null;
+  external_ref?: string | null;
+  sender_name?: string | null;
+  caption?: string | null;
+  occurred_at?: string | null;
+  created_at?: string | null;
+}
+
 export interface StoredFileItem {
   id: string;
   code?: string;
@@ -49,6 +66,7 @@ export interface StoredFileItem {
   description?: string | null;
   tags: string[];
   linked_persons?: StorageFilePersonLinkItem[];
+  module_links?: StorageFileModuleLinkItem[];
   metadata_json: Record<string, unknown>;
   checksum_sha256?: string | null;
   width?: number | null;
@@ -133,11 +151,32 @@ export interface StorageFolderTreeNode {
   subfolders_count: number;
 }
 
+export interface StorageModuleContextItem {
+  context_group: string;
+  context_group_label: string;
+  context_id: string;
+  context_label: string;
+  target_route?: string | null;
+  files_count: number;
+  total_bytes: number;
+  last_activity_at?: string | null;
+}
+
+export interface StorageModuleGroupSummary {
+  context_group: string;
+  context_group_label: string;
+  files_count: number;
+  total_bytes: number;
+  items: StorageModuleContextItem[];
+}
+
 export interface StorageModuleBucketSummary {
   module_key: string;
+  module_slug?: string;
   module_label: string;
   files_count: number;
   total_bytes: number;
+  groups?: StorageModuleGroupSummary[];
 }
 
 export interface StorageExplorerStats {
@@ -307,11 +346,35 @@ export function formatFileAgentReference(file: FileAgentReferenceInput): string 
 
 export function withAuthMediaUrl(url?: string | null): string {
   if (!url) return "";
-  if (typeof window === "undefined") return url;
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) {
+    return "";
+  }
+  if (lower.startsWith("data:") || lower.startsWith("blob:")) {
+    return trimmed;
+  }
+  if (typeof window === "undefined") return trimmed;
+
+  let isLocalApi = trimmed.startsWith("/api/") && !trimmed.startsWith("//");
+  if (!isLocalApi && (lower.startsWith("http://") || lower.startsWith("https://"))) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.origin === window.location.origin && parsed.pathname.startsWith("/api/")) {
+        isLocalApi = true;
+      }
+    } catch {
+      return trimmed;
+    }
+  }
+  if (!isLocalApi || trimmed.includes("token=")) {
+    return trimmed;
+  }
   const token = window.localStorage.getItem("softforge_access_token");
-  if (!token) return url;
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}token=${encodeURIComponent(token)}`;
+  if (!token) return trimmed;
+  const separator = trimmed.includes("?") ? "&" : "?";
+  return `${trimmed}${separator}token=${encodeURIComponent(token)}`;
 }
 
 export function formatFileSize(bytes: number): string {

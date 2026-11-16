@@ -1,0 +1,572 @@
+"""Ponte canônica de ingestão e resolução de mídias do WhatsApp / Conversa no Hub Único de Arquivos (`stored_files` — ADR-0008)."""
+
+from __future__ import annotations
+
+import base64
+import logging
+import mimetypes
+import os
+import re
+import urllib.parse
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.config import settings
+from src.core.errors import ForbiddenException
+from src.slices.auth.models import User
+from src.slices.storage.folders_acl import resolve_folder_permissions
+from src.slices.storage.models import StorageFileModuleLink, StorageFolder, StoredFile
+from src.slices.storage.service import (
+    build_download_url,
+    ensure_additive_person_links,
+    ensure_file_module_link,
+    format_file_code,
+    get_stored_file,
+    ingest_or_link_module_file,
+    read_bytes,
+    resolve_matching_person_ids,
+    sanitize_filename,
+)
+from src.slices.workspaces.models import WorkspaceMember
+
+logger = logging.getLogger(__name__)
+
+_STORAGE_DOWNLOAD_UUID_RE = re.compile(
+    r"/api/v1/storage/files/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/download"
+)
+
+
+def extract_stored_file_id_from_url(media_url: str | None) -> uuid.UUID | None:
+    """Extrai o `UUID` de `StoredFile` quando `media_url` aponta para `/api/v1/storage/files/{id}/download`."""
+    if not media_url:
+        return None
+    m = _STORAGE_DOWNLOAD_UUID_RE.search(media_url)
+    if not m:
+        return None
+    try:
+        return uuid.UUID(m.group(1))
+    except ValueError:
+        return None
+
+
+def decode_base64_media_payload(raw_b64: str | None) -> tuple[bytes | None, str | None]:
+    """Decodifica payload `base64` puro ou `data:<mime>;base64,...`."""
+    if not raw_b64 or not raw_b64.strip():
+        return None, None
+    txt = raw_b64.strip()
+    detected_mime: str | None = None
+    if txt.startswith("data:") and "," in txt:
+        header, txt = txt.split(",", 1)
+        mime_part = header[5:].split(";")[0].strip()
+        if mime_part:
+            detected_mime = mime_part
+    try:
+        raw = base64.b64decode(txt, validate=False)
+        return (raw if len(raw) > 0 else None), detected_mime
+    except Exception:
+        return None, detected_mime
+
+
+def get_candidate_whatsapp_media_roots() -> list[Path]:
+    """Retorna os diretórios candidatos de `whatsapp-media` no host (respeitando isolamento dev/prod e fábrica de projetos)."""
+    explicit_env = os.environ.get("WHATSAPP_MEDIA_LOCAL_DIR", "").strip()
+    if explicit_env:
+        return [Path(explicit_env)]
+
+    if os.environ.get("TESTING") == "1":
+        return []
+
+    storage_dir_str = str(settings.STORAGE_LOCAL_DIR or "")
+    if "/pytest" in storage_dir_str or "isolated_uploads" in storage_dir_str:
+        return []
+
+    roots: list[Path] = []
+    host_storage_path = str(getattr(settings, "STORAGE_HOST_PATH", "") or "").strip()
+    if host_storage_path.startswith("/var/repo/"):
+        repo_domain_dir = Path(host_storage_path.rstrip("/")).parent
+        if repo_domain_dir != Path("/var/repo"):
+            roots.append(repo_domain_dir / "whatsapp-media")
+
+    parsed_host = (urllib.parse.urlparse(settings.FRONTEND_URL or "").hostname or "").strip().lower()
+    if parsed_host and parsed_host not in ("localhost", "127.0.0.1", "0.0.0.0"):
+        cand_from_url = Path("/var/repo") / parsed_host / "whatsapp-media"
+        if cand_from_url not in roots:
+            roots.append(cand_from_url)
+
+    return roots
+
+
+def parse_gateway_media_locator(
+    default_instance_id: uuid.UUID | None,
+    media_url: str | None,
+) -> tuple[uuid.UUID | None, str | None]:
+    """Extrai `(instance_id, filename)` de URLs internas ou públicas de mídia do gateway."""
+    if not media_url or media_url.startswith("/api/v1/storage/files/"):
+        return None, None
+
+    clean_no_qs = media_url.split("?", 1)[0]
+    for prefix in ("/api/v1/whatsapp/media/", "/media/"):
+        if prefix in clean_no_qs:
+            tail = clean_no_qs.split(prefix, 1)[1].strip("/")
+            if "/" in tail:
+                inst_str, fname_enc = tail.split("/", 1)
+                fname = urllib.parse.unquote(fname_enc).split("/")[-1].split("\\")[-1].strip()
+                try:
+                    return uuid.UUID(inst_str), (fname or None)
+                except ValueError:
+                    return default_instance_id, (fname or None)
+    return default_instance_id, None
+
+
+def guess_media_mime(filename: str | None, explicit_mime: str | None, media_type: str | None) -> str:
+    if explicit_mime and explicit_mime.strip() and explicit_mime.strip() not in (
+        "application/octet-stream",
+        "binary/octet-stream",
+    ):
+        return explicit_mime.split(";")[0].strip()
+    if filename:
+        guessed, _ = mimetypes.guess_type(filename)
+        if guessed:
+            return guessed
+        low = filename.lower()
+        if low.endswith(".webp"):
+            return "image/webp"
+        if low.endswith(".ogg") or low.endswith(".opus"):
+            return "audio/ogg"
+        if low.endswith(".kml"):
+            return "application/vnd.google-earth.kml+xml"
+    mt = (media_type or "").strip().lower()
+    if mt in ("image", "sticker"):
+        return "image/webp" if mt == "sticker" else "image/jpeg"
+    if mt == "audio":
+        return "audio/ogg"
+    if mt == "video":
+        return "video/mp4"
+    return "application/octet-stream"
+
+
+def default_extension_for_mime(mime: str, media_type: str | None) -> str:
+    low = (mime or "").lower()
+    if "webp" in low or media_type == "sticker":
+        return ".webp"
+    if "png" in low:
+        return ".png"
+    if "jpeg" in low or "jpg" in low:
+        return ".jpg"
+    if "ogg" in low or "opus" in low:
+        return ".ogg"
+    if "mp4" in low:
+        return ".mp4"
+    if "pdf" in low:
+        return ".pdf"
+    ext = mimetypes.guess_extension(low)
+    return ext or ".bin"
+
+
+async def _verify_folder_read_access(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    sender_user_id: uuid.UUID,
+) -> bool:
+    fl_res = await session.execute(
+        select(StorageFolder).where(StorageFolder.workspace_id == workspace_id)
+    )
+    all_folders = list(fl_res.scalars().all())
+    folders_by_id = {f.id: f for f in all_folders}
+    target_fl = folders_by_id.get(folder_id)
+    if target_fl is None:
+        return True
+
+    user = await session.get(User, sender_user_id)
+    if user is None:
+        return False
+    if user.is_superuser:
+        return True
+
+    mem_res = await session.execute(
+        select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == sender_user_id,
+        )
+    )
+    member = mem_res.scalar_one_or_none()
+    perms = resolve_folder_permissions(
+        target_fl,
+        folders_by_id,
+        user,
+        member,
+        scope=target_fl.scope,
+    )
+    return bool(perms.can_view)
+
+
+async def bridge_whatsapp_media_to_storage(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID | None,
+    media_type: str,
+    raw_media_url: str | None = None,
+    media_data_b64: str | None = None,
+    stored_file_id: uuid.UUID | None = None,
+    media_filename: str | None = None,
+    media_mimetype: str | None = None,
+    context_group: str = "direct",
+    context_id: str = "",
+    context_label: str | None = None,
+    target_route: str | None = None,
+    external_ref: str | None = None,
+    sender_name: str | None = None,
+    caption: str | None = None,
+    occurred_at: datetime | None = None,
+    whatsapp_contact_id: uuid.UUID | None = None,
+    contact_phone: str | None = None,
+    sender_user_id: uuid.UUID | None = None,
+    load_raw_bytes: bool = False,
+    cleanup_gateway_disk_copy: bool = True,
+) -> tuple[StoredFile | None, str | None, bytes | None]:
+    """Garante que a mídia do WhatsApp/Conversa resida em `stored_files` (`Arquivos`) e retorna `(StoredFile, download_url, raw_bytes)`."""
+    # Caso 1: Arquivo já existente em `Arquivos` informado por ID ou URL `/api/v1/storage/files/{id}/download`
+    existing_fid = stored_file_id or extract_stored_file_id_from_url(raw_media_url)
+    if existing_fid is not None:
+        stored = await get_stored_file(session, existing_fid)
+        if stored.workspace_id != workspace_id or stored.is_trashed:
+            return None, None, None
+
+        if stored.scope == "personal":
+            if sender_user_id is None or stored.uploaded_by_user_id != sender_user_id:
+                raise ForbiddenException(message="Este arquivo pertence a uma pasta pessoal privada.")
+            # Se o próprio dono enviou um arquivo de Meus Arquivos na conversa, cria cópia de escopo `module`
+            # para preservar a privacidade do original e permitir que os demais operadores vejam a mídia no chat.
+            personal_bytes = read_bytes(stored.storage_path)
+            module_copy = await ingest_or_link_module_file(
+                session=session,
+                workspace_id=workspace_id,
+                filename=media_filename or stored.filename,
+                content_type=media_mimetype or stored.content_type,
+                data=personal_bytes,
+                module_key="conversa",
+                context_group=context_group,
+                context_id=context_id,
+                context_label=context_label,
+                target_route=target_route,
+                external_ref=external_ref,
+                sender_name=sender_name,
+                caption=caption,
+                occurred_at=occurred_at,
+                user_id=sender_user_id,
+                whatsapp_contact_id=whatsapp_contact_id,
+                contact_phone=contact_phone,
+                tags=["whatsapp", "conversa"],
+                metadata_json={
+                    "origin_kind": "group" if context_group == "groups" else "thread",
+                    "media_type": media_type,
+                },
+                commit=False,
+            )
+            return (
+                module_copy,
+                build_download_url(module_copy.id, module_copy.checksum_sha256),
+                personal_bytes if load_raw_bytes else None,
+            )
+
+        if stored.folder_id and sender_user_id is not None:
+            can_read_folder = await _verify_folder_read_access(
+                session=session,
+                workspace_id=workspace_id,
+                folder_id=stored.folder_id,
+                sender_user_id=sender_user_id,
+            )
+            if not can_read_folder:
+                raise ForbiddenException(message="Você não possui permissão de leitura na pasta deste arquivo.")
+
+        await ensure_file_module_link(
+            session=session,
+            workspace_id=workspace_id,
+            file_id=stored.id,
+            module_key="conversa",
+            context_group=context_group,
+            context_id=context_id,
+            context_label=context_label,
+            target_route=target_route,
+            external_ref=external_ref,
+            sender_name=sender_name,
+            caption=caption,
+            occurred_at=occurred_at,
+        )
+        matched_pids = await resolve_matching_person_ids(
+            session=session,
+            workspace_id=workspace_id,
+            whatsapp_contact_id=whatsapp_contact_id,
+            phone=contact_phone,
+        )
+        if matched_pids:
+            await ensure_additive_person_links(
+                session=session,
+                workspace_id=workspace_id,
+                file_id=stored.id,
+                person_ids=matched_pids,
+                role_label="Conversa / WhatsApp",
+                user_id=sender_user_id,
+            )
+        raw_bytes: bytes | None = None
+        if load_raw_bytes:
+            try:
+                raw_bytes = read_bytes(stored.storage_path)
+            except Exception:
+                raw_bytes = None
+        return stored, build_download_url(stored.id, stored.checksum_sha256), raw_bytes
+
+    # Caso 2: Bytes fornecidos via base64 (envio outbound)
+    data_bytes, b64_mime = decode_base64_media_payload(media_data_b64)
+    gateway_disk_file: Path | None = None
+    eff_inst_id, gw_fname = parse_gateway_media_locator(instance_id, raw_media_url)
+
+    # Valida que eff_inst_id pertence ao workspace_id atual antes de acessar disco ou gateway (anti-spoofing cross-tenant)
+    if eff_inst_id is not None and eff_inst_id != instance_id:
+        from src.slices.whatsapp.models import WhatsAppInstance
+
+        owned_inst = (
+            await session.execute(
+                select(WhatsAppInstance.id).where(
+                    WhatsAppInstance.id == eff_inst_id,
+                    WhatsAppInstance.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if owned_inst is None:
+            eff_inst_id = None
+            gw_fname = None
+
+    # Caso 3: Busca bytes no disco local `whatsapp-media/` ou via HTTP no container `whatsapp-gateway`
+    fetched_mime: str | None = b64_mime
+    if data_bytes is None and gw_fname and eff_inst_id is not None:
+        for cand_root in get_candidate_whatsapp_media_roots():
+            try:
+                resolved_root = cand_root.resolve()
+                cand_file = (resolved_root / str(eff_inst_id) / gw_fname).resolve()
+                if not cand_file.is_relative_to(resolved_root):
+                    continue
+            except Exception:
+                continue
+            if cand_file.is_file() and cand_file.stat().st_size > 0:
+                try:
+                    data_bytes = cand_file.read_bytes()
+                    gateway_disk_file = cand_file
+                    break
+                except Exception:
+                    pass
+
+        if data_bytes is None:
+            try:
+                from src.slices.whatsapp.service import fetch_gateway_media
+
+                gw_bytes, gw_ct = await fetch_gateway_media(eff_inst_id, gw_fname)
+                if gw_bytes and len(gw_bytes) > 0:
+                    data_bytes = gw_bytes
+                    fetched_mime = gw_ct
+            except Exception:
+                data_bytes = None
+
+    if not data_bytes:
+        return None, None, None
+
+    eff_mime = guess_media_mime(
+        media_filename or gw_fname,
+        media_mimetype or fetched_mime,
+        media_type,
+    )
+    raw_fname = (media_filename or gw_fname or "").strip()
+    if not raw_fname:
+        ext = default_extension_for_mime(eff_mime, media_type)
+        prefix = "figurinha" if media_type == "sticker" else (media_type or "midia")
+        raw_fname = f"{prefix}_{uuid.uuid4().hex[:8]}{ext}"
+    elif "." not in Path(raw_fname).name:
+        raw_fname = f"{raw_fname}{default_extension_for_mime(eff_mime, media_type)}"
+
+    tags = ["whatsapp", "conversa"]
+    if media_type == "sticker" or (eff_mime == "image/webp" and raw_fname.lower().startswith("figurinha")):
+        tags.append("sticker")
+    elif media_type == "audio":
+        tags.append("audio")
+
+    meta_extra: dict[str, Any] = {
+        "origin_kind": "group" if context_group == "groups" else "thread",
+        "media_type": media_type,
+    }
+    if gw_fname:
+        meta_extra["gateway_filename"] = gw_fname
+        meta_extra["gateway_filenames"] = [gw_fname]
+    if eff_inst_id:
+        meta_extra["whatsapp_instance_id"] = str(eff_inst_id)
+
+    stored = await ingest_or_link_module_file(
+        session=session,
+        workspace_id=workspace_id,
+        filename=raw_fname,
+        content_type=eff_mime,
+        data=data_bytes,
+        module_key="conversa",
+        context_group=context_group,
+        context_id=context_id,
+        context_label=context_label,
+        target_route=target_route,
+        external_ref=external_ref,
+        sender_name=sender_name,
+        caption=caption,
+        occurred_at=occurred_at,
+        user_id=sender_user_id,
+        whatsapp_contact_id=whatsapp_contact_id,
+        contact_phone=contact_phone,
+        tags=tags,
+        metadata_json=meta_extra,
+        commit=False,
+    )
+
+    if cleanup_gateway_disk_copy and gateway_disk_file and gateway_disk_file.is_file():
+        try:
+            gateway_disk_file.unlink()
+        except Exception:
+            pass
+
+    return (
+        stored,
+        build_download_url(stored.id, stored.checksum_sha256),
+        data_bytes if load_raw_bytes else None,
+    )
+
+
+def _escape_sql_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def resolve_legacy_whatsapp_media_from_storage(
+    session: AsyncSession,
+    instance_id: uuid.UUID,
+    filename: str,
+) -> tuple[bytes, str] | None:
+    """Resolve chamadas legadas `/api/v1/whatsapp/media/{instance_id}/{filename}` estritamente no Workspace da instância."""
+    from src.slices.whatsapp.models import WhatsAppInstance
+
+    safe_name = urllib.parse.unquote(filename).split("/")[-1].split("\\")[-1].strip()
+    if not safe_name:
+        return None
+    sanitized = sanitize_filename(safe_name)
+    stem_name = Path(safe_name).stem.strip()
+
+    inst_ws = (
+        await session.execute(
+            select(WhatsAppInstance.workspace_id).where(WhatsAppInstance.id == instance_id)
+        )
+    ).scalar_one_or_none()
+    if inst_ws is None:
+        return None
+
+    conversa_file_ids_subq = select(StorageFileModuleLink.file_id).where(
+        StorageFileModuleLink.workspace_id == inst_ws,
+        StorageFileModuleLink.module_key == "conversa",
+    )
+
+    escaped_safe = _escape_sql_like(safe_name)
+    escaped_sanitized = _escape_sql_like(sanitized)
+
+    match_conds = [
+        StoredFile.filename == safe_name,
+        StoredFile.filename == sanitized,
+        StoredFile.storage_path.like(f"%\\_{escaped_safe}", escape="\\"),
+        StoredFile.storage_path.like(f"%\\_{escaped_sanitized}", escape="\\"),
+    ]
+    if stem_name:
+        ext_match_subq = select(StorageFileModuleLink.file_id).where(
+            StorageFileModuleLink.workspace_id == inst_ws,
+            StorageFileModuleLink.module_key == "conversa",
+            StorageFileModuleLink.external_ref == stem_name,
+        )
+        match_conds.append(StoredFile.id.in_(ext_match_subq))
+
+    stmt = (
+        select(StoredFile)
+        .where(
+            StoredFile.workspace_id == inst_ws,
+            StoredFile.is_trashed.is_(False),
+            StoredFile.scope != "personal",
+            StoredFile.id.in_(conversa_file_ids_subq),
+            or_(*match_conds),
+        )
+        .order_by(StoredFile.created_at.desc())
+        .limit(5)
+    )
+
+    candidates = list((await session.execute(stmt)).scalars().all())
+    for cand in candidates:
+        try:
+            return read_bytes(cand.storage_path), cand.content_type
+        except Exception:
+            continue
+
+    # Fallback para segundo nome de arquivo deduplicado registrado em metadata_json["gateway_filenames"]
+    recent_conversa_stmt = (
+        select(StoredFile)
+        .where(
+            StoredFile.workspace_id == inst_ws,
+            StoredFile.is_trashed.is_(False),
+            StoredFile.scope != "personal",
+            StoredFile.id.in_(conversa_file_ids_subq),
+        )
+        .order_by(StoredFile.updated_at.desc())
+        .limit(250)
+    )
+    for cand in (await session.execute(recent_conversa_stmt)).scalars().all():
+        meta = cand.metadata_json if isinstance(cand.metadata_json, dict) else {}
+        gw_names = meta.get("gateway_filenames") or []
+        single_gw = meta.get("gateway_filename")
+        if safe_name in gw_names or sanitized in gw_names or single_gw in (safe_name, sanitized):
+            try:
+                return read_bytes(cand.storage_path), cand.content_type
+            except Exception:
+                continue
+
+    return None
+
+
+async def enrich_messages_with_storage_state(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    messages: list[Any],
+) -> dict[uuid.UUID, tuple[uuid.UUID | None, str | None, bool]]:
+    """Resolve em lote `(stored_file_id, stored_file_code, media_deleted)` para mensagens com mídias em `stored_files`."""
+    msg_to_fid: dict[uuid.UUID, uuid.UUID] = {}
+    for m in messages:
+        fid = extract_stored_file_id_from_url(getattr(m, "media_url", None))
+        if fid is not None:
+            msg_to_fid[m.id] = fid
+
+    if not msg_to_fid:
+        return {}
+
+    target_fids = list(set(msg_to_fid.values()))
+    rows_res = await session.execute(
+        select(StoredFile).where(
+            StoredFile.workspace_id == workspace_id,
+            StoredFile.id.in_(target_fids),
+        )
+    )
+    files_by_id = {f.id: f for f in rows_res.scalars().all()}
+
+    out: dict[uuid.UUID, tuple[uuid.UUID | None, str | None, bool]] = {}
+    for mid, fid in msg_to_fid.items():
+        st_file = files_by_id.get(fid)
+        if st_file is None or st_file.is_trashed:
+            out[mid] = (
+                st_file.id if st_file else None,
+                format_file_code(st_file) if st_file else None,
+                True,
+            )
+        else:
+            out[mid] = (st_file.id, format_file_code(st_file), False)
+    return out

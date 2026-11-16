@@ -443,6 +443,7 @@ async def send_media_message(
     workspace_id: uuid.UUID,
     instance_id: uuid.UUID,
     req: WhatsAppMediaSendRequest,
+    sender_user_id: uuid.UUID | None = None,
 ) -> WhatsAppMessage:
     """Envia arquivo de mídia (foto, vídeo, áudio, documento) pelo gateway whatsmeow."""
     instance = await get_instance(session, workspace_id, instance_id)
@@ -479,6 +480,32 @@ async def send_media_message(
     except Exception as exc:
         logger.warning(f"[WhatsApp] Falha de comunicação ao enviar mídia para o gateway: {exc}")
         msg_status = "sent"
+
+    # Unifica a mídia enviada diretamente no Hub Único de Arquivos (ADR-0008)
+    try:
+        from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+        _, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
+            session=session,
+            workspace_id=workspace_id,
+            instance_id=instance.id,
+            media_type=req.media_type,
+            raw_media_url=media_url,
+            media_data_b64=req.media_data,
+            media_filename=req.filename,
+            context_group="direct",
+            context_id=str(conv.id),
+            context_label=conv.contact_name or clean_phone,
+            target_route="/crm/inbox",
+            sender_name=instance.name or "WhatsApp",
+            caption=req.caption,
+            contact_phone=clean_phone,
+            sender_user_id=sender_user_id,
+        )
+        if storage_dl_url:
+            media_url = storage_dl_url
+    except Exception as exc:
+        logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante ao arquivar mídia enviada: {exc}")
 
     msg = WhatsAppMessage(
         workspace_id=workspace_id,
@@ -656,6 +683,8 @@ async def _bridge_direct_message_to_conversa(
     external_id: str | None = None,
     msg_time: datetime | None = None,
     increment_unread: bool = True,
+    instance_id: uuid.UUID | None = None,
+    resolved_url_out: list[str] | None = None,
 ) -> bool:
     """Sincroniza mensagens 1:1 (recebidas ou enviadas pelo aparelho) na Caixa de Entrada e Contatos do Conversa."""
     try:
@@ -671,9 +700,11 @@ async def _bridge_direct_message_to_conversa(
     if ts.tzinfo is None:
         ts = ts.replace(tzinfo=UTC)
 
-    normalized_url = _normalize_gateway_media_url(None, media_url)
+    normalized_url = _normalize_gateway_media_url(instance_id, media_url)
     msg_type = (
-        media_type
+        "image"
+        if media_type == "sticker"
+        else media_type
         if media_type in ("text", "image", "audio", "video", "document")
         else "text"
     )
@@ -698,7 +729,9 @@ async def _bridge_direct_message_to_conversa(
     t_res = await session.execute(t_stmt)
     thread = t_res.scalars().first()
 
+    created_new_thread = False
     if not thread:
+        created_new_thread = True
         thread = ConversaThread(
             workspace_id=workspace_id,
             contact_id=contact.id,
@@ -713,30 +746,69 @@ async def _bridge_direct_message_to_conversa(
         )
         session.add(thread)
         await session.flush()
-    else:
-        # Se já existe mensagem com mesmo external_id, evita duplicar mas repara metadados de anexo se necessário
-        if external_id:
-            dup_stmt = select(ConversaThreadMessage).where(
-                ConversaThreadMessage.workspace_id == workspace_id,
-                ConversaThreadMessage.thread_id == thread.id,
-                ConversaThreadMessage.external_id == external_id,
+
+    existing_msg = None
+    if not created_new_thread and external_id:
+        dup_stmt = select(ConversaThreadMessage).where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id == thread.id,
+            ConversaThreadMessage.external_id == external_id,
+        )
+        dup_res = await session.execute(dup_stmt)
+        existing_msg = dup_res.scalars().first()
+        if existing_msg and (existing_msg.media_url or "").startswith("/api/v1/storage/files/"):
+            if resolved_url_out is not None:
+                resolved_url_out.append(existing_msg.media_url)
+            return False
+
+    # Se houver mídia real disponível no gateway/disco, persiste no Hub Único de Arquivos (ADR-0008)
+    if normalized_url or media_type != "text":
+        try:
+            from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+            stored_f, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
+                session=session,
+                workspace_id=workspace_id,
+                instance_id=instance_id,
+                media_type=media_type,
+                raw_media_url=media_url or normalized_url,
+                media_filename=resolved_doc_name,
+                media_mimetype=inferred_mime,
+                context_group="direct",
+                context_id=str(thread.id),
+                context_label=contact.name,
+                target_route=f"/crm/inbox?thread={thread.id}",
+                external_ref=external_id,
+                sender_name="WhatsApp" if is_from_me else contact.name,
+                caption=raw_body if msg_type != "text" and raw_body else None,
+                occurred_at=ts,
+                whatsapp_contact_id=contact.id,
+                contact_phone=contact.phone or phone,
             )
-            dup_res = await session.execute(dup_stmt)
-            existing_msg = dup_res.scalars().first()
-            if existing_msg:
-                updated = False
-                if normalized_url and existing_msg.media_url != normalized_url:
-                    existing_msg.media_url = normalized_url
-                    updated = True
-                if inferred_mime and not existing_msg.media_mime_type:
-                    existing_msg.media_mime_type = inferred_mime
-                    updated = True
-                if existing_msg.body in ("[document]", "") and body_text != "[document]":
-                    existing_msg.body = body_text
-                    updated = True
-                if updated:
-                    session.add(existing_msg)
-                return False
+            if storage_dl_url:
+                normalized_url = storage_dl_url
+                if stored_f and stored_f.content_type:
+                    inferred_mime = stored_f.content_type
+                if resolved_url_out is not None:
+                    resolved_url_out.append(storage_dl_url)
+        except Exception as exc:
+            logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante ao arquivar mídia 1:1: {exc}")
+
+    if not created_new_thread:
+        if existing_msg:
+            updated = False
+            if normalized_url and existing_msg.media_url != normalized_url:
+                existing_msg.media_url = normalized_url
+                updated = True
+            if inferred_mime and not existing_msg.media_mime_type:
+                existing_msg.media_mime_type = inferred_mime
+                updated = True
+            if existing_msg.body in ("[document]", "") and body_text != "[document]":
+                existing_msg.body = body_text
+                updated = True
+            if updated:
+                session.add(existing_msg)
+            return False
 
         last_at = thread.last_message_at
         if last_at and last_at.tzinfo is None:
@@ -844,6 +916,13 @@ async def _bridge_group_to_conversa(
         else:
             body_val = raw_txt or f"[{m_type}]"
 
+        is_from_me = bool(m.get("is_from_me", False))
+        sender_name = str(m.get("sender_name") or ("Você" if is_from_me else "Participante")).strip()
+        sender_phone = str(m.get("sender_phone") or "").strip() or None
+        sender_jid = str(m.get("sender_jid") or sender_phone or "unknown@s.whatsapp.net").strip()
+        ts = _parse_iso_timestamp(m.get("timestamp"))
+
+        existing_gmsg = None
         if ext_id:
             dup_stmt = select(ConversaWhatsAppGroupMessage).where(
                 ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
@@ -852,24 +931,55 @@ async def _bridge_group_to_conversa(
             )
             dup_res = await session.execute(dup_stmt)
             existing_gmsg = dup_res.scalars().first()
-            if existing_gmsg:
-                updated = False
-                if m_url and existing_gmsg.media_url != m_url:
-                    existing_gmsg.media_url = m_url
-                    updated = True
-                if existing_gmsg.body in ("[document]", "") and body_val != "[document]":
-                    existing_gmsg.body = body_val
-                    updated = True
-                if updated:
-                    session.add(existing_gmsg)
+            if existing_gmsg and (existing_gmsg.media_url or "").startswith("/api/v1/storage/files/"):
                 continue
 
-        is_from_me = bool(m.get("is_from_me", False))
-        sender_name = str(m.get("sender_name") or ("Você" if is_from_me else "Participante")).strip()
-        sender_phone = str(m.get("sender_phone") or "").strip() or None
-        sender_jid = str(m.get("sender_jid") or sender_phone or "unknown@s.whatsapp.net").strip()
-        ts = _parse_iso_timestamp(m.get("timestamp"))
+        if m_url or m_type != "text":
+            try:
+                from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
 
+                _, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
+                    session=session,
+                    workspace_id=workspace_id,
+                    instance_id=None,
+                    media_type=m_type,
+                    raw_media_url=m.get("media_url") or m_url,
+                    media_filename=m_filename,
+                    media_mimetype=m.get("media_mimetype"),
+                    context_group="groups",
+                    context_id=group.group_jid,
+                    context_label=group.subject,
+                    target_route=f"/crm/grupos?group={group.id}",
+                    external_ref=str(ext_id) if ext_id else None,
+                    sender_name=sender_name,
+                    caption=raw_txt if m_type != "text" and raw_txt else None,
+                    occurred_at=ts,
+                    contact_phone=sender_phone,
+                )
+                if storage_dl_url:
+                    m_url = storage_dl_url
+            except Exception as exc:
+                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante ao arquivar mídia de grupo: {exc}")
+
+        if existing_gmsg:
+            updated = False
+            if m_url and existing_gmsg.media_url != m_url:
+                existing_gmsg.media_url = m_url
+                updated = True
+            if existing_gmsg.body in ("[document]", "") and body_val != "[document]":
+                existing_gmsg.body = body_val
+                updated = True
+            if updated:
+                session.add(existing_gmsg)
+            continue
+
+        normalized_grp_mtype = (
+            "image"
+            if m_type == "sticker"
+            else m_type
+            if m_type in ("text", "image", "audio", "video", "document")
+            else "text"
+        )
         g_msg = ConversaWhatsAppGroupMessage(
             workspace_id=workspace_id,
             group_id=group.id,
@@ -877,7 +987,7 @@ async def _bridge_group_to_conversa(
             sender_name=sender_name,
             sender_phone=sender_phone,
             direction="outbound" if is_from_me else "inbound",
-            message_type=m_type if m_type in ("text", "image", "audio", "video", "document") else "text",
+            message_type=normalized_grp_mtype,
             body=body_val,
             media_url=m_url,
             external_id=str(ext_id) if ext_id else f"grp_{uuid.uuid4().hex[:12]}",
@@ -999,6 +1109,7 @@ async def sync_instance_data(
                 )
                 backfilled_messages += 1
             else:
+                sync_resolved: list[str] = []
                 added = await _bridge_direct_message_to_conversa(
                     session=session,
                     workspace_id=workspace_id,
@@ -1013,7 +1124,12 @@ async def sync_instance_data(
                     external_id=f"wamsg_{w_msg.id}",
                     msg_time=w_msg.created_at,
                     increment_unread=(w_msg.direction == "inbound"),
+                    instance_id=instance.id,
+                    resolved_url_out=sync_resolved,
                 )
+                if sync_resolved and w_msg.media_url != sync_resolved[0]:
+                    w_msg.media_url = sync_resolved[0]
+                    session.add(w_msg)
                 if added:
                     backfilled_messages += 1
 
@@ -1215,6 +1331,7 @@ async def handle_webhook_event(
         conv.updated_at = datetime.now(UTC)
 
         # Sincroniza automaticamente com Caixa de Entrada e Contatos do App Conversa
+        resolved_storage_urls: list[str] = []
         await _bridge_direct_message_to_conversa(
             session=session,
             workspace_id=instance.workspace_id,
@@ -1229,7 +1346,12 @@ async def handle_webhook_event(
             external_id=ext_msg_id,
             msg_time=_parse_iso_timestamp(data.get("timestamp")),
             increment_unread=not is_from_me,
+            instance_id=instance.id,
+            resolved_url_out=resolved_storage_urls,
         )
+        if resolved_storage_urls and msg.media_url != resolved_storage_urls[0]:
+            msg.media_url = resolved_storage_urls[0]
+            session.add(msg)
 
         await session.flush()
         return {
@@ -1251,6 +1373,7 @@ async def handle_webhook_event(
             "media_type": data.get("media_type") or "text",
             "media_url": media_url,
             "media_filename": data.get("media_filename"),
+            "media_mimetype": data.get("media_mimetype"),
             "is_from_me": bool(data.get("is_from_me", False)),
             "sender_jid": data.get("sender_jid"),
             "sender_phone": data.get("sender_phone"),

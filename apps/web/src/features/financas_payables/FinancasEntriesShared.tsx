@@ -26,6 +26,7 @@ import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 const MONTH_NAMES = [
@@ -988,6 +989,21 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 </>
               )}
 
+              {editingEntryId && (
+                <div className="md:col-span-4 pt-1">
+                  <EntityAttachments
+                    entityType="financas"
+                    entityId={editingEntryId}
+                    entityLabel={description || "Lançamento Financeiro"}
+                    contextGroup="lancamentos"
+                    targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
+                    defaultCategory="comprovante"
+                    title="Notas Fiscais, Boletos & Comprovantes"
+                    compact={true}
+                  />
+                </div>
+              )}
+
               <div className="md:col-span-4 flex items-center justify-end gap-2 pt-2">
                 <Button
                   type="button"
@@ -1069,6 +1085,17 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   mask="date"
                   value={settleDate}
                   onChange={(e) => setSettleDate(e.target.value)}
+                />
+              </div>
+              <div className="md:col-span-6">
+                <EntityAttachments
+                  entityType="financas"
+                  entityId={settlingEntry.id}
+                  entityLabel={`${settlingEntry.code} — ${settlingEntry.description}`}
+                  contextGroup="lancamentos"
+                  targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
+                  defaultCategory="comprovante"
+                  title="Comprovante de Pagamento / Recibo da Baixa"
                 />
               </div>
               <div className="md:col-span-6 flex items-center justify-end gap-2">

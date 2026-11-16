@@ -5,7 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { useRouter } from "@/core/router";
 import {
+  IconArrowUpRight,
+  IconBoxMultiple,
   IconCheck,
   IconClipboard,
   IconCopy,
@@ -72,6 +75,7 @@ interface AttachmentModalProps {
   defaultFolderId?: string | null;
   defaultScope?: string;
   defaultPersonLinks?: StorageFilePersonLinkInput[];
+  defaultMetadataJson?: Record<string, unknown>;
   lockEntityBinding?: boolean;
   repoFilePath?: string | null;
   repoUploadFolderPath?: string | null;
@@ -100,11 +104,13 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   defaultFolderId = null,
   defaultScope = "shared",
   defaultPersonLinks = EMPTY_PERSON_LINKS,
+  defaultMetadataJson,
   repoFilePath = null,
   repoUploadFolderPath = null,
   onSaved,
   onDeleted,
 }) => {
+  const { navigate } = useRouter();
   const isEditExisting = Boolean(initialFile);
   const isRepoMode = Boolean(repoFilePath) || repoUploadFolderPath !== null;
 
@@ -868,6 +874,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       if (tagsInput.trim()) formData.append("tags", tagsInput.trim());
       if (defaultFolderId) formData.append("folder_id", defaultFolderId);
       if (defaultScope) formData.append("scope", defaultScope);
+      if (defaultMetadataJson && Object.keys(defaultMetadataJson).length > 0) {
+        formData.append("metadata_json", JSON.stringify(defaultMetadataJson));
+      }
       if (personLinks.length > 0) {
         const personLinksPayload: StorageFilePersonLinkInput[] = personLinks.map((pl) => ({
           person_id: pl.person_id,
@@ -1675,6 +1684,59 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               </div>
             ) : (
               <>
+                {isEditExisting &&
+                  initialFile?.module_links &&
+                  initialFile.module_links.length > 0 && (
+                    <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          <IconBoxMultiple className="h-3.5 w-3.5 text-primary" />
+                          <span>
+                            Origens nos Módulos ({initialFile.module_links.length})
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-muted-foreground">
+                          Deduplicado SHA-256
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                        {initialFile.module_links.map((mlk) => (
+                          <div
+                            key={mlk.id}
+                            className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-semibold text-foreground truncate">
+                                {mlk.module_label} · {mlk.context_group_label}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground truncate">
+                                {mlk.context_label || mlk.context_id || "Geral"}
+                                {mlk.sender_name ? ` · por ${mlk.sender_name}` : ""}
+                              </div>
+                            </div>
+                            {mlk.target_route && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 text-[11px] gap-1 shrink-0"
+                                onClick={() => {
+                                  onClose();
+                                  navigate(mlk.target_route!);
+                                }}
+                              >
+                                <IconArrowUpRight className="h-3.5 w-3.5" />
+                                {mlk.module_key === "conversa"
+                                  ? "Abrir na Conversa"
+                                  : "Abrir"}
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                 {/* VÍNCULO N:N COM PESSOAS (Meus Arquivos / Compartilhados ↔ Pessoas) */}
                 <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">

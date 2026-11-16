@@ -416,6 +416,11 @@ def prune_slices(
                 print(f"[-] Removendo fatia backend : {conversa_api.relative_to(root_dir)}")
                 if not dry_run:
                     shutil.rmtree(conversa_api)
+            wa_backfill_script = root_dir / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py"
+            if wa_backfill_script.exists():
+                print(f"[-] Removendo script CLI    : {wa_backfill_script.relative_to(root_dir)}")
+                if not dry_run:
+                    wa_backfill_script.unlink()
 
         if slice_name == "dev_tasks":
             dev_tasks_script = root_dir / "tools" / "scripts" / "dev_tasks.py"

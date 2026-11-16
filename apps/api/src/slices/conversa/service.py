@@ -856,6 +856,19 @@ async def list_thread_messages(
     if repaired:
         await session.commit()
 
+    try:
+        from src.slices.whatsapp.media_storage_bridge import enrich_messages_with_storage_state
+
+        storage_map = await enrich_messages_with_storage_state(session, workspace_id, items)
+        for m in items:
+            if m.id in storage_map:
+                fid, fcode, deleted = storage_map[m.id]
+                m.stored_file_id = fid  # type: ignore[attr-defined]
+                m.stored_file_code = fcode  # type: ignore[attr-defined]
+                m.media_deleted = deleted  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
     return items
 
 
@@ -935,6 +948,7 @@ async def send_thread_message(
     workspace_id: uuid.UUID,
     thread_id: uuid.UUID,
     req: ConversaThreadMessageCreate,
+    sender_user_id: uuid.UUID | None = None,
 ) -> ConversaThreadMessage:
     stmt = select(ConversaThread).where(
         ConversaThread.workspace_id == workspace_id,
@@ -947,7 +961,7 @@ async def send_thread_message(
 
     clean_body = (req.body or "").strip()
     clean_filename = (req.media_filename or "").strip()
-    if not clean_body and not req.media_data and not req.media_url:
+    if not clean_body and not req.media_data and not req.media_url and not req.stored_file_id:
         raise AppException(
             message="Informe o texto da mensagem ou anexe um arquivo.",
             status_code=400,
@@ -978,17 +992,59 @@ async def send_thread_message(
                 code="TEMPLATE_NOT_APPROVED",
             )
 
+    contact = thread.contact
+    if not contact:
+        c_res = await session.execute(
+            select(ConversaContact).where(ConversaContact.id == thread.contact_id)
+        )
+        contact = c_res.scalar_one_or_none()
+
     ext_id = f"out_{uuid.uuid4().hex[:12]}"
     msg_status = "sent"
     resolved_media_url = req.media_url
+    effective_b64 = req.media_data
+    stored_file_obj = None
+
+    # Se o operador anexou um arquivo (novo base64 ou existente em Arquivos via stored_file_id), unifica antes/durante envio
+    if req.stored_file_id or req.media_data or req.media_url:
+        try:
+            import base64
+
+            from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+            stored_file_obj, storage_dl_url, raw_file_bytes = await bridge_whatsapp_media_to_storage(
+                session=session,
+                workspace_id=workspace_id,
+                instance_id=None,
+                media_type=req.message_type,
+                raw_media_url=req.media_url,
+                media_data_b64=req.media_data,
+                stored_file_id=req.stored_file_id,
+                media_filename=clean_filename or None,
+                media_mimetype=req.media_mime_type,
+                context_group="direct",
+                context_id=str(thread.id),
+                context_label=contact.name if contact else str(thread.id),
+                target_route=f"/crm/inbox?thread={thread.id}",
+                sender_name=req.sender_name or "Operador",
+                caption=clean_body or None,
+                whatsapp_contact_id=contact.id if contact else None,
+                contact_phone=(contact.phone or contact.wa_identity) if contact else None,
+                sender_user_id=sender_user_id,
+                load_raw_bytes=not bool(effective_b64),
+            )
+            if storage_dl_url:
+                resolved_media_url = storage_dl_url
+            if stored_file_obj and not clean_filename:
+                clean_filename = stored_file_obj.filename
+            if not effective_b64 and raw_file_bytes:
+                effective_b64 = base64.b64encode(raw_file_bytes).decode("ascii")
+        except AppException:
+            raise
+        except Exception as exc:
+            logger.warning(f"[Conversa->Storage] Falha não-bloqueante ao unificar mídia na thread: {exc}")
 
     if thread.channel == "whatsapp" and not thread.is_test:
-        contact = thread.contact
-        if not contact:
-            c_res = await session.execute(
-                select(ConversaContact).where(ConversaContact.id == thread.contact_id)
-            )
-            contact = c_res.scalar_one_or_none()
         target_phone = (contact.phone or contact.wa_identity) if contact else None
         if target_phone:
             gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
@@ -997,18 +1053,18 @@ async def send_thread_message(
                 to_target=target_phone,
                 text_body=clean_body,
                 media_type=req.message_type,
-                media_data=req.media_data,
+                media_data=effective_b64,
                 media_filename=clean_filename or None,
                 is_voice_note=req.is_voice_note,
             )
             if gw_msg_id:
                 ext_id = str(gw_msg_id)
-            if gw_media_url:
+            if gw_media_url and not resolved_media_url:
                 resolved_media_url = gw_media_url
             msg_status = gw_status
 
     effective_body = clean_body or clean_filename or f"[{req.message_type}]"
-    inferred_mime = req.media_mime_type
+    inferred_mime = req.media_mime_type or (stored_file_obj.content_type if stored_file_obj else None)
     if not inferred_mime and (clean_filename or resolved_media_url):
         inferred_mime = mimetypes.guess_type(clean_filename or resolved_media_url or "")[0]
 
@@ -1035,6 +1091,12 @@ async def send_thread_message(
     session.add(thread)
     await session.commit()
     await session.refresh(msg)
+    if stored_file_obj is not None:
+        from src.slices.storage.service import format_file_code
+
+        msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
+        msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
+        msg.media_deleted = False  # type: ignore[attr-defined]
     return msg
 
 
@@ -1105,6 +1167,34 @@ async def ingest_inbound_message(
         thread.last_inbound_at = now
         session.add(thread)
 
+    resolved_in_url = req.media_url
+    stored_file_obj = None
+    if req.media_url or req.message_type != "text":
+        try:
+            from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+            stored_file_obj, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
+                session=session,
+                workspace_id=workspace_id,
+                instance_id=None,
+                media_type=req.message_type,
+                raw_media_url=req.media_url,
+                context_group="direct",
+                context_id=str(thread.id),
+                context_label=contact.name,
+                target_route=f"/crm/inbox?thread={thread.id}",
+                external_ref=req.external_id,
+                sender_name=contact.name,
+                caption=req.body.strip() if req.message_type != "text" else None,
+                occurred_at=now,
+                whatsapp_contact_id=contact.id,
+                contact_phone=contact.phone or clean_identity,
+            )
+            if storage_dl_url:
+                resolved_in_url = storage_dl_url
+        except Exception as exc:
+            logger.warning(f"[Conversa->Storage] Falha não-bloqueante ao arquivar inbound: {exc}")
+
     msg = ConversaThreadMessage(
         workspace_id=workspace_id,
         thread_id=thread.id,
@@ -1113,13 +1203,19 @@ async def ingest_inbound_message(
         sender_name=contact.name,
         message_type=req.message_type,
         body=req.body.strip(),
-        media_url=req.media_url,
+        media_url=resolved_in_url,
         external_id=req.external_id or f"in_{uuid.uuid4().hex[:12]}",
         status="delivered",
     )
     session.add(msg)
     await session.commit()
     await session.refresh(msg)
+    if stored_file_obj is not None:
+        from src.slices.storage.service import format_file_code
+
+        msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
+        msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
+        msg.media_deleted = False  # type: ignore[attr-defined]
     return msg
 
 
@@ -1251,6 +1347,19 @@ async def list_group_messages(
     if repaired:
         await session.commit()
 
+    try:
+        from src.slices.whatsapp.media_storage_bridge import enrich_messages_with_storage_state
+
+        storage_map = await enrich_messages_with_storage_state(session, workspace_id, items)
+        for m in items:
+            if m.id in storage_map:
+                fid, fcode, deleted = storage_map[m.id]
+                m.stored_file_id = fid  # type: ignore[attr-defined]
+                m.stored_file_code = fcode  # type: ignore[attr-defined]
+                m.media_deleted = deleted  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
     return items
 
 
@@ -1259,6 +1368,7 @@ async def create_group_message(
     workspace_id: uuid.UUID,
     group_id: uuid.UUID,
     req: ConversaGroupMessageCreate,
+    sender_user_id: uuid.UUID | None = None,
 ) -> ConversaWhatsAppGroupMessage:
     g_stmt = select(ConversaWhatsAppGroup).where(
         ConversaWhatsAppGroup.workspace_id == workspace_id,
@@ -1271,7 +1381,7 @@ async def create_group_message(
 
     clean_body = (req.body or "").strip()
     clean_filename = (req.media_filename or "").strip()
-    if not clean_body and not req.media_data and not req.media_url:
+    if not clean_body and not req.media_data and not req.media_url and not req.stored_file_id:
         raise AppException(
             message="Informe o texto da mensagem ou anexe um arquivo.",
             status_code=400,
@@ -1280,6 +1390,45 @@ async def create_group_message(
 
     ext_id = f"grp_{uuid.uuid4().hex[:12]}"
     resolved_media_url = req.media_url
+    effective_b64 = req.media_data
+    stored_file_obj = None
+
+    if req.stored_file_id or req.media_data or req.media_url:
+        try:
+            import base64
+
+            from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+            stored_file_obj, storage_dl_url, raw_file_bytes = await bridge_whatsapp_media_to_storage(
+                session=session,
+                workspace_id=workspace_id,
+                instance_id=None,
+                media_type=req.message_type,
+                raw_media_url=req.media_url,
+                media_data_b64=req.media_data,
+                stored_file_id=req.stored_file_id,
+                media_filename=clean_filename or None,
+                context_group="groups",
+                context_id=group.group_jid,
+                context_label=group.subject,
+                target_route=f"/crm/grupos?group={group.id}",
+                sender_name=req.sender_name,
+                caption=clean_body or None,
+                contact_phone=req.sender_phone,
+                sender_user_id=sender_user_id,
+                load_raw_bytes=not bool(effective_b64),
+            )
+            if storage_dl_url:
+                resolved_media_url = storage_dl_url
+            if stored_file_obj and not clean_filename:
+                clean_filename = stored_file_obj.filename
+            if not effective_b64 and raw_file_bytes:
+                effective_b64 = base64.b64encode(raw_file_bytes).decode("ascii")
+        except AppException:
+            raise
+        except Exception as exc:
+            logger.warning(f"[Conversa->Storage] Falha não-bloqueante ao unificar mídia no grupo: {exc}")
+
     if req.direction == "outbound":
         gw_msg_id, _, gw_media_url = await _dispatch_via_whatsapp_gateway(
             session=session,
@@ -1288,13 +1437,13 @@ async def create_group_message(
             text_body=clean_body,
             preferred_instance_name=group.instance_name,
             media_type=req.message_type,
-            media_data=req.media_data,
+            media_data=effective_b64,
             media_filename=clean_filename or None,
             is_voice_note=req.is_voice_note,
         )
         if gw_msg_id:
             ext_id = str(gw_msg_id)
-        if gw_media_url:
+        if gw_media_url and not resolved_media_url:
             resolved_media_url = gw_media_url
 
     effective_body = clean_body or clean_filename or f"[{req.message_type}]"
@@ -1322,6 +1471,12 @@ async def create_group_message(
     session.add(group)
     await session.commit()
     await session.refresh(msg)
+    if stored_file_obj is not None:
+        from src.slices.storage.service import format_file_code
+
+        msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
+        msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
+        msg.media_deleted = False  # type: ignore[attr-defined]
     return msg
 
 
