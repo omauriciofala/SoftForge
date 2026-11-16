@@ -25,7 +25,7 @@ In SoftForge, **you never need to manually edit central router files**. Both bac
 python3 tools/scripts/slice_scaffold.py --name contracts
 ```
 
-This generates `apps/api/src/slices/contracts/` with `models.py`, `schemas.py`, `service.py`, `router.py`, optional `mcp.py`, and `tests/test_contracts_slice.py`.
+This generates `apps/api/src/slices/contracts/` with `models.py`, `schemas.py`, `service.py`, `router.py`, optional `mcp.py`, and `tests/test_contracts_slice.py`. On the frontend, declare `FEATURE_META` in `apps/web/src/features/<slice>/meta.ts` (synchronous sidebar metadata) and re-export it in `*View.tsx` (auto-discovered and lazy-loaded via `React.lazy` in `registry.tsx`).
 
 Run the unified verification pipeline before committing:
 ```bash

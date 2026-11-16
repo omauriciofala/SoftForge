@@ -16,7 +16,6 @@ import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   getFeatureBasePath,
   getRegisteredFeatures,
-  type FeatureMetadata,
 } from "@/features/registry";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useRouter } from "@/core/router";
@@ -25,9 +24,9 @@ import {
   CODE_SNIPPETS,
   DESIGN_MD_RAW,
   DESIGN_SECTIONS,
-  DESIGN_SUB_NAV,
   type DesignSectionMeta,
 } from "./designSpec";
+import { FEATURE_META } from "./meta";
 import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import {
   IconAlertTriangle,
@@ -73,18 +72,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "design_system",
-  slug: "design-system",
-  aliases: ["design", "design_system", "design-md", "ui"],
-  label: "Design.md & UI",
-  icon: IconLayout,
-  category: "core",
-  order: 115,
-  showInSidebar: true,
-  subNavSearchPlaceholder: "Filtrar componente ou regra...",
-  subNav: DESIGN_SUB_NAV,
-};
+export { FEATURE_META };
 
 const ICON_SHOWCASE = [
   { name: "IconFolders", Component: IconFolders, usage: "Projetos / Diretórios" },

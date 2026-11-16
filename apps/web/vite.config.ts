@@ -15,13 +15,51 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src"),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes("node_modules")) return undefined;
+            if (id.includes("@xterm/")) {
+              return "vendor-xterm";
+            }
+            if (id.includes("@tabler/icons-react")) {
+              return "vendor-icons";
+            }
+            if (
+              id.includes("@radix-ui/") ||
+              id.includes("class-variance-authority") ||
+              id.includes("clsx") ||
+              id.includes("tailwind-merge")
+            ) {
+              return "vendor-ui";
+            }
+            if (id.includes("@tanstack/react-query") || id.includes("axios")) {
+              return "vendor-query";
+            }
+            if (
+              id.includes("/node_modules/react/") ||
+              id.includes("/node_modules/react-dom/") ||
+              id.includes("/node_modules/scheduler/")
+            ) {
+              return "vendor-react";
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       host: "0.0.0.0",
       // Em dev no agy1 o acesso chega via nginx (Traefik -> nginx -> web:5173)
       // com o Host do dominio publico; o Vite bloqueia Host desconhecido por
       // padrao (403). Listar explicitamente os hosts validos de dev.
-      allowedHosts: ["dev-softforge.redepronta.com", "dev-softforge.agy1.redepronta.com", "localhost"],
+      allowedHosts: [
+        "dev-softforge.redepronta.com",
+        "dev-softforge.agy1.redepronta.com",
+        "localhost",
+      ],
       proxy: {
         "/api": {
           target: targetApi,

@@ -35,17 +35,7 @@ import {
   formatQty,
 } from "./suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_saldos",
-  appId: "suprimentos",
-  slug: "saldos",
-  aliases: ["stock_list", "saldos-de-estoque", "estoque"],
-  label: "Saldos de Estoque",
-  icon: IconBuildingStore,
-  category: "addon" as const,
-  order: 10,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 export function SuprimentosSaldosView() {
   const { activeWorkspace } = useWorkspaces();

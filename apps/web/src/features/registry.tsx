@@ -1130,10 +1130,67 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
 };
 
-// Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx
-const viewModules = import.meta.glob<Record<string, unknown>>("./*/*View.tsx", {
-  eager: true,
-});
+// Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx (Code-Splitting via React.lazy)
+const viewLoaders = import.meta.glob<Record<string, unknown>>("./*/*View.tsx");
+
+// Metadados declarativos leves por fatia (carregados sincronamente para montar Sidebar/SubNav sem baixar as Views)
+const metaModules = import.meta.glob<{ FEATURE_META?: Partial<FeatureMetadata> }>(
+  "./*/meta.{ts,tsx}",
+  { eager: true }
+);
+
+const metaByFeatureId: Map<string, Partial<FeatureMetadata>> = (() => {
+  const map = new Map<string, Partial<FeatureMetadata>>();
+  for (const [metaPath, metaMod] of Object.entries(metaModules)) {
+    const parts = metaPath.split("/");
+    if (parts.length >= 3 && metaMod?.FEATURE_META) {
+      map.set(parts[1], metaMod.FEATURE_META);
+    }
+  }
+  return map;
+})();
+
+const LAZY_VIEW_CACHE = new Map<string, React.ComponentType>();
+
+function resolveViewExport(
+  mod: Record<string, unknown>,
+  exportName?: string
+): React.ComponentType {
+  if (exportName && typeof mod[exportName] === "function") {
+    return mod[exportName] as React.ComponentType;
+  }
+  if (typeof mod.default === "function") {
+    return mod.default as React.ComponentType;
+  }
+  const firstFn = Object.entries(mod).find(
+    ([key, val]) => key.endsWith("View") && typeof val === "function"
+  );
+  if (firstFn) {
+    return firstFn[1] as React.ComponentType;
+  }
+  const EmptyFallbackView: React.FC = () => null;
+  return EmptyFallbackView;
+}
+
+function getOrCreateLazyView(
+  modulePath: string,
+  loader: () => Promise<Record<string, unknown>>,
+  exportName?: string
+): React.ComponentType {
+  const cacheKey = `${modulePath}::${exportName || "default"}`;
+  const existing = LAZY_VIEW_CACHE.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+  const LazyView = React.lazy(async () => {
+    const mod = await loader();
+    return { default: resolveViewExport(mod, exportName) };
+  });
+  LAZY_VIEW_CACHE.set(cacheKey, LazyView);
+  return LazyView;
+}
+
+let cachedRegisteredFeatures: RegisteredFeature[] | null = null;
 
 function humanizeSliceName(sliceId: string): string {
   return sliceId
@@ -1179,9 +1236,14 @@ export function getFeatureBasePath(
 }
 
 export function getRegisteredFeatures(): RegisteredFeature[] {
-  const discovered: Map<string, RegisteredFeature> = new Map();
+  if (cachedRegisteredFeatures) {
+    return cachedRegisteredFeatures.slice();
+  }
 
-  for (const [modulePath, mod] of Object.entries(viewModules)) {
+  const discovered: Map<string, RegisteredFeature> = new Map();
+  const sortedEntries = Object.entries(viewLoaders).sort(([a], [b]) => a.localeCompare(b));
+
+  for (const [modulePath, loader] of sortedEntries) {
     const parts = modulePath.split("/");
     if (parts.length < 3) continue;
     const featureId = parts[1];
@@ -1195,25 +1257,9 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     }
 
     const catalogEntry = FEATURE_CATALOG[featureId];
-    const exportName = catalogEntry?.exportName;
-
-    let Component: React.ComponentType | undefined;
-    if (exportName && typeof mod[exportName] === "function") {
-      Component = mod[exportName] as React.ComponentType;
-    } else if (typeof mod.default === "function") {
-      Component = mod.default as React.ComponentType;
-    } else {
-      const firstFn = Object.entries(mod).find(
-        ([key, val]) => key.endsWith("View") && typeof val === "function"
-      );
-      if (firstFn) {
-        Component = firstFn[1] as React.ComponentType;
-      }
-    }
-
-    if (!Component) continue;
-
-    const customMeta = (mod.FEATURE_META as Partial<FeatureMetadata> | undefined) || {};
+    const customMeta = metaByFeatureId.get(featureId) || {};
+    const exportName = customMeta.exportName || catalogEntry?.exportName;
+    const Component = getOrCreateLazyView(modulePath, loader, exportName);
     const resolvedAppId =
       customMeta.appId ||
       catalogEntry?.appId ||
@@ -1304,7 +1350,10 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     }
   }
 
-  return Array.from(discovered.values()).sort((a, b) => a.order - b.order);
+  cachedRegisteredFeatures = Array.from(discovered.values()).sort(
+    (a, b) => a.order - b.order
+  );
+  return cachedRegisteredFeatures.slice();
 }
 
 /**

@@ -706,7 +706,16 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
             // Regra Registry & Tabler PageHeader: Todo *View.tsx deve exportar FEATURE_META (ou constar em DEFAULT_FEATURE_META) e usar <PageHeader /> ou <ListingHeader /> (exceto views de canvas imersivo customShellLayout: true)
             if file_name.ends_with("View.tsx") {
                 registered_views += 1;
-                let is_custom_canvas = content.contains("customShellLayout: true");
+                let sibling_meta = path
+                    .parent()
+                    .and_then(|dir| {
+                        fs::read_to_string(dir.join("meta.ts"))
+                            .or_else(|_| fs::read_to_string(dir.join("meta.tsx")))
+                            .ok()
+                    })
+                    .unwrap_or_default();
+                let is_custom_canvas = content.contains("customShellLayout: true")
+                    || sibling_meta.contains("customShellLayout: true");
                 if !is_custom_canvas && !content.contains("<PageHeader") && !content.contains("<ListingHeader") {
                     violations.push(format!(
                         "{}: View '{}' não utiliza <PageHeader /> nem <ListingHeader /> (Padrão Tabler obrigatório do DESIGN.md).",
@@ -738,13 +747,15 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                 }
                 let in_default_registry =
                     registry_content.contains(&format!("{}: {{", parent_folder));
-                let has_local_meta = content.contains("FEATURE_META");
+                let has_local_meta =
+                    content.contains("FEATURE_META") || sibling_meta.contains("FEATURE_META");
+                let has_slug = content.contains("slug:") || sibling_meta.contains("slug:");
                 if !in_default_registry && !has_local_meta {
                     violations.push(format!(
                         "{}: View de fatia vertical '{}' não exporta FEATURE_META nem consta em DEFAULT_FEATURE_META.",
                         rel, parent_folder
                     ));
-                } else if has_local_meta && !content.contains("slug:") && !in_default_registry {
+                } else if has_local_meta && !has_slug && !in_default_registry {
                     violations.push(format!(
                         "{}: FEATURE_META não declara a propriedade obrigatória 'slug:'.",
                         rel

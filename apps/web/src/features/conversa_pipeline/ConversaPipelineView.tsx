@@ -16,7 +16,6 @@ import { EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import type { WorkspaceSliceSettingsData } from "@/components/ui/slice-settings-drawer";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   DEFAULT_LOSS_REASONS,
@@ -26,17 +25,7 @@ import {
   type SimpleCatalogOption,
 } from "./settings";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "conversa_pipeline",
-  appId: "conversa",
-  slug: "pipeline",
-  aliases: ["kanban", "funil"],
-  label: "Pipeline",
-  icon: IconLayoutKanban,
-  category: "addon",
-  order: 40,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 interface StageEventItem {
   id: string;
