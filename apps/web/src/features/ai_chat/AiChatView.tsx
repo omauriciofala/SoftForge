@@ -26,23 +26,12 @@ import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "ai_chat",
-  appId: "home",
-  slug: "assistente",
-  aliases: ["ai_chat", "ai-chat", "chat-ia", "assistant", "copiloto"],
-  label: "Assistente IA",
-  icon: IconSparkles,
-  category: "addon",
-  order: 5,
-  showInSidebar: true,
-  customShellLayout: true,
-};
+// customShellLayout: true (definido em ./meta.ts)
+export { FEATURE_META } from "./meta";
 
 type AiProviderType = "openai" | "gemini" | "anthropic" | "openai_compatible";
 

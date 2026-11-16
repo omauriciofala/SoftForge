@@ -33,17 +33,7 @@ import {
   formatQty,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_materiais",
-  appId: "suprimentos",
-  slug: "materiais",
-  aliases: ["materials", "catalogo-materiais", "skus"],
-  label: "Catálogo de Materiais",
-  icon: IconPackages,
-  category: "addon" as const,
-  order: 50,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 export function SuprimentosMateriaisView() {
   const { activeWorkspace } = useWorkspaces();

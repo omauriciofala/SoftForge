@@ -32,17 +32,7 @@ import {
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_movimentacoes",
-  appId: "suprimentos",
-  slug: "movimentacoes",
-  aliases: ["stock_operations", "operacoes", "entradas-saidas"],
-  label: "Movimentações",
-  icon: IconArrowsLeftRight,
-  category: "addon" as const,
-  order: 20,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 interface DraftOpItem {
   material_id: string;

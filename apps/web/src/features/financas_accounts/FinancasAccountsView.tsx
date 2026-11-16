@@ -17,20 +17,9 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "financas_accounts",
-  appId: "financas",
-  slug: "contas",
-  aliases: ["accounts", "carteiras", "bancos", "cadastros-de-contas"],
-  label: "Cadastros de Contas",
-  icon: IconBuildingBank,
-  category: "addon",
-  order: 50,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 const ACCOUNT_TYPE_FILTER_OPTIONS: SearchableOption[] = [
   { value: "all", label: "Todos os tipos de conta" },

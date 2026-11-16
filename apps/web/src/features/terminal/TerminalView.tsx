@@ -31,7 +31,6 @@ import {
   type WorkspaceSliceSettingsData,
 } from "@/components/ui/slice-settings-drawer";
 import { useRouter } from "@/core/router";
-import { type FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -78,30 +77,8 @@ import {
 
 export { compactPromptForTokenEconomy, estimatePromptTokens } from "./terminalUtils";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "terminal",
-  appId: "agentico",
-  slug: "console",
-  aliases: [
-    "terminal",
-    "bash",
-    "servidor",
-    "containers",
-    "infra",
-    "host-bash",
-    "docker",
-    "pty",
-    "shell",
-    "sessoes",
-    "hermes-terminal",
-  ],
-  label: "Console",
-  icon: IconTerminal2,
-  category: "addon",
-  order: 30,
-  showInSidebar: true,
-  customShellLayout: true,
-};
+// customShellLayout: true (definido em ./meta.ts)
+export { FEATURE_META } from "./meta";
 
 export const TerminalView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();

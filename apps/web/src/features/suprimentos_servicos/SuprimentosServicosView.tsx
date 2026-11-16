@@ -28,17 +28,7 @@ import {
   formatCurrencyBRL,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_servicos",
-  appId: "suprimentos",
-  slug: "servicos",
-  aliases: ["services", "catalogo-servicos"],
-  label: "Catálogo de Serviços",
-  icon: IconTools,
-  category: "addon" as const,
-  order: 60,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 export function SuprimentosServicosView() {
   const { activeWorkspace } = useWorkspaces();

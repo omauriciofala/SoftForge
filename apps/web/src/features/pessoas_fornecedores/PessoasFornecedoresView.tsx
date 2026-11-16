@@ -1,21 +1,10 @@
 import React, { useState } from "react";
-import { IconBuildingStore, IconPlus } from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { ListingHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
-import type { FeatureMetadata } from "@/features/registry";
 import { PessoasDirectoryEngine } from "../pessoas_todas/PessoasDirectoryEngine";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "pessoas_fornecedores",
-  appId: "pessoas",
-  slug: "fornecedores",
-  aliases: ["suppliers", "providers"],
-  label: "Fornecedores",
-  icon: IconBuildingStore,
-  category: "addon",
-  order: 30,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 export const PessoasFornecedoresView: React.FC = () => {
   const [createCounter, setCreateCounter] = useState(0);

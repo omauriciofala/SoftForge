@@ -54,8 +54,8 @@ Isso cria a estrutura completa em `apps/api/src/slices/contracts/`:
 - `mcp.py` — *(Opcional)* Tools MCP auto-descobertas pelo Servidor MCP Nativo (`/mcp`)
 - `tests/test_contracts_slice.py` — Testes de integração isolados em memória
 
-2. **Criar a View no Frontend (`apps/web/src/features/<fatia>/*View.tsx`):**
-Qualquer componente exportando `FEATURE_META` em `apps/web/src/features/<fatia>/*View.tsx` é registrado automaticamente no menu lateral e no roteador por `apps/web/src/features/registry.tsx` (`import.meta.glob`).
+2. **Criar Metadados (`meta.ts`) e View (`*View.tsx`) no Frontend (`apps/web/src/features/<fatia>/`):**
+Declare `FEATURE_META` em `meta.ts` (descoberta síncrona da Sidebar/SubNav) e reexporte `export { FEATURE_META } from "./meta";` na `*View.tsx`. O `apps/web/src/features/registry.tsx` registra a rota automaticamente com *code-splitting* sob demanda (`React.lazy`).
 
 3. **Rodar o Pipeline Determinístico de Guardrails (`verify.py`):**
 ```bash

@@ -16,17 +16,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { PageHeader } from "@/components/ui/page-header";
 
-export const FEATURE_META = {
-  id: "tenant_branding",
-  appId: "core",
-  slug: "empresa",
-  aliases: ["tenant", "identidade", "personalizacao"],
-  label: "Empresa",
-  icon: IconBuilding,
-  category: "core" as const,
-  order: 105,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 export interface TenantProfileData {
   trade_name: string;

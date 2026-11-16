@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconArrowRight,
   IconBook,
-  IconHome,
   IconRefresh,
   IconSearch,
   IconSettings,
@@ -24,24 +23,13 @@ import {
   getFeatureBasePath,
   getRegisteredApps,
   getRegisteredFeatures,
-  type FeatureMetadata,
 } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "startpage",
-  appId: "home",
-  slug: "inicio",
-  aliases: ["startpage", "launchpad"],
-  label: "Início",
-  icon: IconHome,
-  category: "core",
-  order: 1,
-  showInSidebar: true,
-  customShellLayout: true,
-};
+// customShellLayout: true (definido em ./meta.ts)
+export { FEATURE_META } from "./meta";
 
 export type HomeElementId =
   | "clock"

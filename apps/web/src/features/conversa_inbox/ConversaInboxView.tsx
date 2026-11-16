@@ -48,22 +48,11 @@ import { EmptyState } from "@/components/ui/data-table-card";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "conversa_inbox",
-  appId: "conversa",
-  slug: "caixa-de-entrada",
-  aliases: ["inbox", "atendimento", "mensagens"],
-  label: "Caixa de Entrada",
-  icon: IconInbox,
-  category: "addon",
-  order: 10,
-  showInSidebar: true,
-  customShellLayout: true,
-};
+// customShellLayout: true (definido em ./meta.ts)
+export { FEATURE_META } from "./meta";
 
 const STORAGE_FICHA_PANEL_KEY = "softforge_conversa_ficha_open";
 

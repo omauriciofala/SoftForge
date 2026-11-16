@@ -16,20 +16,9 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "financas_categories",
-  appId: "financas",
-  slug: "categorias",
-  aliases: ["categories", "financial_categories", "categorias-financeiras", "naturezas"],
-  label: "Categorias Financeiras",
-  icon: IconFolders,
-  category: "addon",
-  order: 70,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 const TYPE_OPTIONS: SearchableOption[] = [
   { value: "expense", label: "Natureza de Despesa (Saídas — 2.x)" },

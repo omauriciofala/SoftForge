@@ -381,7 +381,24 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       return null;
     }
     const ActiveComponent = activeFeature.Component;
-    return <ActiveComponent />;
+    return (
+      <React.Suspense
+        fallback={
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-1 min-h-[240px] items-center justify-center py-12"
+          >
+            <div className="flex items-center gap-2.5 text-xs font-medium text-muted-foreground">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+              <span>Carregando módulo...</span>
+            </div>
+          </div>
+        }
+      >
+        <ActiveComponent />
+      </React.Suspense>
+    );
   };
 
   const currentNav = activeFeature;
@@ -992,7 +1009,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           }`}
         >
           {activeFeature?.customShellLayout && activeWorkspace ? (
-            <ErrorBoundary fallbackTitle="Falha ao carregar visão">
+            <ErrorBoundary
+              key={activeFeature.id}
+              fallbackTitle="Falha ao carregar visão"
+            >
               {renderActiveView()}
             </ErrorBoundary>
           ) : (
@@ -1036,7 +1056,10 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                       </CardContent>
                     </Card>
                   ) : (
-                    <ErrorBoundary fallbackTitle="Falha ao carregar visão">
+                    <ErrorBoundary
+                      key={activeFeature?.id || "default"}
+                      fallbackTitle="Falha ao carregar visão"
+                    >
                       {renderActiveView()}
                     </ErrorBoundary>
                   )}

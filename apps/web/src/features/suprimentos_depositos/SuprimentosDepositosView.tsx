@@ -34,17 +34,7 @@ import {
   formatQty,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_depositos",
-  appId: "suprimentos",
-  slug: "depositos",
-  aliases: ["stock_depots", "depositos-fisicos", "almoxarifados"],
-  label: "Depósitos Físicos",
-  icon: IconBuildingWarehouse,
-  category: "addon" as const,
-  order: 80,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 const LEVEL_LABELS: Record<number, { label: string; dot: string }> = {
   1: { label: "P1 - Solicitante", dot: "bg-sky-500" },

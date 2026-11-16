@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   IconCalendarEvent,
   IconCheck,
-  IconClock,
-  IconPlugConnected,
   IconPlus,
   IconRefresh,
   IconTrash,
@@ -19,49 +17,10 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
-import { parseAppRouteSegments, type FeatureMetadata, type SubNavGroup } from "@/features/registry";
+import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const BOOKINGS_SUB_NAV: SubNavGroup[] = [
-  {
-    id: "agenda-comercial",
-    label: "Agenda Comercial",
-    items: [
-      {
-        id: "compromissos",
-        title: "Compromissos",
-        summary: "Consultas, reuniões e visitas agendadas",
-        icon: IconCalendarEvent,
-      },
-      {
-        id: "disponibilidade",
-        title: "Disponibilidade",
-        summary: "Janelas de horário e proteção anti-conflito",
-        icon: IconClock,
-      },
-      {
-        id: "conectores",
-        title: "Google & Outlook",
-        summary: "Sincronização com agendas externas",
-        icon: IconPlugConnected,
-      },
-    ],
-  },
-];
-
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "conversa_bookings",
-  appId: "conversa",
-  slug: "agenda",
-  aliases: ["bookings", "calendario"],
-  label: "Agenda",
-  icon: IconCalendarEvent,
-  category: "addon",
-  order: 60,
-  showInSidebar: true,
-  subNavSearchPlaceholder: "Filtrar seção da agenda...",
-  subNav: BOOKINGS_SUB_NAV,
-};
+export { BOOKINGS_SUB_NAV, FEATURE_META } from "./meta";
 
 interface ConversaBookingItem {
   id: string;

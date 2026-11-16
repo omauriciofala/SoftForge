@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useTheme } from "@/core/theme";
 import { useAuth, type User } from "@/features/auth/AuthContext";
-import type { FeatureMetadata } from "@/features/registry";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import {
   IconAlertTriangle,
@@ -22,16 +21,7 @@ import {
   IconUser,
 } from "@tabler/icons-react";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "profile",
-  slug: "perfil",
-  aliases: ["profile", "meu-perfil", "minha-conta"],
-  label: "Meu Perfil",
-  icon: IconUser,
-  category: "core",
-  order: 120,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 function formatBrDate(iso?: string): string {
   if (!iso) return "—";

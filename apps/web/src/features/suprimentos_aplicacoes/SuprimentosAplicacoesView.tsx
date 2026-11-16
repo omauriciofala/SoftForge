@@ -21,17 +21,7 @@ import {
   formatQty,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_aplicacoes",
-  appId: "suprimentos",
-  slug: "aplicacoes",
-  aliases: ["stock_app_control", "aplicacoes-app"],
-  label: "Aplicações no App",
-  icon: IconDeviceMobile,
-  category: "addon" as const,
-  order: 120,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 export function SuprimentosAplicacoesView() {
   const { activeWorkspace } = useWorkspaces();
