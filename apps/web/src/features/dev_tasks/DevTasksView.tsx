@@ -19,6 +19,7 @@ import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { parseAppRouteSegments } from "@/features/registry";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
@@ -695,6 +696,17 @@ export const DevTasksView: React.FC = () => {
                   </pre>
                 </div>
               )}
+
+              {/* Anexos & Evidências sincronizados com /arq/modulos */}
+              <EntityAttachments
+                entityType="dev_tasks"
+                entityId={selectedTask.id}
+                entityLabel={`#${selectedTask.task_number} — ${selectedTask.title}`}
+                contextGroup="tarefas_ia"
+                targetRoute="/ia/tarefas/todas"
+                title="Anexos & Artefatos da Tarefa"
+                compact={true}
+              />
 
               {/* Histórico de Notas de Progresso */}
               <div className="space-y-2 pt-3 border-t border-border">

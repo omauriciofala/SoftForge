@@ -215,8 +215,13 @@ async def send_whatsapp_media(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatsAppMessageResponse:
-    _ = membership
-    item = await send_media_message(session, workspace_id, instance_id, req)
+    item = await send_media_message(
+        session,
+        workspace_id,
+        instance_id,
+        req,
+        sender_user_id=membership.user_id if membership else None,
+    )
     return WhatsAppMessageResponse.model_validate(item)
 
 
@@ -316,13 +321,21 @@ async def get_whatsapp_avatar(
 
 @router.get(
     "/whatsapp/media/{instance_id}/{filename}",
-    summary="Servir arquivo de mídia baixado pelo gateway do WhatsApp",
+    summary="Servir arquivo de mídia baixado pelo gateway do WhatsApp (com resolução a partir do Hub de Arquivos)",
     status_code=status.HTTP_200_OK,
 )
 async def get_whatsapp_media_file(
     instance_id: uuid.UUID,
     filename: str,
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
+    from src.slices.whatsapp.media_storage_bridge import resolve_legacy_whatsapp_media_from_storage
+
+    stored_media = await resolve_legacy_whatsapp_media_from_storage(session, instance_id, filename)
+    if stored_media is not None:
+        media_bytes, content_type = stored_media
+        return Response(content=media_bytes, media_type=content_type)
+
     media_bytes, content_type = await fetch_gateway_media(instance_id, filename)
     return Response(content=media_bytes, media_type=content_type)
 

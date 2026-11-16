@@ -454,8 +454,13 @@ async def send_thread_message_endpoint(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> ConversaThreadMessageResponse:
-    _ = membership
-    msg = await send_thread_message(session, workspace_id, thread_id, req)
+    msg = await send_thread_message(
+        session,
+        workspace_id,
+        thread_id,
+        req,
+        sender_user_id=membership.user_id if membership else None,
+    )
     return ConversaThreadMessageResponse.model_validate(msg)
 
 
@@ -561,8 +566,13 @@ async def create_group_message_endpoint(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> ConversaGroupMessageResponse:
-    _ = membership
-    msg = await create_group_message(session, workspace_id, group_id, req)
+    msg = await create_group_message(
+        session,
+        workspace_id,
+        group_id,
+        req,
+        sender_user_id=membership.user_id if membership else None,
+    )
     return ConversaGroupMessageResponse.model_validate(msg)
 
 

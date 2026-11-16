@@ -21,6 +21,7 @@ import { ListingFilters } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   SuprimentosBootstrapResponse,
   SuprimentosOperation,
@@ -803,6 +804,15 @@ export function SuprimentosMovimentacoesView() {
                   ))}
                 </tbody>
               </table>
+              <EntityAttachments
+                entityType="suprimentos"
+                entityId={detailOp.id}
+                entityLabel={`Movimentação ${detailOp.protocol}`}
+                contextGroup="movimentacoes"
+                targetRoute="/sup/mov"
+                defaultCategory="comprovante"
+                title="Notas Fiscais, Guias e Anexos da Movimentação"
+              />
               <div className="flex justify-end pt-2 border-t border-border">
                 <Button type="button" size="sm" onClick={() => setDetailOp(null)}>
                   Fechar

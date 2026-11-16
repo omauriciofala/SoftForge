@@ -11,6 +11,7 @@ import {
   IconFileText,
   IconFileTypePdf,
   IconFileZip,
+  IconFolders,
   IconPaperclip,
   IconPhoto,
   IconPlus,
@@ -33,6 +34,10 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
+import { useRouter } from "@/core/router";
+import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
+import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
@@ -63,13 +68,18 @@ interface ConversaGroupMessageItem {
   message_type: string;
   body: string;
   media_url?: string | null;
+  stored_file_id?: string | null;
+  stored_file_code?: string | null;
+  media_deleted?: boolean;
   created_at: string;
 }
 
 interface PendingGroupAttachment {
   name: string;
   mediaType: "image" | "video" | "audio" | "document";
-  base64: string;
+  base64?: string;
+  storedFileId?: string;
+  storedFileCode?: string;
   sizeBytes: number;
 }
 
@@ -156,9 +166,45 @@ function formatShortTime(iso?: string | null): string {
 
 export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
+  const { search } = useRouter();
 
   const [groups, setGroups] = useState<ConversaGroupItem[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const rawParam = new URLSearchParams(search || "").get("group") || "";
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawParam) ? rawParam : null;
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+
+  useEffect(() => {
+    const gParam = new URLSearchParams(search || "").get("group");
+    if (!gParam) return;
+    setStatusFilter("all");
+    const matched = groups.find((g) => g.id === gParam || g.group_jid === gParam);
+    if (matched) {
+      setSelectedGroupId(matched.id);
+    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(gParam)) {
+      setSelectedGroupId(gParam);
+    }
+  }, [search, groups]);
+
+  const handleOpenStoredFileStudio = useCallback(
+    async (fileCodeOrId: string) => {
+      if (!activeWorkspace || !fileCodeOrId) return;
+      try {
+        const res = await AXIOS_INSTANCE.get<StoredFileItem>(
+          `/api/v1/workspaces/${activeWorkspace.id}/storage/by-code/${encodeURIComponent(fileCodeOrId)}`
+        );
+        setStudioFile(res.data);
+        setStudioOpen(true);
+      } catch {
+        // ignore
+      }
+    },
+    [activeWorkspace]
+  );
   const [messages, setMessages] = useState<ConversaGroupMessageItem[]>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -199,7 +245,13 @@ export const ConversaGroupsView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`
       );
       setGroups(res.data);
-      if (!selectedGroupId && res.data.length > 0) {
+      const gParam = new URLSearchParams(search || "").get("group");
+      const matchedFromQuery = gParam
+        ? res.data.find((g) => g.id === gParam || g.group_jid === gParam)
+        : undefined;
+      if (matchedFromQuery) {
+        setSelectedGroupId(matchedFromQuery.id);
+      } else if (!selectedGroupId && res.data.length > 0) {
         const firstOpen = res.data.find((g) => g.is_monitored);
         setSelectedGroupId(firstOpen ? firstOpen.id : res.data[0].id);
       }
@@ -208,7 +260,7 @@ export const ConversaGroupsView: React.FC = () => {
     } finally {
       setLoadingGroups(false);
     }
-  }, [activeWorkspace, selectedGroupId]);
+  }, [activeWorkspace, selectedGroupId, search]);
 
   useEffect(() => {
     fetchGroups();
@@ -416,6 +468,7 @@ export const ConversaGroupsView: React.FC = () => {
           direction: isFromMe ? "outbound" : "inbound",
           message_type: pendingAttachment ? pendingAttachment.mediaType : "text",
           media_data: pendingAttachment?.base64,
+          stored_file_id: pendingAttachment?.storedFileId,
           media_filename: pendingAttachment?.name,
         }
       );
@@ -843,34 +896,55 @@ export const ConversaGroupsView: React.FC = () => {
                         <div className="font-semibold text-[11px] opacity-85">
                           {m.sender_name}
                         </div>
-                        {m.media_url && m.message_type === "audio" && (
-                          <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
+                        {m.media_deleted ? (
+                          <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
+                            Arquivo removido da biblioteca de Arquivos
+                            {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
+                          </div>
+                        ) : (
+                          <>
+                            {m.media_url && m.message_type === "audio" && (
+                              <audio
+                                controls
+                                src={withAuthMediaUrl(m.media_url)}
+                                className="max-w-full h-8 my-1"
+                              />
+                            )}
+                            {m.media_url && m.message_type === "image" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const idx = mediaIndexByMessageId.get(m.id);
+                                  if (typeof idx === "number") {
+                                    setLightboxIndex(idx);
+                                  } else {
+                                    window.open(
+                                      withAuthMediaUrl(m.media_url),
+                                      "_blank",
+                                      "noopener,noreferrer"
+                                    );
+                                  }
+                                }}
+                                title="Ampliar imagem na Galeria (Lightbox)"
+                                className="block text-left group cursor-zoom-in"
+                              >
+                                <img
+                                  src={withAuthMediaUrl(m.media_url)}
+                                  alt={m.body}
+                                  className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
+                                />
+                              </button>
+                            )}
+                            {m.media_url && m.message_type === "video" && (
+                              <video
+                                controls
+                                src={withAuthMediaUrl(m.media_url)}
+                                className="max-h-64 rounded-lg my-1"
+                              />
+                            )}
+                          </>
                         )}
-                        {m.media_url && m.message_type === "image" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const idx = mediaIndexByMessageId.get(m.id);
-                              if (typeof idx === "number") {
-                                setLightboxIndex(idx);
-                              } else {
-                                window.open(m.media_url!, "_blank", "noopener,noreferrer");
-                              }
-                            }}
-                            title="Ampliar imagem na Galeria (Lightbox)"
-                            className="block text-left group cursor-zoom-in"
-                          >
-                            <img
-                              src={m.media_url}
-                              alt={m.body}
-                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
-                            />
-                          </button>
-                        )}
-                        {m.media_url && m.message_type === "video" && (
-                          <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
-                        )}
-                        {isDoc && docMeta && (
+                        {isDoc && docMeta && !m.media_deleted && (
                           <div
                             className={cn(
                               "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
@@ -899,6 +973,7 @@ export const ConversaGroupsView: React.FC = () => {
                                 </div>
                                 <div className="text-[10px] opacity-80 font-mono uppercase">
                                   Documento · {docMeta.ext}
+                                  {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
                                 </div>
                               </div>
                             </div>
@@ -906,7 +981,7 @@ export const ConversaGroupsView: React.FC = () => {
                             {m.media_url ? (
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <a
-                                  href={m.media_url}
+                                  href={withAuthMediaUrl(m.media_url)}
                                   target="_blank"
                                   rel="noreferrer"
                                   title="Visualizar documento em nova aba"
@@ -921,7 +996,7 @@ export const ConversaGroupsView: React.FC = () => {
                                   <span>Abrir</span>
                                 </a>
                                 <a
-                                  href={m.media_url}
+                                  href={withAuthMediaUrl(m.media_url)}
                                   download={docMeta.displayTitle}
                                   title="Baixar arquivo"
                                   className={cn(
@@ -940,6 +1015,28 @@ export const ConversaGroupsView: React.FC = () => {
                                 Sem arquivo
                               </span>
                             )}
+                          </div>
+                        )}
+                        {m.stored_file_id && !m.media_deleted && (
+                          <div className="flex justify-end pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenStoredFileStudio(
+                                  m.stored_file_code || m.stored_file_id!
+                                )
+                              }
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                                isOutbound
+                                  ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                                  : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                              )}
+                              title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
+                            >
+                              <IconFolders size={11} />
+                              <span>{m.stored_file_code || "Arquivos"}</span>
+                            </button>
                           </div>
                         )}
                         {shouldRenderBodyText && (
@@ -1008,11 +1105,23 @@ export const ConversaGroupsView: React.FC = () => {
                   size="sm"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={sending}
-                  title="Anexar documento ou mídia no grupo"
+                  title="Anexar documento ou mídia do computador"
                   aria-label="Anexar arquivo no grupo"
                   className="h-9 w-9 p-0 shrink-0"
                 >
                   <IconPaperclip size={16} />
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPickerOpen(true)}
+                  disabled={sending}
+                  title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
+                  aria-label="Escolher de Arquivos"
+                  className="h-9 w-9 p-0 shrink-0"
+                >
+                  <IconFolders size={16} />
                 </Button>
                 <div className="w-36 shrink-0">
                   <ClearableInput
@@ -1085,6 +1194,48 @@ export const ConversaGroupsView: React.FC = () => {
           </>
         )}
       </section>
+
+      <StorageFilePickerModal
+        open={pickerOpen}
+        workspaceId={activeWorkspace.id}
+        onClose={() => setPickerOpen(false)}
+        onSelectFile={(f) => {
+          const ct = (f.content_type || "").toLowerCase();
+          const mediaType: PendingGroupAttachment["mediaType"] = ct.startsWith("image/")
+            ? "image"
+            : ct.startsWith("video/")
+              ? "video"
+              : ct.startsWith("audio/")
+                ? "audio"
+                : "document";
+          setPendingAttachment({
+            name: f.filename,
+            mediaType,
+            storedFileId: f.id,
+            storedFileCode: f.code,
+            sizeBytes: f.file_size_bytes,
+          });
+        }}
+      />
+
+      <AttachmentModal
+        open={studioOpen}
+        onClose={() => {
+          setStudioOpen(false);
+          setStudioFile(null);
+        }}
+        workspaceId={activeWorkspace.id}
+        initialFile={studioFile}
+        onSaved={(saved) => {
+          setStudioFile(saved);
+          if (selectedGroupId) void fetchGroupMessages(selectedGroupId);
+        }}
+        onDeleted={() => {
+          setStudioOpen(false);
+          setStudioFile(null);
+          if (selectedGroupId) void fetchGroupMessages(selectedGroupId);
+        }}
+      />
 
       {activeWorkspace.role === "owner" && (
         <SliceSettingsDrawer

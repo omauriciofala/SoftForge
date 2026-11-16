@@ -6,6 +6,7 @@ import {
   IconDatabaseImport,
   IconEdit,
   IconFileSpreadsheet,
+  IconPaperclip,
   IconPlus,
   IconRefresh,
   IconTrash,
@@ -30,6 +31,7 @@ import { ListingHeader } from "@/components/ui/listing-header";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   INVENTORY_JUSTIFICATION_TYPE_OPTIONS,
   SuprimentosBootstrapResponse,
@@ -122,6 +124,7 @@ export function SuprimentosInventarioView() {
   // Modal de 2. Saldo do Solicitante (Tela Cheia)
   const [reqBalanceInv, setReqBalanceInv] = useState<SuprimentosInventory | null>(null);
   const [reqBalanceRows, setReqBalanceRows] = useState<SuprimentosInventorySnapshotRow[]>([]);
+  const [attachmentInv, setAttachmentInv] = useState<SuprimentosInventory | null>(null);
 
   // Modal de 1. Contagem e fechamento (Tela Cheia)
   const [countingInv, setCountingInv] = useState<SuprimentosInventory | null>(null);
@@ -1043,6 +1046,12 @@ export function SuprimentosInventarioView() {
                         >
                           3. Justificar Faltas
                         </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconPaperclip size={14} />}
+                          onClick={() => setAttachmentInv(inv)}
+                        >
+                          Anexos & Laudos
+                        </ActionMenuItem>
                         <ActionMenuDivider />
                         <ActionMenuItem
                           icon={<IconTrash size={14} />}
@@ -1192,6 +1201,27 @@ export function SuprimentosInventarioView() {
             />
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(attachmentInv)}
+        onClose={() => setAttachmentInv(null)}
+        size="lg"
+        closeOnBackdrop
+        title={attachmentInv ? `Anexos & Laudos — ${attachmentInv.protocol}` : "Anexos do Inventário"}
+        subtitle="Laudos, fotos e termos vinculados a este inventário."
+      >
+        {attachmentInv && (
+          <EntityAttachments
+            entityType="suprimentos"
+            entityId={attachmentInv.id}
+            entityLabel={`Inventário ${attachmentInv.protocol}`}
+            contextGroup="inventario"
+            targetRoute="/sup/inv"
+            defaultCategory="relatorio"
+            title="Laudos, Planilhas Assinadas e Evidências do Inventário"
+          />
+        )}
       </Modal>
 
       <RequesterBalanceModal

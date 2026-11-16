@@ -265,6 +265,8 @@ async def get_explorer_view(
     scope: str = Query(default="shared", description="Escopo: shared, personal, module, trash, all"),
     folder_id: uuid.UUID | None = Query(default=None, description="ID da pasta atual"),
     module_key: str | None = Query(default=None, description="Chave do módulo quando scope=module"),
+    context_group: str | None = Query(default=None, description="Grupo de contexto do módulo (ex: direct, groups)"),
+    context_id: str | None = Query(default=None, description="ID do contato, grupo ou entidade dentro do módulo"),
     search: str | None = Query(default=None, description="Busca textual em arquivos e pastas"),
     media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
     person_id: uuid.UUID | None = Query(default=None, description="Filtrar arquivos vinculados a uma Pessoa específica"),
@@ -280,6 +282,8 @@ async def get_explorer_view(
         scope=scope,
         folder_id=folder_id,
         module_key=module_key,
+        context_group=context_group,
+        context_id=context_id,
         search=search,
         media_group=media_group,
         person_id=person_id,
@@ -811,6 +815,7 @@ async def list_files(
         media_group=media_group,
         search=search,
         person_id=person_id,
+        viewer_user_id=membership.user_id if membership else None,
     )
     total, total_bytes = await count_workspace_files(
         session=session,
@@ -821,6 +826,7 @@ async def list_files(
         media_group=media_group,
         search=search,
         person_id=person_id,
+        viewer_user_id=membership.user_id if membership else None,
     )
     return StoredFileListResponse(
         items=[map_file_to_response(f) for f in files],

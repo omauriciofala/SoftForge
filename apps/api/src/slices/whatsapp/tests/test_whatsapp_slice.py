@@ -760,4 +760,345 @@ async def test_whatsapp_bridge_to_conversa_and_history_sync(client: AsyncClient)
     )
 
 
+@pytest.mark.asyncio
+async def test_whatsapp_and_conversa_unified_media_hub_in_arquivos(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida ADR-0008 Fase 2: mídias reais do WhatsApp (imagem, áudio, documento, sticker) entram em stored_files (/arq/modulos e Recentes), vinculam Pessoas, suportam envio via stored_file_id e marcam media_deleted ao excluir."""
+    from src.config import settings
+
+    isolated_uploads = tmp_path / "isolated_uploads"
+    isolated_wa_media = tmp_path / "isolated_wa_media"
+    isolated_uploads.mkdir(parents=True, exist_ok=True)
+    isolated_wa_media.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated_uploads))
+    monkeypatch.setenv("WHATSAPP_MEDIA_LOCAL_DIR", str(isolated_wa_media))
+
+    email = f"wahub_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "WA Hub Tester"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "WA Hub Org", "slug": f"wahub-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    # Cadastra Pessoa com mesmo telefone WhatsApp
+    person_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Roberto Cliente WhatsApp",
+            "person_type": "PF",
+            "ct_whatsapp_phone": "11991234567",
+            "is_customer": True,
+        },
+        headers=headers,
+    )
+    person_id = person_resp.json()["id"]
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "Recepção", "phone_number": "5511900001111"},
+        headers=headers,
+    )
+    instance_id = inst_resp.json()["id"]
+
+    inst_media_dir = isolated_wa_media / instance_id
+    inst_media_dir.mkdir(parents=True, exist_ok=True)
+
+    # Grava mídias simulando o download feito pelo gateway Go (imagem + encaminhada idêntica + sticker + áudio + vídeo)
+    img_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    sticker_bytes = b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00\x02\x004%\xa4\x00\x03p\x00\xfe\xfb\x94\x00\x00"
+    ogg_bytes = b"OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00fake_voice_note_ogg_payload"
+    mp4_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isomfake_video_bytes"
+
+    (inst_media_dir / "FOTO_CAMPO_01.png").write_bytes(img_bytes)
+    (inst_media_dir / "FOTO_CAMPO_FORWARD_02.png").write_bytes(img_bytes)
+    (inst_media_dir / "3EB0STICKER01.webp").write_bytes(sticker_bytes)
+    (inst_media_dir / "PTT_VOZ_01.ogg").write_bytes(ogg_bytes)
+    (inst_media_dir / "VIDEO_CAMPO_01.mp4").write_bytes(mp4_bytes)
+
+    # 1. Webhook inbound de imagem, imagem encaminhada (dedup SHA-256), sticker, áudio e vídeo
+    for msg_id, mtype, fname, caption in (
+        ("WA_IMG_1", "image", "FOTO_CAMPO_01.png", "Medição óptica"),
+        ("WA_IMG_2", "image", "FOTO_CAMPO_FORWARD_02.png", "Encaminhada"),
+        ("WA_STK_1", "sticker", "3EB0STICKER01.webp", ""),
+        ("WA_AUD_1", "audio", "PTT_VOZ_01.ogg", ""),
+        ("WA_VID_1", "video", "VIDEO_CAMPO_01.mp4", "Vídeo fusão"),
+    ):
+        wh = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.message.received",
+                "payload": {
+                    "instance_id": instance_id,
+                    "message_id": msg_id,
+                    "from_phone": "5511991234567",
+                    "contact_name": "Roberto Cliente",
+                    "is_from_me": False,
+                    "content": caption,
+                    "media_type": mtype,
+                    "media_filename": fname,
+                    "media_url": f"http://localhost:8085/media/{instance_id}/{fname}",
+                },
+            },
+        )
+        assert wh.status_code == 200
+
+    # Cópias temporárias em whatsapp-media/ foram limpas após ingestão em stored_files
+    assert not (inst_media_dir / "FOTO_CAMPO_01.png").exists()
+    assert not (inst_media_dir / "FOTO_CAMPO_FORWARD_02.png").exists()
+
+    # Rota legada /api/v1/whatsapp/media/... serve tanto o 1º nome quanto o 2º nome deduplicado, e bloqueia wildcard/instância inexistente!
+    legacy_resp1 = await client.get(f"/api/v1/whatsapp/media/{instance_id}/FOTO_CAMPO_01.png")
+    assert legacy_resp1.status_code == 200
+    assert legacy_resp1.content == img_bytes
+
+    legacy_resp2 = await client.get(f"/api/v1/whatsapp/media/{instance_id}/FOTO_CAMPO_FORWARD_02.png")
+    assert legacy_resp2.status_code == 200
+    assert legacy_resp2.content == img_bytes
+
+    unknown_inst_resp = await client.get(
+        f"/api/v1/whatsapp/media/{uuid.uuid4()}/%25.png"
+    )
+    assert unknown_inst_resp.status_code == 404
+
+    # Todos os 4 arquivos únicos (imagem deduplicada + sticker + áudio + vídeo) aparecem em /arq/modulos e Recentes
+    mod_exp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "module", "module_key": "conversa"},
+        headers=headers,
+    )
+    assert mod_exp.status_code == 200
+    assert len(mod_exp.json()["files"]) == 4
+    assert all(
+        any(lp["person_id"] == person_id for lp in f["linked_persons"])
+        for f in mod_exp.json()["files"]
+    )
+
+    home_exp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "home"},
+        headers=headers,
+    )
+    assert len(home_exp.json()["files"]) == 4
+
+    # 2. Envio outbound escolhendo um arquivo compartilhado já salvo em Arquivos (stored_file_id) sem re-upload
+    doc_up = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/files/text",
+        json={"filename": "proposta-comercial.md", "content": "# Proposta R$ 10k", "scope": "shared"},
+        headers=headers,
+    )
+    existing_fid = doc_up.json()["id"]
+
+    threads_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads",
+        headers=headers,
+    )
+    thread_id = threads_resp.json()[0]["id"]
+
+    send_existing = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "Segue proposta comercial",
+            "stored_file_id": existing_fid,
+        },
+        headers=headers,
+    )
+    assert send_existing.status_code == 201
+    sent_msg = send_existing.json()
+    assert sent_msg["stored_file_id"] == existing_fid
+    assert sent_msg["stored_file_code"].startswith("ARQ-")
+    assert sent_msg["media_deleted"] is False
+
+    # 3. Excluir permanentemente o arquivo em Arquivos marca media_deleted = True na listagem do chat
+    del_resp = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{existing_fid}",
+        headers=headers,
+    )
+    assert del_resp.status_code == 204
+
+    after_msgs = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        headers=headers,
+    )
+    deleted_bubble = next(m for m in after_msgs.json() if m["id"] == sent_msg["id"])
+    assert deleted_bubble["media_deleted"] is True
+
+
+@pytest.mark.asyncio
+async def test_backfill_whatsapp_media_to_storage_dry_run_and_idempotency(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida script backfill_whatsapp_media_to_storage.py: --dry-run, migração sem triplicar origens, órfãos reais e idempotência."""
+    import importlib.util
+    from pathlib import Path as SysPath
+
+    from src.config import settings
+    from src.core.database import AsyncSessionLocal
+    from src.slices.conversa.models import ConversaContact, ConversaThread, ConversaThreadMessage
+    from src.slices.whatsapp.models import WhatsAppConversation, WhatsAppMessage
+
+    script_candidates = [
+        SysPath(__file__).resolve().parents[5] / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py",
+        SysPath("/tmp/sf_verify/tools/scripts/backfill_whatsapp_media_to_storage.py"),
+    ]
+    script_path = next((p for p in script_candidates if p.exists()), None)
+    if script_path is None:
+        pytest.skip("backfill_whatsapp_media_to_storage.py ausente no sandbox atual")
+
+    spec = importlib.util.spec_from_file_location("backfill_wa_media", script_path)
+    assert spec and spec.loader
+    backfill_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backfill_mod)
+
+    isolated_uploads = tmp_path / "bf_uploads"
+    isolated_wa = tmp_path / "bf_wa_media"
+    isolated_uploads.mkdir(parents=True, exist_ok=True)
+    isolated_wa.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated_uploads))
+    monkeypatch.setenv("WHATSAPP_MEDIA_LOCAL_DIR", str(isolated_wa))
+
+    email = f"bf_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Backfill Admin"},
+    )
+    tok = (
+        await client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"})
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    ws_id = uuid.UUID(
+        (
+            await client.post(
+                "/api/v1/workspaces",
+                json={"name": "Backfill Org", "slug": f"bf-{uuid.uuid4().hex[:6]}"},
+                headers=headers,
+            )
+        ).json()["id"]
+    )
+    inst_id = uuid.UUID(
+        (
+            await client.post(
+                f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+                json={"name": "Plantão", "phone_number": "5511988887777"},
+                headers=headers,
+            )
+        ).json()["id"]
+    )
+
+    inst_dir = isolated_wa / str(inst_id)
+    inst_dir.mkdir(parents=True, exist_ok=True)
+    ref_file = inst_dir / "MSG_REF_01.jpg"
+    orphan_file = inst_dir / "ORPHAN_DISK_02.ogg"
+    ref_file.write_bytes(b"\xff\xd8\xff\xe0fake_jpeg_referenced")
+    orphan_file.write_bytes(b"OggS\x00\x02fake_orphan_ogg")
+
+    legacy_url = f"/api/v1/whatsapp/media/{inst_id}/MSG_REF_01.jpg"
+    async with AsyncSessionLocal() as session:
+        contact = ConversaContact(
+            workspace_id=ws_id,
+            name="Cliente Histórico",
+            phone="5511977776666",
+            wa_identity="5511977776666@s.whatsapp.net",
+        )
+        session.add(contact)
+        await session.flush()
+
+        thread = ConversaThread(
+            workspace_id=ws_id,
+            contact_id=contact.id,
+            channel="whatsapp",
+            status="open",
+        )
+        session.add(thread)
+        wconv = WhatsAppConversation(
+            workspace_id=ws_id,
+            instance_id=inst_id,
+            code="#BF01",
+            contact_phone="5511977776666",
+            contact_name="Cliente Histórico",
+        )
+        session.add(wconv)
+        await session.flush()
+
+        session.add(
+            ConversaThreadMessage(
+                workspace_id=ws_id,
+                thread_id=thread.id,
+                direction="inbound",
+                sender_type="contact",
+                sender_name="Cliente Histórico",
+                message_type="image",
+                body="Foto antiga",
+                media_url=legacy_url,
+                external_id="HIST_1",
+            )
+        )
+        session.add(
+            WhatsAppMessage(
+                workspace_id=ws_id,
+                instance_id=inst_id,
+                conversation_id=wconv.id,
+                direction="inbound",
+                to_phone="5511988887777",
+                from_phone="5511977776666",
+                content="Foto antiga",
+                media_type="image",
+                media_url=legacy_url,
+                media_filename="MSG_REF_01.jpg",
+            )
+        )
+        await session.commit()
+
+    # 1. Dry-run não altera nada e contabiliza exatamente 1 thread_msg, 1 whatsapp_msg e 1 órfão real
+    dry_stats = await backfill_mod.run_backfill(dry_run=True, cleanup_gateway_files=True)
+    assert dry_stats["thread_messages_migrated"] == 1
+    assert dry_stats["whatsapp_messages_migrated"] == 1
+    assert dry_stats["disk_orphans_ingested"] == 1
+    assert ref_file.exists() and orphan_file.exists()
+
+    # 2. Execução real migra ambos, limpa gateway e NÃO polui MSG_REF_01.jpg com link "Histórico Plantão"
+    real_stats = await backfill_mod.run_backfill(dry_run=False, cleanup_gateway_files=True)
+    assert real_stats["thread_messages_migrated"] == 1
+    assert real_stats["whatsapp_messages_migrated"] == 1
+    assert real_stats["disk_orphans_ingested"] == 1
+    assert real_stats["gateway_files_cleaned"] == 2
+    assert not ref_file.exists() and not orphan_file.exists()
+
+    mod_exp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "module", "module_key": "conversa"},
+        headers=headers,
+    )
+    files_by_name = {f["filename"]: f for f in mod_exp.json()["files"]}
+    assert len(files_by_name["MSG_REF_01.jpg"]["module_links"]) == 1
+    assert files_by_name["MSG_REF_01.jpg"]["module_links"][0]["context_label"] == "Cliente Histórico"
+    assert len(files_by_name["ORPHAN_DISK_02.ogg"]["module_links"]) == 1
+    assert "Histórico" in files_by_name["ORPHAN_DISK_02.ogg"]["module_links"][0]["context_label"]
+
+    # 3. Segunda execução é 100% idempotente (zero itens migrados)
+    second_stats = await backfill_mod.run_backfill(dry_run=False, cleanup_gateway_files=True)
+    assert second_stats["thread_messages_migrated"] == 0
+    assert second_stats["whatsapp_messages_migrated"] == 0
+    assert second_stats["disk_orphans_ingested"] == 0
+
+
+
+
 

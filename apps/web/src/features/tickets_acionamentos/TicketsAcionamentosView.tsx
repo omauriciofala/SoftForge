@@ -21,6 +21,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   formatDateTimeBr,
   OCCUR_STAGE_LABELS,
@@ -635,6 +636,18 @@ export function TicketsAcionamentosView() {
                   placeholder="Descreva a causa encontrada e a manobra/fusão realizada..."
                 />
               </div>
+
+              {editingItem && (
+                <EntityAttachments
+                  entityType="tickets"
+                  entityId={editingItem.id}
+                  entityLabel={`${editingItem.protocol} — ${editingItem.title}`}
+                  contextGroup="acionamentos"
+                  targetRoute="/tkt/acionamentos"
+                  defaultCategory="evidencia"
+                  title="Fotos, OTDR e Evidências do RFO"
+                />
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
                 <Button

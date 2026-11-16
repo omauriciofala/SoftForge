@@ -24,6 +24,7 @@ import { ListingHeader } from "@/components/ui/listing-header";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   SuprimentosBootstrapResponse,
   SuprimentosMaterial,
@@ -914,6 +915,18 @@ export function SuprimentosMateriaisView() {
                 </div>
               )}
             </div>
+
+            {editingMat && (
+              <EntityAttachments
+                entityType="suprimentos"
+                entityId={editingMat.id}
+                entityLabel={`${editingMat.code} — ${editingMat.name}`}
+                contextGroup="materiais"
+                targetRoute="/sup/materiais"
+                title="Fotos & Datasheet do Material"
+                compact={true}
+              />
+            )}
           </div>
         </form>
       </Modal>

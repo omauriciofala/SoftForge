@@ -1,19 +1,28 @@
 import React from "react";
 import {
+  IconBoxMultiple,
+  IconBrain,
   IconChevronDown,
   IconChevronRight,
+  IconCoins,
   IconDownload,
   IconEdit,
   IconFolder,
   IconFolderOpen,
   IconFolderPlus,
+  IconLayoutKanban,
   IconLink,
+  IconMessages,
+  IconPackages,
   IconPlus,
   IconRefresh,
+  IconRobot,
   IconServer,
   IconShieldLock,
+  IconTicket,
   IconTrash,
   IconUser,
+  IconUsers,
   IconUsersGroup,
 } from "@tabler/icons-react";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
@@ -74,6 +83,37 @@ export interface StorageTreeSidebarProps {
   onOpenRenameRepoItemModal: (item: { path: string; name: string }) => void;
   onDownloadRepoFolderZip: (path: string, archiveName: string) => void;
   onDeleteRepoFolder: (path: string) => void;
+  selectedModuleKey?: string | null;
+  selectedContextGroup?: string | null;
+  selectedContextId?: string | null;
+  onSelectModulePath?: (
+    moduleKey: string | null,
+    contextGroup?: string | null,
+    contextId?: string | null
+  ) => void;
+}
+
+function getModuleSidebarIcon(moduleKey: string): React.ReactNode {
+  switch (moduleKey) {
+    case "conversa":
+      return <IconMessages size={15} className="shrink-0 text-emerald-500" />;
+    case "suprimentos":
+      return <IconPackages size={15} className="shrink-0 text-amber-500" />;
+    case "tickets":
+      return <IconTicket size={15} className="shrink-0 text-sky-500" />;
+    case "financas":
+      return <IconCoins size={15} className="shrink-0 text-teal-500" />;
+    case "pessoas":
+      return <IconUsers size={15} className="shrink-0 text-indigo-500" />;
+    case "agentico":
+      return <IconRobot size={15} className="shrink-0 text-violet-500" />;
+    case "projects":
+      return <IconLayoutKanban size={15} className="shrink-0 text-blue-500" />;
+    case "knowledge":
+      return <IconBrain size={15} className="shrink-0 text-fuchsia-500" />;
+    default:
+      return <IconBoxMultiple size={15} className="shrink-0 text-violet-500" />;
+  }
 }
 
 export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
@@ -114,9 +154,40 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
   onOpenRenameRepoItemModal,
   onDownloadRepoFolderZip,
   onDeleteRepoFolder,
+  selectedModuleKey,
+  selectedContextGroup,
+  selectedContextId,
+  onSelectModulePath,
 }) => {
   const allTreeNodes = explorer?.folder_tree || [];
   const repoTreeNodes = repoExplorer?.folder_tree || [];
+  const moduleBuckets = explorer?.module_buckets || [];
+  const [modulesRootExpanded, setModulesRootExpanded] = React.useState<boolean>(true);
+  const [expandedModuleNodes, setExpandedModuleNodes] = React.useState<Set<string>>(
+    () => new Set(["conversa", "conversa:direct", "conversa:groups"])
+  );
+
+  React.useEffect(() => {
+    if (selectedModuleKey) {
+      setExpandedModuleNodes((prev) => {
+        const next = new Set(prev);
+        next.add(selectedModuleKey);
+        if (selectedContextGroup) {
+          next.add(`${selectedModuleKey}:${selectedContextGroup}`);
+        }
+        return next;
+      });
+    }
+  }, [selectedModuleKey, selectedContextGroup]);
+
+  const toggleModuleNodeExpanded = (nodeKey: string) => {
+    setExpandedModuleNodes((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeKey)) next.delete(nodeKey);
+      else next.add(nodeKey);
+      return next;
+    });
+  };
 
   const renderFolderTreeNodes = (
     parentId: string | null,
@@ -435,39 +506,45 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
       <div className="h-11 px-2.5 flex items-center gap-1.5 border-b border-border bg-card/40 shrink-0">
         <div className="flex-1 min-w-0">
           <ClearableInput
-            placeholder="Filtrar pastas..."
+            placeholder={
+              activeSection === "modulos"
+                ? "Filtrar módulos ou origens..."
+                : "Filtrar pastas..."
+            }
             value={folderSearchQuery}
             onChange={(e) => onFolderSearchQueryChange(e.target.value)}
             onClear={() => onFolderSearchQueryChange("")}
             className="h-7 text-xs bg-background/80"
           />
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-7 px-2 text-xs shrink-0"
-          onClick={() => {
-            if (activeSection === "repo") {
-              onOpenCreateRepoFolderModal(repoPath);
-            } else {
-              onOpenCreateFolderModal(
-                currentFolderId,
-                activeSection === "meus-arquivos" ? "personal" : "shared"
-              );
+        {activeSection !== "modulos" && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-xs shrink-0"
+            onClick={() => {
+              if (activeSection === "repo") {
+                onOpenCreateRepoFolderModal(repoPath);
+              } else {
+                onOpenCreateFolderModal(
+                  currentFolderId,
+                  activeSection === "meus-arquivos" ? "personal" : "shared"
+                );
+              }
+            }}
+            title={
+              activeSection === "repo"
+                ? "Criar Subpasta em /var/repo/"
+                : currentFolderId
+                  ? "Criar Subpasta na pasta selecionada"
+                  : "Criar Nova Pasta Raiz"
             }
-          }}
-          title={
-            activeSection === "repo"
-              ? "Criar Subpasta em /var/repo/"
-              : currentFolderId
-                ? "Criar Subpasta na pasta selecionada"
-                : "Criar Nova Pasta Raiz"
-          }
-        >
-          <IconFolderPlus size={14} className="mr-1" />
-          Pasta
-        </Button>
+          >
+            <IconFolderPlus size={14} className="mr-1" />
+            Pasta
+          </Button>
+        )}
       </div>
 
       {/* Árvore Hierárquica de Pastas e Subpastas do Menu Selecionado */}
@@ -513,6 +590,240 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
             </div>
 
             {repoRootExpanded && renderRepoTreeNodes(null, 0)}
+          </div>
+        ) : activeSection === "modulos" ? (
+          <div className="space-y-1">
+            <div
+              className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
+                !selectedModuleKey
+                  ? "bg-primary/15 text-primary font-semibold"
+                  : "text-foreground/85 hover:bg-muted/70 font-medium"
+              }`}
+            >
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setModulesRootExpanded((p) => !p)}
+                  className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                >
+                  {modulesRootExpanded ? (
+                    <IconChevronDown size={12} />
+                  ) : (
+                    <IconChevronRight size={12} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectModulePath?.(null, null, null)}
+                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                >
+                  <IconBoxMultiple size={14} className="text-violet-500 shrink-0" />
+                  <span className="truncate">Anexos de Módulos</span>
+                </button>
+              </div>
+            </div>
+
+            {modulesRootExpanded && (
+              <div className="space-y-0.5">
+                {moduleBuckets
+                  .filter((b) => {
+                    const q = folderSearchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    if (b.module_label.toLowerCase().includes(q)) return true;
+                    return (b.groups || []).some(
+                      (g) =>
+                        g.context_group_label.toLowerCase().includes(q) ||
+                        g.items.some((it) => it.context_label.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((b) => {
+                    const q = folderSearchQuery.trim().toLowerCase();
+                    const groups = b.groups || [];
+                    const hasGroups = groups.length > 0;
+                    const modExpanded = expandedModuleNodes.has(b.module_key) || Boolean(q);
+                    const isModSelected =
+                      selectedModuleKey === b.module_key &&
+                      !selectedContextGroup &&
+                      !selectedContextId;
+
+                    return (
+                      <div key={b.module_key}>
+                        <div
+                          style={{ paddingLeft: "6px" }}
+                          className={`flex items-center justify-between gap-1 pr-1.5 py-1 rounded-md text-xs transition-colors ${
+                            isModSelected
+                              ? "bg-primary/15 text-primary font-semibold"
+                              : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1 min-w-0 flex-1">
+                            {hasGroups ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleModuleNodeExpanded(b.module_key);
+                                }}
+                                className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                              >
+                                {modExpanded ? (
+                                  <IconChevronDown size={12} />
+                                ) : (
+                                  <IconChevronRight size={12} />
+                                )}
+                              </button>
+                            ) : (
+                              <span className="w-4 shrink-0" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onSelectModulePath?.(b.module_key, null, null)}
+                              className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                              title={b.module_label}
+                            >
+                              {getModuleSidebarIcon(b.module_key)}
+                              <span className="truncate">{b.module_label}</span>
+                            </button>
+                          </div>
+                          <span className="text-[10px] text-muted-foreground px-1">
+                            {b.files_count}
+                          </span>
+                        </div>
+
+                        {hasGroups && modExpanded && (
+                          <div className="space-y-0.5">
+                            {groups.map((grp) => {
+                              const grpKey = `${b.module_key}:${grp.context_group}`;
+                              const filteredItems = q
+                                ? grp.items.filter(
+                                    (it) =>
+                                      it.context_label.toLowerCase().includes(q) ||
+                                      grp.context_group_label.toLowerCase().includes(q) ||
+                                      b.module_label.toLowerCase().includes(q)
+                                  )
+                                : grp.items;
+                              const grpExpanded =
+                                expandedModuleNodes.has(grpKey) || Boolean(q);
+                              const isGrpSelected =
+                                selectedModuleKey === b.module_key &&
+                                selectedContextGroup === grp.context_group &&
+                                !selectedContextId;
+
+                              return (
+                                <div key={grpKey}>
+                                  <div
+                                    style={{ paddingLeft: "18px" }}
+                                    className={`flex items-center justify-between gap-1 pr-1.5 py-1 rounded-md text-xs transition-colors ${
+                                      isGrpSelected
+                                        ? "bg-primary/15 text-primary font-semibold"
+                                        : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                                      {filteredItems.length > 0 ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleModuleNodeExpanded(grpKey);
+                                          }}
+                                          className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
+                                        >
+                                          {grpExpanded ? (
+                                            <IconChevronDown size={12} />
+                                          ) : (
+                                            <IconChevronRight size={12} />
+                                          )}
+                                        </button>
+                                      ) : (
+                                        <span className="w-4 shrink-0" />
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onSelectModulePath?.(
+                                            b.module_key,
+                                            grp.context_group,
+                                            null
+                                          )
+                                        }
+                                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                                        title={grp.context_group_label}
+                                      >
+                                        {isGrpSelected || grpExpanded ? (
+                                          <IconFolderOpen
+                                            size={14}
+                                            className="shrink-0 text-violet-500"
+                                          />
+                                        ) : (
+                                          <IconFolder
+                                            size={14}
+                                            className="shrink-0 text-violet-500"
+                                          />
+                                        )}
+                                        <span className="truncate">
+                                          {grp.context_group_label}
+                                        </span>
+                                      </button>
+                                    </div>
+                                    <span className="text-[10px] text-muted-foreground px-1">
+                                      {grp.files_count}
+                                    </span>
+                                  </div>
+
+                                  {filteredItems.length > 0 && grpExpanded && (
+                                    <div className="space-y-0.5">
+                                      {filteredItems.map((it) => {
+                                        const isItemSelected =
+                                          selectedModuleKey === b.module_key &&
+                                          selectedContextGroup === grp.context_group &&
+                                          selectedContextId === it.context_id;
+                                        return (
+                                          <button
+                                            key={`${grpKey}:${it.context_id}`}
+                                            type="button"
+                                            style={{ paddingLeft: "36px" }}
+                                            onClick={() =>
+                                              onSelectModulePath?.(
+                                                b.module_key,
+                                                grp.context_group,
+                                                it.context_id
+                                              )
+                                            }
+                                            className={`w-full flex items-center justify-between gap-1 pr-1.5 py-1 rounded-md text-xs transition-colors text-left ${
+                                              isItemSelected
+                                                ? "bg-primary/15 text-primary font-semibold"
+                                                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                                            }`}
+                                            title={it.context_label}
+                                          >
+                                            <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                                              <IconFolder
+                                                size={13}
+                                                className="shrink-0 text-sky-500"
+                                              />
+                                              <span className="truncate">
+                                                {it.context_label}
+                                              </span>
+                                            </span>
+                                            <span className="text-[10px] text-muted-foreground px-1 shrink-0">
+                                              {it.files_count}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
           </div>
         ) : activeSection === "compartilhados" ? (
           <div className="space-y-1">
@@ -625,6 +936,13 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
                 <span>Compartilhados</span>
                 <span className="font-semibold text-primary">
                   {formatFileSize(explorer.stats.shared_bytes)}
+                </span>
+              </div>
+            ) : activeSection === "modulos" ? (
+              <div className="flex items-center justify-between">
+                <span>Anexos de Módulos</span>
+                <span className="font-semibold text-primary">
+                  {formatFileSize(explorer.stats.module_bytes)}
                 </span>
               </div>
             ) : (
