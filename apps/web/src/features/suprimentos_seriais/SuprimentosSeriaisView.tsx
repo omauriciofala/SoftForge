@@ -27,17 +27,7 @@ import {
   formatPhysicalDepotLabel,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_seriais",
-  appId: "suprimentos",
-  slug: "seriais",
-  aliases: ["stock_serials", "estoque-serializado", "numeros-de-serie"],
-  label: "Estoque Serializado",
-  icon: IconBarcode,
-  category: "addon" as const,
-  order: 40,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 const SERIAL_STATUS_LABELS: Record<string, { label: string; dot: string }> = {
   AVAILABLE: { label: "Disponível em Estoque", dot: "bg-emerald-500" },

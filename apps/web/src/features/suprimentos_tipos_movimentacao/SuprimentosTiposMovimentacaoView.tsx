@@ -26,17 +26,7 @@ import {
   fetchSuprimentosBootstrap,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_tipos_movimentacao",
-  appId: "suprimentos",
-  slug: "tipos-movimentacao",
-  aliases: ["stock_operation_types", "naturezas-estoque"],
-  label: "Tipos de Movimentação",
-  icon: IconArrowsExchange,
-  category: "addon" as const,
-  order: 100,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 const NATURE_LABELS: Record<string, string> = {
   ENTRY: "Entrada (+)",

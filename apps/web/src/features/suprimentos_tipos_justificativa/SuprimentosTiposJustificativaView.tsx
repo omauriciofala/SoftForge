@@ -27,17 +27,7 @@ import {
   fetchSuprimentosBootstrap,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_tipos_justificativa",
-  appId: "suprimentos",
-  slug: "justificativas",
-  aliases: ["tipos-justificativa", "cadastro-tipo-justificativa", "justification-types"],
-  label: "Tipos de Justificativa",
-  icon: IconListDetails,
-  category: "addon" as const,
-  order: 105,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 export function SuprimentosTiposJustificativaView() {
   const { activeWorkspace } = useWorkspaces();

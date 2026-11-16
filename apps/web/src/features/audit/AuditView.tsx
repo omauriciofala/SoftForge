@@ -37,49 +37,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
-import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const AUDIT_SUB_NAV: SubNavGroup[] = [
-  {
-    id: "auditoria-geral",
-    label: "Auditoria",
-    items: [
-      {
-        id: "compliance",
-        title: "Compliance",
-        summary: "Trilha de auditoria e histórico imutável de eventos",
-        icon: IconShieldCheck,
-      },
-      {
-        id: "incidentes",
-        title: "Incidentes Técnicos",
-        summary: "Flight Recorder, 500s e requisições lentas (>1s)",
-        icon: IconActivity,
-      },
-      {
-        id: "observador",
-        title: "Observador",
-        summary: "Relatório de observação dos logs de produção e dev",
-        icon: IconEye,
-      },
-    ],
-  },
-];
-
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "audit",
-  appId: "core",
-  slug: "auditoria",
-  aliases: ["audit"],
-  label: "Auditoria",
-  icon: IconShieldCheck,
-  category: "core",
-  order: 60,
-  showInSidebar: true,
-  subNavSearchPlaceholder: "Filtrar auditoria...",
-  subNav: AUDIT_SUB_NAV,
-};
+export { AUDIT_SUB_NAV, FEATURE_META } from "./meta";
 
 interface AuditLog {
   id: string;

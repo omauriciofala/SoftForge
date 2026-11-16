@@ -31,17 +31,7 @@ import {
   isoToBrDate,
 } from "../suprimentos_saldos/suprimentosApi";
 
-export const FEATURE_META = {
-  id: "suprimentos_auditoria_rfo",
-  appId: "suprimentos",
-  slug: "auditoria-ram",
-  aliases: ["auditoria-rfo", "stock_check_rfo", "ram", "rfo", "auditoria-baixas"],
-  label: "Auditoria de RAM",
-  icon: IconFileCheck,
-  category: "addon" as const,
-  order: 70,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 const RFO_SITUATIONS: Record<string, { label: string; dot: string }> = {
   RECEIVED: { label: "Recebido pelo Técnico", dot: "bg-sky-500" },

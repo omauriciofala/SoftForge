@@ -21,20 +21,9 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "mcp",
-  appId: "core",
-  slug: "mcp",
-  aliases: ["mcp-server", "servidor-mcp", "model-context-protocol"],
-  label: "Servidor MCP",
-  icon: IconPlugConnected,
-  category: "addon",
-  order: 25,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 interface McpToolDescriptor {
   name: string;

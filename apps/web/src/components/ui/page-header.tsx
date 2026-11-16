@@ -11,7 +11,12 @@ import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 import { ColumnSelector } from "./column-selector";
-import { SliceSettingsDrawer } from "./slice-settings-drawer";
+
+const LazySliceSettingsDrawer = React.lazy(() =>
+  import("./slice-settings-drawer").then((m) => ({
+    default: m.SliceSettingsDrawer,
+  }))
+);
 
 export interface PageHeaderProps {
   /** Título principal da página em h1 (page-title) */
@@ -53,6 +58,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const activeWorkspace = wsCtx?.activeWorkspace ?? null;
   const { segments } = useRouter();
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
+  const [hasOpenedSliceDrawer, setHasOpenedSliceDrawer] = React.useState(false);
 
   const parsedSegments = React.useMemo(
     () => parseAppRouteSegments(segments),
@@ -97,30 +103,35 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           )}
         >
           {actions}
-          {showOwnerGear && (
+          {showOwnerGear ? (
             <button
               type="button"
-              onClick={() => setIsSliceDrawerOpen(true)}
+              onClick={() => {
+                setHasOpenedSliceDrawer(true);
+                setIsSliceDrawerOpen(true);
+              }}
               title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
               aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
             >
               <IconSettings size={16} stroke={1.8} />
             </button>
-          )}
+          ) : null}
         </div>
       )}
 
-      {showOwnerGear && (
-        <SliceSettingsDrawer
-          open={isSliceDrawerOpen}
-          onClose={() => setIsSliceDrawerOpen(false)}
-          sliceId={effectiveSliceId}
-          sliceLabel={effectiveSliceLabel}
-          sliceSlug={effectiveSliceSlug}
-          customSlot={sliceSettingsSlot}
-        />
-      )}
+      {showOwnerGear && (hasOpenedSliceDrawer || isSliceDrawerOpen) ? (
+        <React.Suspense fallback={null}>
+          <LazySliceSettingsDrawer
+            open={isSliceDrawerOpen}
+            onClose={() => setIsSliceDrawerOpen(false)}
+            sliceId={effectiveSliceId}
+            sliceLabel={effectiveSliceLabel}
+            sliceSlug={effectiveSliceSlug}
+            customSlot={sliceSettingsSlot}
+          />
+        </React.Suspense>
+      ) : null}
     </>
   );
 };

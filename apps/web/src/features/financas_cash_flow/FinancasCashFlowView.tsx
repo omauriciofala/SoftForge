@@ -20,20 +20,9 @@ import { Button } from "@/components/ui/button";
 import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingHeader } from "@/components/ui/page-header";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "financas_cash_flow",
-  appId: "financas",
-  slug: "fluxo-de-caixa",
-  aliases: ["cash_flow", "cash-flow", "fluxo"],
-  label: "Fluxo de Caixa",
-  icon: IconArrowsLeftRight,
-  category: "addon",
-  order: 10,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 const MONTH_NAMES = [
   "Janeiro",

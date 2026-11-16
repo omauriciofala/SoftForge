@@ -24,20 +24,9 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "financas_statement",
-  appId: "financas",
-  slug: "extrato",
-  aliases: ["statement", "extrato-movimentacoes", "movimentacoes"],
-  label: "Extrato",
-  icon: IconFileSpreadsheet,
-  category: "addon",
-  order: 20,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 const MONTH_NAMES = [
   "Janeiro",

@@ -21,20 +21,9 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "conversa_contacts",
-  appId: "conversa",
-  slug: "contatos",
-  aliases: ["contacts", "clientes"],
-  label: "Contatos",
-  icon: IconUsers,
-  category: "addon",
-  order: 50,
-  showInSidebar: true,
-};
+export { FEATURE_META } from "./meta";
 
 interface ConversaContactItem {
   id: string;

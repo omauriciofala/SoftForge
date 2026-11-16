@@ -1,15 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  IconAlertTriangle,
   IconCheck,
-  IconCircleCheck,
-  IconClock,
   IconCopy,
   IconEye,
   IconFileCode,
   IconHistory,
-  IconListCheck,
-  IconPlayerPlay,
   IconRefresh,
   IconRobot,
   IconTerminal2,
@@ -23,36 +18,10 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import { parseAppRouteSegments, type FeatureMetadata, type SubNavGroup } from "@/features/registry";
+import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
-export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
-  {
-    id: "status-tarefa",
-    label: "Status da Tarefa",
-    items: [
-      { id: "todas", title: "Todas", icon: IconListCheck },
-      { id: "pendentes", title: "Pendentes", icon: IconClock },
-      { id: "em-execucao", title: "Em Execução", icon: IconPlayerPlay },
-      { id: "concluidas", title: "Concluídas", icon: IconCircleCheck },
-      { id: "bloqueadas", title: "Bloqueadas / Falhas", icon: IconAlertTriangle },
-    ],
-  },
-];
-
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "dev_tasks",
-  appId: "agentico",
-  slug: "tarefas",
-  aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
-  label: "Tarefas",
-  icon: IconListCheck,
-  category: "addon",
-  order: 5,
-  showInSidebar: true,
-  subNavSearchPlaceholder: "Filtrar status...",
-  subNav: DEV_TASKS_SUB_NAV,
-};
+export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
 
 type StatusFilterKey = "all" | "todo" | "in_progress" | "completed" | "blocked";
 

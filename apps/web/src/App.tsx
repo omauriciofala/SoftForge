@@ -11,12 +11,26 @@ import {
   writeCachedPublicBranding,
 } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useGlobalSaveShortcut } from "./components/ui/button";
 import { AuthForms } from "./features/auth/AuthForms";
-import { DashboardLayout } from "./features/dashboard/DashboardLayout";
-import { DocsViewer } from "./features/docs/DocsViewer";
-import { PessoasPublicAutoCadastroPage } from "./features/pessoas_todas/PessoasPublicAutoCadastroPage";
 import { WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
+
+const LazyDashboardLayout = React.lazy(() =>
+  import("./features/dashboard/DashboardLayout").then((m) => ({
+    default: m.DashboardLayout,
+  }))
+);
+const LazyDocsViewer = React.lazy(() =>
+  import("./features/docs/DocsViewer").then((m) => ({
+    default: m.DocsViewer,
+  }))
+);
+const LazyPessoasPublicAutoCadastroPage = React.lazy(() =>
+  import("./features/pessoas_todas/PessoasPublicAutoCadastroPage").then((m) => ({
+    default: m.PessoasPublicAutoCadastroPage,
+  }))
+);
 
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
@@ -69,7 +83,11 @@ const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }
   if (!isThemeReady) {
     return <LoadingScreen />;
   }
-  return <DashboardLayout onOpenDocs={onOpenDocs} />;
+  return (
+    <React.Suspense fallback={<LoadingScreen />}>
+      <LazyDashboardLayout onOpenDocs={onOpenDocs} />
+    </React.Suspense>
+  );
 };
 
 const AppContent: React.FC = () => {
@@ -172,11 +190,19 @@ const AppContent: React.FC = () => {
   };
 
   if (autoCadastroToken) {
-    return <PessoasPublicAutoCadastroPage token={autoCadastroToken} />;
+    return (
+      <React.Suspense fallback={<LoadingScreen />}>
+        <LazyPessoasPublicAutoCadastroPage token={autoCadastroToken} />
+      </React.Suspense>
+    );
   }
 
   if (isDocsRoute) {
-    return <DocsViewer onClose={closeDocs} />;
+    return (
+      <React.Suspense fallback={<LoadingScreen />}>
+        <LazyDocsViewer onClose={closeDocs} />
+      </React.Suspense>
+    );
   }
 
   if (isLoading) {
@@ -209,7 +235,9 @@ export const App: React.FC = () => {
       <I18nProvider>
         <RouterProvider>
           <AuthProvider>
-            <AppContent />
+            <ErrorBoundary fallbackTitle="Falha ao carregar interface">
+              <AppContent />
+            </ErrorBoundary>
           </AuthProvider>
         </RouterProvider>
       </I18nProvider>

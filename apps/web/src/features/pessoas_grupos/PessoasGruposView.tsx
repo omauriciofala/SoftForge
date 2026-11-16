@@ -16,21 +16,10 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { Switch } from "@/components/ui/switch";
-import type { FeatureMetadata } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { PessoasGroup, isoToBrDate } from "../pessoas_todas/pessoasApi";
 
-export const FEATURE_META: Partial<FeatureMetadata> = {
-  id: "pessoas_grupos",
-  appId: "pessoas",
-  slug: "grupos",
-  aliases: ["groups", "persons_groups", "grupos-de-pessoas"],
-  label: "Grupos de Pessoas",
-  icon: IconUsersGroup,
-  category: "addon",
-  order: 50,
-  showInSidebar: false,
-};
+export { FEATURE_META } from "./meta";
 
 const GROUP_COLOR_SWATCHES = [
   "#206bc4",
