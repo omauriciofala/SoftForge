@@ -4,12 +4,12 @@ from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.config import settings
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.slices.auth.models import User
 from src.slices.storage.core_io import (
-    MODULE_LABELS_MAP,
     _file_has_person,
     _resolve_workspace_storage_segment,
     _utcnow,
@@ -23,7 +23,13 @@ from src.slices.storage.core_io import (
     replace_workspace_file_content,
     upload_workspace_file,
 )
-from src.slices.storage.models import StorageFolder, StorageShareLink, StoredFile
+from src.slices.storage.models import (
+    StorageFilePersonLink,
+    StorageFolder,
+    StorageShareLink,
+    StoredFile,
+)
+from src.slices.storage.module_hub import build_module_buckets_and_select_files
 from src.slices.storage.schemas import (
     FolderEffectivePermissions,
     StorageBreadcrumbItem,
@@ -328,6 +334,8 @@ async def get_storage_explorer(
     scope: str = "shared",
     folder_id: uuid.UUID | None = None,
     module_key: str | None = None,
+    context_group: str | None = None,
+    context_id: str | None = None,
     search: str | None = None,
     media_group: str | None = None,
     person_id: uuid.UUID | None = None,
@@ -348,6 +356,10 @@ async def get_storage_explorer(
     files_res = await session.execute(
         select(StoredFile)
         .where(StoredFile.workspace_id == workspace_id)
+        .options(
+            selectinload(StoredFile.person_links).selectinload(StorageFilePersonLink.person),
+            selectinload(StoredFile.module_links),
+        )
         .order_by(func.coalesce(StoredFile.updated_at, StoredFile.created_at).desc(), StoredFile.created_at.desc())
     )
     all_files = list(files_res.scalars().all())
@@ -373,7 +385,11 @@ async def get_storage_explorer(
 
     for f in all_files:
         f_scope = f.scope or ("module" if f.entity_type else "shared")
-        has_module_link = bool(f.entity_type or f_scope == "module")
+        has_module_link = bool(
+            (f.entity_type and f.entity_type != "user_avatar")
+            or f_scope == "module"
+            or getattr(f, "module_links", None)
+        )
         if f.is_trashed:
             if f_scope != "personal" or f.uploaded_by_user_id == user.id:
                 trash_bytes += f.file_size_bytes
@@ -537,6 +553,19 @@ async def get_storage_explorer(
                         person_tokens.append(lk.role_label)
             except Exception:
                 pass
+            module_tokens: list[str] = []
+            try:
+                for mlk in getattr(fi, "module_links", None) or []:
+                    if mlk.context_label:
+                        module_tokens.append(mlk.context_label)
+                    if mlk.sender_name:
+                        module_tokens.append(mlk.sender_name)
+                    if mlk.caption:
+                        module_tokens.append(mlk.caption)
+                    if mlk.module_key:
+                        module_tokens.append(mlk.module_key)
+            except Exception:
+                pass
             hay = " ".join(
                 filter(
                     None,
@@ -548,6 +577,7 @@ async def get_storage_explorer(
                         fi.entity_type,
                         " ".join(fi.tags or []),
                         " ".join(person_tokens),
+                        " ".join(module_tokens),
                     ],
                 )
             ).lower()
@@ -578,40 +608,15 @@ async def get_storage_explorer(
                 out_files.append(map_file_to_response(fi))
 
     elif clean_scope == "module":
-        # Agrupa anexos enviados por módulos (entity_type != None ou scope == 'module')
-        bucket_counts: dict[str, list[int]] = {}
-        for fi in all_files:
-            if fi.is_trashed:
-                continue
-            fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
-            if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
-                continue
-            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
-            if not mod_k:
-                continue
-            if mod_k not in bucket_counts:
-                bucket_counts[mod_k] = [0, 0]
-            bucket_counts[mod_k][0] += 1
-            bucket_counts[mod_k][1] += fi.file_size_bytes
-
-            target_mk = module_key.strip().lower() if module_key else None
-            matches_mod = target_mk == mod_k
-            if target_mk and matches_mod:
-                if _matches_file_filter(fi):
-                    out_files.append(map_file_to_response(fi))
-            elif not target_mk and (q_term or m_group or person_id):
-                if _matches_file_filter(fi):
-                    out_files.append(map_file_to_response(fi))
-
-        for mk, (cnt, bts) in sorted(bucket_counts.items()):
-            module_buckets.append(
-                StorageModuleBucketSummary(
-                    module_key=mk,
-                    module_label=MODULE_LABELS_MAP.get(mk, mk.replace("_", " ").title()),
-                    files_count=cnt,
-                    total_bytes=bts,
-                )
-            )
+        module_buckets, matched_mod_files = build_module_buckets_and_select_files(
+            all_files=all_files,
+            current_user_id=user.id,
+            matches_filter_fn=_matches_file_filter,
+            module_key=module_key,
+            context_group=context_group,
+            context_id=context_id,
+        )
+        out_files = [map_file_to_response(fi) for fi in matched_mod_files]
 
     elif clean_scope == "home":
         # Visão Inicial de Gestão de Arquivos: retorna todas as pastas visíveis (pessoais primeiro)
@@ -632,7 +637,7 @@ async def get_storage_explorer(
                 continue
             out_folders.append(_serialize_folder(fl))
 
-        bucket_counts_home: dict[str, list[int]] = {}
+        acl_visible_files: list[StoredFile] = []
         for fi in all_files:
             if fi.is_trashed:
                 continue
@@ -647,25 +652,15 @@ async def get_storage_explorer(
                     )
                     if not fl_p.can_view:
                         continue
-            mod_k = (fi.entity_type or ("general" if fi.scope == "module" else "")).strip().lower()
-            if mod_k:
-                if mod_k not in bucket_counts_home:
-                    bucket_counts_home[mod_k] = [0, 0]
-                bucket_counts_home[mod_k][0] += 1
-                bucket_counts_home[mod_k][1] += fi.file_size_bytes
-
-            if _matches_file_filter(fi):
+            acl_visible_files.append(fi)
+            if _matches_file_filter(fi) and (q_term or len(out_files) < 200):
                 out_files.append(map_file_to_response(fi))
 
-        for mk, (cnt, bts) in sorted(bucket_counts_home.items()):
-            module_buckets.append(
-                StorageModuleBucketSummary(
-                    module_key=mk,
-                    module_label=MODULE_LABELS_MAP.get(mk, mk.replace("_", " ").title()),
-                    files_count=cnt,
-                    total_bytes=bts,
-                )
-            )
+        module_buckets, _ = build_module_buckets_and_select_files(
+            all_files=acl_visible_files,
+            current_user_id=user.id,
+            matches_filter_fn=lambda _f: True,
+        )
 
     else:
         # Escopos 'personal', 'shared' ou 'all'

@@ -19,6 +19,7 @@ import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   formatDateBr,
   TASK_STATUS_LABELS,
@@ -580,6 +581,18 @@ export function TicketsTarefasView() {
                   placeholder="Instruções passo a passo herdadas do template..."
                 />
               </div>
+
+              {editingItem && (
+                <EntityAttachments
+                  entityType="tickets"
+                  entityId={editingItem.id}
+                  entityLabel={`${editingItem.protocol} — ${editingItem.title}`}
+                  contextGroup="tarefas"
+                  targetRoute="/tkt/tarefas"
+                  defaultCategory="evidencia"
+                  title="Anexos e Evidências da Tarefa"
+                />
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
                 <Button

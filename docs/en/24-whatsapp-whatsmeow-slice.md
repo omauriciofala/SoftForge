@@ -57,6 +57,9 @@ flowchart LR
   * Sending and receiving media (photos, videos, native PTT voice notes, and documents).
   * Mock-resilient fallbacks for CI and test environments.
   * Inbound webhook parser updating instance status and recording incoming chat messages.
+* **`media_storage_bridge.py` (`ADR-0008` — Unified Media Storage in `Arquivos`):**
+  * All inbound and outbound WhatsApp/Conversa media (`image`, `document`, `video`, `audio`/PTT `.ogg`, and `sticker` `.webp`) is ingested directly into `stored_files` (`/var/repo/<domain>/uploads/ws/<slug>/crm/...`) with an `ARQ-XXXX` short code, `checksum_sha256` multi-origin deduplication (`storage_file_module_links`), WebP thumbnail generation, automatic `Pessoas` (`/pes`) linking, and temporary gateway file cleanup.
+  * Supports sending existing `Arquivos` items via `stored_file_id` (`StorageFilePickerModal`), backward-compatible resolution on `/api/v1/whatsapp/media/{instance_id}/{filename}`, discrete `media_deleted` state when permanently deleted in `Arquivos`, and idempotent historical backfill via `python tools/scripts/backfill_whatsapp_media_to_storage.py --cleanup-gateway-files`.
 * **`router.py`:**
   * Strict RBAC-protected REST endpoints (`require_workspace_role`).
 

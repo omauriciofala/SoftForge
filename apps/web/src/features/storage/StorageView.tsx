@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArchive,
+  IconArrowUpRight,
   IconBoxMultiple,
   IconChevronRight,
   IconFileCode,
@@ -114,7 +115,38 @@ export const StorageView: React.FC = () => {
     }
     return null;
   });
-  const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(null);
+  const [selectedModuleKey, setSelectedModuleKey] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(search || "").get("modulo") || null;
+  });
+  const [selectedContextGroup, setSelectedContextGroup] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(search || "").get("grupo") || null;
+  });
+  const [selectedContextId, setSelectedContextId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(search || "").get("origem") || null;
+  });
+
+  const handleSelectModulePath = useCallback(
+    (
+      moduleKey: string | null,
+      contextGroup: string | null = null,
+      contextId: string | null = null
+    ) => {
+      setSelectedModuleKey(moduleKey);
+      setSelectedContextGroup(contextGroup);
+      setSelectedContextId(contextId);
+      setSelectedFileIds(new Set());
+      const nextParams = new URLSearchParams();
+      if (moduleKey) nextParams.set("modulo", moduleKey);
+      if (contextGroup) nextParams.set("grupo", contextGroup);
+      if (contextId) nextParams.set("origem", contextId);
+      const qs = nextParams.toString();
+      navigate(qs ? `/arq/modulos?${qs}` : "/arq/modulos");
+    },
+    [navigate]
+  );
 
   // Estado do Servidor (repo) — /var/repo/ (persistido entre trocas de abas/apps)
   const [repoPath, setRepoPath] = useState<string>(() => {
@@ -268,7 +300,15 @@ export const StorageView: React.FC = () => {
         return next;
       });
     }
-    setSelectedModuleKey(null);
+    if (routeSliceSlug === "modulos") {
+      setSelectedModuleKey(params.get("modulo") || null);
+      setSelectedContextGroup(params.get("grupo") || null);
+      setSelectedContextId(params.get("origem") || null);
+    } else {
+      setSelectedModuleKey(null);
+      setSelectedContextGroup(null);
+      setSelectedContextId(null);
+    }
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
     setSelectedRepoPaths(new Set());
@@ -294,8 +334,15 @@ export const StorageView: React.FC = () => {
 
   const targetExplorerContextKey = useMemo(
     () =>
-      `${activeWorkspace?.id || ""}:${effectiveScope}:${currentFolderId || "root"}:${selectedModuleKey || ""}`,
-    [activeWorkspace?.id, effectiveScope, currentFolderId, selectedModuleKey]
+      `${activeWorkspace?.id || ""}:${effectiveScope}:${currentFolderId || "root"}:${selectedModuleKey || ""}:${selectedContextGroup || ""}:${selectedContextId || ""}`,
+    [
+      activeWorkspace?.id,
+      effectiveScope,
+      currentFolderId,
+      selectedModuleKey,
+      selectedContextGroup,
+      selectedContextId,
+    ]
   );
 
   const targetRepoContextKey = useMemo(
@@ -485,6 +532,8 @@ export const StorageView: React.FC = () => {
       const params: Record<string, string> = { scope: effectiveScope };
       if (currentFolderId) params.folder_id = currentFolderId;
       if (selectedModuleKey) params.module_key = selectedModuleKey;
+      if (selectedContextGroup) params.context_group = selectedContextGroup;
+      if (selectedContextId) params.context_id = selectedContextId;
       if (searchQuery.trim()) params.search = searchQuery.trim();
       if (mediaGroupFilter) params.media_group = mediaGroupFilter;
       if (personFilter) params.person_id = personFilter;
@@ -537,6 +586,8 @@ export const StorageView: React.FC = () => {
     effectiveScope,
     currentFolderId,
     selectedModuleKey,
+    selectedContextGroup,
+    selectedContextId,
     searchQuery,
     mediaGroupFilter,
     personFilter,
@@ -792,6 +843,13 @@ export const StorageView: React.FC = () => {
         formData.append("scope", dest.scope);
         if (effectiveScope === "module" && selectedModuleKey) {
           formData.append("entity_type", selectedModuleKey);
+          if (selectedContextId) formData.append("entity_id", selectedContextId);
+          if (selectedContextGroup) {
+            formData.append(
+              "metadata_json",
+              JSON.stringify({ context_group: selectedContextGroup })
+            );
+          }
         }
         await AXIOS_INSTANCE.post(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/upload`,
@@ -1523,6 +1581,32 @@ export const StorageView: React.FC = () => {
     loadedSharesWorkspaceId !== activeWorkspace?.id ||
     (loading && shareLinks.length === 0);
 
+  const activeModuleBucket = useMemo(
+    () =>
+      selectedModuleKey
+        ? (explorer?.module_buckets || []).find((b) => b.module_key === selectedModuleKey) || null
+        : null,
+    [explorer?.module_buckets, selectedModuleKey]
+  );
+
+  const activeModuleGroup = useMemo(
+    () =>
+      activeModuleBucket && selectedContextGroup
+        ? (activeModuleBucket.groups || []).find(
+            (g) => g.context_group === selectedContextGroup
+          ) || null
+        : null,
+    [activeModuleBucket, selectedContextGroup]
+  );
+
+  const activeModuleContextItem = useMemo(
+    () =>
+      activeModuleGroup && selectedContextId
+        ? activeModuleGroup.items.find((it) => it.context_id === selectedContextId) || null
+        : null,
+    [activeModuleGroup, selectedContextId]
+  );
+
   if (!activeWorkspace) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
@@ -1554,9 +1638,10 @@ export const StorageView: React.FC = () => {
         }
       }}
     >
-      {/* SUB-SIDEBAR CANÔNICA DE PASTAS EM ÁRVORE (Estilo Obsidian — ativa em Compartilhados, Meus Arquivos e Servidor repo) */}
+      {/* SUB-SIDEBAR CANÔNICA DE PASTAS EM ÁRVORE (Estilo Obsidian — ativa em Compartilhados, Meus Arquivos, Módulos e Servidor repo) */}
       {(activeSection === "compartilhados" ||
         activeSection === "meus-arquivos" ||
+        activeSection === "modulos" ||
         activeSection === "repo") && (
         <StorageTreeSidebar
           activeSection={activeSection}
@@ -1612,6 +1697,10 @@ export const StorageView: React.FC = () => {
             if (repoPath === path) setRepoPath("");
             void handleDeleteRepoItems([path]);
           }}
+          selectedModuleKey={selectedModuleKey}
+          selectedContextGroup={selectedContextGroup}
+          selectedContextId={selectedContextId}
+          onSelectModulePath={handleSelectModulePath}
         />
       )}
 
@@ -1932,7 +2021,11 @@ export const StorageView: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setCurrentFolderId(null);
-                          setSelectedModuleKey(null);
+                          if (activeSection === "modulos") {
+                            handleSelectModulePath(null, null, null);
+                          } else {
+                            setSelectedModuleKey(null);
+                          }
                         }}
                         className="font-semibold text-primary hover:underline flex items-center gap-1"
                       >
@@ -1951,9 +2044,58 @@ export const StorageView: React.FC = () => {
                       {selectedModuleKey && activeSection === "modulos" && (
                         <>
                           <IconChevronRight size={13} className="text-muted-foreground" />
-                          <span className="font-semibold text-foreground">{selectedModuleKey}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectModulePath(selectedModuleKey, null, null)
+                            }
+                            className={`hover:underline ${
+                              !selectedContextGroup
+                                ? "font-semibold text-foreground"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            {activeModuleBucket?.module_label || selectedModuleKey}
+                          </button>
                         </>
                       )}
+
+                      {selectedModuleKey &&
+                        selectedContextGroup &&
+                        activeSection === "modulos" && (
+                          <>
+                            <IconChevronRight size={13} className="text-muted-foreground" />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSelectModulePath(
+                                  selectedModuleKey,
+                                  selectedContextGroup,
+                                  null
+                                )
+                              }
+                              className={`hover:underline ${
+                                !selectedContextId
+                                  ? "font-semibold text-foreground"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {activeModuleGroup?.context_group_label || selectedContextGroup}
+                            </button>
+                          </>
+                        )}
+
+                      {selectedModuleKey &&
+                        selectedContextGroup &&
+                        selectedContextId &&
+                        activeSection === "modulos" && (
+                          <>
+                            <IconChevronRight size={13} className="text-muted-foreground" />
+                            <span className="font-semibold text-foreground">
+                              {activeModuleContextItem?.context_label || selectedContextId}
+                            </span>
+                          </>
+                        )}
 
                       {explorer?.breadcrumbs?.map((bc) => (
                         <React.Fragment key={bc.id}>
@@ -1975,6 +2117,21 @@ export const StorageView: React.FC = () => {
 
                     {/* Ações rápidas da pasta selecionada + Resumo de Permissões Efetivas */}
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      {activeSection === "modulos" &&
+                        activeModuleContextItem?.target_route && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs"
+                            onClick={() => navigate(activeModuleContextItem.target_route!)}
+                          >
+                            <IconArrowUpRight size={14} className="mr-1" />
+                            {selectedModuleKey === "conversa"
+                              ? "Abrir na Conversa"
+                              : "Abrir no Módulo"}
+                          </Button>
+                        )}
                       {explorer?.current_folder && (
                         <>
                           {effectivePerms.can_manage_acl && (
@@ -2275,7 +2432,10 @@ export const StorageView: React.FC = () => {
               <WorkspaceExplorerSection
                 activeSection={activeSection}
                 selectedModuleKey={selectedModuleKey}
-                onSelectModuleKey={setSelectedModuleKey}
+                selectedContextGroup={selectedContextGroup}
+                selectedContextId={selectedContextId}
+                onSelectModuleKey={handleSelectModulePath}
+                onNavigateToModuleRoute={(targetRoute) => navigate(targetRoute)}
                 explorer={explorer}
                 isExplorerContextLoading={isExplorerContextLoading}
                 folders={folders}

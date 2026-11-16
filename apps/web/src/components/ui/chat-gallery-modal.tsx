@@ -74,7 +74,39 @@ export interface ChatGallerySourceMessage {
   body: string;
   media_url?: string | null;
   media_mime_type?: string | null;
+  media_deleted?: boolean;
   created_at: string;
+}
+
+function authenticateStorageUrlIfNeeded(url?: string | null): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) {
+    return null;
+  }
+  if (typeof window === "undefined") return trimmed;
+  let isLocalStorageApi =
+    trimmed.startsWith("/api/v1/storage/files/") && !trimmed.startsWith("//");
+  if (!isLocalStorageApi && (lower.startsWith("http://") || lower.startsWith("https://"))) {
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        parsed.origin === window.location.origin &&
+        parsed.pathname.startsWith("/api/v1/storage/files/")
+      ) {
+        isLocalStorageApi = true;
+      }
+    } catch {
+      return trimmed;
+    }
+  }
+  if (!isLocalStorageApi) return trimmed;
+  const token = window.localStorage.getItem("softforge_access_token");
+  if (!token || trimmed.includes("token=")) return trimmed;
+  const sep = trimmed.includes("?") ? "&" : "?";
+  return `${trimmed}${sep}token=${encodeURIComponent(token)}`;
 }
 
 export function formatFullDateTimePtBr(isoStr: string): string {
@@ -239,13 +271,15 @@ export function buildConversationGallery(
       cleanBody
     );
 
-    if (m.media_url && (m.message_type === "image" || m.message_type === "video")) {
+    const authUrl = m.media_deleted ? null : authenticateStorageUrlIfNeeded(m.media_url);
+
+    if (authUrl && (m.message_type === "image" || m.message_type === "video")) {
       const urlFile = extractFilenameFromMediaUrl(m.media_url);
       mediaItems.push({
         index: mediaItems.length,
         messageId: m.id,
         kind: m.message_type === "video" ? "video" : "image",
-        url: m.media_url,
+        url: authUrl,
         fileName:
           urlFile ||
           `${m.message_type === "video" ? "video" : "foto"}-${m.id.slice(0, 8)}.${
@@ -255,17 +289,17 @@ export function buildConversationGallery(
         senderName,
         createdAt: m.created_at,
       });
-    } else if (m.media_url && m.message_type === "audio") {
+    } else if (authUrl && m.message_type === "audio") {
       const urlFile = extractFilenameFromMediaUrl(m.media_url);
       audioItems.push({
         messageId: m.id,
-        url: m.media_url,
+        url: authUrl,
         fileName: urlFile || `audio-${m.id.slice(0, 8)}.ogg`,
         mimeType: m.media_mime_type || "audio/ogg",
         senderName,
         createdAt: m.created_at,
       });
-    } else if (m.message_type === "document") {
+    } else if (m.message_type === "document" && !m.media_deleted) {
       const docMeta = resolveChatDocumentMeta(
         m.body,
         m.media_url,
@@ -273,7 +307,7 @@ export function buildConversationGallery(
       );
       docItems.push({
         messageId: m.id,
-        url: m.media_url || null,
+        url: authUrl,
         fileName: docMeta.displayTitle,
         ext: docMeta.ext,
         mimeType: m.media_mime_type || null,

@@ -37,6 +37,11 @@ def _setup_mock_repo(tmp_path: Path) -> Path:
     (skills_dst / "dev-tasks").mkdir()
     (skills_dst / "pytest-skill").mkdir()
 
+    scripts_dst = tmp_path / "tools" / "scripts"
+    scripts_dst.mkdir(parents=True, exist_ok=True)
+    (scripts_dst / "dev_tasks.py").write_text("# dev_tasks\n", encoding="utf-8")
+    (scripts_dst / "backfill_whatsapp_media_to_storage.py").write_text("# backfill\n", encoding="utf-8")
+
     for mig in (real_root / "apps" / "api" / "alembic" / "versions").glob("*.py"):
         shutil.copy2(mig, versions_dst / mig.name)
 
@@ -72,9 +77,11 @@ def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path:
             assert not (repo / "apps" / "web" / "src" / "features" / feat_dir).exists()
     assert not (repo / "apps" / "api" / "src" / "slices" / "conversa").exists()
 
-    # Skills exclusivas do host SoftForge e de dev_tasks removidas; skills gerais mantidas
+    # Skills exclusivas do host SoftForge e de dev_tasks + scripts opcionais removidos; skills gerais mantidas
     assert not (repo / ".agents" / "skills" / "observa-softforge.redepronta.com").exists()
     assert not (repo / ".agents" / "skills" / "dev-tasks").exists()
+    assert not (repo / "tools" / "scripts" / "dev_tasks.py").exists()
+    assert not (repo / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py").exists()
     assert (repo / ".agents" / "skills" / "pytest-skill").exists()
 
     versions = list((repo / "apps" / "api" / "alembic" / "versions").glob("*.py"))
@@ -97,7 +104,7 @@ def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path:
         "chat_sessions",
     ):
         assert optional_table not in created_tables
-    for core_table in ("users", "workspaces", "pessoas_persons", "stored_files"):
+    for core_table in ("users", "workspaces", "pessoas_persons", "stored_files", "storage_file_module_links"):
         assert core_table in created_tables
 
 
@@ -112,6 +119,7 @@ def test_prune_selective_resolves_dependencies_and_keeps_addons(tmp_path: Path) 
 
     assert (repo / "apps" / "api" / "src" / "slices" / "whatsapp").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "conversa").exists()
+    assert (repo / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "knowledge").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "tickets").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "suprimentos").exists()

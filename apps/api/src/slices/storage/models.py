@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, Uuid
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -58,6 +58,9 @@ class StoredFile(Base):
     """Metadados de arquivo, anexo ou mídia persistido no hub central de Storage (Local / S3 / MinIO)."""
 
     __tablename__ = "stored_files"
+    __table_args__ = (
+        Index("ix_stored_files_ws_checksum", "workspace_id", "checksum_sha256"),
+    )
 
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
@@ -120,6 +123,64 @@ class StoredFile(Base):
         "StorageFilePersonLink",
         lazy="selectin",
         cascade="all, delete-orphan",
+    )
+    module_links: Mapped[list["StorageFileModuleLink"]] = relationship(
+        "StorageFileModuleLink",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+    )
+
+
+class StorageFileModuleLink(Base):
+    """Vínculo multi-origem de um Arquivo (StoredFile) com conversas, grupos ou entidades de módulos (ADR-0008)."""
+
+    __tablename__ = "storage_file_module_links"
+    __table_args__ = (
+        Index(
+            "ix_storage_file_module_links_ws_mod_ctx",
+            "workspace_id",
+            "module_key",
+            "context_group",
+            "context_id",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    module_key: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    context_group: Mapped[str] = mapped_column(
+        String(60),
+        default="entity",
+        server_default="entity",
+        nullable=False,
+        index=True,
+    )
+    context_id: Mapped[str] = mapped_column(
+        String(140),
+        default="",
+        server_default="",
+        nullable=False,
+        index=True,
+    )
+    context_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    target_route: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    external_ref: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    caption: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    occurred_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
     )
 
 

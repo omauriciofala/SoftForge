@@ -18,7 +18,18 @@ from src.core.accel import extract_image_dimensions, sha256_bytes
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.slices.auth.models import User
 from src.slices.pessoas.models import PessoasPerson
-from src.slices.storage.models import StorageFilePersonLink, StorageFolder, StoredFile
+from src.slices.storage.models import (
+    StorageFileModuleLink,
+    StorageFilePersonLink,
+    StorageFolder,
+    StoredFile,
+)
+from src.slices.storage.module_hub import (
+    ensure_file_module_link,
+    infer_default_context_group_and_route,
+    normalize_module_key,
+    serialize_module_links,
+)
 from src.slices.storage.schemas import (
     StorageBatchActionRequest,
     StorageBatchActionResponse,
@@ -55,23 +66,6 @@ TEXT_EDITABLE_EXTENSIONS = {
     ".conf",
     ".log",
     ".env",
-}
-
-MODULE_LABELS_MAP: dict[str, str] = {
-    "projects": "Projetos",
-    "project": "Projetos",
-    "dev_tasks": "Tarefas IA",
-    "dev_task": "Tarefas IA",
-    "knowledge": "Conhecimento (RAG)",
-    "knowledge_document": "Conhecimento (RAG)",
-    "tickets": "Tickets & Chamados",
-    "ticket": "Tickets & Chamados",
-    "suprimentos": "Suprimentos & Estoque",
-    "financas": "Finanças",
-    "pessoas": "Pessoas",
-    "whatsapp": "Conversa / WhatsApp",
-    "tenant_branding": "Identidade da Empresa",
-    "general": "Geral / Sem Vínculo",
 }
 
 
@@ -495,6 +489,7 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
         is_spreadsheet_previewable=is_spreadsheet_previewable_file(f.filename, f.content_type),
         host_file_path=build_host_file_path(f.storage_path),
         linked_persons=linked_persons,
+        module_links=serialize_module_links(f),
         download_url=build_download_url(f.id, f.checksum_sha256),
         thumbnail_url=build_thumbnail_url(f),
         created_at=f.created_at,
@@ -609,6 +604,7 @@ async def upload_workspace_file(
     folder_id: uuid.UUID | None = None,
     scope: str | None = None,
     person_links: list[StorageFilePersonLinkInput] | None = None,
+    deduplicate_module_checksum: bool = True,
 ) -> StoredFile:
     """Armazena um novo arquivo ou mídia associado ao workspace, pasta, escopo e pessoas vinculadas."""
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
@@ -626,48 +622,108 @@ async def upload_workspace_file(
             raise NotFoundException(message="Pasta de destino não encontrada neste workspace.")
         effective_scope = folder.scope
 
-    file_id = uuid.uuid4()
-    file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
-    clean_name = sanitize_filename(filename)
-    folder_segment = _shorten_storage_folder_segment(effective_scope, entity_type)
-    ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
-    storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
-
-    save_bytes(storage_path, data)
     checksum = compute_sha256(data)
-    width, height, thumb_path = process_image_and_thumbnail(
-        data=data,
-        content_type=content_type or "application/octet-stream",
-        storage_path=storage_path,
-    )
+    clean_name = sanitize_filename(filename)
 
-    stored_file = StoredFile(
-        id=file_id,
-        code=file_code,
-        workspace_id=workspace_id,
-        uploaded_by_user_id=user_id,
-        folder_id=folder_id,
-        scope=effective_scope,
-        filename=clean_name,
-        content_type=content_type or "application/octet-stream",
-        file_size_bytes=len(data),
-        storage_backend=settings.STORAGE_BACKEND,
-        storage_path=storage_path,
-        is_public=is_public,
-        entity_type=entity_type.strip() if entity_type else None,
-        entity_id=entity_id.strip() if entity_id else None,
-        category=category.strip() if category else None,
-        description=description.strip() if description else None,
-        tags=tags or [],
-        metadata_json=metadata_json or {},
-        checksum_sha256=checksum,
-        thumbnail_path=thumb_path,
-        width=width,
-        height=height,
-        is_trashed=False,
-    )
-    session.add(stored_file)
-    await session.flush()
+    stored_file: StoredFile | None = None
+    if (
+        entity_type
+        and entity_type.strip()
+        and entity_type.strip() != "user_avatar"
+        and effective_scope != "personal"
+        and folder_id is None
+        and deduplicate_module_checksum
+    ):
+        existing_stmt = (
+            select(StoredFile)
+            .where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.checksum_sha256 == checksum,
+                StoredFile.scope != "personal",
+            )
+            .order_by(StoredFile.is_trashed.asc(), StoredFile.created_at.asc())
+            .limit(1)
+        )
+        stored_file = (await session.execute(existing_stmt)).scalar_one_or_none()
+        if stored_file is not None:
+            root = get_local_storage_root()
+            phys = (root / stored_file.storage_path).resolve()
+            if phys.is_relative_to(root) and not phys.exists():
+                save_bytes(stored_file.storage_path, data)
+            if stored_file.is_trashed:
+                stored_file.is_trashed = False
+                stored_file.trashed_at = None
+                stored_file.trashed_by_user_id = None
+            if description and not stored_file.description:
+                stored_file.description = description.strip()
+            if not stored_file.entity_type:
+                stored_file.entity_type = entity_type.strip()
+            if not stored_file.entity_id and entity_id:
+                stored_file.entity_id = entity_id.strip()
+            stored_file.updated_at = _utcnow()
+            session.add(stored_file)
+            await session.flush()
+
+    if stored_file is None:
+        file_id = uuid.uuid4()
+        file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
+        folder_segment = _shorten_storage_folder_segment(effective_scope, entity_type)
+        ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
+        storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
+
+        save_bytes(storage_path, data)
+        width, height, thumb_path = process_image_and_thumbnail(
+            data=data,
+            content_type=content_type or "application/octet-stream",
+            storage_path=storage_path,
+        )
+
+        stored_file = StoredFile(
+            id=file_id,
+            code=file_code,
+            workspace_id=workspace_id,
+            uploaded_by_user_id=user_id,
+            folder_id=folder_id,
+            scope=effective_scope,
+            filename=clean_name,
+            content_type=content_type or "application/octet-stream",
+            file_size_bytes=len(data),
+            storage_backend=settings.STORAGE_BACKEND,
+            storage_path=storage_path,
+            is_public=is_public,
+            entity_type=entity_type.strip() if entity_type else None,
+            entity_id=entity_id.strip() if entity_id else None,
+            category=category.strip() if category else None,
+            description=description.strip() if description else None,
+            tags=tags or [],
+            metadata_json=metadata_json or {},
+            checksum_sha256=checksum,
+            thumbnail_path=thumb_path,
+            width=width,
+            height=height,
+            is_trashed=False,
+        )
+        session.add(stored_file)
+        await session.flush()
+
+    if entity_type and entity_type.strip() and entity_type.strip() != "user_avatar":
+        mod_k, cg, ctx_lbl, route = infer_default_context_group_and_route(
+            entity_type,
+            entity_id,
+            category,
+            metadata_json,
+        )
+        await ensure_file_module_link(
+            session=session,
+            workspace_id=workspace_id,
+            file_id=stored_file.id,
+            module_key=mod_k,
+            context_group=cg,
+            context_id=(entity_id or "").strip(),
+            context_label=ctx_lbl,
+            target_route=route,
+            caption=description,
+        )
 
     initial_links: list[StorageFilePersonLinkInput] = list(person_links or [])
     if not initial_links and (entity_type or "").strip().lower() in ("pessoas", "person") and entity_id:
@@ -765,7 +821,8 @@ async def get_stored_file(
         .options(
             selectinload(StoredFile.person_links).selectinload(
                 StorageFilePersonLink.person
-            )
+            ),
+            selectinload(StoredFile.module_links),
         )
         .execution_options(populate_existing=True)
     )
@@ -838,10 +895,19 @@ def _apply_workspace_file_filters(
     search: str | None = None,
     include_trashed: bool = False,
     person_id: uuid.UUID | None = None,
+    viewer_user_id: uuid.UUID | None = None,
 ) -> Any:
     stmt = stmt.where(StoredFile.workspace_id == workspace_id)
     if not include_trashed:
         stmt = stmt.where(StoredFile.is_trashed.is_(False))
+    if viewer_user_id is not None:
+        stmt = stmt.where(
+            or_(
+                StoredFile.scope.is_(None),
+                StoredFile.scope != "personal",
+                StoredFile.uploaded_by_user_id == viewer_user_id,
+            )
+        )
     if person_id:
         link_subq = select(StorageFilePersonLink.file_id).where(
             StorageFilePersonLink.workspace_id == workspace_id,
@@ -853,10 +919,30 @@ def _apply_workspace_file_filters(
                 (StoredFile.entity_type == "pessoas") & (StoredFile.entity_id == str(person_id)),
             )
         )
-    if entity_type:
-        stmt = stmt.where(StoredFile.entity_type == entity_type)
-    if entity_id:
-        stmt = stmt.where(StoredFile.entity_id == entity_id)
+    if entity_type or entity_id:
+        norm_mod = normalize_module_key(entity_type) if entity_type else None
+        mod_subq = select(StorageFileModuleLink.file_id).where(
+            StorageFileModuleLink.workspace_id == workspace_id
+        )
+        if norm_mod:
+            mod_subq = mod_subq.where(StorageFileModuleLink.module_key == norm_mod)
+        if entity_id:
+            mod_subq = mod_subq.where(StorageFileModuleLink.context_id == entity_id)
+
+        legacy_conds = []
+        if entity_type:
+            legacy_conds.append(StoredFile.entity_type == entity_type)
+        if entity_id:
+            legacy_conds.append(StoredFile.entity_id == entity_id)
+
+        from sqlalchemy import and_
+
+        stmt = stmt.where(
+            or_(
+                and_(*legacy_conds),
+                StoredFile.id.in_(mod_subq),
+            )
+        )
     if category:
         stmt = stmt.where(StoredFile.category == category)
     if media_group:
@@ -914,6 +1000,7 @@ async def list_workspace_files(
     media_group: str | None = None,
     search: str | None = None,
     person_id: uuid.UUID | None = None,
+    viewer_user_id: uuid.UUID | None = None,
 ) -> list[StoredFile]:
     """Lista arquivos anexados ao workspace com suporte a filtros polimórficos, pessoa e mídia."""
     stmt = _apply_workspace_file_filters(
@@ -925,6 +1012,7 @@ async def list_workspace_files(
         media_group=media_group,
         search=search,
         person_id=person_id,
+        viewer_user_id=viewer_user_id,
     ).order_by(StoredFile.created_at.desc())
     res = await session.execute(stmt)
     return list(res.scalars().all())
@@ -939,6 +1027,7 @@ async def count_workspace_files(
     media_group: str | None = None,
     search: str | None = None,
     person_id: uuid.UUID | None = None,
+    viewer_user_id: uuid.UUID | None = None,
 ) -> tuple[int, int]:
     """Retorna (total_arquivos, total_bytes) armazenados no workspace para o filtro ativo."""
     stmt = _apply_workspace_file_filters(
@@ -950,6 +1039,7 @@ async def count_workspace_files(
         media_group=media_group,
         search=search,
         person_id=person_id,
+        viewer_user_id=viewer_user_id,
     )
     res = await session.execute(stmt)
     row = res.one()
@@ -1155,6 +1245,7 @@ async def copy_workspace_file(
         tags=list(orig.tags or []),
         folder_id=target_folder_id if target_folder_id is not None else orig.folder_id,
         scope=target_scope or orig.scope,
+        deduplicate_module_checksum=False,
     )
     return map_file_to_response(copied)
 

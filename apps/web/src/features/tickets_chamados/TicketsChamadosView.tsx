@@ -22,6 +22,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   formatDateTimeBr,
   TICKETS_PRIORITY_LABELS,
@@ -969,6 +970,18 @@ export function TicketsChamadosView() {
                       placeholder="Anotações complementares de SLA ou causa raiz (RFO)..."
                     />
                   </div>
+
+                  {editingItem && (
+                    <EntityAttachments
+                      entityType="tickets"
+                      entityId={editingItem.id}
+                      entityLabel={`${editingItem.protocol} — ${editingItem.title}`}
+                      contextGroup="chamados"
+                      targetRoute="/tkt/chamados"
+                      title="Evidências & Laudos do Chamado"
+                      compact={true}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1043,6 +1056,18 @@ export function TicketsChamadosView() {
                   </div>
                 ))
               )}
+
+              <div className="pt-2">
+                <EntityAttachments
+                  entityType="tickets"
+                  entityId={timelineTicket.id}
+                  entityLabel={`${timelineTicket.protocol} — ${timelineTicket.title}`}
+                  contextGroup="chamados"
+                  targetRoute="/tkt/chamados"
+                  title="Fotos & Documentos do Chamado"
+                  compact={true}
+                />
+              </div>
             </div>
 
             <form

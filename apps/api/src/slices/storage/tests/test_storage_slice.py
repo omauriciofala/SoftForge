@@ -952,6 +952,280 @@ async def test_storage_read_bytes_self_healing_from_fallback_repo(
     assert expected_primary_path.read_bytes() == sample_bytes
 
 
+@pytest.mark.asyncio
+async def test_module_hub_sha256_dedup_multi_origin_tree_and_folder_move_preservation(
+    client: AsyncClient,
+) -> None:
+    """Valida ADR-0008 Fase 1: autodiscovery em /arq/modulos, deduplicação SHA-256 multi-origem (1:1 e Grupos), vínculo automático com Pessoas e preservação ao mover para Compartilhados."""
+    from src.core.database import AsyncSessionLocal
+    from src.slices.storage.service import get_local_storage_root, ingest_or_link_module_file
+
+    email = f"modhub_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "ModHub Owner"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_slug = f"modhub-{uuid.uuid4().hex[:6]}"
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "ModHub Workspace", "slug": ws_slug},
+        headers=headers,
+    )
+    ws_id = uuid.UUID(ws_resp.json()["id"])
+
+    # 1. Raiz de /arq/modulos lista os módulos instalados mesmo antes de qualquer upload
+    exp0 = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "module"},
+        headers=headers,
+    )
+    assert exp0.status_code == 200
+    bucket_keys = {b["module_key"] for b in exp0.json()["module_buckets"]}
+    assert {"conversa", "pessoas", "projects"}.issubset(bucket_keys)
+
+    # 2. Cadastra uma Pessoa com telefone WhatsApp para testar vínculo automático
+    person_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Maria Engenheira Campo",
+            "person_type": "PF",
+            "ct_whatsapp_phone": "(11) 98888-7766",
+            "is_customer": True,
+        },
+        headers=headers,
+    )
+    assert person_resp.status_code in (200, 201)
+    person_id = person_resp.json()["id"]
+
+    # 3. Ingere a MESMA foto (mesmo SHA-256) em 2 conversas 1:1 e 1 grupo
+    shared_photo_bytes = _make_png(80, 60, (14, 165, 233))
+    async with AsyncSessionLocal() as db:
+        f1 = await ingest_or_link_module_file(
+            session=db,
+            workspace_id=ws_id,
+            filename="foto_cto_campo.png",
+            content_type="image/png",
+            data=shared_photo_bytes,
+            module_key="conversa",
+            context_group="direct",
+            context_id="thread-maria-01",
+            context_label="Maria Engenheira Campo",
+            target_route="/crm/inbox?thread=thread-maria-01",
+            external_ref="wamid-001",
+            sender_name="Maria Engenheira Campo",
+            caption="Foto do poste CTO-12",
+            contact_phone="5511988887766",
+            commit=True,
+        )
+        f2 = await ingest_or_link_module_file(
+            session=db,
+            workspace_id=ws_id,
+            filename="3EB0FORWARDED.png",
+            content_type="image/png",
+            data=shared_photo_bytes,
+            module_key="conversa",
+            context_group="direct",
+            context_id="thread-carlos-02",
+            context_label="Carlos Supervisor",
+            target_route="/crm/inbox?thread=thread-carlos-02",
+            external_ref="wamid-002",
+            sender_name="Carlos Supervisor",
+            contact_phone="5521977776655",
+            commit=True,
+        )
+        f3 = await ingest_or_link_module_file(
+            session=db,
+            workspace_id=ws_id,
+            filename="3EB0GROUP.png",
+            content_type="image/png",
+            data=shared_photo_bytes,
+            module_key="conversa",
+            context_group="groups",
+            context_id="120363999@g.us",
+            context_label="Equipe Fibra SP",
+            target_route="/crm/grupos?group=grp-01",
+            external_ref="wamid-003",
+            sender_name="Maria",
+            commit=True,
+        )
+
+    # Deve ter gerado um único StoredFile (mesmo ID e mesmo ARQ-XXXX) e um único binário principal no disco
+    assert f1.id == f2.id == f3.id
+    ws_crm_dir = get_local_storage_root() / "ws" / ws_slug / "crm"
+    non_thumb_files = [p for p in ws_crm_dir.iterdir() if not p.name.endswith("_thumb.webp")]
+    assert len(non_thumb_files) == 1
+
+    # 4. Árvore de /arq/modulos -> Conversa -> direct (2 contatos) e groups (1 grupo)
+    exp_conv = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "module", "module_key": "conversa"},
+        headers=headers,
+    )
+    assert exp_conv.status_code == 200
+    conv_data = exp_conv.json()
+    assert len(conv_data["files"]) == 1
+    file_item = conv_data["files"][0]
+    assert len(file_item["module_links"]) == 3
+    assert any(lp["person_id"] == person_id for lp in file_item["linked_persons"])
+
+    conv_bucket = next(b for b in conv_data["module_buckets"] if b["module_key"] == "conversa")
+    assert conv_bucket["files_count"] == 1
+    grp_by_key = {g["context_group"]: g for g in conv_bucket["groups"]}
+    assert len(grp_by_key["direct"]["items"]) == 2
+    assert len(grp_by_key["groups"]["items"]) == 1
+
+    # Drill-down em Grupo específico retorna o mesmo arquivo deduplicado
+    exp_grp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={
+            "scope": "module",
+            "module_key": "conversa",
+            "context_group": "groups",
+            "context_id": "120363999@g.us",
+        },
+        headers=headers,
+    )
+    assert exp_grp.status_code == 200
+    assert [f["id"] for f in exp_grp.json()["files"]] == [str(f1.id)]
+
+    # 5. Mover para pasta em Compartilhados preserva vínculo com Conversa em /arq/modulos
+    sh_folder = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/folders",
+        json={"name": "Laudos Aprovados", "scope": "shared"},
+        headers=headers,
+    )
+    folder_id = sh_folder.json()["id"]
+    mv_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/batch",
+        json={
+            "action": "move",
+            "file_ids": [str(f1.id)],
+            "folder_ids": [],
+            "target_folder_id": folder_id,
+            "target_scope": "shared",
+        },
+        headers=headers,
+    )
+    assert mv_resp.status_code == 200
+
+    # Continua listado tanto na pasta Compartilhados quanto em /arq/modulos -> Conversa
+    in_shared = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "shared", "folder_id": folder_id},
+        headers=headers,
+    )
+    assert any(f["id"] == str(f1.id) for f in in_shared.json()["files"])
+
+    still_in_mod = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "module", "module_key": "conversa"},
+        headers=headers,
+    )
+    assert any(f["id"] == str(f1.id) for f in still_in_mod.json()["files"])
+
+
+@pytest.mark.asyncio
+async def test_personal_scope_isolated_from_module_dedup_and_member_listing(
+    client: AsyncClient,
+) -> None:
+    """Garante que arquivos privados (Meus Arquivos / scope='personal') nunca são sequestrados pela deduplicação SHA-256 de módulos nem listados para outros membros."""
+    from sqlalchemy import select
+
+    from src.core.database import AsyncSessionLocal
+    from src.slices.auth.models import User
+    from src.slices.storage.service import ingest_or_link_module_file
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    owner_email = f"priv_owner_{uuid.uuid4().hex[:6]}@softforge.com"
+    member_email = f"priv_member_{uuid.uuid4().hex[:6]}@softforge.com"
+    for em, nm in ((owner_email, "Owner"), (member_email, "Member")):
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": em, "password": "Password123!", "full_name": nm},
+        )
+
+    owner_tok = (
+        await client.post("/api/v1/auth/login", json={"email": owner_email, "password": "Password123!"})
+    ).json()["access_token"]
+    member_tok = (
+        await client.post("/api/v1/auth/login", json={"email": member_email, "password": "Password123!"})
+    ).json()["access_token"]
+    owner_headers = {"Authorization": f"Bearer {owner_tok}"}
+    member_headers = {"Authorization": f"Bearer {member_tok}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Privacy Org", "slug": f"priv-{uuid.uuid4().hex[:6]}"},
+        headers=owner_headers,
+    )
+    ws_id = uuid.UUID(ws_resp.json()["id"])
+
+    # Adiciona segundo usuário como MEMBER no workspace
+    async with AsyncSessionLocal() as session:
+        member_uid = (
+            await session.execute(select(User.id).where(User.email == member_email))
+        ).scalar_one()
+        session.add(
+            WorkspaceMember(
+                workspace_id=ws_id,
+                user_id=member_uid,
+                role=WorkspaceRole.MEMBER,
+            )
+        )
+        await session.commit()
+
+    # Owner sobe arquivo privado em Meus Arquivos
+    secret_bytes = b"CONTRATO_PESSOAL_CONFIDENCIAL_SHA256_TEST"
+    up_priv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        files={"file": ("meu_holerite.pdf", secret_bytes, "application/pdf")},
+        data={"scope": "personal"},
+        headers=owner_headers,
+    )
+    assert up_priv.status_code == 201
+    priv_id = up_priv.json()["id"]
+
+    # Member lista /storage/files -> NÃO pode enxergar o arquivo pessoal do Owner
+    list_member = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/files",
+        headers=member_headers,
+    )
+    assert list_member.status_code == 200
+    assert all(f["id"] != priv_id for f in list_member.json()["items"])
+
+    # Se os mesmos bytes entrarem via módulo (ex.: Conversa), cria um NOVO StoredFile scope='module' (sem reusar o personal)
+    async with AsyncSessionLocal() as session:
+        mod_file = await ingest_or_link_module_file(
+            session=session,
+            workspace_id=ws_id,
+            filename="holerite_recebido_chat.pdf",
+            content_type="application/pdf",
+            data=secret_bytes,
+            module_key="conversa",
+            context_group="direct",
+            context_id="thread_xyz",
+            context_label="Cliente Chat",
+            commit=True,
+        )
+
+    assert str(mod_file.id) != priv_id
+    assert mod_file.scope == "module"
+
+    # Member consegue baixar o anexo de módulo, mas toma 403 no arquivo pessoal original do Owner
+    dl_mod = await client.get(f"/api/v1/storage/files/{mod_file.id}/download", headers=member_headers)
+    assert dl_mod.status_code == 200
+    dl_priv = await client.get(f"/api/v1/storage/files/{priv_id}/download", headers=member_headers)
+    assert dl_priv.status_code == 403
+
+
+
+
 
 
 

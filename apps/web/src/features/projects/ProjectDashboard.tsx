@@ -3,6 +3,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useAuth } from "../auth/AuthContext";
 import { useWorkspaces } from "../workspaces/WorkspaceContext";
 
@@ -345,6 +346,18 @@ export const ProjectDashboard: React.FC<ProjectDashboardProps> = ({ onOpenDocs }
                               Add
                             </Button>
                           </form>
+
+                          <div className="pt-2">
+                            <EntityAttachments
+                              entityType="projects"
+                              entityId={project.id}
+                              entityLabel={project.name}
+                              contextGroup="projetos"
+                              targetRoute="/projetos"
+                              title="Anexos do Projeto"
+                              compact={true}
+                            />
+                          </div>
                         </div>
                       )}
                     </CardContent>

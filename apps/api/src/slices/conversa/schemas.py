@@ -208,6 +208,10 @@ class ConversaThreadMessageCreate(BaseModel):
     media_mime_type: str | None = Field(default=None, max_length=100)
     media_data: str | None = None
     media_filename: str | None = Field(default=None, max_length=255)
+    stored_file_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID de arquivo já existente no App Arquivos para envio direto sem re-upload",
+    )
     is_voice_note: bool = False
     sender_type: MessageSenderLiteral = "operator"
     sender_name: str | None = Field(default=None, max_length=140)
@@ -240,6 +244,9 @@ class ConversaThreadMessageResponse(BaseModel):
     template_name: str | None = None
     media_url: str | None = None
     media_mime_type: str | None = None
+    stored_file_id: uuid.UUID | None = None
+    stored_file_code: str | None = None
+    media_deleted: bool = False
     external_id: str | None = None
     status: str
     created_at: datetime
@@ -295,6 +302,10 @@ class ConversaGroupMessageCreate(BaseModel):
     media_url: str | None = Field(default=None, max_length=500)
     media_data: str | None = None
     media_filename: str | None = Field(default=None, max_length=255)
+    stored_file_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID de arquivo já existente no App Arquivos para envio direto no grupo",
+    )
     is_voice_note: bool = False
 
 
@@ -311,6 +322,9 @@ class ConversaGroupMessageResponse(BaseModel):
     message_type: str
     body: str
     media_url: str | None = None
+    stored_file_id: uuid.UUID | None = None
+    stored_file_code: str | None = None
+    media_deleted: bool = False
     external_id: str | None = None
     created_at: datetime
 

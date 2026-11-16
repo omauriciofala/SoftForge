@@ -4,17 +4,18 @@
 
 ---
 
-## 1. Slice Overview
+## 1. Slice Overview (`/arq/*` & `ADR-0008`)
 
-The `storage` slice (`apps/api/src/slices/storage/` and `apps/web/src/features/storage/`) is SoftForge's **Central Attachment and Media Hub**. Business modules (`projects`, `dev_tasks`, `whatsapp`, `knowledge`, or product `app_slices`) never create custom attachment tables; instead, they consume the `storage` slice via API and the pluggable `<EntityAttachments />` React widget:
+The `storage` slice (`apps/api/src/slices/storage/` and `apps/web/src/features/storage/`) is SoftForge's **Single Physical and Logical File & Media Hub** (`ADR-0008`). Business modules (`conversa`/`whatsapp`, `tickets`, `suprimentos`, `financas`, `pessoas`, `projects`, `dev_tasks`, `knowledge`) never create custom attachment tables or parallel media folders; instead, they store and link assets directly in `stored_files` + `storage_file_module_links`:
 
-- **Polymorphic Multi-Module Binding:** Every `stored_files` record supports `entity_type` (e.g., `project`, `dev_task`, `whatsapp`, `knowledge`, `general`), `entity_id`, `category` (e.g., `evidencia`, `documento`, `contrato`, `relatorio`), `description`, `tags` (JSON), and `metadata_json` (JSON).
+- **Module Attachments Hub (`/arq/modulos`) & SHA-256 Multi-Origin Deduplication:** Identical media forwarded across multiple 1:1 chats, groups, or records within a Workspace reuses a single `StoredFile` (`ARQ-XXXX`) and a single physical binary under `/var/repo/<domain>/uploads/ws/<slug>/<mod_slug>/...`, recording every occurrence in `storage_file_module_links` (zero hard SQL FKs to optional add-on slices, preserving the *Deletion Test*).
+- **Automatic Module Tree & Conversa Subfolders:** `/arq/modulos` displays all installed Workspace modules in the root grid and `StorageTreeSidebar`, with automatic drill-down inside **Conversa** (`Conversas 1:1 › <Contact>` and `Grupos › <Group>`), auto-linking matching `Pessoas` (`/pes`) records by WhatsApp/mobile phone, and preserving module links even when files are organized into `Shared` folders.
+- **Polymorphic Multi-Module Binding:** Every `stored_files` record supports `code` (`ARQ-XXXX`), `entity_type`, `entity_id`, `category`, `description`, `tags` (JSON), `metadata_json` (JSON), and `module_links`.
 - **Automated Image Pipeline:** When uploading images (`PNG`, `JPEG`, `WebP`, `GIF`), the backend computes the `checksum_sha256` hash, extracts real pixel dimensions (`width` × `height`), and automatically generates an optimized **WebP thumbnail** (`thumbnail_url` at `/api/v1/storage/files/{id}/thumbnail`).
 - **Crop & Rotation Replacement with Cache-Busting:** The `PUT /api/v1/workspaces/{workspace_id}/storage/files/{file_id}/content` endpoint atomically replaces edited/cropped image bytes, regenerates the WebP thumbnail, recomputes `checksum_sha256`, and updates `download_url` / `thumbnail_url` with `?v=<sha256[:8]>`.
-- **Complete UI/UX Kit (`AttachmentModal` + `<EntityAttachments />` + `StorageView`):**
-  - Direct clipboard paste via **`Ctrl + V`**, Drag & Drop, and multi-file queue.
-  - Full-bleed Lightbox viewer (`object-contain`), Zoom, Rotation, and **Interactive Free Crop** with high-resolution `<canvas>` export.
-  - Continuous insertion workflow via **"+ Save & Continue"** (preserving module/category fields for sequential `Ctrl+V` pastes) and **"Save & Close"**.
+- **Complete UI/UX Kit (`AttachmentModal` + `<EntityAttachments />` + `StorageFilePickerModal` + `StorageView`):**
+  - Direct clipboard paste via **`Ctrl + V`**, Drag & Drop, multi-file queue, and **"Choose from Files"** (`StorageFilePickerModal`) inside `Conversa`.
+  - Full-bleed Lightbox viewer (`object-contain`), Zoom, Rotation, **Interactive Free Crop**, and **"Open in Conversa"** deep-links.
 - **Multi-Tenant Isolation & True Public Access:** Workspace files enforce RBAC (`Viewer` for read, `Member` for write/delete), while `is_public=True` assets (such as user avatars) are served to unauthenticated browsers without requiring cookies or headers.
 
 ---

@@ -16,6 +16,7 @@ import {
   IconFileTypePdf,
   IconFileZip,
   IconFilter,
+  IconFolders,
   IconInbox,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
@@ -48,6 +49,10 @@ import { EmptyState } from "@/components/ui/data-table-card";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
+import { useRouter } from "@/core/router";
+import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
+import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
@@ -94,6 +99,9 @@ interface ConversaThreadMessageItem {
   body: string;
   media_url?: string | null;
   media_mime_type?: string | null;
+  stored_file_id?: string | null;
+  stored_file_code?: string | null;
+  media_deleted?: boolean;
   template_name?: string | null;
   status: string;
   created_at: string;
@@ -177,7 +185,9 @@ interface PendingAttachment {
   name: string;
   mediaType: "image" | "video" | "audio" | "document";
   mimeType: string;
-  base64: string;
+  base64?: string;
+  storedFileId?: string;
+  storedFileCode?: string;
   sizeBytes: number;
 }
 
@@ -244,11 +254,42 @@ function renderDocumentIcon(ext: string, isOutbound: boolean) {
 
 export const ConversaInboxView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
+  const { search } = useRouter();
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
   const [contacts, setContacts] = useState<ConversaContactItem[]>([]);
   const [templates, setTemplates] = useState<ConversaTemplateItem[]>([]);
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(search || "").get("thread") || null;
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+
+  useEffect(() => {
+    const tParam = new URLSearchParams(search || "").get("thread");
+    if (tParam) {
+      setSelectedThreadId(tParam);
+      setStatusFilter("all");
+    }
+  }, [search]);
+
+  const handleOpenStoredFileStudio = useCallback(
+    async (fileCodeOrId: string) => {
+      if (!activeWorkspace || !fileCodeOrId) return;
+      try {
+        const res = await AXIOS_INSTANCE.get<StoredFileItem>(
+          `/api/v1/workspaces/${activeWorkspace.id}/storage/by-code/${encodeURIComponent(fileCodeOrId)}`
+        );
+        setStudioFile(res.data);
+        setStudioOpen(true);
+      } catch {
+        // ignore
+      }
+    },
+    [activeWorkspace]
+  );
   const [messages, setMessages] = useState<ConversaThreadMessageItem[]>([]);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -626,6 +667,7 @@ export const ConversaInboxView: React.FC = () => {
             body: draftText.trim() || pendingAttachment.name,
             message_type: pendingAttachment.mediaType,
             media_data: pendingAttachment.base64,
+            stored_file_id: pendingAttachment.storedFileId,
             media_filename: pendingAttachment.name,
             media_mime_type: pendingAttachment.mimeType,
           }
@@ -1333,34 +1375,55 @@ export const ConversaInboxView: React.FC = () => {
                             <span>HSM: {m.template_name || "template"}</span>
                           </div>
                         )}
-                        {m.media_url && m.message_type === "audio" && (
-                          <audio controls src={m.media_url} className="max-w-full h-8 my-1" />
+                        {m.media_deleted ? (
+                          <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
+                            Arquivo removido da biblioteca de Arquivos
+                            {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
+                          </div>
+                        ) : (
+                          <>
+                            {m.media_url && m.message_type === "audio" && (
+                              <audio
+                                controls
+                                src={withAuthMediaUrl(m.media_url)}
+                                className="max-w-full h-8 my-1"
+                              />
+                            )}
+                            {m.media_url && m.message_type === "image" && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const idx = mediaIndexByMessageId.get(m.id);
+                                  if (typeof idx === "number") {
+                                    setLightboxIndex(idx);
+                                  } else {
+                                    window.open(
+                                      withAuthMediaUrl(m.media_url),
+                                      "_blank",
+                                      "noopener,noreferrer"
+                                    );
+                                  }
+                                }}
+                                title="Ampliar imagem na Galeria (Lightbox)"
+                                className="block text-left group cursor-zoom-in"
+                              >
+                                <img
+                                  src={withAuthMediaUrl(m.media_url)}
+                                  alt={m.body}
+                                  className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
+                                />
+                              </button>
+                            )}
+                            {m.media_url && m.message_type === "video" && (
+                              <video
+                                controls
+                                src={withAuthMediaUrl(m.media_url)}
+                                className="max-h-64 rounded-lg my-1"
+                              />
+                            )}
+                          </>
                         )}
-                        {m.media_url && m.message_type === "image" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const idx = mediaIndexByMessageId.get(m.id);
-                              if (typeof idx === "number") {
-                                setLightboxIndex(idx);
-                              } else {
-                                window.open(m.media_url!, "_blank", "noopener,noreferrer");
-                              }
-                            }}
-                            title="Ampliar imagem na Galeria (Lightbox)"
-                            className="block text-left group cursor-zoom-in"
-                          >
-                            <img
-                              src={m.media_url}
-                              alt={m.body}
-                              className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
-                            />
-                          </button>
-                        )}
-                        {m.media_url && m.message_type === "video" && (
-                          <video controls src={m.media_url} className="max-h-64 rounded-lg my-1" />
-                        )}
-                        {isDoc && docMeta && (
+                        {isDoc && docMeta && !m.media_deleted && (
                           <div
                             className={cn(
                               "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
@@ -1389,6 +1452,7 @@ export const ConversaInboxView: React.FC = () => {
                                 </div>
                                 <div className="text-[10px] opacity-80 font-mono uppercase">
                                   Documento · {docMeta.ext}
+                                  {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
                                 </div>
                               </div>
                             </div>
@@ -1396,7 +1460,7 @@ export const ConversaInboxView: React.FC = () => {
                             {m.media_url ? (
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <a
-                                  href={m.media_url}
+                                  href={withAuthMediaUrl(m.media_url)}
                                   target="_blank"
                                   rel="noreferrer"
                                   title="Visualizar documento em nova aba"
@@ -1411,7 +1475,7 @@ export const ConversaInboxView: React.FC = () => {
                                   <span>Abrir</span>
                                 </a>
                                 <a
-                                  href={m.media_url}
+                                  href={withAuthMediaUrl(m.media_url)}
                                   download={docMeta.displayTitle}
                                   title="Baixar arquivo"
                                   className={cn(
@@ -1430,6 +1494,28 @@ export const ConversaInboxView: React.FC = () => {
                                 Sem arquivo
                               </span>
                             )}
+                          </div>
+                        )}
+                        {m.stored_file_id && !m.media_deleted && (
+                          <div className="flex justify-end pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenStoredFileStudio(
+                                  m.stored_file_code || m.stored_file_id!
+                                )
+                              }
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                                isOutbound
+                                  ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                                  : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                              )}
+                              title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
+                            >
+                              <IconFolders size={11} />
+                              <span>{m.stored_file_code || "Arquivos"}</span>
+                            </button>
                           </div>
                         )}
                         {shouldRenderBodyText && (
@@ -1578,11 +1664,24 @@ export const ConversaInboxView: React.FC = () => {
                         size="sm"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={sendingMsg}
-                        title="Anexar documento, PDF, planilha, imagem ou vídeo"
+                        title="Anexar documento, PDF, planilha, imagem ou vídeo do computador"
                         aria-label="Anexar arquivo"
                         className="h-9 w-9 p-0 shrink-0"
                       >
                         <IconPaperclip size={16} />
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setPickerOpen(true)}
+                        disabled={sendingMsg}
+                        title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
+                        aria-label="Escolher de Arquivos"
+                        className="h-9 w-9 p-0 shrink-0"
+                      >
+                        <IconFolders size={16} />
                       </Button>
 
                       <Button
@@ -1838,6 +1937,49 @@ export const ConversaInboxView: React.FC = () => {
           </div>
         </aside>
       )}
+
+      <StorageFilePickerModal
+        open={pickerOpen}
+        workspaceId={activeWorkspace.id}
+        onClose={() => setPickerOpen(false)}
+        onSelectFile={(f) => {
+          const ct = (f.content_type || "").toLowerCase();
+          const mediaType: PendingAttachment["mediaType"] = ct.startsWith("image/")
+            ? "image"
+            : ct.startsWith("video/")
+              ? "video"
+              : ct.startsWith("audio/")
+                ? "audio"
+                : "document";
+          setPendingAttachment({
+            name: f.filename,
+            mediaType,
+            mimeType: f.content_type,
+            storedFileId: f.id,
+            storedFileCode: f.code,
+            sizeBytes: f.file_size_bytes,
+          });
+        }}
+      />
+
+      <AttachmentModal
+        open={studioOpen}
+        onClose={() => {
+          setStudioOpen(false);
+          setStudioFile(null);
+        }}
+        workspaceId={activeWorkspace.id}
+        initialFile={studioFile}
+        onSaved={(saved) => {
+          setStudioFile(saved);
+          if (selectedThreadId) void fetchThreadMessages(selectedThreadId);
+        }}
+        onDeleted={() => {
+          setStudioOpen(false);
+          setStudioFile(null);
+          if (selectedThreadId) void fetchThreadMessages(selectedThreadId);
+        }}
+      />
 
       {activeWorkspace.role === "owner" && (
         <SliceSettingsDrawer

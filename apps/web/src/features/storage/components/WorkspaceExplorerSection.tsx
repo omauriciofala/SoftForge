@@ -1,9 +1,12 @@
 import React from "react";
 import {
+  IconArrowUpRight,
   IconBoxMultiple,
+  IconBrain,
   IconCheck,
   IconChevronRight,
   IconCode,
+  IconCoins,
   IconCopy,
   IconDownload,
   IconEdit,
@@ -12,12 +15,18 @@ import {
   IconFileCode,
   IconFolder,
   IconFolderOpen,
+  IconLayoutKanban,
   IconLink,
+  IconMessages,
+  IconPackages,
   IconRefresh,
   IconRestore,
+  IconRobot,
+  IconTicket,
   IconTrash,
   IconUpload,
   IconUser,
+  IconUsers,
 } from "@tabler/icons-react";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -45,7 +54,14 @@ import {
 export interface WorkspaceExplorerSectionProps {
   activeSection: ExplorerSection;
   selectedModuleKey: string | null;
-  onSelectModuleKey: (moduleKey: string) => void;
+  selectedContextGroup?: string | null;
+  selectedContextId?: string | null;
+  onSelectModuleKey: (
+    moduleKey: string | null,
+    contextGroup?: string | null,
+    contextId?: string | null
+  ) => void;
+  onNavigateToModuleRoute?: (targetRoute: string) => void;
   explorer: StorageExplorerResponse | null;
   isExplorerContextLoading: boolean;
   folders: StorageFolderItem[];
@@ -79,10 +95,36 @@ export interface WorkspaceExplorerSectionProps {
   ) => void;
 }
 
+function renderModuleCardIcon(moduleKey: string): React.ReactNode {
+  switch (moduleKey) {
+    case "conversa":
+      return <IconMessages size={20} />;
+    case "suprimentos":
+      return <IconPackages size={20} />;
+    case "tickets":
+      return <IconTicket size={20} />;
+    case "financas":
+      return <IconCoins size={20} />;
+    case "pessoas":
+      return <IconUsers size={20} />;
+    case "agentico":
+      return <IconRobot size={20} />;
+    case "projects":
+      return <IconLayoutKanban size={20} />;
+    case "knowledge":
+      return <IconBrain size={20} />;
+    default:
+      return <IconBoxMultiple size={20} />;
+  }
+}
+
 export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> = ({
   activeSection,
   selectedModuleKey,
+  selectedContextGroup,
+  selectedContextId,
   onSelectModuleKey,
+  onNavigateToModuleRoute,
   explorer,
   isExplorerContextLoading,
   folders,
@@ -110,23 +152,50 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
   onOpenMoveSingleFile,
   onExecuteBatchAction,
 }) => {
+  const activeBucket = React.useMemo(
+    () =>
+      selectedModuleKey
+        ? (explorer?.module_buckets || []).find((b) => b.module_key === selectedModuleKey) || null
+        : null,
+    [explorer?.module_buckets, selectedModuleKey]
+  );
+
+  const activeContextGroupObj = React.useMemo(
+    () =>
+      activeBucket && selectedContextGroup
+        ? (activeBucket.groups || []).find((g) => g.context_group === selectedContextGroup) || null
+        : null,
+    [activeBucket, selectedContextGroup]
+  );
+
+  const hasModuleSubNavigationCards =
+    activeSection === "modulos" &&
+    ((!selectedModuleKey && (explorer?.module_buckets?.length || 0) > 0) ||
+      (Boolean(selectedModuleKey) &&
+        !selectedContextGroup &&
+        (activeBucket?.groups?.length || 0) > 0) ||
+      (Boolean(selectedModuleKey) &&
+        Boolean(selectedContextGroup) &&
+        !selectedContextId &&
+        (activeContextGroupObj?.items?.length || 0) > 0));
+
   return (
     <>
-      {/* VISÃO 2: PASTAS VIRTUAIS DE MÓDULOS (Quando em Anexos de Módulos na raiz) */}
+      {/* VISÃO 2A: MÓDULOS INSTALADOS NA RAIZ DE /arq/modulos */}
       {activeSection === "modulos" &&
         !selectedModuleKey &&
         (explorer?.module_buckets?.length || 0) > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             {explorer!.module_buckets.map((b) => (
               <Card
                 key={b.module_key}
-                onClick={() => onSelectModuleKey(b.module_key)}
+                onClick={() => onSelectModuleKey(b.module_key, null, null)}
                 className="cursor-pointer hover:border-primary/60 transition-colors"
               >
                 <CardContent className="p-3.5 flex items-center justify-between">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="h-9 w-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                      <IconBoxMultiple size={20} />
+                      {renderModuleCardIcon(b.module_key)}
                     </div>
                     <div className="min-w-0">
                       <div className="text-sm font-semibold truncate">{b.module_label}</div>
@@ -135,7 +204,98 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                       </div>
                     </div>
                   </div>
-                  <IconChevronRight size={16} className="text-muted-foreground" />
+                  <IconChevronRight size={16} className="text-muted-foreground shrink-0" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+
+      {/* VISÃO 2B: GRUPOS DE CONTEXTO DO MÓDULO (Ex.: Conversa › Conversas 1:1 | Grupos) */}
+      {activeSection === "modulos" &&
+        selectedModuleKey &&
+        !selectedContextGroup &&
+        (activeBucket?.groups?.length || 0) > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {activeBucket!.groups!.map((grp) => (
+              <Card
+                key={grp.context_group}
+                onClick={() =>
+                  onSelectModuleKey(selectedModuleKey, grp.context_group, null)
+                }
+                className="cursor-pointer hover:border-primary/60 transition-colors"
+              >
+                <CardContent className="p-3.5 flex items-center justify-between">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-9 w-9 rounded-lg bg-violet-500/12 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
+                      <IconFolder size={20} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate">
+                        {grp.context_group_label}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {grp.items.length} origem(ns) · {grp.files_count} arq ·{" "}
+                        {formatFileSize(grp.total_bytes)}
+                      </div>
+                    </div>
+                  </div>
+                  <IconChevronRight size={16} className="text-muted-foreground shrink-0" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+
+      {/* VISÃO 2C: SUBPASTAS AUTOMÁTICAS DE CONTATOS / GRUPOS / ENTIDADES */}
+      {activeSection === "modulos" &&
+        selectedModuleKey &&
+        selectedContextGroup &&
+        !selectedContextId &&
+        (activeContextGroupObj?.items?.length || 0) > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {activeContextGroupObj!.items.map((item) => (
+              <Card
+                key={item.context_id}
+                onClick={() =>
+                  onSelectModuleKey(
+                    selectedModuleKey,
+                    selectedContextGroup,
+                    item.context_id
+                  )
+                }
+                className="cursor-pointer hover:border-primary/60 transition-colors"
+              >
+                <CardContent className="p-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="h-9 w-9 rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                      <IconFolderOpen size={19} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold truncate" title={item.context_label}>
+                        {item.context_label}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {item.files_count} arquivo(s) · {formatFileSize(item.total_bytes)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {item.target_route && onNavigateToModuleRoute && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNavigateToModuleRoute(item.target_route!);
+                        }}
+                        className="h-7 w-7 rounded-md hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-primary"
+                        title="Abrir origem no módulo"
+                      >
+                        <IconArrowUpRight size={15} />
+                      </button>
+                    )}
+                    <IconChevronRight size={16} className="text-muted-foreground" />
+                  </div>
                 </CardContent>
               </Card>
             ))}
@@ -152,11 +312,7 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
         </Card>
       ) : folders.length === 0 &&
         displayedFiles.length === 0 &&
-        !(
-          activeSection === "modulos" &&
-          !selectedModuleKey &&
-          (explorer?.module_buckets?.length || 0) > 0
-        ) ? (
+        !hasModuleSubNavigationCards ? (
         <Card className="border-dashed">
           <CardContent className="py-12 text-center space-y-3">
             <div className="mx-auto h-11 w-11 rounded-full bg-muted flex items-center justify-center text-muted-foreground">
