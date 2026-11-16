@@ -134,8 +134,10 @@ Ao animar ícones com Tailwind CSS (`animate-spin`, transições de opacidade/es
 
 ### P4: Bundle Size & Code Splitting com Vite (`bundle-`)
 
-#### `bundle-lazy-routes` — Use `React.lazy` + `Suspense` em telas pesadas
-Rotas secundárias, modais analíticos complexos ou editores pesados devem ser carregados sob demanda:
+#### `bundle-lazy-routes` — Convenção SoftForge (`meta.ts` síncrono + `*View.tsx` lazy + `Suspense`)
+- No SoftForge, `apps/web/src/features/registry.tsx` já aplica *code-splitting* automático (`React.lazy`) em todas as `apps/web/src/features/<fatia>/*View.tsx`, lendo sincronamente apenas `apps/web/src/features/<fatia>/meta.ts` (`FEATURE_META` + `subNav` opcional) para montar a Sidebar sem carregar o código das Views.
+- Contribuições ao Drawer de engrenagem (`<SliceSettingsDrawer />`) devem ficar em `apps/web/src/features/<fatia>/settings.tsx` (`SLICE_SETTINGS`), carregadas sob demanda apenas ao clicar na engrenagem.
+- Modais analíticos complexos ou sub-editores pesados dentro de uma View também podem usar `React.lazy` + `Suspense`:
 ```tsx
 import { lazy, Suspense } from 'react';
 

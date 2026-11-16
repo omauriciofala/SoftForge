@@ -56,23 +56,27 @@ Every change in SoftForge must adhere to these 4 principles:
   cd apps/web && npm test
   cd apps/web && npm run build
   ```
-- **Documentation Preview Build (`docs/dist/` is regenerated only on releases via `release.py`):**
+- **Run Unified Quality Gate (All-in-one — delegates backend to `softforge-dev-api` automatically on `agy1`):**
   ```bash
-  powershell -ExecutionPolicy Bypass -File docs.ps1 -BuildOnly
+  ./tools/sf-cli/target/release/sf audit-design
+  python3 tools/scripts/verify.py
   ```
-- **File Locking (Multi-Agent Safe Collaboration):**
+- **Sync `/docs/*` Portal (`docs/{pt-br,en}/*.md` → `docsData.ts`):**
   ```bash
-  python tools/scripts/file_lock.py check <filepath>
-  python tools/scripts/file_lock.py acquire <filepath> --agent <agent_id>
-  python tools/scripts/file_lock.py release <filepath> --agent <agent_id>
-  python tools/scripts/file_lock.py list
+  python3 tools/scripts/sync_docs_portal.py
+  ```
+- **Fast Native File Locking (Multi-Agent Safe Collaboration via Rust `sf`):**
+  ```bash
+  ./tools/sf-cli/target/release/sf lock check <filepath>
+  ./tools/sf-cli/target/release/sf lock acquire <filepath> --agent <agent_id>
+  ./tools/sf-cli/target/release/sf lock release <filepath> --agent <agent_id>
   ```
 
 ---
 
 ## 3. Architecture Invariants
 
-- **Vertical Slice Architecture:** Everything lives in `apps/api/src/slices/<feature>/` (`schemas.py`, `models.py`, `service.py`, `router.py`, `tests/`).
+- **Vertical Slice Architecture:** Backend lives in `apps/api/src/slices/<feature>/` (`schemas.py`, `models.py`, `service.py`, `router.py`, optional `mcp.py`, `tests/`). Frontend lives in `apps/web/src/features/<feature>/`: `meta.ts` (`FEATURE_META` loaded synchronously by `registry.tsx`), `<Feature>View.tsx` (`export { FEATURE_META } from "./meta"` + lazy-loaded View via `React.lazy`), optional `settings.tsx` (`SLICE_SETTINGS` auto-discovered by `settings-registry.ts`), and typed `*Api.ts` over `@/lib/api-client`.
 - **OpenAPI 3.1 Contracts:** Pydantic schemas in `schemas.py` dictate the contract. The web frontend strictly consumes these contracts.
 - **ORM / DTO Separation:** SQLAlchemy models (`models.py`) inherit from `src.core.database.Base`. Pydantic models (`schemas.py`) handle serialization. Never expose raw ORM models directly without validation.
 - **Multi-Tenancy & RBAC:** Every workspace-scoped query and endpoint must be secured by `workspace_id` and `require_workspace_role(...)`.

@@ -38,13 +38,17 @@
 
 ## 2. Invariantes Arquiteturais do SoftForge (Modo Boilerplate Modular)
 
-1. **Vertical Slice Architecture (Fatias Verticais Autônomas):**
-   - NUNCA crie camadas horizontais genéricas. Todo domínio reside em `apps/api/src/slices/<feature>/` contendo `schemas.py`, `models.py`, `service.py`, `router.py` e `tests/test_<feature>_slice.py`.
-   - No backend, rotas e models são descobertos automaticamente por `src/core/discovery.py`.
-   - No frontend, as views em `apps/web/src/features/<feature>/*View.tsx` são descobertas automaticamente por `apps/web/src/features/registry.tsx` (`import.meta.glob`), sem necessidade de editar `DashboardLayout.tsx`.
-2. **Fábrica de Projetos (Fork Independente + *Deletion Test*):**
-   - Novos projetos são gerados a partir do SoftForge via `/home/mol/Dev/CoreDebian/scripts/create-softforge-project.sh <dominio> [--keep whatsapp,knowledge,billing | --minimal]`.
-   - O utilitário `python tools/scripts/prune_slices.py` remove fatias opcionais não utilizadas pelo novo projeto e consolida uma `0001_initial_baseline.py` limpa.
+1. **Vertical Slice Architecture & Autodiscovery Total (*Deletion Test*):**
+   - NUNCA crie camadas horizontais genéricas. Todo domínio reside em `apps/api/src/slices/<feature>/` contendo `schemas.py`, `models.py`, `service.py`, `router.py`, opcionalmente `mcp.py` e `tests/test_<feature>_slice.py`.
+   - No backend, rotas, models e tools MCP são descobertos automaticamente por `src/core/discovery.py` e `src/slices/mcp/service.py`.
+   - No frontend (`apps/web/src/features/<feature>/`), cada fatia é descoberta automaticamente sem editar `DashboardLayout.tsx` nem `components/ui/`:
+     - **`meta.ts`:** Declara `export const FEATURE_META` (e `subNav` opcional para `<SecondarySidebar />`), lido sincronamente por `registry.tsx`.
+     - **`*View.tsx`:** Reexporta `export { FEATURE_META } from "./meta";` e expõe a View carregada sob demanda (`React.lazy`) por `registry.tsx`.
+     - **`settings.tsx` *(opcional)*:** Exporta `SLICE_SETTINGS` (`SliceSettingsContribution`), descoberto automaticamente por `features/settings-registry.ts` para o `<SliceSettingsDrawer />`.
+     - **`*Api.ts` *(opcional)*:** Cliente HTTP tipado da fatia sobre `@/lib/api-client` consumido com TanStack Query (sem código gerado Orval).
+2. **Fábrica de Projetos (Fork Independente + *Deletion Test* — `ADR-0007`):**
+   - Novos projetos são gerados a partir do SoftForge via `/home/mol/Dev/CoreDebian/scripts/create-softforge-project.sh <dominio> [--keep <slices> | --keep-apps <apps> | --minimal]`.
+   - O utilitário `python3 tools/scripts/prune_slices.py` preserva as 12 fatias Core, poda os add-ons não utilizados (backend + `features/<slice>/`) e consolida uma `0001_initial_baseline.py` limpa.
 3. **OpenAPI 3.1 + Separação Rígida DTO × ORM:**
    - Schemas Pydantic v2 (`schemas.py`) definem o contrato público; modelos SQLAlchemy 2.0 (`models.py`) herdam de `src.core.database.Base`.
    - Sempre atualize o contrato com `python tools/scripts/export_openapi.py`.
@@ -67,7 +71,8 @@
    ```bash
    python tools/scripts/migrate.py makemigrations "add <nome_da_fatia>"
    ```
-3. **Frontend Feature:** Crie `apps/web/src/features/<nome_da_fatia>/<Nome>View.tsx` seguindo estritamente `/DESIGN.md`: topo `<PageHeader />` ou `<ListingHeader />` (`border-b pb-4`), componentes de `@/components/ui/`, Tailwind CSS e ícones `@tabler/icons-react`.
+3. **Frontend Feature (`meta.ts` + `*View.tsx` + `settings.tsx` opcional):**
+   - Crie `apps/web/src/features/<nome_da_fatia>/meta.ts` com `export const FEATURE_META` (`slug`, `label`, `icon`, `subNav` opcional) e `<Nome>View.tsx` reexportando `export { FEATURE_META } from "./meta";` (carregada via `React.lazy`). Se a fatia possuir cadastros auxiliares ou parâmetros na engrenagem do Owner, declare-os em `settings.tsx` (`SLICE_SETTINGS`). Siga estritamente `/DESIGN.md`: topo `<PageHeader />` ou `<ListingHeader />` (`border-b pb-4`), componentes de `@/components/ui/`, Tailwind CSS e ícones `@tabler/icons-react`.
 4. **Testes, Documentação (`/docs`), OpenAPI e Guardrails:**
    - Atualize ou crie o capítulo correspondente em `docs/pt-br/` (sincronizado automaticamente para `apps/web/src/features/docs/docsData.ts` via `sync_docs_portal.py`).
    ```bash
