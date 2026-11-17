@@ -7,9 +7,31 @@ import (
 	"os"
 	"strings"
 
+	waCompanionReg "go.mau.fi/whatsmeow/proto/waCompanionReg"
+	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
+
+// configureWhatsmeowDeviceProps instrui o aparelho principal (Android/iOS) a enviar
+// o histórico completo de conversas individuais e grupos (INITIAL_BOOTSTRAP + RECENT + FULL)
+// ao parear via QR Code, além de habilitar solicitações de histórico sob demanda (OnDemand).
+func configureWhatsmeowDeviceProps() {
+	store.DeviceProps.Os = proto.String("SoftForge")
+	store.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
+	store.DeviceProps.RequireFullSync = proto.Bool(true)
+	if store.DeviceProps.HistorySyncConfig == nil {
+		store.DeviceProps.HistorySyncConfig = &waCompanionReg.DeviceProps_HistorySyncConfig{}
+	}
+	store.DeviceProps.HistorySyncConfig.FullSyncDaysLimit = proto.Uint32(3650)
+	store.DeviceProps.HistorySyncConfig.FullSyncSizeMbLimit = proto.Uint32(10240)
+	store.DeviceProps.HistorySyncConfig.StorageQuotaMb = proto.Uint32(10240)
+	store.DeviceProps.HistorySyncConfig.RecentSyncDaysLimit = proto.Uint32(3650)
+	store.DeviceProps.HistorySyncConfig.SupportGroupHistory = proto.Bool(true)
+	store.DeviceProps.HistorySyncConfig.OnDemandReady = proto.Bool(true)
+	store.DeviceProps.HistorySyncConfig.CompleteOnDemandReady = proto.Bool(true)
+}
 
 func (s *GatewayServer) isPostgres() bool {
 	d := strings.ToLower(strings.TrimSpace(s.config.DBDialect))
@@ -260,6 +282,25 @@ func (s *GatewayServer) lookupSavedJIDByInstanceID(instanceID string) string {
 	}
 	_ = s.db.QueryRow("SELECT jid FROM instance_sessions WHERE instance_id = ?", instanceID).Scan(&savedJID)
 	return savedJID
+}
+
+func (s *GatewayServer) listSavedInstanceSessions() map[string]string {
+	out := make(map[string]string)
+	if s.db == nil {
+		return out
+	}
+	rows, err := s.db.Query("SELECT instance_id, jid FROM instance_sessions")
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var instID, jid string
+		if scanErr := rows.Scan(&instID, &jid); scanErr == nil && instID != "" {
+			out[instID] = jid
+		}
+	}
+	return out
 }
 
 func (s *GatewayServer) lookupPNFromLID(lidUser string) string {

@@ -1640,6 +1640,384 @@ async def test_whatsapp_api_hub_data_endpoints_and_tenant_isolation(
     assert env_dict["data"]["conversations"][1]["isGroup"] is True
 
 
+@pytest.mark.asyncio
+async def test_whatsapp_live_reconciliation_dual_history_sync_and_archive_merger(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pytest.TempPathFactory,
+) -> None:
+    """
+    Valida os requisitos críticos de Sincronização Integral do WhatsApp:
+    1. Reconciliação em tempo real (`GET /api/sessions`) corrigindo 'falso conectado' -> `disconnected`.
+    2. `POST /sync` retornando `409 WHATSAPP_NOT_PAIRED` quando gateway responde `503` (não pareado).
+    3. `whatsapp.history.sync` persistindo sem duplicatas tanto em `whatsapp_messages` quanto em `conversa_*`,
+       respeitando timestamps originais e sem reabrir conversa encerrada para mensagens históricas antigas.
+    4. `import_whatsapp_archive_history.py` mesclando mensagens e mídias em `ARQ-XXXX` com 0 duplicatas.
+    """
+    email = f"wa_fullsync_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "FullSync Tester"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "WS FullSync", "slug": f"ws-fs-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    workspace_id = ws_resp.json()["id"]
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        json={"name": "M&M Representações", "phone_number": "559985383744"},
+        headers=headers,
+    )
+    instance_id = inst_resp.json()["id"]
+
+    # Força falso status 'connected' via webhook e depois simula gateway sem dispositivo pareado
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {"instance_id": instance_id, "phone": "559985383744", "status": "connected"},
+        },
+    )
+
+    real_async_client = httpx.AsyncClient
+    gateway_paired = {"ok": False}
+    history_sync_calls: list[dict] = []
+
+    def custom_gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if request.method == "GET" and url_str.rstrip("/").endswith("/api/sessions"):
+            if not gateway_paired["ok"]:
+                return httpx.Response(200, json={"sessions": {}, "paired_devices": 0})
+            return httpx.Response(
+                200,
+                json={
+                    "sessions": {
+                        instance_id: {
+                            "instance_id": instance_id,
+                            "status": "connected",
+                            "connected": True,
+                            "logged_in": True,
+                            "phone": "559985383744",
+                            "jid": "559985383744:1@s.whatsapp.net",
+                        }
+                    },
+                    "paired_devices": 1,
+                },
+            )
+        if request.method == "POST" and url_str.endswith("/sync"):
+            if not gateway_paired["ok"]:
+                return httpx.Response(503, json={"error": "Sessão do WhatsApp não está conectada"})
+            return httpx.Response(
+                200,
+                json={"status": "synced", "groups": [], "contacts": [], "groups_count": 0, "contacts_count": 0},
+            )
+        if request.method == "POST" and url_str.endswith("/history-sync"):
+            import json as _json
+
+            history_sync_calls.append(_json.loads(request.content.decode()))
+            return httpx.Response(200, json={"ok": True, "request_id": "req_h1", "count": 50})
+        return httpx.Response(200, json={"ok": True})
+
+    custom_transport = httpx.MockTransport(custom_gw_handler)
+
+    class CustomPatchedClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            if "transport" not in kwargs:
+                kwargs["transport"] = custom_transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", CustomPatchedClient)
+
+    # 1. GET /instances reconcilia automaticamente 'connected' falso -> 'disconnected'
+    listed = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    assert listed.json()[0]["status"] == "disconnected"
+
+    # 2. Clicar em Sincronizar sem pareamento retorna 409 claro orientando leitura do QR Code
+    sync_unpaired = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/sync",
+        headers=headers,
+    )
+    assert sync_unpaired.status_code == 409
+    assert "Conectar QR Code" in sync_unpaired.json()["message"]
+
+    # 3. Pareado -> HistorySync grava tanto em whatsapp_messages quanto em conversa_* sem duplicar no replay
+    gateway_paired["ok"] = True
+    hist_payload = {
+        "event": "whatsapp.history.sync",
+        "payload": {
+            "instance_id": instance_id,
+            "sync_type": "FULL",
+            "conversations": [
+                {
+                    "phone": "559491736180",
+                    "contact_name": "Cliente Histórico",
+                    "messages": [
+                        {
+                            "message_id": "3EB0HIST0001",
+                            "content": "Primeira mensagem de setembro",
+                            "media_type": "text",
+                            "is_from_me": False,
+                            "timestamp": "2026-09-15T14:20:00Z",
+                        },
+                        {
+                            "message_id": "3EB0HIST0002",
+                            "content": "Resposta comercial de setembro",
+                            "media_type": "text",
+                            "is_from_me": True,
+                            "timestamp": "2026-09-15T14:25:00Z",
+                        },
+                    ],
+                }
+            ],
+            "groups": [
+                {
+                    "group_jid": "120363237398545886@g.us",
+                    "subject": "Equipe Comercial",
+                    "participant_count": 8,
+                    "messages": [
+                        {
+                            "message_id": "3EB0GRPHIST1",
+                            "content": "Tabela atualizada no grupo",
+                            "media_type": "text",
+                            "is_from_me": False,
+                            "sender_phone": "559991984236",
+                            "sender_name": "Vendedor Norte",
+                            "timestamp": "2026-09-16T09:00:00Z",
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+    r1 = await client.post("/api/v1/whatsapp/webhook", json=hist_payload)
+    assert r1.status_code == 200
+    assert r1.json()["synced_messages"] == 3
+
+    # Replay idêntico -> 0 mensagens novas inseridas (idempotência total!)
+    r2 = await client.post("/api/v1/whatsapp/webhook", json=hist_payload)
+    assert r2.status_code == 200
+    assert r2.json()["synced_messages"] == 0
+
+    wa_convs = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/conversations",
+        headers=headers,
+    )
+    assert wa_convs.status_code == 200
+    direct_wa_conv = next(c for c in wa_convs.json() if c["contact_phone"] == "559491736180")
+    wa_msgs = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/messages?conversation_id={direct_wa_conv['id']}",
+        headers=headers,
+    )
+    assert wa_msgs.status_code == 200
+    assert len(wa_msgs.json()) == 2
+    assert all(m["created_at"].startswith("2026-09-15") for m in wa_msgs.json())
+
+    # 4. Encerrar conversa na Caixa de Entrada e receber HistorySync AINDA MAIS ANTIGO (agosto)
+    # -> NÃO deve reabrir conversa ativa na Caixa de Entrada!
+    open_threads = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=open",
+        headers=headers,
+    )
+    assert len(open_threads.json()) == 1
+    closed_tid = open_threads.json()[0]["id"]
+    await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{closed_tid}",
+        json={"status": "resolved", "mark_as_read": True},
+        headers=headers,
+    )
+
+    older_hist = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": instance_id,
+                "sync_type": "ON_DEMAND",
+                "conversations": [
+                    {
+                        "phone": "559491736180",
+                        "contact_name": "Cliente Histórico",
+                        "messages": [
+                            {
+                                "message_id": "3EB0HIST0000_AUG",
+                                "content": "Mensagem antiga de agosto",
+                                "media_type": "text",
+                                "is_from_me": False,
+                                "timestamp": "2026-08-25T10:00:00Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert older_hist.status_code == 200
+    still_closed_check = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=open",
+        headers=headers,
+    )
+    assert still_closed_check.json() == []
+
+    # 5. Botão Sincronizar dispara solicitações history-sync sob demanda ancoradas na msg mais antiga
+    sync_paired = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/sync",
+        headers=headers,
+    )
+    assert sync_paired.status_code == 200
+    assert sync_paired.json()["history_requests_sent"] >= 2
+    assert any(c["message_id"] == "3EB0HIST0000_AUG" for c in history_sync_calls)
+
+    # 6. Identidade @lid pura preservada em ConversaContact sem amputar o sufixo @lid
+    lid_hist = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": instance_id,
+                "sync_type": "RECENT",
+                "conversations": [
+                    {
+                        "phone": "999888777666@lid",
+                        "chat_jid": "999888777666@lid",
+                        "contact_name": "Contato LID Puro",
+                        "messages": [
+                            {
+                                "message_id": "3EB0LIDPURE01",
+                                "content": "Olá via LID",
+                                "media_type": "text",
+                                "is_from_me": False,
+                                "timestamp": "2026-11-01T10:00:00Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert lid_hist.status_code == 200
+    contacts_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        headers=headers,
+    )
+    assert any(c["wa_identity"] == "999888777666@lid" and c["phone"] is None for c in contacts_resp.json())
+
+    # 7. Importador de acervo externo (import_whatsapp_archive_history.py) com mídia real e 0 duplicatas
+    import importlib.util
+    import sqlite3
+    from pathlib import Path
+
+    from src.core.database import get_db
+    from src.main import app
+
+    script_path = None
+    for parent in Path(__file__).resolve().parents:
+        cand = parent / "tools" / "scripts" / "import_whatsapp_archive_history.py"
+        if cand.exists():
+            script_path = cand
+            break
+    if script_path is not None:
+        spec = importlib.util.spec_from_file_location("import_wa_archive", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        work_dir = Path(str(tmp_path))
+        media_dir = work_dir / "archive_media"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        sample_img = media_dir / "ARCH_IMG_01.jpg"
+        sample_img.write_bytes(b"\xff\xd8\xff\xe0" + b"softforge-archive-jpeg-bytes" * 8)
+
+        src_sqlite = work_dir / "external_archive.db"
+        conn = sqlite3.connect(str(src_sqlite))
+        conn.execute(
+            """
+            CREATE TABLE whatsapp_messages_archive (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                instance_name TEXT,
+                message_id TEXT,
+                chat_jid TEXT,
+                sender_jid TEXT,
+                push_name TEXT,
+                from_me INTEGER,
+                is_group INTEGER,
+                message_type TEXT,
+                text_content TEXT,
+                media_mime_type TEXT,
+                media_os_path TEXT,
+                message_timestamp TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO whatsapp_messages_archive
+            (instance_name, message_id, chat_jid, sender_jid, push_name, from_me, is_group, message_type, text_content, media_mime_type, media_os_path, message_timestamp)
+            VALUES
+            ('ext_inst', 'ARCH_TXT_01', '559988776655@s.whatsapp.net', '559988776655@s.whatsapp.net', 'Cliente Acervo', 0, 0, 'text', 'Pedido antigo de agosto', NULL, NULL, '2026-08-24T15:00:00Z'),
+            ('ext_inst', 'ARCH_IMG_01', '559988776655@s.whatsapp.net', '559988776655@s.whatsapp.net', 'Cliente Acervo', 0, 0, 'image', 'Foto da nota', 'image/jpeg', ?, '2026-08-24T15:02:00Z'),
+            ('ext_inst', '3EB0HIST0001', '559491736180@s.whatsapp.net', '559491736180@s.whatsapp.net', 'Cliente Histórico', 0, 0, 'text', 'Duplicata já existente', NULL, NULL, '2026-09-15T14:20:00Z')
+            """,
+            (str(sample_img),),
+        )
+        conn.commit()
+        conn.close()
+
+        override_db = app.dependency_overrides.get(get_db)
+
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _test_session_factory():
+            assert override_db is not None
+            agen = override_db()
+            sess = await agen.__anext__()
+            try:
+                yield sess
+            finally:
+                try:
+                    await agen.__anext__()
+                except StopAsyncIteration:
+                    pass
+
+        stats_1 = await mod.run_archive_import(
+            source_dsn=f"sqlite+aiosqlite:///{src_sqlite}",
+            source_instance="ext_inst",
+            workspace_id=uuid.UUID(workspace_id),
+            target_instance_id=uuid.UUID(instance_id),
+            media_root=media_dir,
+            target_session_factory=_test_session_factory,
+        )
+        assert stats_1["messages_imported"] == 2
+        assert stats_1["media_files_ingested"] == 1
+        assert stats_1["duplicates_skipped"] == 1
+        assert stats_1["errors"] == 0
+
+        stats_2 = await mod.run_archive_import(
+            source_dsn=f"sqlite+aiosqlite:///{src_sqlite}",
+            source_instance="ext_inst",
+            workspace_id=uuid.UUID(workspace_id),
+            target_instance_id=uuid.UUID(instance_id),
+            media_root=media_dir,
+            target_session_factory=_test_session_factory,
+        )
+        assert stats_2["messages_imported"] == 0
+        assert stats_2["duplicates_skipped"] == 3
+
+
+
+
 
 
 

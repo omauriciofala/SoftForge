@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
@@ -145,7 +145,18 @@ class ConversaThread(Base):
         default="open",
         index=True,
         nullable=False,
-    )  # open | resolved | snoozed
+    )  # open | resolved | closed | snoozed
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        index=True,
+        nullable=False,
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+        nullable=True,
+    )
     ai_paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     unread_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_message_preview: Mapped[str | None] = mapped_column(String(500), nullable=True)

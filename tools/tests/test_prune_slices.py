@@ -41,6 +41,7 @@ def _setup_mock_repo(tmp_path: Path) -> Path:
     scripts_dst.mkdir(parents=True, exist_ok=True)
     (scripts_dst / "dev_tasks.py").write_text("# dev_tasks\n", encoding="utf-8")
     (scripts_dst / "backfill_whatsapp_media_to_storage.py").write_text("# backfill\n", encoding="utf-8")
+    (scripts_dst / "import_whatsapp_archive_history.py").write_text("# archive\n", encoding="utf-8")
 
     for mig in (real_root / "apps" / "api" / "alembic" / "versions").glob("*.py"):
         shutil.copy2(mig, versions_dst / mig.name)
@@ -82,6 +83,7 @@ def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path:
     assert not (repo / ".agents" / "skills" / "dev-tasks").exists()
     assert not (repo / "tools" / "scripts" / "dev_tasks.py").exists()
     assert not (repo / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py").exists()
+    assert not (repo / "tools" / "scripts" / "import_whatsapp_archive_history.py").exists()
     assert (repo / ".agents" / "skills" / "pytest-skill").exists()
 
     versions = list((repo / "apps" / "api" / "alembic" / "versions").glob("*.py"))

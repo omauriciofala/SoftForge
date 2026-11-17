@@ -50,7 +50,8 @@ flowchart LR
 
 ### 2.1 Engine Go (`services/whatsapp-gateway/`)
 * **Linguagem & Runtime:** Go 1.26 (`CGO_ENABLED=0`, binário estático leve) + `go.mau.fi/whatsmeow`.
-* **Persistência Signal E2E (`store_helpers.go`):** Armazena chaves criptográficas no PostgreSQL em schema isolado `whatsmeow` (`search_path=whatsmeow,public`), com importação automática única a partir de `sessions.db` legado.
+* **Persistência Signal E2E (`store_helpers.go`):** Armazena chaves criptográficas no PostgreSQL em schema isolado `whatsmeow` (`search_path=whatsmeow,public`), com `DeviceProps.RequireFullSync = true` (`PlatformType = DESKTOP`, `FullSyncDaysLimit = 3650`, `SupportGroupHistory = true`, `OnDemandReady = true`) para receber histórico integral (`INITIAL_BOOTSTRAP`, `RECENT` e `FULL`) ao escanear o QR Code.
+* **HistorySync Assíncrono & Reconciliação Real (`main.go`):** Processa `HistorySync` sem truncamento em goroutine dedicada com download concorrente controlado (fotos, áudios, documentos, figurinhas e vídeos `<= 15 MB`, retendo metadados E2E `raw_media_info` para vídeos `> 15 MB`) e expõe `GET /api/sessions` para reconciliação instantânea de status real em `list_instances`.
 * **Paridade Completa de Protocolo (`protocol_actions.go`):** Respostas citadas (`ContextInfo`), menções em grupos (`mentioned_jids` e `mention_all` / `@todos`), figurinhas (`sticker`), reações (`BuildReaction`), edição de mensagens (`BuildEdit`), exclusão para todos (`BuildRevoke`), presença (`SendChatPresence`), recibos de leitura (`MarkRead` + `*events.Receipt`), `HistorySync` sob demanda (`BuildHistorySyncRequest`) e descriptografia E2E sob demanda (`DownloadMediaWithPath`).
 
 ### 2.2 Fatia Vertical FastAPI (`apps/api/src/slices/whatsapp/`)
@@ -62,7 +63,9 @@ flowchart LR
   * **Camada A (Operações de Instância, Mensageria e Protocolo `/api/wa/*`):** `GET /instance/status`, `POST /instance/connect` (upsert seguro por URL sem sobrescrever outros sistemas conectados), `POST /instance/reconnect`, `GET /instance/qr`, `POST|DELETE /instance/logout`, `POST /send/text`, `POST /send/media` (aceita URL, base64 ou código `ARQ-XXXX`), `POST /send/reaction`, `POST /message/edit`, `POST /message/revoke`, `POST /chat/presence`, `POST /chat/mark-read`, `GET /group/list`, `POST /user/avatar`, `POST /chat/history-sync` e `POST /message/downloadmedia`.
   * **Camada B (API REST Rica de Dados e Mídias `/api/wa/data/*`):** `GET /data/instances`, `GET /data/chats`, `GET /data/groups`, `GET /data/contacts`, `GET /data/messages` e `GET /data/media/{ARQ-XXXX}` (streaming binário autenticado via `apikey` com bloqueio estrito de arquivos `scope="personal"`).
 * **`media_storage_bridge.py` (`ADR-0008` — Unificação de Mídias em `Arquivos`):**
-  * Toda mídia recebida, enviada ou baixada via `/message/downloadmedia` é ingerida em `stored_files` (`ARQ-XXXX`) com deduplicação `checksum_sha256` (`storage_file_module_links`) e vínculo automático com `Pessoas` (`/pes`).
+  * Toda mídia recebida, enviada, sincronizada via `HistorySync` ou baixada via `/message/downloadmedia` é ingerida em `stored_files` (`ARQ-XXXX`) com deduplicação `checksum_sha256` (`storage_file_module_links`) e vínculo automático com `Pessoas` (`/pes`).
+* **Ciclo de Vida de Sessões em `/crm/inbox` e Histórico em `/crm/contatos`:**
+  * Cada atendimento 1:1 (`ConversaThread`) registra carimbo de **Início (`started_at`)** e **Fim (`closed_at`)**. O botão **Encerrar** em `/crm/inbox` encerra silenciosamente o atendimento e retira o contato da sub-sidebar ativa; novos contatos futuros abrem uma nova sessão independente, enquanto todas as sessões encerradas e em andamento são auditáveis via menu kebab **Histórico** (`/crm/contatos/<id>/historico`).
 
 ---
 

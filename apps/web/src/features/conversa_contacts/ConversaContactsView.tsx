@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
   IconEdit,
+  IconHistory,
   IconMessageCircle,
   IconPlus,
   IconRefresh,
@@ -13,6 +14,7 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { useRouter } from "@/core/router";
+import { parseAppRouteSegments } from "@/features/registry";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +24,7 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { ContactHistoryPage } from "./ContactHistoryPage";
 
 export { FEATURE_META } from "./meta";
 
@@ -67,7 +70,18 @@ const CREATE_CHANNEL_OPTIONS: SearchableOption[] = [
 
 export const ConversaContactsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { navigate } = useRouter();
+  const { navigate, segments } = useRouter();
+
+  const historyContactId = useMemo(() => {
+    const parsed = parseAppRouteSegments(segments);
+    if (
+      parsed.restSegments.length >= 2 &&
+      parsed.restSegments[1]?.toLowerCase() === "historico"
+    ) {
+      return parsed.restSegments[0];
+    }
+    return null;
+  }, [segments]);
 
   const [contacts, setContacts] = useState<ConversaContactItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -170,14 +184,14 @@ export const ConversaContactsView: React.FC = () => {
   const handleOpenConversation = async (contact: ConversaContactItem) => {
     if (!activeWorkspace) return;
     try {
-      await AXIOS_INSTANCE.post(
+      const res = await AXIOS_INSTANCE.post<{ id: string }>(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads`,
         {
           contact_id: contact.id,
           channel: contact.channel,
         }
       );
-      navigate("/crm/inbox");
+      navigate(`/crm/inbox?thread=${res.data.id}`);
     } catch (err) {
       console.error("Erro ao abrir conversa para o contato:", err);
     }
@@ -213,6 +227,17 @@ export const ConversaContactsView: React.FC = () => {
       <div className="p-8 text-center text-sm text-muted-foreground">
         Selecione um workspace para gerenciar os Contatos.
       </div>
+    );
+  }
+
+  if (historyContactId) {
+    return (
+      <ContactHistoryPage
+        workspaceId={activeWorkspace.id}
+        contactId={historyContactId}
+        onBack={() => navigate("/crm/contatos")}
+        onOpenActiveThread={(threadId) => navigate(`/crm/inbox?thread=${threadId}`)}
+      />
     );
   }
 
@@ -433,6 +458,12 @@ export const ConversaContactsView: React.FC = () => {
                             onClick={() => handleOpenConversation(c)}
                           >
                             Abrir Conversa 1:1
+                          </ActionMenuItem>
+                          <ActionMenuItem
+                            icon={<IconHistory className="h-4 w-4" />}
+                            onClick={() => navigate(`/crm/contatos/${c.id}/historico`)}
+                          >
+                            Histórico
                           </ActionMenuItem>
                           <ActionMenuItem
                             icon={<IconEdit className="h-4 w-4" />}

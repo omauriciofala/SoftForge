@@ -87,6 +87,9 @@ interface ConversaThreadItem {
   last_inbound_at?: string | null;
   last_message_at?: string | null;
   last_message_preview?: string | null;
+  started_at?: string | null;
+  closed_at?: string | null;
+  messages_count?: number;
 }
 
 interface ConversaThreadMessageItem {
@@ -116,7 +119,7 @@ interface ConversaTemplateItem {
   status: string;
 }
 
-type StatusTabFilter = "open" | "unread" | "resolved" | "all";
+type StatusTabFilter = "open" | "unread";
 
 const CHANNEL_FILTER_OPTIONS: SearchableOption[] = [
   { value: "all", label: "Todos os canais" },
@@ -270,7 +273,7 @@ export const ConversaInboxView: React.FC = () => {
     const tParam = new URLSearchParams(search || "").get("thread");
     if (tParam) {
       setSelectedThreadId(tParam);
-      setStatusFilter("all");
+      setStatusFilter("open");
     }
   }, [search]);
 
@@ -363,6 +366,7 @@ export const ConversaInboxView: React.FC = () => {
     setLoadingThreads(true);
     try {
       const params = new URLSearchParams();
+      params.set("status", "open");
       if (channelFilter !== "all") params.set("channel", channelFilter);
       if (includeTests) params.set("include_tests", "true");
 
@@ -377,19 +381,25 @@ export const ConversaInboxView: React.FC = () => {
           `/api/v1/workspaces/${activeWorkspace.id}/conversa/templates`
         ),
       ]);
-      setThreads(threadsRes.data);
+      const activeOnly = threadsRes.data.filter(
+        (t) => t.status === "open" && !t.closed_at
+      );
+      setThreads(activeOnly);
       setContacts(contactsRes.data);
       setTemplates(templatesRes.data);
 
-      if (!selectedThreadId && threadsRes.data.length > 0) {
-        setSelectedThreadId(threadsRes.data[0].id);
-      }
+      setSelectedThreadId((curr) => {
+        if (curr && activeOnly.some((t) => t.id === curr)) {
+          return curr;
+        }
+        return activeOnly[0]?.id || null;
+      });
     } catch (err) {
       console.error("Erro ao carregar Caixa de Entrada:", err);
     } finally {
       setLoadingThreads(false);
     }
-  }, [activeWorkspace, channelFilter, includeTests, selectedThreadId]);
+  }, [activeWorkspace, channelFilter, includeTests]);
 
   useEffect(() => {
     fetchInboxData();
@@ -442,8 +452,7 @@ export const ConversaInboxView: React.FC = () => {
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return threads.filter((t) => {
-      if (statusFilter === "open" && t.status === "resolved") return false;
-      if (statusFilter === "resolved" && t.status !== "resolved") return false;
+      if (t.status !== "open" || Boolean(t.closed_at)) return false;
       if (statusFilter === "unread" && t.unread_count <= 0) return false;
       if (!q) return true;
       return (
@@ -457,13 +466,12 @@ export const ConversaInboxView: React.FC = () => {
   const counts = useMemo(() => {
     let open = 0;
     let unread = 0;
-    let resolved = 0;
     for (const t of threads) {
-      if (t.status === "resolved") resolved += 1;
-      else open += 1;
+      if (t.status !== "open" || Boolean(t.closed_at)) continue;
+      open += 1;
       if (t.unread_count > 0) unread += 1;
     }
-    return { open, unread, resolved, all: threads.length };
+    return { open, unread };
   }, [threads]);
 
   const activeThread = useMemo(
@@ -764,17 +772,23 @@ export const ConversaInboxView: React.FC = () => {
     }
   };
 
-  const handleMarkResolved = async () => {
+  const handleCloseThread = async () => {
     if (!activeWorkspace || !activeThread) return;
-    const nextStatus = activeThread.status === "resolved" ? "open" : "resolved";
+    const closingId = activeThread.id;
     try {
       await AXIOS_INSTANCE.patch(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}`,
-        { status: nextStatus, mark_as_read: true }
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${closingId}`,
+        { status: "resolved", mark_as_read: true }
       );
+      const remaining = threads.filter((t) => t.id !== closingId);
+      setThreads(remaining);
+      setSelectedThreadId(remaining[0]?.id || null);
+      if (remaining.length === 0) {
+        setMessages([]);
+      }
       await fetchInboxData();
     } catch (err) {
-      console.error("Erro ao atualizar status da conversa:", err);
+      console.error("Erro ao encerrar conversa:", err);
     }
   };
 
@@ -934,14 +948,12 @@ export const ConversaInboxView: React.FC = () => {
             className="h-8 text-xs"
           />
 
-          {/* Abas Rápidas de Status */}
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
+          {/* Abas Rápidas de Conversas Ativas */}
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
             {(
               [
-                { id: "open", label: `Abertas (${counts.open})` },
+                { id: "open", label: `Ativas (${counts.open})` },
                 { id: "unread", label: `Não lidas (${counts.unread})` },
-                { id: "resolved", label: `Arquiv. (${counts.resolved})` },
-                { id: "all", label: `Todas (${counts.all})` },
               ] as Array<{ id: StatusTabFilter; label: string }>
             ).map((tab) => (
               <button
@@ -1223,6 +1235,22 @@ export const ConversaInboxView: React.FC = () => {
                     <span className="font-mono">
                       {activeThread.contact_phone || activeThread.contact_wa_identity}
                     </span>
+                    {activeThread.started_at && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <span>
+                          Início:{" "}
+                          {new Date(activeThread.started_at).toLocaleString("pt-BR", {
+                            day: "2-digit",
+                            month: "2-digit",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      </>
+                    )}
                     {hasOfficial24hWindow(activeThread.channel) && (
                       <>
                         {" "}
@@ -1276,11 +1304,12 @@ export const ConversaInboxView: React.FC = () => {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={handleMarkResolved}
+                  onClick={handleCloseThread}
+                  title="Encerrar atendimento e retirar da sub-sidebar ativa (consultável no Histórico do contato)"
                   className="h-8 text-xs"
                 >
                   <IconCheck className="mr-1 h-3.5 w-3.5" />
-                  {activeThread.status === "resolved" ? "Reabrir" : "Arquivar"}
+                  Encerrar
                 </Button>
 
                 <Button
