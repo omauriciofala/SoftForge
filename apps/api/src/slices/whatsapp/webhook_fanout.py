@@ -34,7 +34,7 @@ INSTANCE_KEY_PREFIX = "wpp_live_"
 MAX_WEBHOOK_ATTEMPTS = 4
 RETRY_BACKOFF_SECONDS = (5, 30, 120)
 
-# Mapeamento canônico de assinaturas de eventos (compatível com Evolution GO e SoftForge)
+# Mapeamento canônico de assinaturas de eventos da SoftForge WhatsApp API
 EVENT_ALIAS_MAP: dict[str, str] = {
     "*": "ALL",
     "ALL": "ALL",
@@ -227,7 +227,7 @@ def normalize_subscribed_events(events: list[str] | None) -> list[str]:
 def matches_subscription_events(
     subscribed_events: list[str] | None,
     canonical_category: str,
-    evo_event: str,
+    hub_event: str,
     sf_event: str,
 ) -> bool:
     """Verifica se uma assinatura Multi-Webhook deve receber determinado evento."""
@@ -236,7 +236,7 @@ def matches_subscription_events(
         return True
     candidates = {
         canonical_category.upper(),
-        evo_event.upper(),
+        hub_event.upper(),
         sf_event.upper(),
         EVENT_ALIAS_MAP.get(canonical_category.upper(), canonical_category.upper()),
     }
@@ -524,25 +524,25 @@ def _build_wa_e2e_message_dict(data: dict[str, Any], public_media_url: str | Non
     return {"conversation": content}
 
 
-def build_evolution_compatible_envelope(
+def build_whatsapp_hub_envelope(
     instance: WhatsAppInstance,
     raw_api_key: str,
     sf_event: str,
     gateway_data: dict[str, Any],
     extra_softforge: dict[str, Any] | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
-    """Constrói envelope duplo (100% compatível com Evolution GO + metadados ricos SoftForge)."""
+    """Constrói envelope padronizado da SoftForge WhatsApp API com metadados ricos (`softforge`)."""
     now_iso = str(gateway_data.get("timestamp") or datetime.now(UTC).isoformat())
     extra_sf = dict(extra_softforge or {})
     canonical_category = "ALL"
-    evo_event = sf_event
+    hub_event = sf_event
     data_block: dict[str, Any] = dict(gateway_data)
 
     if sf_event in ("whatsapp.message.received", "whatsapp.group_message.received", "whatsapp.message.outbound_api"):
         is_group = sf_event == "whatsapp.group_message.received" or bool(gateway_data.get("is_group", False))
         is_from_me = sf_event == "whatsapp.message.outbound_api" or bool(gateway_data.get("is_from_me", False))
         canonical_category = "SEND_MESSAGE" if is_from_me else "MESSAGE"
-        evo_event = "SendMessage" if is_from_me else "Message"
+        hub_event = "SendMessage" if is_from_me else "Message"
 
         phone = "".join(
             c
@@ -608,7 +608,7 @@ def build_evolution_compatible_envelope(
 
     elif sf_event == "whatsapp.message.receipt":
         canonical_category = "READ_RECEIPT"
-        evo_event = "Receipt"
+        hub_event = "Receipt"
         data_block = {
             "MessageIDs": gateway_data.get("message_ids") or [],
             "Type": gateway_data.get("status") or "delivered",
@@ -620,7 +620,7 @@ def build_evolution_compatible_envelope(
 
     elif sf_event == "whatsapp.chat.presence":
         canonical_category = "PRESENCE"
-        evo_event = "ChatPresence"
+        hub_event = "ChatPresence"
         data_block = {
             "Chat": gateway_data.get("chat_jid"),
             "Sender": gateway_data.get("sender_jid"),
@@ -632,11 +632,11 @@ def build_evolution_compatible_envelope(
 
     elif sf_event == "whatsapp.history.sync":
         canonical_category = "HISTORY_SYNC"
-        evo_event = "HistorySync"
+        hub_event = "HistorySync"
         sync_type_val = str(
             gateway_data.get("sync_type") or gateway_data.get("syncType") or "RECENT"
         )
-        evo_convs: list[dict[str, Any]] = []
+        hub_convs: list[dict[str, Any]] = []
 
         for conv_item in gateway_data.get("conversations") or []:
             if not isinstance(conv_item, dict):
@@ -646,7 +646,7 @@ def build_evolution_compatible_envelope(
                 continue
             chat_jid = f"{c_phone}@s.whatsapp.net"
             c_name = str(conv_item.get("contact_name") or "").strip()
-            evo_msgs: list[dict[str, Any]] = []
+            hub_msgs: list[dict[str, Any]] = []
             for m_item in conv_item.get("messages") or []:
                 if not isinstance(m_item, dict):
                     continue
@@ -654,7 +654,7 @@ def build_evolution_compatible_envelope(
                 if not m_id:
                     continue
                 m_from_me = bool(m_item.get("is_from_me", False))
-                evo_msgs.append(
+                hub_msgs.append(
                     {
                         "message": {
                             "key": {
@@ -669,12 +669,12 @@ def build_evolution_compatible_envelope(
                         }
                     }
                 )
-            evo_convs.append(
+            hub_convs.append(
                 {
                     "id": chat_jid,
                     "name": c_name,
                     "isGroup": False,
-                    "messages": evo_msgs,
+                    "messages": hub_msgs,
                 }
             )
 
@@ -685,7 +685,7 @@ def build_evolution_compatible_envelope(
             if not g_jid:
                 continue
             g_subject = str(grp_item.get("subject") or g_jid).strip()
-            evo_g_msgs: list[dict[str, Any]] = []
+            hub_g_msgs: list[dict[str, Any]] = []
             for m_item in grp_item.get("messages") or []:
                 if not isinstance(m_item, dict):
                     continue
@@ -693,7 +693,7 @@ def build_evolution_compatible_envelope(
                 if not m_id:
                     continue
                 m_from_me = bool(m_item.get("is_from_me", False))
-                evo_g_msgs.append(
+                hub_g_msgs.append(
                     {
                         "message": {
                             "key": {
@@ -708,24 +708,24 @@ def build_evolution_compatible_envelope(
                         }
                     }
                 )
-            evo_convs.append(
+            hub_convs.append(
                 {
                     "id": g_jid,
                     "name": g_subject,
                     "isGroup": True,
-                    "messages": evo_g_msgs,
+                    "messages": hub_g_msgs,
                 }
             )
 
         extra_sf["history"] = dict(gateway_data)
         data_block = {
             "syncType": sync_type_val,
-            "conversations": evo_convs,
+            "conversations": hub_convs,
         }
 
     elif sf_event in ("whatsapp.instance.connected", "whatsapp.instance.disconnected"):
         canonical_category = "CONNECTION"
-        evo_event = "Connection"
+        hub_event = "Connection"
         data_block = {
             "Connected": sf_event == "whatsapp.instance.connected",
             "LoggedIn": sf_event == "whatsapp.instance.connected",
@@ -739,7 +739,7 @@ def build_evolution_compatible_envelope(
 
     elif sf_event == "whatsapp.instance.qr_ready":
         canonical_category = "QRCODE"
-        evo_event = "QRCode"
+        hub_event = "QRCode"
         data_block = {
             "qrcode": gateway_data.get("qr_base64") or gateway_data.get("qr_code"),
             "Code": gateway_data.get("qr_code"),
@@ -748,12 +748,12 @@ def build_evolution_compatible_envelope(
 
     elif sf_event == "whatsapp.picture.updated":
         canonical_category = "PICTURE"
-        evo_event = "Picture"
+        hub_event = "Picture"
         data_block = dict(gateway_data)
 
     elif sf_event in ("whatsapp.message.reaction", "whatsapp.message.edited", "whatsapp.message.revoked"):
         canonical_category = "MESSAGE"
-        evo_event = "Message"
+        hub_event = "Message"
         action_map = {
             "whatsapp.message.reaction": "reaction",
             "whatsapp.message.edited": "edit",
@@ -764,8 +764,8 @@ def build_evolution_compatible_envelope(
 
     _ = raw_api_key  # Nunca persiste a apikey em texto claro na coluna payload do banco
     envelope: dict[str, Any] = {
-        "event": evo_event,
-        "type": evo_event,
+        "event": hub_event,
+        "type": hub_event,
         "instance": instance.name,
         "instance_id": str(instance.id),
         "apikey": "[REDACTED]",
@@ -780,7 +780,7 @@ def build_evolution_compatible_envelope(
             **extra_sf,
         },
     }
-    return canonical_category, evo_event, envelope
+    return canonical_category, hub_event, envelope
 
 
 async def execute_instance_webhook_delivery_in_session(
@@ -880,7 +880,7 @@ async def fanout_instance_event(
         return []
 
     raw_api_key = await ensure_instance_api_key(session, instance)
-    canonical_category, evo_event, envelope = build_evolution_compatible_envelope(
+    canonical_category, hub_event, envelope = build_whatsapp_hub_envelope(
         instance=instance,
         raw_api_key=raw_api_key,
         sf_event=sf_event,
@@ -891,7 +891,7 @@ async def fanout_instance_event(
     matching_subs = [
         s
         for s in subs
-        if matches_subscription_events(s.subscribed_events, canonical_category, evo_event, sf_event)
+        if matches_subscription_events(s.subscribed_events, canonical_category, hub_event, sf_event)
     ]
     if not matching_subs:
         return []
@@ -905,7 +905,7 @@ async def fanout_instance_event(
             workspace_id=instance.workspace_id,
             instance_id=instance.id,
             subscription_id=sub.id,
-            event_type=evo_event,
+            event_type=hub_event,
             payload=envelope,
             status="pending",
             attempt=1,
@@ -967,7 +967,7 @@ async def trigger_test_instance_webhook(
 
     sub = await get_instance_webhook(session, workspace_id, instance_id, webhook_id)
     raw_api_key = await ensure_instance_api_key(session, instance)
-    _, evo_event, envelope = build_evolution_compatible_envelope(
+    _, hub_event, envelope = build_whatsapp_hub_envelope(
         instance=instance,
         raw_api_key=raw_api_key,
         sf_event="whatsapp.instance.connected" if instance.status == "connected" else "whatsapp.webhook.ping",
@@ -983,7 +983,7 @@ async def trigger_test_instance_webhook(
         workspace_id=workspace_id,
         instance_id=instance_id,
         subscription_id=sub.id,
-        event_type=evo_event,
+        event_type=hub_event,
         payload=envelope,
         status="pending",
         attempt=1,

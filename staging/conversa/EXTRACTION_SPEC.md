@@ -11,7 +11,7 @@
 - **Nome do Projeto/Módulo:** `conversa` (`conversa.redepronta.com`)
 - **Origem / Repositório Original:** `/var/www/conversa.redepronta.com` (`vocero-crm-local`)
 - **Stack Original do Legado:** TypeScript / Bun + Hono + Drizzle ORM + PostgreSQL 16
-- **Acervo de Arquivos Legado (`/var/repo/`):** `/var/repo/conversa/` e `/var/repo/evolution-go/`
+- **Acervo de Arquivos Legado (`/var/repo/`):** `/var/repo/conversa/` e `/var/repo/softforge.redepronta.com/uploads/`
 - **Framework de UI Original:** SPA customizada (substituída 100% pelo Design System Canônico Tabler do SoftForge em `DESIGN.md`).
 - **Data da Migração:** `2026-10-30`
 
@@ -35,7 +35,7 @@
 
 | Tabela Legada (Drizzle) | Tabela SoftForge (`models.py`) | Chave Antiga → UUIDv5 | Migração Alembic |
 | :--- | :--- | :--- | :--- |
-| `evolution_credentials` / `meta_credentials` | `conversa_channel_connections` | `legacy_to_uuid("channel", id)` | `0022_add_conversa_phase2_slices` |
+| `whatsapp_credentials` / `meta_credentials` | `conversa_channel_connections` | `legacy_to_uuid("channel", id)` | `0022_add_conversa_phase2_slices` |
 | `template` | `conversa_templates` | `legacy_to_uuid("template", id)` | `0022_add_conversa_phase2_slices` |
 | `contact` | `conversa_contacts` | `legacy_to_uuid("contact", id)` | `0022_add_conversa_phase2_slices` |
 | `conversation` | `conversa_threads` | `legacy_to_uuid("thread", id)` | `0022_add_conversa_phase2_slices` |

@@ -97,7 +97,6 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
         "conversa_groups",
         "conversa_social",
         "conversa_contacts",
-        "conversa_channels",
         "conversa_pipeline",
         "conversa_bookings",
         "conversa_agent",

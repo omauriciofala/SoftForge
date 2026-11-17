@@ -110,7 +110,7 @@ async def test_conversa_contacts_manual_name_protection_and_ficha_merge(client: 
     inbound_1 = await client.post(
         f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
         json={
-            "channel": "evolution",
+            "channel": "whatsapp",
             "wa_identity": "123456789@lid",
             "phone": "5511988887777",
             "profile_name": "Joao PushName",
@@ -147,7 +147,7 @@ async def test_conversa_contacts_manual_name_protection_and_ficha_merge(client: 
     inbound_2 = await client.post(
         f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
         json={
-            "channel": "evolution",
+            "channel": "whatsapp",
             "wa_identity": "123456789@lid",
             "phone": "5511988887777",
             "profile_name": "J. Silva Apelido",
