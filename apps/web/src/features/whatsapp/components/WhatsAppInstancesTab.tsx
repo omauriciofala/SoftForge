@@ -51,15 +51,30 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
         backfilled_messages: number;
         gateway_groups: number;
         gateway_contacts: number;
+        history_requests_sent?: number;
       }>(`/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}/sync`);
-      const { backfilled_messages, gateway_groups, gateway_contacts } = res.data;
+      const {
+        backfilled_messages,
+        gateway_groups,
+        gateway_contacts,
+        history_requests_sent = 0,
+      } = res.data;
+      const historyNote =
+        history_requests_sent > 0
+          ? ` e ${history_requests_sent} lote(s) de histórico solicitados ao celular (chegam automaticamente em segundo plano)`
+          : "";
       setSyncFeedback(
-        `Sincronização concluída: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s) e ${backfilled_messages} mensagem(ns) sincronizados com a Caixa de Entrada e Grupos.`
+        `Sincronização concluída: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s), ${backfilled_messages} mensagem(ns) espelhada(s)${historyNote}.`
       );
       onRefresh();
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("Erro ao sincronizar instância:", err);
-      setErrorMessage("Falha ao sincronizar conversas e grupos da instância.");
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+      setErrorMessage(
+        apiErr.response?.data?.message ||
+          "Falha ao sincronizar conversas e grupos da instância."
+      );
+      onRefresh();
     } finally {
       setSyncingId(null);
     }

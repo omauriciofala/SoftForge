@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -110,7 +110,7 @@ def is_thread_window_open(thread: ConversaThread, now: datetime | None = None) -
     return (ref_now - last_in) <= timedelta(hours=24)
 
 
-def serialize_thread(thread: ConversaThread) -> ConversaThreadResponse:
+def serialize_thread(thread: ConversaThread, messages_count: int = 0) -> ConversaThreadResponse:
     contact = thread.contact
     return ConversaThreadResponse(
         id=thread.id,
@@ -128,6 +128,9 @@ def serialize_thread(thread: ConversaThread) -> ConversaThreadResponse:
         last_message_preview=thread.last_message_preview,
         last_message_at=thread.last_message_at,
         last_inbound_at=thread.last_inbound_at,
+        started_at=thread.started_at or thread.created_at,
+        closed_at=thread.closed_at,
+        messages_count=messages_count,
         window_open=is_thread_window_open(thread),
         is_test=thread.is_test,
         created_at=thread.created_at,
@@ -618,6 +621,22 @@ async def create_contact(
     return item
 
 
+async def get_contact_by_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+) -> ConversaContact:
+    stmt = select(ConversaContact).where(
+        ConversaContact.workspace_id == workspace_id,
+        ConversaContact.id == contact_id,
+    )
+    res = await session.execute(stmt)
+    item = res.scalar_one_or_none()
+    if not item:
+        raise NotFoundException(message="Contato não encontrado.")
+    return item
+
+
 async def update_contact(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -705,24 +724,74 @@ async def delete_contact(
 # =========================================================================
 
 
+async def _count_messages_by_threads(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, int]:
+    if not thread_ids:
+        return {}
+    cnt_stmt = (
+        select(ConversaThreadMessage.thread_id, func.count(ConversaThreadMessage.id))
+        .where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id.in_(list(thread_ids)),
+        )
+        .group_by(ConversaThreadMessage.thread_id)
+    )
+    rows = (await session.execute(cnt_stmt)).all()
+    return {tid: int(cnt) for tid, cnt in rows}
+
+
 async def list_threads(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     channel: str | None = None,
     status_filter: str | None = None,
     include_tests: bool = False,
+    contact_id: uuid.UUID | None = None,
 ) -> list[ConversaThreadResponse]:
     stmt = select(ConversaThread).where(ConversaThread.workspace_id == workspace_id)
     if not include_tests:
         stmt = stmt.where(ConversaThread.is_test.is_(False))
+    if contact_id is not None:
+        stmt = stmt.where(ConversaThread.contact_id == contact_id)
     if channel:
         stmt = stmt.where(ConversaThread.channel == channel)
-    if status_filter:
+    if status_filter == "open":
+        stmt = stmt.where(
+            ConversaThread.status == "open",
+            ConversaThread.closed_at.is_(None),
+        )
+    elif status_filter in ("resolved", "closed"):
+        stmt = stmt.where(ConversaThread.status.in_(("resolved", "closed")))
+    elif status_filter:
         stmt = stmt.where(ConversaThread.status == status_filter)
-    stmt = stmt.order_by(ConversaThread.updated_at.desc())
+
+    if contact_id is not None:
+        stmt = stmt.order_by(ConversaThread.started_at.desc(), ConversaThread.updated_at.desc())
+    else:
+        stmt = stmt.order_by(ConversaThread.updated_at.desc())
+
     res = await session.execute(stmt)
     threads = list(res.scalars().all())
-    return [serialize_thread(t) for t in threads]
+    counts = await _count_messages_by_threads(session, workspace_id, [t.id for t in threads])
+    return [serialize_thread(t, messages_count=counts.get(t.id, 0)) for t in threads]
+
+
+async def list_contact_threads(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    include_tests: bool = False,
+) -> list[ConversaThreadResponse]:
+    await get_contact_by_id(session, workspace_id, contact_id)
+    return await list_threads(
+        session,
+        workspace_id,
+        include_tests=include_tests,
+        contact_id=contact_id,
+    )
 
 
 async def create_or_get_thread(
@@ -740,24 +809,33 @@ async def create_or_get_thread(
         raise NotFoundException(message="Contato informado não encontrado.")
 
     target_channel = req.channel or contact.channel
-    existing_stmt = select(ConversaThread).where(
-        ConversaThread.workspace_id == workspace_id,
-        ConversaThread.contact_id == contact.id,
-        ConversaThread.is_test == req.is_test,
+    # Reutiliza apenas sessão ATIVA (open e sem closed_at); se todas as anteriores
+    # já foram encerradas, cria uma nova sessão de atendimento com novo started_at.
+    existing_stmt = (
+        select(ConversaThread)
+        .where(
+            ConversaThread.workspace_id == workspace_id,
+            ConversaThread.contact_id == contact.id,
+            ConversaThread.is_test == req.is_test,
+            ConversaThread.status == "open",
+            ConversaThread.closed_at.is_(None),
+        )
+        .order_by(ConversaThread.started_at.desc())
     )
     existing_res = await session.execute(existing_stmt)
     existing = existing_res.scalars().first()
     if existing:
-        return serialize_thread(existing)
+        counts = await _count_messages_by_threads(session, workspace_id, [existing.id])
+        return serialize_thread(existing, messages_count=counts.get(existing.id, 0))
 
     now = datetime.now(UTC)
-    # Em canais WhatsApp QR Code (whatsmeow) ou conversas de laboratório, já nasce pronta para envio;
-    # em canais Cloud API novos sem inbound prévio, last_inbound_at fica None (exigindo Template HSM).
     thread = ConversaThread(
         workspace_id=workspace_id,
         contact_id=contact.id,
         channel=target_channel,
         status="open",
+        started_at=now,
+        closed_at=None,
         ai_paused=False,
         unread_count=0,
         last_message_preview=None,
@@ -769,7 +847,7 @@ async def create_or_get_thread(
     await session.commit()
     await session.refresh(thread)
     thread.contact = contact
-    return serialize_thread(thread)
+    return serialize_thread(thread, messages_count=0)
 
 
 async def update_thread(
@@ -788,7 +866,16 @@ async def update_thread(
         raise NotFoundException(message="Conversa não encontrada.")
 
     if req.status is not None:
-        thread.status = req.status
+        if req.status in ("resolved", "closed"):
+            thread.status = "resolved"
+            if thread.closed_at is None:
+                thread.closed_at = datetime.now(UTC)
+            thread.unread_count = 0
+        elif req.status == "open":
+            thread.status = "open"
+            thread.closed_at = None
+        else:
+            thread.status = req.status
     if req.ai_paused is not None:
         thread.ai_paused = req.ai_paused
     if req.mark_as_read:
@@ -797,7 +884,8 @@ async def update_thread(
     session.add(thread)
     await session.commit()
     await session.refresh(thread)
-    return serialize_thread(thread)
+    counts = await _count_messages_by_threads(session, workspace_id, [thread.id])
+    return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
 
 
 def _normalize_and_extract_media_filename(media_url: str | None) -> tuple[str | None, str | None]:
@@ -959,6 +1047,13 @@ async def send_thread_message(
     thread = res.scalar_one_or_none()
     if not thread:
         raise NotFoundException(message="Conversa não encontrada.")
+
+    if thread.status != "open" or thread.closed_at is not None:
+        raise AppException(
+            message="Esta conversa já foi encerrada. Inicie uma nova conversa 1:1 para enviar mensagens.",
+            status_code=409,
+            code="THREAD_CLOSED",
+        )
 
     clean_body = (req.body or "").strip()
     clean_filename = (req.media_filename or "").strip()
@@ -1136,10 +1231,16 @@ async def ingest_inbound_message(
             contact.phone = req.phone.strip()
         session.add(contact)
 
-    t_stmt = select(ConversaThread).where(
-        ConversaThread.workspace_id == workspace_id,
-        ConversaThread.contact_id == contact.id,
-        ConversaThread.is_test.is_(False),
+    t_stmt = (
+        select(ConversaThread)
+        .where(
+            ConversaThread.workspace_id == workspace_id,
+            ConversaThread.contact_id == contact.id,
+            ConversaThread.is_test.is_(False),
+            ConversaThread.status == "open",
+            ConversaThread.closed_at.is_(None),
+        )
+        .order_by(ConversaThread.started_at.desc())
     )
     t_res = await session.execute(t_stmt)
     thread = t_res.scalars().first()
@@ -1151,6 +1252,8 @@ async def ingest_inbound_message(
             contact_id=contact.id,
             channel=req.channel,
             status="open",
+            started_at=now,
+            closed_at=None,
             ai_paused=False,
             unread_count=1,
             last_message_preview=req.body.strip()[:480],
@@ -1161,7 +1264,6 @@ async def ingest_inbound_message(
         session.add(thread)
         await session.flush()
     else:
-        thread.status = "open"
         thread.unread_count = (thread.unread_count or 0) + 1
         thread.last_message_preview = req.body.strip()[:480]
         thread.last_message_at = now
@@ -2235,8 +2337,12 @@ async def get_results_summary(
     threads_res = await session.execute(threads_stmt)
     real_threads = list(threads_res.scalars().all())
 
-    open_threads_count = sum(1 for t in real_threads if t.status == "open")
-    resolved_threads_count = sum(1 for t in real_threads if t.status == "resolved")
+    open_threads_count = sum(
+        1 for t in real_threads if t.status == "open" and t.closed_at is None
+    )
+    resolved_threads_count = sum(
+        1 for t in real_threads if t.status in ("resolved", "closed") or t.closed_at is not None
+    )
     ai_active_count = sum(1 for t in real_threads if not t.ai_paused)
     ai_active_pct = (
         round((ai_active_count / len(real_threads)) * 100.0, 1)

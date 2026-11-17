@@ -8,7 +8,7 @@ ChannelTypeLiteral = Literal["whatsapp", "whatsapp_cloud", "instagram", "messeng
 ContactChannelLiteral = Literal["whatsapp", "whatsapp_cloud", "instagram", "messenger", "gbp"]
 NameSourceLiteral = Literal["perfil", "manual"]
 ContactSourceLiteral = Literal["anuncio", "organico", "referido", "conocido", "otro"]
-ThreadStatusLiteral = Literal["open", "resolved", "snoozed"]
+ThreadStatusLiteral = Literal["open", "resolved", "closed", "snoozed"]
 MessageDirectionLiteral = Literal["inbound", "outbound"]
 MessageSenderLiteral = Literal["contact", "operator", "ai", "system"]
 MessageTypeLiteral = Literal["text", "template", "image", "audio", "video", "document"]
@@ -194,6 +194,9 @@ class ConversaThreadResponse(BaseModel):
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
     last_inbound_at: datetime | None = None
+    started_at: datetime
+    closed_at: datetime | None = None
+    messages_count: int = 0
     window_open: bool
     is_test: bool
     created_at: datetime

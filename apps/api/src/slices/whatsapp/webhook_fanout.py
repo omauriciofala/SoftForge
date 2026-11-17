@@ -641,10 +641,16 @@ def build_whatsapp_hub_envelope(
         for conv_item in gateway_data.get("conversations") or []:
             if not isinstance(conv_item, dict):
                 continue
-            c_phone = "".join(c for c in str(conv_item.get("phone") or "") if c.isdigit())
-            if not c_phone:
+            raw_ident = str(conv_item.get("phone") or conv_item.get("chat_jid") or "").strip()
+            if not raw_ident:
                 continue
-            chat_jid = f"{c_phone}@s.whatsapp.net"
+            if "@" in raw_ident:
+                chat_jid = raw_ident
+            else:
+                c_phone = "".join(c for c in raw_ident if c.isdigit())
+                if not c_phone:
+                    continue
+                chat_jid = f"{c_phone}@s.whatsapp.net"
             c_name = str(conv_item.get("contact_name") or "").strip()
             hub_msgs: list[dict[str, Any]] = []
             for m_item in conv_item.get("messages") or []:

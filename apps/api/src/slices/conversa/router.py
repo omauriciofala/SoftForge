@@ -69,12 +69,14 @@ from src.slices.conversa.service import (
     delete_lead,
     delete_template,
     discover_meta_channels,
+    get_contact_by_id,
     get_or_create_agent_config,
     get_results_summary,
     ingest_inbound_message,
     list_bookings,
     list_capi_events,
     list_channels,
+    list_contact_threads,
     list_contacts,
     list_group_messages,
     list_groups,
@@ -322,6 +324,37 @@ async def create_contact_endpoint(
     return ConversaContactResponse.model_validate(item)
 
 
+@router.get(
+    "/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+    response_model=ConversaContactResponse,
+    summary="Obter detalhes de um contato omnichannel pelo ID",
+)
+async def get_contact_by_id_endpoint(
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaContactResponse:
+    _ = membership
+    item = await get_contact_by_id(session, workspace_id, contact_id)
+    return ConversaContactResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/contacts/{contact_id}/threads",
+    response_model=list[ConversaThreadResponse],
+    summary="Listar histórico de todas as sessões de conversa (encerradas e em andamento) de um contato",
+)
+async def get_contact_threads_endpoint(
+    workspace_id: uuid.UUID,
+    contact_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaThreadResponse]:
+    _ = membership
+    return await list_contact_threads(session, workspace_id, contact_id)
+
+
 @router.patch(
     "/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
     response_model=ConversaContactResponse,
@@ -388,9 +421,17 @@ async def get_threads_endpoint(
     channel: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
     include_tests: bool = Query(default=False),
+    contact_id: uuid.UUID | None = Query(default=None),
 ) -> list[ConversaThreadResponse]:
     _ = membership
-    return await list_threads(session, workspace_id, channel, status_filter, include_tests)
+    return await list_threads(
+        session,
+        workspace_id,
+        channel,
+        status_filter,
+        include_tests,
+        contact_id=contact_id,
+    )
 
 
 @router.post(

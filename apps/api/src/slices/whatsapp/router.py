@@ -37,6 +37,7 @@ from src.slices.whatsapp.service import (
     list_conversations,
     list_instances,
     list_messages,
+    reconcile_instances_live_status,
     reconnect_session,
     send_media_message,
     send_message,
@@ -114,6 +115,7 @@ async def get_by_id(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatsAppInstanceResponse:
     item = await get_instance(session, workspace_id, instance_id)
+    await reconcile_instances_live_status(session, [item])
     return await serialize_instance_response(
         session, item, include_secret_key=_can_read_secret_key(membership)
     )

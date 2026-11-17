@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +26,7 @@ import (
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
+	waHistorySync "go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
@@ -62,6 +64,7 @@ type GatewayServer struct {
 	db              *sql.DB
 	sessions        sync.Map // key: instanceID (string), value: *InstanceSession
 	restoreMu       sync.Mutex
+	historySyncMu   sync.Mutex
 	groupCache      sync.Map // key: groupJID (string), value: groupMeta
 	avatarMissCache sync.Map // key: jid (string), value: time.Time (expireAt)
 	logger          waLog.Logger
@@ -73,6 +76,8 @@ type groupMeta struct {
 }
 
 func main() {
+	configureWhatsmeowDeviceProps()
+
 	cfg := Config{
 		Port:              getEnv("PORT", "8085"),
 		DBDialect:         getEnv("DB_DIALECT", "sqlite"),
@@ -204,6 +209,7 @@ func main() {
 func (s *GatewayServer) buildMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
+	mux.HandleFunc("GET /api/sessions", s.handleListSessions)
 	mux.HandleFunc("POST /api/sessions", s.handleStartSession)
 	mux.HandleFunc("GET /api/sessions/{id}/status", s.handleGetStatus)
 	mux.HandleFunc("GET /api/sessions/{id}/qr", s.handleGetQR)
@@ -235,6 +241,70 @@ func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"service":   "whatsapp-gateway",
 		"dialect":   s.config.DBDialect,
 		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
+func (s *GatewayServer) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	for instID := range s.listSavedInstanceSessions() {
+		if _, loaded := s.sessions.Load(instID); !loaded {
+			_ = s.getOrRestoreSession(instID)
+		}
+	}
+
+	sessionsOut := make(map[string]map[string]any)
+	s.sessions.Range(func(key, value any) bool {
+		instID, okKey := key.(string)
+		sess, okVal := value.(*InstanceSession)
+		if !okKey || !okVal || instID == "" {
+			return true
+		}
+
+		sess.mu.RLock()
+		connected := false
+		loggedIn := false
+		jidStr := ""
+		pushName := ""
+		if sess.Client != nil {
+			connected = sess.Client.IsConnected()
+			loggedIn = sess.Client.IsLoggedIn()
+			if sess.Client.Store != nil {
+				if sess.Client.Store.ID != nil {
+					jidStr = sess.Client.Store.ID.String()
+				}
+				pushName = sess.Client.Store.PushName
+			}
+		}
+		status := "disconnected"
+		if loggedIn {
+			status = "connected"
+		} else if sess.QRCode != "" && connected {
+			status = "qr_ready"
+		}
+		phoneCopy := sess.Phone
+		sess.mu.RUnlock()
+
+		sessionsOut[instID] = map[string]any{
+			"instance_id": instID,
+			"status":      status,
+			"connected":   connected,
+			"logged_in":   loggedIn,
+			"phone":       phoneCopy,
+			"jid":         jidStr,
+			"name":        pushName,
+		}
+		return true
+	})
+
+	pairedDevices := 0
+	if s.container != nil {
+		if devs, err := s.container.GetAllDevices(r.Context()); err == nil {
+			pairedDevices = len(devs)
+		}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"sessions":       sessionsOut,
+		"paired_devices": pairedDevices,
 	})
 }
 
@@ -828,9 +898,14 @@ func (s *GatewayServer) resolvePhoneFromJID(jid types.JID) string {
 
 func (s *GatewayServer) resolveContactName(sess *InstanceSession, peerJID types.JID, fallbackPushName string) string {
 	push := strings.TrimSpace(fallbackPushName)
-	if sess != nil && sess.Client != nil && sess.Client.Store != nil && sess.Client.Store.ID != nil {
-		if best := s.lookupContactBestName(sess.Client.Store.ID.String(), peerJID); best != "" {
-			return best
+	if sess != nil {
+		sess.mu.RLock()
+		c := sess.Client
+		sess.mu.RUnlock()
+		if c != nil && c.Store != nil && c.Store.ID != nil {
+			if best := s.lookupContactBestName(c.Store.ID.String(), peerJID); best != "" {
+				return best
+			}
 		}
 	}
 	return push
@@ -1041,7 +1116,27 @@ func extractPlainText(msg *waE2E.Message) (string, string) {
 			text = fmt.Sprintf("📍 Localização (https://maps.google.com/?q=%f,%f)", loc.GetDegreesLatitude(), loc.GetDegreesLongitude())
 		}
 	}
-	return strings.TrimSpace(text), "text"
+	if text == "" && msg.GetPollCreationMessage() != nil {
+		text = fmt.Sprintf("📊 Enquete: %s", msg.GetPollCreationMessage().GetName())
+	} else if text == "" && msg.GetPollCreationMessageV2() != nil {
+		text = fmt.Sprintf("📊 Enquete: %s", msg.GetPollCreationMessageV2().GetName())
+	} else if text == "" && msg.GetPollCreationMessageV3() != nil {
+		text = fmt.Sprintf("📊 Enquete: %s", msg.GetPollCreationMessageV3().GetName())
+	}
+	if text == "" && msg.GetButtonsResponseMessage() != nil {
+		text = msg.GetButtonsResponseMessage().GetSelectedDisplayText()
+	}
+	if text == "" && msg.GetListResponseMessage() != nil {
+		text = msg.GetListResponseMessage().GetTitle()
+	}
+	if text == "" && msg.GetTemplateButtonReplyMessage() != nil {
+		text = msg.GetTemplateButtonReplyMessage().GetSelectedDisplayText()
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return "", ""
+	}
+	return trimmed, "text"
 }
 
 func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
@@ -1171,164 +1266,7 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 		if evt.Data == nil {
 			return
 		}
-		pushMap := make(map[string]string)
-		for _, pn := range evt.Data.GetPushnames() {
-			if pn.GetID() != "" && pn.GetPushname() != "" {
-				pushMap[pn.GetID()] = pn.GetPushname()
-			}
-		}
-
-		var convPayloads []map[string]any
-		var groupPayloads []map[string]any
-
-		for _, conv := range evt.Data.GetConversations() {
-			chatID := conv.GetID()
-			if chatID == "" || strings.Contains(chatID, "status@broadcast") || strings.Contains(chatID, "@newsletter") {
-				continue
-			}
-			chatJID, err := types.ParseJID(chatID)
-			if err != nil || chatJID.Server == types.BroadcastServer {
-				continue
-			}
-
-			var msgsOut []map[string]any
-			histMsgs := conv.GetMessages()
-			startIdx := 0
-			if len(histMsgs) > 50 {
-				startIdx = len(histMsgs) - 50
-			}
-			for _, hm := range histMsgs[startIdx:] {
-				webMsg := hm.GetMessage()
-				if webMsg == nil || webMsg.GetMessage() == nil {
-					continue
-				}
-				unwrappedHist := unwrapMessage(webMsg.GetMessage())
-				txt, mType := extractPlainText(unwrappedHist)
-				if txt == "" && mType == "" {
-					continue
-				}
-				ts := time.Now().UTC()
-				if webMsg.GetMessageTimestamp() > 0 {
-					ts = time.Unix(int64(webMsg.GetMessageTimestamp()), 0).UTC()
-				}
-				isFromMe := false
-				msgID := ""
-				if webMsg.GetKey() != nil {
-					isFromMe = webMsg.GetKey().GetFromMe()
-					msgID = webMsg.GetKey().GetID()
-				}
-				senderParticipant := webMsg.GetParticipant()
-				if senderParticipant == "" && webMsg.GetKey() != nil {
-					senderParticipant = webMsg.GetKey().GetParticipant()
-				}
-
-				var histMediaURL string
-				var histFilename string
-				var histMimetype string
-				if unwrappedHist != nil && sess.Client != nil {
-					dlCtx, dlCancel := context.WithTimeout(context.Background(), 4*time.Second)
-					if doc := unwrappedHist.GetDocumentMessage(); doc != nil {
-						histMimetype = doc.GetMimetype()
-						if histMimetype == "" {
-							histMimetype = "application/octet-stream"
-						}
-						histFilename = strings.TrimSpace(doc.GetFileName())
-						if histFilename == "" {
-							histFilename = strings.TrimSpace(doc.GetTitle())
-						}
-						if histFilename == "" {
-							histFilename = fmt.Sprintf("%s.bin", msgID)
-						}
-						if data, dlErr := sess.Client.Download(dlCtx, doc); dlErr == nil && len(data) > 0 {
-							safeDisk := sanitizeFilename(histFilename)
-							dir := filepath.Join(getMediaRootDir(), sess.InstanceID)
-							_ = os.MkdirAll(dir, 0755)
-							if wErr := os.WriteFile(filepath.Join(dir, safeDisk), data, 0644); wErr == nil {
-								histMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, sess.InstanceID, safeDisk)
-							}
-						}
-					}
-					dlCancel()
-				}
-
-				msgEntry := map[string]any{
-					"message_id":  msgID,
-					"content":     txt,
-					"media_type":  mType,
-					"is_from_me":  isFromMe,
-					"sender_jid":  senderParticipant,
-					"sender_name": webMsg.GetPushName(),
-					"timestamp":   ts.Format(time.RFC3339),
-				}
-				if histMediaURL != "" {
-					msgEntry["media_url"] = histMediaURL
-				}
-				if histFilename != "" {
-					msgEntry["media_filename"] = histFilename
-				}
-				if histMimetype != "" {
-					msgEntry["media_mimetype"] = histMimetype
-				}
-				msgsOut = append(msgsOut, msgEntry)
-			}
-
-			if chatJID.Server == types.GroupServer {
-				subject := strings.TrimSpace(conv.GetName())
-				if subject == "" {
-					subject = chatJID.String()
-				}
-				groupPayloads = append(groupPayloads, map[string]any{
-					"group_jid":         chatJID.String(),
-					"subject":           subject,
-					"participant_count": len(conv.GetParticipant()),
-					"messages":          msgsOut,
-				})
-			} else {
-				phone := s.resolvePhoneFromJID(chatJID)
-				if phone == "" {
-					continue
-				}
-				cName := strings.TrimSpace(conv.GetName())
-				if cName == "" {
-					cName = strings.TrimSpace(conv.GetDisplayName())
-				}
-				if cName == "" {
-					cName = pushMap[chatJID.String()]
-				}
-				if cName == "" {
-					cName = s.resolveContactName(sess, chatJID, "")
-				}
-				convPayloads = append(convPayloads, map[string]any{
-					"phone":        phone,
-					"contact_name": cName,
-					"messages":     msgsOut,
-				})
-			}
-		}
-
-		const batchSize = 25
-		for i := 0; i < len(convPayloads); i += batchSize {
-			end := i + batchSize
-			if end > len(convPayloads) {
-				end = len(convPayloads)
-			}
-			s.sendWebhook("whatsapp.history.sync", map[string]any{
-				"instance_id":   sess.InstanceID,
-				"sync_type":     evt.Data.GetSyncType().String(),
-				"conversations": convPayloads[i:end],
-			})
-		}
-		for i := 0; i < len(groupPayloads); i += batchSize {
-			end := i + batchSize
-			if end > len(groupPayloads) {
-				end = len(groupPayloads)
-			}
-			s.sendWebhook("whatsapp.history.sync", map[string]any{
-				"instance_id": sess.InstanceID,
-				"sync_type":   evt.Data.GetSyncType().String(),
-				"groups":      groupPayloads[i:end],
-			})
-		}
+		go s.processHistorySyncEvent(sess, evt.Data)
 
 	case *events.Message:
 		if evt.Info.Chat.Server == types.BroadcastServer || evt.Info.Chat.User == "status" || strings.Contains(evt.Info.Chat.String(), "@newsletter") {
@@ -1569,7 +1507,11 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 		}
 
 		if len(mediaBytes) > 0 {
-			safeDiskName := sanitizeFilename(filename)
+			diskRaw := filename
+			if evt.Info.ID != "" && !strings.HasPrefix(diskRaw, evt.Info.ID) {
+				diskRaw = fmt.Sprintf("%s_%s", evt.Info.ID, diskRaw)
+			}
+			safeDiskName := sanitizeFilename(diskRaw)
 			dir := filepath.Join(getMediaRootDir(), sess.InstanceID)
 			_ = os.MkdirAll(dir, 0755)
 			filePath := filepath.Join(dir, safeDiskName)
@@ -1662,9 +1604,488 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 	}
 }
 
-func (s *GatewayServer) sendWebhook(eventType string, payload map[string]any) {
+const (
+	maxHistoryVideoAutoBytes    = uint64(15 * 1024 * 1024) // 15 MB para vídeos no HistorySync
+	maxHistoryDocumentAutoBytes = uint64(50 * 1024 * 1024) // 50 MB para documentos no HistorySync
+	historyDownloadConcurrency  = 4
+	maxMessagesPerHistoryChunk  = 50
+	historyWebhookBatchSize     = 2
+)
+
+type historyMediaSpec struct {
+	mediaType    string
+	filename     string
+	mimetype     string
+	rawMediaInfo map[string]any
+	downloadable whatsmeow.DownloadableMessage
+	maxBytes     uint64
+}
+
+func extractHistoryMediaSpec(msg *waE2E.Message, msgID string) *historyMediaSpec {
+	if msg == nil {
+		return nil
+	}
+	safeID := strings.TrimSpace(msgID)
+	if safeID == "" {
+		safeID = "hist"
+	}
+
+	if img := msg.GetImageMessage(); img != nil {
+		mime := img.GetMimetype()
+		if mime == "" {
+			mime = "image/jpeg"
+		}
+		return &historyMediaSpec{
+			mediaType: "image",
+			filename:  fmt.Sprintf("%s.jpg", safeID),
+			mimetype:  mime,
+			rawMediaInfo: map[string]any{
+				"direct_path":     img.GetDirectPath(),
+				"media_key":       base64.StdEncoding.EncodeToString(img.GetMediaKey()),
+				"file_enc_sha256": base64.StdEncoding.EncodeToString(img.GetFileEncSHA256()),
+				"file_sha256":     base64.StdEncoding.EncodeToString(img.GetFileSHA256()),
+				"file_length":     img.GetFileLength(),
+				"mimetype":        mime,
+			},
+			downloadable: img,
+			maxBytes:     maxHistoryDocumentAutoBytes,
+		}
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		mime := vid.GetMimetype()
+		if mime == "" {
+			mime = "video/mp4"
+		}
+		var dl whatsmeow.DownloadableMessage
+		if vid.GetFileLength() <= maxHistoryVideoAutoBytes {
+			dl = vid
+		}
+		return &historyMediaSpec{
+			mediaType: "video",
+			filename:  fmt.Sprintf("%s.mp4", safeID),
+			mimetype:  mime,
+			rawMediaInfo: map[string]any{
+				"direct_path":     vid.GetDirectPath(),
+				"media_key":       base64.StdEncoding.EncodeToString(vid.GetMediaKey()),
+				"file_enc_sha256": base64.StdEncoding.EncodeToString(vid.GetFileEncSHA256()),
+				"file_sha256":     base64.StdEncoding.EncodeToString(vid.GetFileSHA256()),
+				"file_length":     vid.GetFileLength(),
+				"mimetype":        mime,
+			},
+			downloadable: dl,
+			maxBytes:     maxHistoryVideoAutoBytes,
+		}
+	}
+	if aud := msg.GetAudioMessage(); aud != nil {
+		mime := aud.GetMimetype()
+		if mime == "" {
+			mime = "audio/ogg"
+		}
+		return &historyMediaSpec{
+			mediaType: "audio",
+			filename:  fmt.Sprintf("%s.ogg", safeID),
+			mimetype:  mime,
+			rawMediaInfo: map[string]any{
+				"direct_path":     aud.GetDirectPath(),
+				"media_key":       base64.StdEncoding.EncodeToString(aud.GetMediaKey()),
+				"file_enc_sha256": base64.StdEncoding.EncodeToString(aud.GetFileEncSHA256()),
+				"file_sha256":     base64.StdEncoding.EncodeToString(aud.GetFileSHA256()),
+				"file_length":     aud.GetFileLength(),
+				"mimetype":        mime,
+				"ptt":             aud.GetPTT(),
+			},
+			downloadable: aud,
+			maxBytes:     maxHistoryDocumentAutoBytes,
+		}
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		mime := doc.GetMimetype()
+		if mime == "" {
+			mime = "application/octet-stream"
+		}
+		fname := strings.TrimSpace(doc.GetFileName())
+		if fname == "" {
+			fname = strings.TrimSpace(doc.GetTitle())
+		}
+		if fname == "" {
+			fname = fmt.Sprintf("%s.bin", safeID)
+		}
+		var dl whatsmeow.DownloadableMessage
+		if doc.GetFileLength() <= maxHistoryDocumentAutoBytes {
+			dl = doc
+		}
+		return &historyMediaSpec{
+			mediaType: "document",
+			filename:  fname,
+			mimetype:  mime,
+			rawMediaInfo: map[string]any{
+				"direct_path":     doc.GetDirectPath(),
+				"media_key":       base64.StdEncoding.EncodeToString(doc.GetMediaKey()),
+				"file_enc_sha256": base64.StdEncoding.EncodeToString(doc.GetFileEncSHA256()),
+				"file_sha256":     base64.StdEncoding.EncodeToString(doc.GetFileSHA256()),
+				"file_length":     doc.GetFileLength(),
+				"mimetype":        mime,
+				"filename":        fname,
+			},
+			downloadable: dl,
+			maxBytes:     maxHistoryDocumentAutoBytes,
+		}
+	}
+	if sticker := msg.GetStickerMessage(); sticker != nil {
+		mime := sticker.GetMimetype()
+		if mime == "" {
+			mime = "image/webp"
+		}
+		return &historyMediaSpec{
+			mediaType: "sticker",
+			filename:  fmt.Sprintf("%s.webp", safeID),
+			mimetype:  mime,
+			rawMediaInfo: map[string]any{
+				"direct_path":     sticker.GetDirectPath(),
+				"media_key":       base64.StdEncoding.EncodeToString(sticker.GetMediaKey()),
+				"file_enc_sha256": base64.StdEncoding.EncodeToString(sticker.GetFileEncSHA256()),
+				"file_sha256":     base64.StdEncoding.EncodeToString(sticker.GetFileSHA256()),
+				"file_length":     sticker.GetFileLength(),
+				"mimetype":        mime,
+			},
+			downloadable: sticker,
+			maxBytes:     maxHistoryDocumentAutoBytes,
+		}
+	}
+	return nil
+}
+
+func (s *GatewayServer) resolveHistoryConversationIdentity(chatJID types.JID, conv *waHistorySync.Conversation) string {
+	if chatJID.Server != types.HiddenUserServer {
+		if phone := s.resolvePhoneFromJID(chatJID); phone != "" {
+			return phone
+		}
+	} else {
+		if pn := s.lookupPNFromLID(chatJID.User); pn != "" {
+			return pn
+		}
+		if conv != nil && strings.TrimSpace(conv.GetPnJID()) != "" {
+			if pnJID, err := types.ParseJID(strings.TrimSpace(conv.GetPnJID())); err == nil && pnJID.User != "" {
+				return pnJID.User
+			}
+		}
+		if chatJID.User != "" {
+			return chatJID.String()
+		}
+	}
+	return ""
+}
+
+func (s *GatewayServer) buildHistorySyncPayloads(
+	sess *InstanceSession,
+	data *waHistorySync.HistorySync,
+) (convPayloads []map[string]any, groupPayloads []map[string]any) {
+	if data == nil {
+		return nil, nil
+	}
+
+	var client *whatsmeow.Client
+	var instanceID string
+	if sess != nil {
+		sess.mu.RLock()
+		client = sess.Client
+		instanceID = sess.InstanceID
+		sess.mu.RUnlock()
+	}
+
+	pushMap := make(map[string]string)
+	for _, pn := range data.GetPushnames() {
+		if pn.GetID() != "" && pn.GetPushname() != "" {
+			pushMap[pn.GetID()] = pn.GetPushname()
+		}
+	}
+
+	type pendingDownload struct {
+		entry map[string]any
+		msgID string
+		spec  *historyMediaSpec
+	}
+	var downloads []pendingDownload
+
+	for _, conv := range data.GetConversations() {
+		chatID := conv.GetID()
+		if chatID == "" || strings.Contains(chatID, "status@broadcast") || strings.Contains(chatID, "@newsletter") {
+			continue
+		}
+		chatJID, err := types.ParseJID(chatID)
+		if err != nil || chatJID.Server == types.BroadcastServer {
+			continue
+		}
+
+		type orderedMsg struct {
+			tsUnix int64
+			entry  map[string]any
+			dl     *pendingDownload
+		}
+		var ordered []orderedMsg
+
+		for _, hm := range conv.GetMessages() {
+			webMsg := hm.GetMessage()
+			if webMsg == nil || webMsg.GetMessage() == nil {
+				continue
+			}
+			unwrappedHist := unwrapMessage(webMsg.GetMessage())
+			txt, mType := extractPlainText(unwrappedHist)
+			if txt == "" && mType == "" {
+				continue
+			}
+
+			var tsUnix int64
+			if webMsg.GetMessageTimestamp() > 0 {
+				tsUnix = int64(webMsg.GetMessageTimestamp())
+			} else {
+				tsUnix = time.Now().UTC().Unix()
+			}
+			ts := time.Unix(tsUnix, 0).UTC()
+
+			isFromMe := false
+			msgID := ""
+			if webMsg.GetKey() != nil {
+				isFromMe = webMsg.GetKey().GetFromMe()
+				msgID = webMsg.GetKey().GetID()
+			}
+			senderParticipant := webMsg.GetParticipant()
+			if senderParticipant == "" && webMsg.GetKey() != nil {
+				senderParticipant = webMsg.GetKey().GetParticipant()
+			}
+
+			quotedID, quotedParticipant, quotedText, mentionedJIDs := extractContextMetadata(unwrappedHist)
+			mediaSpec := extractHistoryMediaSpec(unwrappedHist, msgID)
+
+			msgEntry := map[string]any{
+				"message_id":  msgID,
+				"content":     txt,
+				"media_type":  mType,
+				"is_from_me":  isFromMe,
+				"sender_jid":  senderParticipant,
+				"sender_name": webMsg.GetPushName(),
+				"timestamp":   ts.Format(time.RFC3339),
+			}
+			if quotedID != "" {
+				msgEntry["quoted_message_id"] = quotedID
+			}
+			if quotedParticipant != "" {
+				msgEntry["quoted_participant"] = quotedParticipant
+			}
+			if quotedText != "" {
+				msgEntry["quoted_text"] = quotedText
+			}
+			if len(mentionedJIDs) > 0 {
+				msgEntry["mentioned_jids"] = mentionedJIDs
+			}
+
+			var pd *pendingDownload
+			if mediaSpec != nil {
+				msgEntry["media_type"] = mediaSpec.mediaType
+				msgEntry["media_filename"] = mediaSpec.filename
+				msgEntry["media_mimetype"] = mediaSpec.mimetype
+				if len(mediaSpec.rawMediaInfo) > 0 {
+					msgEntry["raw_media_info"] = mediaSpec.rawMediaInfo
+				}
+				if mediaSpec.downloadable != nil && client != nil {
+					pd = &pendingDownload{
+						entry: msgEntry,
+						msgID: msgID,
+						spec:  mediaSpec,
+					}
+				}
+			}
+
+			ordered = append(ordered, orderedMsg{
+				tsUnix: tsUnix,
+				entry:  msgEntry,
+				dl:     pd,
+			})
+		}
+
+		// Garante ordem cronológica (mais antiga -> mais recente) sem truncar histórico
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return ordered[i].tsUnix < ordered[j].tsUnix
+		})
+
+		msgsOut := make([]map[string]any, 0, len(ordered))
+		for _, item := range ordered {
+			msgsOut = append(msgsOut, item.entry)
+			if item.dl != nil {
+				downloads = append(downloads, *item.dl)
+			}
+		}
+
+		if chatJID.Server == types.GroupServer {
+			subject := strings.TrimSpace(conv.GetName())
+			if subject == "" {
+				subject = chatJID.String()
+			}
+			if len(msgsOut) == 0 {
+				groupPayloads = append(groupPayloads, map[string]any{
+					"group_jid":         chatJID.String(),
+					"subject":           subject,
+					"participant_count": len(conv.GetParticipant()),
+					"messages":          msgsOut,
+				})
+			} else {
+				for start := 0; start < len(msgsOut); start += maxMessagesPerHistoryChunk {
+					end := start + maxMessagesPerHistoryChunk
+					if end > len(msgsOut) {
+						end = len(msgsOut)
+					}
+					groupPayloads = append(groupPayloads, map[string]any{
+						"group_jid":         chatJID.String(),
+						"subject":           subject,
+						"participant_count": len(conv.GetParticipant()),
+						"messages":          msgsOut[start:end],
+					})
+				}
+			}
+		} else {
+			phone := s.resolveHistoryConversationIdentity(chatJID, conv)
+			if phone == "" {
+				continue
+			}
+			cName := strings.TrimSpace(conv.GetName())
+			if cName == "" {
+				cName = strings.TrimSpace(conv.GetDisplayName())
+			}
+			if cName == "" {
+				cName = pushMap[chatJID.String()]
+			}
+			if cName == "" && strings.TrimSpace(conv.GetPnJID()) != "" {
+				cName = pushMap[strings.TrimSpace(conv.GetPnJID())]
+			}
+			if cName == "" {
+				cName = s.resolveContactName(sess, chatJID, "")
+			}
+
+			if len(msgsOut) == 0 {
+				convPayloads = append(convPayloads, map[string]any{
+					"phone":        phone,
+					"chat_jid":     chatJID.String(),
+					"contact_name": cName,
+					"messages":     msgsOut,
+				})
+			} else {
+				for start := 0; start < len(msgsOut); start += maxMessagesPerHistoryChunk {
+					end := start + maxMessagesPerHistoryChunk
+					if end > len(msgsOut) {
+						end = len(msgsOut)
+					}
+					convPayloads = append(convPayloads, map[string]any{
+						"phone":        phone,
+						"chat_jid":     chatJID.String(),
+						"contact_name": cName,
+						"messages":     msgsOut[start:end],
+					})
+				}
+			}
+		}
+	}
+
+	if len(downloads) > 0 && client != nil && instanceID != "" {
+		dir := filepath.Join(getMediaRootDir(), instanceID)
+		_ = os.MkdirAll(dir, 0755)
+
+		sem := make(chan struct{}, historyDownloadConcurrency)
+		var wg sync.WaitGroup
+		var entryMu sync.Mutex
+
+		for _, job := range downloads {
+			sem <- struct{}{}
+			wg.Add(1)
+			go func(j pendingDownload) {
+				defer wg.Done()
+				defer func() { <-sem }()
+
+				dlCtx, dlCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer dlCancel()
+
+				data, dlErr := client.Download(dlCtx, j.spec.downloadable)
+				if dlErr != nil || len(data) == 0 {
+					return
+				}
+				if j.spec.maxBytes > 0 && uint64(len(data)) > j.spec.maxBytes {
+					return
+				}
+
+				diskRaw := j.spec.filename
+				if j.msgID != "" && !strings.HasPrefix(diskRaw, j.msgID) {
+					diskRaw = fmt.Sprintf("%s_%s", j.msgID, diskRaw)
+				}
+				safeDisk := sanitizeFilename(diskRaw)
+				if wErr := os.WriteFile(filepath.Join(dir, safeDisk), data, 0644); wErr == nil {
+					mediaURL := fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, instanceID, safeDisk)
+					entryMu.Lock()
+					j.entry["media_url"] = mediaURL
+					j.entry["media_size_bytes"] = len(data)
+					entryMu.Unlock()
+				}
+			}(job)
+		}
+		wg.Wait()
+	}
+
+	return convPayloads, groupPayloads
+}
+
+func (s *GatewayServer) processHistorySyncEvent(sess *InstanceSession, data *waHistorySync.HistorySync) {
+	if sess == nil || data == nil {
+		return
+	}
+	s.historySyncMu.Lock()
+	defer s.historySyncMu.Unlock()
+
+	syncType := data.GetSyncType().String()
+	s.logger.Infof(
+		"Processando HistorySync (%s) para instância %s (%d conversas brutas)...",
+		syncType,
+		sess.InstanceID,
+		len(data.GetConversations()),
+	)
+
+	convPayloads, groupPayloads := s.buildHistorySyncPayloads(sess, data)
+
+	for i := 0; i < len(convPayloads); i += historyWebhookBatchSize {
+		end := i + historyWebhookBatchSize
+		if end > len(convPayloads) {
+			end = len(convPayloads)
+		}
+		s.sendWebhookSync("whatsapp.history.sync", map[string]any{
+			"instance_id":   sess.InstanceID,
+			"sync_type":     syncType,
+			"conversations": convPayloads[i:end],
+		}, 45*time.Second)
+	}
+	for i := 0; i < len(groupPayloads); i += historyWebhookBatchSize {
+		end := i + historyWebhookBatchSize
+		if end > len(groupPayloads) {
+			end = len(groupPayloads)
+		}
+		s.sendWebhookSync("whatsapp.history.sync", map[string]any{
+			"instance_id": sess.InstanceID,
+			"sync_type":   syncType,
+			"groups":      groupPayloads[i:end],
+		}, 45*time.Second)
+	}
+
+	s.logger.Infof(
+		"HistorySync (%s) concluído para instância %s: %d lotes 1:1 e %d lotes de grupo entregues.",
+		syncType,
+		sess.InstanceID,
+		len(convPayloads),
+		len(groupPayloads),
+	)
+}
+
+func (s *GatewayServer) sendWebhookSync(eventType string, payload map[string]any, timeout time.Duration) {
 	if s.config.WebhookURL == "" {
 		return
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
 	}
 
 	body := map[string]any{
@@ -1675,7 +2096,7 @@ func (s *GatewayServer) sendWebhook(eventType string, payload map[string]any) {
 
 	jsonBytes, err := json.Marshal(body)
 	if err != nil {
-		s.logger.Errorf("Erro ao serializar webhook: %v", err)
+		s.logger.Errorf("Erro ao serializar webhook (%s): %v", eventType, err)
 		return
 	}
 
@@ -1683,24 +2104,35 @@ func (s *GatewayServer) sendWebhook(eventType string, payload map[string]any) {
 	mac.Write(jsonBytes)
 	signature := hex.EncodeToString(mac.Sum(nil))
 
-	go func() {
-		req, err := http.NewRequest("POST", s.config.WebhookURL, bytes.NewReader(jsonBytes))
-		if err != nil {
-			s.logger.Errorf("Erro criando requisição de webhook: %v", err)
-			return
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Webhook-Signature", signature)
-		req.Header.Set("User-Agent", "SoftForge-WhatsApp-Gateway/2.0")
+	req, err := http.NewRequest("POST", s.config.WebhookURL, bytes.NewReader(jsonBytes))
+	if err != nil {
+		s.logger.Errorf("Erro criando requisição de webhook (%s): %v", eventType, err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Webhook-Signature", signature)
+	req.Header.Set("User-Agent", "SoftForge-WhatsApp-Gateway/2.0")
 
-		client := &http.Client{Timeout: 8 * time.Second}
-		resp, err := client.Do(req)
-		if err != nil {
-			s.logger.Warnf("Falha ao entregar webhook para %s: %v", s.config.WebhookURL, err)
-			return
-		}
-		defer resp.Body.Close()
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		s.logger.Warnf("Falha ao entregar webhook (%s) para %s: %v", eventType, s.config.WebhookURL, err)
+		return
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
 	}()
+	if resp.StatusCode >= 400 {
+		s.logger.Warnf("Webhook (%s) retornou status HTTP %d em %s", eventType, resp.StatusCode, s.config.WebhookURL)
+	}
+}
+
+func (s *GatewayServer) sendWebhook(eventType string, payload map[string]any) {
+	if s.config.WebhookURL == "" {
+		return
+	}
+	go s.sendWebhookSync(eventType, payload, 12*time.Second)
 }
 
 // ---------------------------------
