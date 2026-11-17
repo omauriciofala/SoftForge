@@ -232,14 +232,19 @@ describe("Auth, Route Guard & Workspace Switching", () => {
       expect(conversaApp.features.every((f) => f.appId === "conversa")).toBe(true);
     }
 
-    // O slice whatsapp pertence ao Core (SoftForge) em /canais e mantém alias legado 'wpp' (/crm/wpp -> /canais)
-    const waFeature = resolveFeatureBySlug("canais", features, "core");
+    // O slice whatsapp ('Canais' + subsidebar) pertence ao App Conversa em /crm/wpp e mantém alias 'canais' (/canais/* e /crm/canais/* -> /crm/wpp/*)
+    const waFeature = resolveFeatureBySlug("wpp", features, "conversa");
     if (waFeature) {
-      const waByLegacyWpp = resolveFeatureBySlug("wpp", features);
-      expect(waByLegacyWpp?.id).toBe("whatsapp");
-      expect(waFeature.appId).toBe("core");
-      expect(waFeature.slug).toBe("canais");
-      expect(getFeatureBasePath(waFeature)).toBe("/canais");
+      const waByCanais = resolveFeatureBySlug("canais", features);
+      const waByCrmCanais = resolveFeatureBySlug("canais", features, "conversa");
+      expect(waByCanais?.id).toBe("whatsapp");
+      expect(waByCrmCanais?.id).toBe("whatsapp");
+      expect(waFeature.appId).toBe("conversa");
+      expect(waFeature.slug).toBe("wpp");
+      expect(waFeature.label).toBe("Canais");
+      expect(waFeature.order).toBe(90);
+      expect(waFeature.subNav?.[0]?.items.length).toBeGreaterThanOrEqual(6);
+      expect(getFeatureBasePath(waFeature)).toBe("/crm/wpp");
     }
   });
 

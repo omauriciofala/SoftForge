@@ -919,8 +919,8 @@ export const ConversaInboxView: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => navigate("/canais/whatsapp")}
-                title="Gerenciar Canais & Conexões (/canais/whatsapp)"
+                onClick={() => navigate("/crm/wpp/whatsapp")}
+                title="Gerenciar Canais & Conexões (/crm/wpp/whatsapp)"
                 aria-label="Gerenciar Canais"
                 className="h-7 w-7 p-0"
               >

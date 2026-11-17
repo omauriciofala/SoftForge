@@ -155,13 +155,17 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
     }
   }
 
-  if (lastPath === "/crm/wpp" || lastPath.startsWith("/crm/wpp/")) {
-    const suffix = lastPath.slice("/crm/wpp".length);
-    if (appId === "conversa") {
-      lastPath = "/crm/inbox";
+  if (lastPath === "/crm/canais" || lastPath.startsWith("/crm/canais/")) {
+    const suffix = lastPath.slice("/crm/canais".length);
+    appId = "conversa";
+    lastPath = `/crm/wpp${suffix}`;
+  } else if (lastPath === "/canais" || lastPath.startsWith("/canais/")) {
+    const suffix = lastPath.slice("/canais".length);
+    if (appId === "core") {
+      lastPath = "/proj";
     } else {
-      appId = "core";
-      lastPath = `/canais${suffix}`;
+      appId = "conversa";
+      lastPath = `/crm/wpp${suffix}`;
     }
   }
 

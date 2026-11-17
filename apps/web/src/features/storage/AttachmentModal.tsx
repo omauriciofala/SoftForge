@@ -91,7 +91,7 @@ const OMNICHANNEL_MODULE_PRESETS: Array<{
     label: "Motor WhatsApp / Sistema Externo",
     moduleKey: "whatsapp",
     contextGroup: "instances",
-    defaultRoutePrefix: "/canais/whatsapp",
+    defaultRoutePrefix: "/crm/wpp/whatsapp",
   },
 ];
 

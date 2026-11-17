@@ -536,7 +536,7 @@ async def ingest_hub_media_item(
     context_group: str = "instances",
     context_id: str = "",
     context_label: str | None = None,
-    target_route: str | None = "/canais/whatsapp",
+    target_route: str | None = "/crm/wpp/whatsapp",
     external_ref: str | None = None,
     sender_name: str | None = "SoftForge WhatsApp API",
     caption: str | None = None,

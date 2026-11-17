@@ -1,6 +1,6 @@
 # Vertical Slice: OmniChannel WhatsApp Engine & Single Media Repository (`ADR-0009` / `ADR-0010`)
 
-SoftForge's **WhatsApp API Hub** (`/canais/whatsapp`, transparently redirecting legacy `/crm/wpp`) pairs a static **Go** engine ([whatsmeow](https://github.com/tulir/whatsmeow)) backed by **PostgreSQL** (`whatsmeow` schema) with **3 combinable objectives per instance**, an asynchronous **Multi-Webhook Fan-Out** dispatcher (`Arq`), and **`Arquivos` (`ARQ-XXXX`) as the Single Media Repository on the API** (`SHA-256` zero-copy deduplication, `HTTP Range 206`, `ETag 304`, `?thumb=1` WebP, HMAC signed URLs, `> 15 MB` worker rescue, and Protected Vault Lock).
+SoftForge's **WhatsApp API Hub** (`/crm/wpp/whatsapp` under **Canais** in the `Conversa` App, transparently redirecting `/canais/*` and `/crm/canais/*`) pairs a static **Go** engine ([whatsmeow](https://github.com/tulir/whatsmeow)) backed by **PostgreSQL** (`whatsmeow` schema) with **3 combinable objectives per instance**, an asynchronous **Multi-Webhook Fan-Out** dispatcher (`Arq`), and **`Arquivos` (`ARQ-XXXX`) as the Single Media Repository on the API** (`SHA-256` zero-copy deduplication, `HTTP Range 206`, `ETag 304`, `?thumb=1` WebP, HMAC signed URLs, `> 15 MB` worker rescue, and Protected Vault Lock).
 
 ---
 
@@ -9,7 +9,7 @@ SoftForge's **WhatsApp API Hub** (`/canais/whatsapp`, transparently redirecting 
 ```mermaid
 flowchart LR
     subgraph Consumers["Connected Systems"]
-        UI["/canais/whatsapp Dashboard"]
+        UI["/crm/wpp Dashboard"]
         ExtA["Conversa / OmniChannel Modules"]
         ExtB["RDO / Derived Apps / Bots"]
     end

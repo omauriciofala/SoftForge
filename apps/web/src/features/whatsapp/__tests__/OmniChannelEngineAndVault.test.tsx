@@ -33,43 +33,58 @@ vi.mock("@/core/router", async (importOriginal) => {
   return {
     ...actual,
     useRouter: () => ({
-      pathname: "/canais/whatsapp",
+      pathname: "/crm/wpp/whatsapp",
       search: "",
       hash: "",
-      segments: ["canais", "whatsapp"],
+      segments: ["crm", "wpp", "whatsapp"],
       navigate: mockNavigate,
     }),
   };
 });
 
-describe("ADR-0010: Motor OmniChannel WhatsApp (/canais), 3 Objetivos e Acervo Protegido", () => {
+describe("ADR-0010: Motor OmniChannel WhatsApp (/crm/wpp), 3 Objetivos e Acervo Protegido", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mockNavigate.mockReset();
     currentMockRole = "member";
   });
 
-  it("eleva Canais para /canais no Core mantendo alias /crm/wpp e migração de abas de sessão", () => {
+  it("posiciona Canais (com subsidebar) no final do App Conversa em /crm/wpp redirecionando /canais/* e /crm/canais/*", () => {
     const features = getRegisteredFeatures();
-    const canais = resolveFeatureBySlug("canais", features, "core");
-    const legacyWpp = resolveFeatureBySlug("wpp", features);
+    const canais = resolveFeatureBySlug("wpp", features, "conversa");
+    const byGlobalCanais = resolveFeatureBySlug("canais", features);
+    const byCrmCanais = resolveFeatureBySlug("canais", features, "conversa");
 
     expect(canais).toBeDefined();
-    expect(canais?.appId).toBe("core");
-    expect(canais?.slug).toBe("canais");
-    expect(getFeatureBasePath(canais!)).toBe("/canais");
-    expect(legacyWpp?.id).toBe("whatsapp");
+    expect(canais?.appId).toBe("conversa");
+    expect(canais?.slug).toBe("wpp");
+    expect(canais?.label).toBe("Canais");
+    expect(canais?.order).toBe(90);
+    expect(canais?.subNav?.[0]?.items.map((i) => i.id)).toEqual([
+      "instancias",
+      "whatsapp",
+      "instagram",
+      "messenger",
+      "gbp",
+      "templates",
+    ]);
+    expect(getFeatureBasePath(canais!)).toBe("/crm/wpp");
+    expect(byGlobalCanais?.id).toBe("whatsapp");
+    expect(byCrmCanais?.id).toBe("whatsapp");
+
+    // Garante que não ficou item duplicado no Core
+    expect(features.some((f) => f.appId === "core" && f.id === "whatsapp")).toBe(false);
 
     const normalized = writeSessionAppTabs(
       [
-        { app_id: "conversa", last_path: "/crm/wpp/whatsapp" },
-        { app_id: "core", last_path: "/crm/wpp/whatsapp" },
+        { app_id: "core", last_path: "/canais/whatsapp" },
+        { app_id: "conversa", last_path: "/crm/canais/whatsapp" },
       ],
       false
     );
     expect(normalized).toEqual([
-      { app_id: "conversa", last_path: "/crm/inbox" },
-      { app_id: "core", last_path: "/canais/whatsapp" },
+      { app_id: "core", last_path: "/proj" },
+      { app_id: "conversa", last_path: "/crm/wpp/whatsapp" },
     ]);
   });
 
