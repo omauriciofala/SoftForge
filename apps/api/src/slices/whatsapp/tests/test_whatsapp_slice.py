@@ -2016,6 +2016,72 @@ async def test_whatsapp_live_reconciliation_dual_history_sync_and_archive_merger
         assert stats_2["duplicates_skipped"] == 3
 
 
+@pytest.mark.asyncio
+async def test_get_whatsapp_avatar_full_query_forwarding(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Garante que GET /api/v1/whatsapp/avatars/{workspace_id}?full=1 repassa full=True ao gateway."""
+    email = f"wa_avatar_hd_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Avatar HD"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Avatar Org", "slug": f"avatar-org-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    workspace_id = ws_resp.json()["id"]
+
+    captured_calls: list[tuple[str, bool]] = []
+
+    async def _fake_fetch_avatar(
+        session: object,
+        ws_id: uuid.UUID,
+        target: str,
+        instance_id: uuid.UUID | None = None,
+        full: bool = False,
+    ) -> tuple[bytes, str] | None:
+        captured_calls.append((target, full))
+        if target == "semfoto":
+            return None
+        payload = (b"HD_JPG_" + b"X" * 120) if full else (b"THUMB_JPG_" + b"Y" * 120)
+        return payload, "image/jpeg"
+
+    import importlib
+
+    wa_router_mod = importlib.import_module("src.slices.whatsapp.router")
+    monkeypatch.setattr(wa_router_mod, "fetch_gateway_avatar", _fake_fetch_avatar)
+
+    resp_thumb = await client.get(
+        f"/api/v1/whatsapp/avatars/{workspace_id}?target=559985383744"
+    )
+    assert resp_thumb.status_code == 200
+    assert resp_thumb.content.startswith(b"THUMB_JPG_")
+
+    resp_hd = await client.get(
+        f"/api/v1/whatsapp/avatars/{workspace_id}?target=559985383744&full=1"
+    )
+    assert resp_hd.status_code == 200
+    assert resp_hd.content.startswith(b"HD_JPG_")
+
+    resp_empty = await client.get(
+        f"/api/v1/whatsapp/avatars/{workspace_id}?target=semfoto&full=1"
+    )
+    assert resp_empty.status_code == 204
+
+    assert captured_calls == [
+        ("559985383744", False),
+        ("559985383744", True),
+        ("semfoto", True),
+    ]
+
+
 
 
 

@@ -12,6 +12,8 @@ import {
   IconFileTypePdf,
   IconFileZip,
   IconFolders,
+  IconLayoutSidebarRightCollapse,
+  IconLayoutSidebarRightExpand,
   IconPaperclip,
   IconPhoto,
   IconPlus,
@@ -23,6 +25,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import {
   buildConversationGallery,
@@ -212,6 +215,13 @@ export const ConversaGroupsView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<GroupStatusTabFilter>("open");
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
+
+  // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
+  const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
+
+  const toggleFichaPanel = () => {
+    setIsFichaOpen((prev) => !prev);
+  };
 
   // Create group form
   const [showCreateGroup, setShowCreateGroup] = useState(false);
@@ -778,30 +788,38 @@ export const ConversaGroupsView: React.FC = () => {
                   <IconChevronLeft size={18} />
                 </button>
 
-                <ContactAvatar
-                  workspaceId={activeWorkspace.id}
-                  name={activeGroup.subject}
-                  seed={activeGroup.group_jid}
-                  avatarTarget={activeGroup.group_jid}
-                  size="md"
-                  shape="rounded"
-                />
+                <button
+                  type="button"
+                  onClick={() => setIsFichaOpen(true)}
+                  title="Clique para abrir a Ficha do Grupo"
+                  aria-label={`Abrir Ficha do grupo ${activeGroup.subject}`}
+                  className="flex items-center gap-2.5 min-w-0 text-left rounded-md py-1 pr-2 -ml-1 pl-1 hover:bg-muted/60 transition-colors cursor-pointer"
+                >
+                  <ContactAvatar
+                    workspaceId={activeWorkspace.id}
+                    name={activeGroup.subject}
+                    seed={activeGroup.group_jid}
+                    avatarTarget={activeGroup.group_jid}
+                    size="md"
+                    shape="rounded"
+                  />
 
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <IconBrandWhatsapp className="h-4 w-4 text-emerald-600 shrink-0" />
-                    <h2 className="text-sm font-semibold text-foreground truncate">
-                      {activeGroup.subject}
-                    </h2>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <IconBrandWhatsapp className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <h2 className="text-sm font-semibold text-foreground truncate">
+                        {activeGroup.subject}
+                      </h2>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      <span className="font-mono">{activeGroup.group_jid}</span> · Instância:{" "}
+                      <span className="font-medium text-foreground">
+                        {activeGroup.instance_name}
+                      </span>{" "}
+                      · {activeGroup.participant_count} participantes
+                    </p>
                   </div>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    <span className="font-mono">{activeGroup.group_jid}</span> · Instância:{" "}
-                    <span className="font-medium text-foreground">
-                      {activeGroup.instance_name}
-                    </span>{" "}
-                    · {activeGroup.participant_count} participantes
-                  </p>
-                </div>
+                </button>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
@@ -830,6 +848,27 @@ export const ConversaGroupsView: React.FC = () => {
                 >
                   <IconCheck className="mr-1 h-3.5 w-3.5" />
                   {!activeGroup.is_monitored ? "Reabrir" : "Arquivar"}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant={isFichaOpen ? "default" : "outline"}
+                  size="sm"
+                  onClick={toggleFichaPanel}
+                  title={
+                    isFichaOpen
+                      ? "Ocultar Ficha do Grupo"
+                      : "Mostrar Ficha do Grupo"
+                  }
+                  aria-label="Alternar painel da Ficha do Grupo"
+                  className="h-8 px-2.5 text-xs gap-1.5"
+                >
+                  {isFichaOpen ? (
+                    <IconLayoutSidebarRightCollapse size={15} />
+                  ) : (
+                    <IconLayoutSidebarRightExpand size={15} />
+                  )}
+                  <span className="hidden md:inline">Ficha</span>
                 </Button>
 
                 {activeWorkspace.role === "owner" && (
@@ -1194,6 +1233,111 @@ export const ConversaGroupsView: React.FC = () => {
           </>
         )}
       </section>
+
+      {/* =====================================================================
+          COLUNA 3 (PAINEL DIREITO RETRÁTIL): FICHA DO GRUPO (ESTILO WHATSAPP WEB)
+         ===================================================================== */}
+      {isFichaOpen && activeGroup && (
+        <aside
+          aria-label="Ficha do Grupo"
+          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,56px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
+        >
+          <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
+            <div className="flex items-center gap-2 min-w-0">
+              <IconUsersGroup className="h-4 w-4 text-primary shrink-0" />
+              <span className="text-xs font-bold tracking-tight text-foreground truncate">
+                Dados do Grupo
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={toggleFichaPanel}
+              title="Fechar painel da Ficha do Grupo"
+              aria-label="Fechar painel da Ficha do Grupo"
+              className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <IconX size={15} />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
+            {/* Hero Estilo WhatsApp Web: Avatar Grande Acima do Nome + Zoom Lightbox */}
+            <div className="flex flex-col items-center text-center pt-2 pb-4 border-b border-border/60">
+              <FichaAvatarHero
+                entityKey={activeGroup.id}
+                workspaceId={activeWorkspace.id}
+                name={activeGroup.subject}
+                seed={activeGroup.group_jid}
+                avatarTarget={activeGroup.group_jid}
+                subtitle={activeGroup.group_jid}
+                zoomLabel={`Ampliar foto do grupo ${activeGroup.subject}`}
+                staticLabel={`Avatar do grupo ${activeGroup.subject}`}
+                zoomTitle="Clique para ampliar a foto do grupo"
+                emptyTitle="Grupo sem foto de perfil disponível"
+              />
+
+              <h3 className="mt-3 text-base font-bold text-foreground leading-tight break-words max-w-full">
+                {activeGroup.subject}
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Grupo · {activeGroup.participant_count} participantes
+              </p>
+              <p className="mt-0.5 text-[11px] font-mono text-muted-foreground/80 break-all">
+                {activeGroup.group_jid}
+              </p>
+            </div>
+
+            {activeGroup.description && activeGroup.description.trim() && (
+              <div className="space-y-1.5 border-b border-border/60 pb-4">
+                <div className="text-xs font-semibold text-foreground">
+                  Descrição do Grupo
+                </div>
+                <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+                  {activeGroup.description}
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Instância WhatsApp:</span>
+                <span className="font-mono font-medium text-foreground truncate">
+                  {activeGroup.instance_name}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Mensagens sincronizadas:</span>
+                <span className="font-mono font-medium text-foreground">
+                  {messages.length}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Mídias, docs e links:</span>
+                <button
+                  type="button"
+                  onClick={() => setIsGalleryOpen(true)}
+                  className="font-mono font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  {gallery.totalCount} item(ns)
+                </button>
+              </div>
+              <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-foreground">Grupo monitorado</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Exibir na aba Abertos da sub-sidebar
+                  </div>
+                </div>
+                <Switch
+                  checked={activeGroup.is_monitored}
+                  onCheckedChange={() => handleToggleArchived(activeGroup)}
+                  aria-label="Monitorar grupo na sub-sidebar ativa"
+                />
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
 
       <StorageFilePickerModal
         open={pickerOpen}

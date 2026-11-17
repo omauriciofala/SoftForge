@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
@@ -275,5 +278,103 @@ func TestHistorySyncNoTruncationChronologicalLIDAndVideoRule(t *testing.T) {
 	}
 	if convs[3]["phone"] != "999888777666@lid" {
 		t.Fatalf("conversa LID sem PnJID deveria preservar identificador @lid, obteve %v", convs[3]["phone"])
+	}
+}
+
+func TestHandleGetAvatarFullAndFallback(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("MEDIA_ROOT_DIR", tmpDir)
+
+	avatarsDir := filepath.Join(tmpDir, "avatars")
+	if err := os.MkdirAll(avatarsDir, 0755); err != nil {
+		t.Fatalf("falha ao criar pasta avatars: %v", err)
+	}
+
+	gw := newTestGateway(t)
+	gw.upsertInstanceSession("inst-av", "559985383744:1@s.whatsapp.net")
+	mux := gw.buildMux()
+
+	previewBytes := []byte("PREVIEW_JPEG_" + strings.Repeat("P", 160))
+	fullBytes := []byte("FULLHD_JPEG_" + strings.Repeat("F", 220))
+	baseName := safeAvatarSegment("559985383744@s.whatsapp.net")
+
+	// 1. Apenas .jpg em disco e sessão desconectada: full=1 deve fazer fallback para .jpg
+	if err := os.WriteFile(filepath.Join(avatarsDir, baseName+".jpg"), previewBytes, 0644); err != nil {
+		t.Fatalf("erro ao gravar preview .jpg: %v", err)
+	}
+
+	reqFallback := httptest.NewRequest(
+		http.MethodGet,
+		"/api/sessions/inst-av/avatar?jid=559985383744@s.whatsapp.net&full=1",
+		nil,
+	)
+	recFallback := httptest.NewRecorder()
+	mux.ServeHTTP(recFallback, reqFallback)
+	if recFallback.Code != http.StatusOK {
+		t.Fatalf("esperado 200 no fallback de avatar full=1, obteve %d", recFallback.Code)
+	}
+	if string(recFallback.Body.Bytes()) != string(previewBytes) {
+		t.Fatalf("esperado conteúdo do preview no fallback offline, obteve %d bytes", recFallback.Body.Len())
+	}
+
+	// 2. Com .full.jpg em disco: full=1 prioriza .full.jpg enquanto sem full entrega .jpg
+	if err := os.WriteFile(filepath.Join(avatarsDir, baseName+".full.jpg"), fullBytes, 0644); err != nil {
+		t.Fatalf("erro ao gravar .full.jpg: %v", err)
+	}
+
+	reqFull := httptest.NewRequest(
+		http.MethodGet,
+		"/api/sessions/inst-av/avatar?jid=559985383744&full=1",
+		nil,
+	)
+	recFull := httptest.NewRecorder()
+	mux.ServeHTTP(recFull, reqFull)
+	if recFull.Code != http.StatusOK || string(recFull.Body.Bytes()) != string(fullBytes) {
+		t.Fatalf("esperado 200 com .full.jpg em full=1, code=%d len=%d", recFull.Code, recFull.Body.Len())
+	}
+
+	reqThumb := httptest.NewRequest(
+		http.MethodGet,
+		"/api/sessions/inst-av/avatar?jid=559985383744",
+		nil,
+	)
+	recThumb := httptest.NewRecorder()
+	mux.ServeHTTP(recThumb, reqThumb)
+	if recThumb.Code != http.StatusOK || string(recThumb.Body.Bytes()) != string(previewBytes) {
+		t.Fatalf("esperado 200 com .jpg padrão sem full=1, code=%d len=%d", recThumb.Code, recThumb.Body.Len())
+	}
+
+	// 3. JID @lid sem telefone mapeado deve resolver como @lid (não @s.whatsapp.net)
+	lidBytes := []byte("LID_AVATAR_" + strings.Repeat("L", 160))
+	lidBase := safeAvatarSegment("999888777666@lid")
+	if err := os.WriteFile(filepath.Join(avatarsDir, lidBase+".jpg"), lidBytes, 0644); err != nil {
+		t.Fatalf("erro ao gravar avatar @lid: %v", err)
+	}
+	_, _, lidJIDs := gw.resolveAvatarCandidates("999888777666@lid")
+	if len(lidJIDs) != 1 || lidJIDs[0].Server != types.HiddenUserServer {
+		t.Fatalf("esperado JID @lid preservado em HiddenUserServer, obteve %+v", lidJIDs)
+	}
+	reqLID := httptest.NewRequest(
+		http.MethodGet,
+		"/api/sessions/inst-av/avatar?jid=999888777666@lid&full=1",
+		nil,
+	)
+	recLID := httptest.NewRecorder()
+	mux.ServeHTTP(recLID, reqLID)
+	if recLID.Code != http.StatusOK || string(recLID.Body.Bytes()) != string(lidBytes) {
+		t.Fatalf("esperado 200 no fallback de avatar @lid, code=%d", recLID.Code)
+	}
+
+	// 4. downloadProfilePictureBytes rejeita HTTP != 200 (evita envenenar cache com HTML 403/404)
+	srv403 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(strings.Repeat("Error 403 Forbidden from CDN ", 10)))
+	}))
+	defer srv403.Close()
+	if _, ok := downloadProfilePictureBytes(context.Background(), srv403.URL); ok {
+		t.Fatal("esperado rejeição de download quando CDN retorna HTTP 403")
+	}
+	if safeAvatarSegment("..") != "unknown" || safeAvatarSegment(".") != "unknown" {
+		t.Fatal("safeAvatarSegment deve bloquear '.' e '..'")
 	}
 }
