@@ -33,6 +33,21 @@ class WhatsAppInstance(Base):
     api_key_prefix: Mapped[str | None] = mapped_column(String(24), index=True, nullable=True)
     api_key_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
     api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enable_conversa: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+    )
+    enable_external_api: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+    )
+    enable_agentic: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
@@ -209,6 +224,9 @@ class WhatsAppMessage(Base):
     media_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     media_mimetype: Mapped[str | None] = mapped_column(String(100), nullable=True)
     media_size_bytes: Mapped[int | None] = mapped_column(nullable=True)
+    raw_media_info: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     caption: Mapped[str | None] = mapped_column(Text, nullable=True)
     quoted_message_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     quoted_text: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -67,6 +67,7 @@ export interface StoredFileItem {
   tags: string[];
   linked_persons?: StorageFilePersonLinkItem[];
   module_links?: StorageFileModuleLinkItem[];
+  is_protected_vault?: boolean;
   metadata_json: Record<string, unknown>;
   checksum_sha256?: string | null;
   width?: number | null;

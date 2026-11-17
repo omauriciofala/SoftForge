@@ -563,9 +563,14 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
     ],
     relatedLinks: [
       {
-        title: "Canais & Modelos HSM (24h)",
-        description: "Gerenciar conexão WhatsApp e templates aprovados.",
-        href: "/crm/wpp",
+        title: "Canais & Motor WhatsApp API",
+        description: "Gerenciar instâncias OmniChannel, 3 objetivos, API Hub e templates HSM.",
+        href: "/canais/whatsapp",
+      },
+      {
+        title: "Acervo de Mídias (Arquivos)",
+        description: "Repositório único deduplicado (ARQ-XXXX) e anexos de módulos.",
+        href: "/arq/modulos",
       },
       {
         title: "Contatos Omnichannel",
@@ -583,9 +588,9 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
     sliceIds: ["conversa_groups"],
     relatedLinks: [
       {
-        title: "Instâncias de WhatsApp",
-        description: "Sincronizar grupos (@g.us) e verificar QR Code.",
-        href: "/crm/wpp/instancias",
+        title: "Canais & Instâncias de WhatsApp",
+        description: "Sincronizar grupos (@g.us), objetivos do motor e verificar QR Code.",
+        href: "/canais/whatsapp",
       },
       {
         title: "Caixa de Entrada 1:1",

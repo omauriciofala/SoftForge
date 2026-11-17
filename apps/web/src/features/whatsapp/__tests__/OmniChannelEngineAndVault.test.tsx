@@ -1,0 +1,212 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { writeSessionAppTabs } from "@/core/router";
+import {
+  getFeatureBasePath,
+  getRegisteredFeatures,
+  resolveFeatureBySlug,
+} from "@/features/registry";
+import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { WhatsAppInstancesTab } from "@/features/whatsapp/components/WhatsAppInstancesTab";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+let currentMockRole: "owner" | "member" = "member";
+const mockNavigate = vi.fn();
+
+vi.mock("@/features/workspaces/WorkspaceContext", () => ({
+  useWorkspaces: () => ({
+    activeWorkspace: {
+      id: "ws-omni-1",
+      name: "Workspace OmniChannel",
+      slug: "ws-omni",
+      owner_id: "u-owner",
+      role: currentMockRole,
+      created_at: "2026-11-17T00:00:00Z",
+    },
+    workspaces: [],
+  }),
+}));
+
+vi.mock("@/core/router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/core/router")>();
+  return {
+    ...actual,
+    useRouter: () => ({
+      pathname: "/canais/whatsapp",
+      search: "",
+      hash: "",
+      segments: ["canais", "whatsapp"],
+      navigate: mockNavigate,
+    }),
+  };
+});
+
+describe("ADR-0010: Motor OmniChannel WhatsApp (/canais), 3 Objetivos e Acervo Protegido", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockNavigate.mockReset();
+    currentMockRole = "member";
+  });
+
+  it("eleva Canais para /canais no Core mantendo alias /crm/wpp e migração de abas de sessão", () => {
+    const features = getRegisteredFeatures();
+    const canais = resolveFeatureBySlug("canais", features, "core");
+    const legacyWpp = resolveFeatureBySlug("wpp", features);
+
+    expect(canais).toBeDefined();
+    expect(canais?.appId).toBe("core");
+    expect(canais?.slug).toBe("canais");
+    expect(getFeatureBasePath(canais!)).toBe("/canais");
+    expect(legacyWpp?.id).toBe("whatsapp");
+
+    const normalized = writeSessionAppTabs(
+      [
+        { app_id: "conversa", last_path: "/crm/wpp/whatsapp" },
+        { app_id: "core", last_path: "/crm/wpp/whatsapp" },
+      ],
+      false
+    );
+    expect(normalized).toEqual([
+      { app_id: "conversa", last_path: "/crm/inbox" },
+      { app_id: "core", last_path: "/canais/whatsapp" },
+    ]);
+  });
+
+  it("exibe os 3 objetivos por instância (Acervo sempre ativo) e dispara PATCH ao alternar flags", async () => {
+    const user = userEvent.setup();
+    const onRefresh = vi.fn();
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({ data: {} });
+
+    render(
+      <WhatsAppInstancesTab
+        workspaceId="ws-omni-1"
+        loading={false}
+        onRefresh={onRefresh}
+        onConnect={vi.fn()}
+        onOpenChat={vi.fn()}
+        onOpenApiHub={vi.fn()}
+        instances={[
+          {
+            id: "inst-vault-only",
+            workspace_id: "ws-omni-1",
+            name: "Coletor Campo RDO",
+            phone_number: "559985383744",
+            status: "connected",
+            qr_code: null,
+            api_key_prefix: "wpp_live_abcd",
+            webhooks_count: 2,
+            enable_storage_vault: true,
+            enable_conversa: false,
+            enable_external_api: true,
+            enable_agentic: false,
+            is_active: true,
+            created_at: "2026-11-17T12:00:00Z",
+            updated_at: "2026-11-17T12:00:00Z",
+          },
+        ]}
+      />
+    );
+
+    const vaultSwitch = screen.getByRole("switch", {
+      name: /Acervo Único sempre ativo em Coletor Campo RDO/i,
+    });
+    expect(vaultSwitch).toBeDisabled();
+    expect(vaultSwitch).toHaveAttribute("aria-checked", "true");
+
+    // Como enable_conversa=false, o atalho primário leva ao Acervo de Mídias (/arq/modulos)
+    expect(screen.getByRole("button", { name: /Acervo de Mídias/i })).toBeInTheDocument();
+
+    const agenticSwitch = screen.getByRole("switch", {
+      name: /Agêntico pelo WhatsApp em Coletor Campo RDO/i,
+    });
+    await user.click(agenticSwitch);
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-omni-1/whatsapp/instances/inst-vault-only",
+        { enable_agentic: true }
+      );
+      expect(onRefresh).toHaveBeenCalled();
+    });
+  });
+
+  it("exibe Trava de Acervo Protegido para operadores comuns e permite vínculo OmniChannel Zero-Cópia", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: { persons: [] } });
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        id: "file-1",
+        code: "0042",
+        uploaded_by_user_id: "u-owner",
+        scope: "module",
+        filename: "foto_obra.jpg",
+        content_type: "image/jpeg",
+        file_size_bytes: 4096,
+        storage_backend: "local",
+        is_public: false,
+        tags: [],
+        is_protected_vault: true,
+        module_links: [
+          {
+            id: "ml-1",
+            file_id: "file-1",
+            module_key: "tickets",
+            module_label: "Tickets",
+            context_group: "chamados",
+            context_group_label: "Chamados",
+            context_id: "TKT-900",
+            context_label: "Vazamento Hidráulico",
+            target_route: "/tkt/chamados",
+          },
+        ],
+        metadata_json: {},
+        download_url: "/api/v1/workspaces/ws-omni-1/storage/files/file-1/download",
+        created_at: "2026-11-17T12:00:00Z",
+      },
+    });
+
+    render(
+      <AttachmentModal
+        open={true}
+        onClose={vi.fn()}
+        workspaceId="ws-omni-1"
+        initialFile={{
+          id: "file-1",
+          code: "0042",
+          uploaded_by_user_id: "u-owner",
+          scope: "module",
+          filename: "foto_obra.jpg",
+          content_type: "image/jpeg",
+          file_size_bytes: 4096,
+          storage_backend: "local",
+          is_public: false,
+          tags: [],
+          is_protected_vault: true,
+          module_links: [],
+          metadata_json: {},
+          download_url: "/api/v1/workspaces/ws-omni-1/storage/files/file-1/download",
+          created_at: "2026-11-17T12:00:00Z",
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Acervo Protegido OmniChannel/i)).toBeInTheDocument();
+    const protectedBtn = screen.getByRole("button", { name: /Protegido/i });
+    expect(protectedBtn).toBeDisabled();
+
+    const idInput = screen.getByPlaceholderText(/Código\/ID/i);
+    await user.type(idInput, "TKT-900");
+    await user.click(screen.getByRole("button", { name: /^Vincular$/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-omni-1/storage/files/file-1/module-links",
+        expect.objectContaining({
+          context_id: "TKT-900",
+        })
+      );
+      expect(screen.getByText(/Vazamento Hidráulico/i)).toBeInTheDocument();
+    });
+  });
+});

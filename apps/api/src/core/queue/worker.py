@@ -13,6 +13,8 @@ from src.core.queue.tasks import (
     process_subscription_renewal,
     record_audit_log_task,
     record_system_incident_task,
+    rescue_pending_whatsapp_media_sweep,
+    rescue_whatsapp_pending_media_task,
     send_transactional_email,
 )
 
@@ -37,11 +39,14 @@ class WorkerSettings:
         record_system_incident_task,
         dispatch_webhook_task,
         dispatch_whatsapp_instance_webhook_task,
+        rescue_whatsapp_pending_media_task,
+        rescue_pending_whatsapp_media_sweep,
     ]
 
-    # Tarefa cron diária às 03:00 UTC para limpeza de tokens revogados
+    # Tarefa cron diária às 03:00 UTC + sweep a cada 15 min de mídias pendentes do WhatsApp
     cron_jobs = [
         cron(cleanup_revoked_tokens, hour=3, minute=0),
+        cron(rescue_pending_whatsapp_media_sweep, minute={0, 15, 30, 45}),
     ]
 
     redis_settings = RedisSettings.from_dsn(settings.REDIS_URL)

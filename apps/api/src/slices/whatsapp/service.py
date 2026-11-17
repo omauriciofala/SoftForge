@@ -56,6 +56,9 @@ async def create_instance(
         api_key_prefix=key_prefix,
         api_key_hash=key_hash,
         api_key_encrypted=key_encrypted,
+        enable_conversa=req.enable_conversa,
+        enable_external_api=req.enable_external_api,
+        enable_agentic=req.enable_agentic,
         is_active=True,
     )
     session.add(instance)
@@ -201,12 +204,18 @@ async def update_instance(
     instance_id: uuid.UUID,
     req: WhatsAppInstanceUpdate,
 ) -> WhatsAppInstance:
-    """Atualiza as propriedades da instância."""
+    """Atualiza as propriedades e objetivos da instância."""
     instance = await get_instance(session, workspace_id, instance_id)
     if req.name is not None:
         instance.name = req.name
     if req.is_active is not None:
         instance.is_active = req.is_active
+    if req.enable_conversa is not None:
+        instance.enable_conversa = req.enable_conversa
+    if req.enable_external_api is not None:
+        instance.enable_external_api = req.enable_external_api
+    if req.enable_agentic is not None:
+        instance.enable_agentic = req.enable_agentic
     await session.flush()
     return instance
 
@@ -916,6 +925,17 @@ async def send_media_message(
         if stored_file_code_out:
             extra_sf["stored_file_code"] = stored_file_code_out
             extra_sf["hub_media_url"] = f"/api/wa/data/media/{stored_file_code_out}"
+            try:
+                from src.slices.storage.service import get_stored_file
+                from src.slices.whatsapp.media_repository import build_hub_media_descriptor
+
+                if stored_file_id_out:
+                    sf_out_obj = await get_stored_file(session, uuid.UUID(stored_file_id_out))
+                    desc_out = build_hub_media_descriptor(sf_out_obj)
+                    extra_sf["media"] = desc_out
+                    extra_sf["signed_media_url"] = desc_out.get("signed_url")
+            except Exception:
+                pass
         await fanout_instance_event(
             session=session,
             instance=instance,
@@ -1521,29 +1541,32 @@ async def sync_instance_data(
                     instance.status = "connected"
                     session.add(instance)
                 gw_data = resp.json()
+                conversa_enabled = bool(getattr(instance, "enable_conversa", True))
                 for c_item in gw_data.get("contacts") or []:
                     c_phone = str(c_item.get("phone") or "").strip()
                     c_name = str(c_item.get("contact_name") or "").strip()
                     if c_phone:
-                        await _bridge_contact_to_conversa(
-                            session, workspace_id, c_phone, c_name
-                        )
+                        if conversa_enabled:
+                            await _bridge_contact_to_conversa(
+                                session, workspace_id, c_phone, c_name
+                            )
                         gateway_contacts += 1
                 for grp_item in gw_data.get("groups") or []:
                     g_jid = str(grp_item.get("group_jid") or "").strip()
                     if g_jid:
-                        await _bridge_group_to_conversa(
-                            session=session,
-                            workspace_id=workspace_id,
-                            instance_name=instance.name,
-                            group_jid=g_jid,
-                            subject=str(grp_item.get("subject") or g_jid),
-                            description=grp_item.get("description"),
-                            participant_count=int(grp_item.get("participant_count") or 0),
-                            messages=[],
-                            increment_unread=False,
-                            instance_id=instance.id,
-                        )
+                        if conversa_enabled:
+                            await _bridge_group_to_conversa(
+                                session=session,
+                                workspace_id=workspace_id,
+                                instance_name=instance.name,
+                                group_jid=g_jid,
+                                subject=str(grp_item.get("subject") or g_jid),
+                                description=grp_item.get("description"),
+                                participant_count=int(grp_item.get("participant_count") or 0),
+                                messages=[],
+                                increment_unread=False,
+                                instance_id=instance.id,
+                            )
                         gateway_groups += 1
                 if gateway_groups == 0 and gw_data.get("groups_count"):
                     gateway_groups = int(gw_data.get("groups_count", 0))
@@ -1569,6 +1592,7 @@ async def sync_instance_data(
 
     backfilled_messages = 0
     history_anchors: list[dict[str, Any]] = []
+    conversa_enabled_sync = bool(getattr(instance, "enable_conversa", True))
 
     for conv in existing_convs:
         raw_phone = str(conv.contact_phone or "").strip()
@@ -1578,7 +1602,7 @@ async def sync_instance_data(
         )
         group_jid_val = raw_phone if raw_phone.lower().endswith("@g.us") else f"{clean_num}@g.us"
 
-        if not is_group_id:
+        if not is_group_id and conversa_enabled_sync:
             await _bridge_contact_to_conversa(
                 session, workspace_id, conv.contact_phone, conv.contact_name
             )
@@ -1631,6 +1655,9 @@ async def sync_instance_data(
                 session.add(w_msg)
 
             ext_key = (w_msg.external_id or "").strip() or f"wamsg_{w_msg.id}"
+
+            if not conversa_enabled_sync:
+                continue
 
             if is_group_id:
                 grp_item_dict: dict[str, Any] = {
@@ -1895,6 +1922,7 @@ async def handle_webhook_event(
         else:
             content = caption or raw_content or ""
 
+        raw_media_dict = _extract_valid_raw_media_info(data.get("raw_media_info"))
         direction = "outbound" if is_from_me else "inbound"
         msg = WhatsAppMessage(
             workspace_id=instance.workspace_id,
@@ -1910,6 +1938,7 @@ async def handle_webhook_event(
             media_filename=media_filename,
             media_mimetype=data.get("media_mimetype"),
             media_size_bytes=data.get("media_size_bytes"),
+            raw_media_info=raw_media_dict,
             caption=caption,
             quoted_message_id=quoted_id,
             quoted_text=quoted_txt,
@@ -1920,30 +1949,31 @@ async def handle_webhook_event(
         session.add(msg)
         conv.updated_at = datetime.now(UTC)
 
-        # Sincroniza automaticamente com Caixa de Entrada e Contatos do App Conversa (quando instalado)
+        # Objetivo 1: Sincroniza com Conversa (Inbox/Contatos) quando habilitado na instância
         resolved_storage_urls: list[str] = []
-        await _bridge_direct_message_to_conversa(
-            session=session,
-            workspace_id=instance.workspace_id,
-            phone=clean_phone,
-            contact_name=contact_name,
-            content=content,
-            media_type=media_type,
-            media_url=media_url,
-            media_mimetype=data.get("media_mimetype"),
-            media_filename=media_filename,
-            is_from_me=is_from_me,
-            external_id=ext_msg_id,
-            msg_time=_parse_iso_timestamp(data.get("timestamp")),
-            increment_unread=not is_from_me,
-            instance_id=instance.id,
-            resolved_url_out=resolved_storage_urls,
-        )
+        if getattr(instance, "enable_conversa", True):
+            await _bridge_direct_message_to_conversa(
+                session=session,
+                workspace_id=instance.workspace_id,
+                phone=clean_phone,
+                contact_name=contact_name,
+                content=content,
+                media_type=media_type,
+                media_url=media_url,
+                media_mimetype=data.get("media_mimetype"),
+                media_filename=media_filename,
+                is_from_me=is_from_me,
+                external_id=ext_msg_id,
+                msg_time=_parse_iso_timestamp(data.get("timestamp")),
+                increment_unread=not is_from_me,
+                instance_id=instance.id,
+                resolved_url_out=resolved_storage_urls,
+            )
         if resolved_storage_urls and msg.media_url != resolved_storage_urls[0]:
             msg.media_url = resolved_storage_urls[0]
             session.add(msg)
         elif media_type != "text" and media_url and not media_url.startswith("/api/v1/storage/files/"):
-            # Fallback para projetos sem a fatia `conversa`: arquiva diretamente em `stored_files` (ADR-0008)
+            # Objetivo 2 (Invariante): Sempre arquiva no Repositório Único de Arquivos (ARQ-XXXX)
             try:
                 from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
 
@@ -1958,7 +1988,7 @@ async def handle_webhook_event(
                     context_group="direct",
                     context_id=str(conv.id),
                     context_label=contact_name or clean_phone,
-                    target_route="/crm/wpp",
+                    target_route="/canais/whatsapp",
                     external_ref=ext_msg_id,
                     sender_name="WhatsApp" if is_from_me else (contact_name or clean_phone),
                     caption=caption,
@@ -1969,7 +1999,11 @@ async def handle_webhook_event(
                     msg.media_url = direct_dl_url
                     session.add(msg)
             except Exception as exc:
-                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no fallback direto: {exc}")
+                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no arquivamento direto: {exc}")
+
+        if (msg.media_url or "").startswith("/api/v1/storage/files/"):
+            msg.raw_media_info = None
+            session.add(msg)
 
         await session.flush()
 
@@ -1979,21 +2013,12 @@ async def handle_webhook_event(
             "conversation_code": conv.code,
             "media_download_url": msg.media_url,
         }
-        try:
-            from src.slices.storage.service import format_file_code, get_stored_file
-            from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
-
-            sf_fid = extract_stored_file_id_from_url(msg.media_url)
-            if sf_fid:
-                sf_obj = await get_stored_file(session, sf_fid)
-                sf_code = format_file_code(sf_obj)
-                extra_sf["stored_file_id"] = str(sf_obj.id)
-                extra_sf["stored_file_code"] = sf_code
-                extra_sf["hub_media_url"] = f"/api/wa/data/media/{sf_code}"
-        except Exception:
-            pass
+        await _enrich_extra_sf_with_media(session, msg.media_url, extra_sf)
+        _dispatch_agentic_channel_hook(instance, event_type, data, extra_sf)
 
         await fanout_instance_event(session, instance, event_type, data, extra_softforge=extra_sf)
+        if msg.raw_media_info:
+            await _enqueue_pending_media_rescue_jobs(session, [msg.id])
         return {
             "status": "processed",
             "event": event_type,
@@ -2008,6 +2033,7 @@ async def handle_webhook_event(
         media_url = _normalize_gateway_media_url(instance.id, data.get("media_url"))
         is_from_me = bool(data.get("is_from_me", False))
         ext_msg_id = str(data.get("message_id") or "").strip() or None
+        raw_grp_media_dict = _extract_valid_raw_media_info(data.get("raw_media_info"))
 
         msg_item = {
             "message_id": ext_msg_id,
@@ -2022,16 +2048,18 @@ async def handle_webhook_event(
             "sender_name": data.get("sender_name"),
             "timestamp": data.get("timestamp"),
         }
-        await _bridge_group_to_conversa(
-            session=session,
-            workspace_id=instance.workspace_id,
-            instance_name=instance.name,
-            group_jid=group_jid,
-            subject=group_name,
-            participant_count=participant_count,
-            messages=[msg_item],
-            increment_unread=not is_from_me,
-        )
+        if getattr(instance, "enable_conversa", True):
+            await _bridge_group_to_conversa(
+                session=session,
+                workspace_id=instance.workspace_id,
+                instance_name=instance.name,
+                group_jid=group_jid,
+                subject=group_name,
+                participant_count=participant_count,
+                messages=[msg_item],
+                increment_unread=not is_from_me,
+                instance_id=instance.id,
+            )
 
         resolved_grp_url = str(msg_item.get("resolved_media_url") or "").strip() or media_url
         grp_media_type = str(data.get("media_type") or "text").strip().lower() or "text"
@@ -2054,7 +2082,7 @@ async def handle_webhook_event(
                     context_group="groups",
                     context_id=group_jid or str(instance.id),
                     context_label=group_name,
-                    target_route="/crm/wpp",
+                    target_route="/canais/whatsapp",
                     external_ref=ext_msg_id,
                     sender_name=str(data.get("sender_name") or "Participante"),
                     occurred_at=_parse_iso_timestamp(data.get("timestamp")),
@@ -2063,12 +2091,14 @@ async def handle_webhook_event(
                 if direct_grp_dl:
                     resolved_grp_url = direct_grp_dl
             except Exception as exc:
-                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no fallback de grupo: {exc}")
+                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no arquivamento de grupo: {exc}")
 
+        pending_grp_msg_id: uuid.UUID | None = None
         if group_jid:
             g_conv = await get_or_create_conversation(
                 session, instance.workspace_id, instance.id, group_jid, group_name
             )
+            is_grp_archived = bool(resolved_grp_url and resolved_grp_url.startswith("/api/v1/storage/files/"))
             g_msg = WhatsAppMessage(
                 workspace_id=instance.workspace_id,
                 instance_id=instance.id,
@@ -2082,6 +2112,8 @@ async def handle_webhook_event(
                 media_url=resolved_grp_url,
                 media_filename=data.get("media_filename"),
                 media_mimetype=data.get("media_mimetype"),
+                media_size_bytes=data.get("media_size_bytes"),
+                raw_media_info=None if is_grp_archived else raw_grp_media_dict,
                 quoted_message_id=str(data.get("quoted_message_id") or "").strip() or None,
                 quoted_text=str(data.get("quoted_text") or "").strip() or None,
                 mentioned_jids=[str(m).strip() for m in (data.get("mentioned_jids") or []) if str(m).strip()],
@@ -2089,27 +2121,19 @@ async def handle_webhook_event(
             )
             session.add(g_msg)
             g_conv.updated_at = datetime.now(UTC)
-
-        await session.flush()
+            await session.flush()
+            if g_msg.raw_media_info:
+                pending_grp_msg_id = g_msg.id
+        else:
+            await session.flush()
 
         grp_extra_sf: dict[str, Any] = {
             "group_jid": group_jid,
             "external_id": ext_msg_id,
             "media_download_url": resolved_grp_url,
         }
-        try:
-            from src.slices.storage.service import format_file_code, get_stored_file
-            from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
-
-            grp_fid = extract_stored_file_id_from_url(resolved_grp_url)
-            if grp_fid:
-                grp_sf_obj = await get_stored_file(session, grp_fid)
-                grp_sf_code = format_file_code(grp_sf_obj)
-                grp_extra_sf["stored_file_id"] = str(grp_sf_obj.id)
-                grp_extra_sf["stored_file_code"] = grp_sf_code
-                grp_extra_sf["hub_media_url"] = f"/api/wa/data/media/{grp_sf_code}"
-        except Exception:
-            pass
+        await _enrich_extra_sf_with_media(session, resolved_grp_url, grp_extra_sf)
+        _dispatch_agentic_channel_hook(instance, event_type, data, grp_extra_sf)
 
         await fanout_instance_event(
             session,
@@ -2118,6 +2142,8 @@ async def handle_webhook_event(
             data,
             extra_softforge=grp_extra_sf,
         )
+        if pending_grp_msg_id is not None:
+            await _enqueue_pending_media_rescue_jobs(session, [pending_grp_msg_id])
         return {"status": "processed", "event": event_type, "group_jid": group_jid}
 
     elif event_type == "whatsapp.message.receipt":
@@ -2232,19 +2258,22 @@ async def handle_webhook_event(
         contacts_list = data.get("contacts") or []
         conversations_list = data.get("conversations") or []
         groups_list = data.get("groups") or []
+        conversa_enabled_hist = bool(getattr(instance, "enable_conversa", True))
 
         synced_contacts = 0
         synced_convs = 0
         synced_groups = 0
         synced_messages = 0
+        pending_rescue_ids: list[uuid.UUID] = []
 
         for c_item in contacts_list:
             c_phone = str(c_item.get("phone") or "").strip()
             c_name = str(c_item.get("contact_name") or "").strip()
             if c_phone:
-                await _bridge_contact_to_conversa(
-                    session, instance.workspace_id, c_phone, c_name
-                )
+                if conversa_enabled_hist:
+                    await _bridge_contact_to_conversa(
+                        session, instance.workspace_id, c_phone, c_name
+                    )
                 synced_contacts += 1
 
         for conv_item in conversations_list:
@@ -2253,9 +2282,10 @@ async def handle_webhook_event(
             if not c_phone:
                 continue
 
-            await _bridge_contact_to_conversa(
-                session, instance.workspace_id, c_phone, conv_contact_name
-            )
+            if conversa_enabled_hist:
+                await _bridge_contact_to_conversa(
+                    session, instance.workspace_id, c_phone, conv_contact_name
+                )
             wa_conv = await get_or_create_conversation(
                 session, instance.workspace_id, instance.id, c_phone, conv_contact_name
             )
@@ -2274,11 +2304,14 @@ async def handle_webhook_event(
             }
             seen_batch_ext: set[str] = set()
 
-            conversa_installed = True
-            try:
-                import src.slices.conversa.models  # noqa: F401
-            except ImportError:
-                conversa_installed = False
+            conversa_installed = False
+            if conversa_enabled_hist:
+                try:
+                    import src.slices.conversa.models  # noqa: F401
+
+                    conversa_installed = True
+                except ImportError:
+                    conversa_installed = False
 
             for m_item in conv_item.get("messages") or []:
                 ext_id = str(m_item.get("message_id") or "").strip() or None
@@ -2292,6 +2325,7 @@ async def handle_webhook_event(
                 raw_m_url = _normalize_gateway_media_url(instance.id, m_item.get("media_url"))
                 m_filename = m_item.get("media_filename")
                 m_mime = m_item.get("media_mimetype")
+                raw_hist_media = _extract_valid_raw_media_info(m_item.get("raw_media_info"))
 
                 hist_resolved_urls: list[str] = []
                 if conversa_installed:
@@ -2316,8 +2350,7 @@ async def handle_webhook_event(
 
                 final_m_url = hist_resolved_urls[0] if hist_resolved_urls else raw_m_url
                 if (
-                    not conversa_installed
-                    and m_type != "text"
+                    m_type != "text"
                     and final_m_url
                     and not final_m_url.startswith("/api/v1/storage/files/")
                 ):
@@ -2337,7 +2370,7 @@ async def handle_webhook_event(
                             context_group="direct",
                             context_id=str(wa_conv.id),
                             context_label=conv_contact_name or clean_c_phone,
-                            target_route="/crm/wpp",
+                            target_route="/canais/whatsapp",
                             external_ref=ext_id,
                             sender_name="WhatsApp" if is_from_me else (conv_contact_name or clean_c_phone),
                             caption=m_content if m_type != "text" and m_content else None,
@@ -2351,10 +2384,22 @@ async def handle_webhook_event(
                             f"[WhatsApp->Storage] Falha não-bloqueante no HistorySync 1:1: {exc}"
                         )
 
+                is_archived_1to1 = bool(final_m_url and final_m_url.startswith("/api/v1/storage/files/"))
+
                 if ext_id and ext_id in existing_wa_by_ext:
                     prev_wa = existing_wa_by_ext[ext_id]
+                    mutated_prev = False
                     if final_m_url and prev_wa.media_url != final_m_url:
                         prev_wa.media_url = final_m_url
+                        mutated_prev = True
+                    if is_archived_1to1 and prev_wa.raw_media_info is not None:
+                        prev_wa.raw_media_info = None
+                        mutated_prev = True
+                    elif not is_archived_1to1 and raw_hist_media and not prev_wa.raw_media_info:
+                        prev_wa.raw_media_info = raw_hist_media
+                        pending_rescue_ids.append(prev_wa.id)
+                        mutated_prev = True
+                    if mutated_prev:
                         session.add(prev_wa)
                     seen_batch_ext.add(ext_id)
                     continue
@@ -2383,6 +2428,7 @@ async def handle_webhook_event(
                     media_filename=m_filename,
                     media_mimetype=m_mime,
                     media_size_bytes=m_item.get("media_size_bytes"),
+                    raw_media_info=None if is_archived_1to1 else raw_hist_media,
                     caption=m_content if m_type != "text" and m_content else None,
                     quoted_message_id=str(m_item.get("quoted_message_id") or "").strip() or None,
                     quoted_text=str(m_item.get("quoted_text") or "").strip() or None,
@@ -2396,6 +2442,9 @@ async def handle_webhook_event(
                     updated_at=msg_ts,
                 )
                 session.add(wa_msg)
+                await session.flush()
+                if wa_msg.raw_media_info:
+                    pending_rescue_ids.append(wa_msg.id)
                 prev_conv_upd = wa_conv.updated_at
                 if prev_conv_upd and prev_conv_upd.tzinfo is None:
                     prev_conv_upd = prev_conv_upd.replace(tzinfo=UTC)
@@ -2411,18 +2460,19 @@ async def handle_webhook_event(
                 continue
             g_subject = str(grp_item.get("subject") or g_jid)
             g_msgs_list: list[dict[str, Any]] = list(grp_item.get("messages") or [])
-            await _bridge_group_to_conversa(
-                session=session,
-                workspace_id=instance.workspace_id,
-                instance_name=instance.name,
-                group_jid=g_jid,
-                subject=g_subject,
-                description=grp_item.get("description"),
-                participant_count=int(grp_item.get("participant_count") or 0),
-                messages=g_msgs_list,
-                increment_unread=False,
-                instance_id=instance.id,
-            )
+            if conversa_enabled_hist:
+                await _bridge_group_to_conversa(
+                    session=session,
+                    workspace_id=instance.workspace_id,
+                    instance_name=instance.name,
+                    group_jid=g_jid,
+                    subject=g_subject,
+                    description=grp_item.get("description"),
+                    participant_count=int(grp_item.get("participant_count") or 0),
+                    messages=g_msgs_list,
+                    increment_unread=False,
+                    instance_id=instance.id,
+                )
 
             g_conv = await get_or_create_conversation(
                 session, instance.workspace_id, instance.id, g_jid, g_subject
@@ -2446,17 +2496,64 @@ async def handle_webhook_event(
                 g_from_me = bool(gm_item.get("is_from_me", False))
                 g_mtype = str(gm_item.get("media_type") or "text").strip().lower() or "text"
                 g_content = str(gm_item.get("content") or "")
+                raw_ghist_media = _extract_valid_raw_media_info(gm_item.get("raw_media_info"))
                 g_final_url = (
                     str(gm_item.get("resolved_media_url") or "").strip()
                     or _normalize_gateway_media_url(instance.id, gm_item.get("media_url"))
                 )
-                if not g_content and g_mtype == "text" and not g_final_url:
+                if not g_content and g_mtype == "text" and not g_final_url and not raw_ghist_media:
                     continue
+
+                if (
+                    g_mtype != "text"
+                    and g_final_url
+                    and not g_final_url.startswith("/api/v1/storage/files/")
+                ):
+                    try:
+                        from src.slices.whatsapp.media_storage_bridge import (
+                            bridge_whatsapp_media_to_storage,
+                        )
+
+                        _, g_fb_dl, _ = await bridge_whatsapp_media_to_storage(
+                            session=session,
+                            workspace_id=instance.workspace_id,
+                            instance_id=instance.id,
+                            media_type=g_mtype,
+                            raw_media_url=gm_item.get("media_url") or g_final_url,
+                            media_filename=gm_item.get("media_filename"),
+                            media_mimetype=gm_item.get("media_mimetype"),
+                            context_group="groups",
+                            context_id=g_jid,
+                            context_label=g_subject,
+                            target_route="/canais/whatsapp",
+                            external_ref=g_ext_id,
+                            sender_name=str(gm_item.get("sender_name") or "Participante"),
+                            occurred_at=g_ts,
+                            contact_phone=str(gm_item.get("sender_phone") or "").strip() or None,
+                        )
+                        if g_fb_dl:
+                            g_final_url = g_fb_dl
+                    except Exception as exc:
+                        logger.warning(
+                            f"[WhatsApp->Storage] Falha não-bloqueante no HistorySync grupo: {exc}"
+                        )
+
+                is_archived_grp = bool(g_final_url and g_final_url.startswith("/api/v1/storage/files/"))
 
                 if g_ext_id and g_ext_id in existing_grp_by_ext:
                     prev_gwa = existing_grp_by_ext[g_ext_id]
+                    mut_g = False
                     if g_final_url and prev_gwa.media_url != g_final_url:
                         prev_gwa.media_url = g_final_url
+                        mut_g = True
+                    if is_archived_grp and prev_gwa.raw_media_info is not None:
+                        prev_gwa.raw_media_info = None
+                        mut_g = True
+                    elif not is_archived_grp and raw_ghist_media and not prev_gwa.raw_media_info:
+                        prev_gwa.raw_media_info = raw_ghist_media
+                        pending_rescue_ids.append(prev_gwa.id)
+                        mut_g = True
+                    if mut_g:
                         session.add(prev_gwa)
                     continue
                 if g_ext_id and g_ext_id in seen_grp_batch:
@@ -2480,6 +2577,7 @@ async def handle_webhook_event(
                     media_filename=gm_item.get("media_filename"),
                     media_mimetype=gm_item.get("media_mimetype"),
                     media_size_bytes=gm_item.get("media_size_bytes"),
+                    raw_media_info=None if is_archived_grp else raw_ghist_media,
                     quoted_message_id=str(gm_item.get("quoted_message_id") or "").strip() or None,
                     quoted_text=str(gm_item.get("quoted_text") or "").strip() or None,
                     mentioned_jids=[
@@ -2492,6 +2590,9 @@ async def handle_webhook_event(
                     updated_at=g_ts,
                 )
                 session.add(g_wa_msg)
+                await session.flush()
+                if g_wa_msg.raw_media_info:
+                    pending_rescue_ids.append(g_wa_msg.id)
                 prev_gc_upd = g_conv.updated_at
                 if prev_gc_upd and prev_gc_upd.tzinfo is None:
                     prev_gc_upd = prev_gc_upd.replace(tzinfo=UTC)
@@ -2503,6 +2604,8 @@ async def handle_webhook_event(
 
         await session.flush()
         await fanout_instance_event(session, instance, event_type, data)
+        if pending_rescue_ids:
+            await _enqueue_pending_media_rescue_jobs(session, pending_rescue_ids)
         return {
             "status": "processed",
             "event": event_type,
@@ -2510,7 +2613,284 @@ async def handle_webhook_event(
             "synced_conversations": synced_convs,
             "synced_groups": synced_groups,
             "synced_messages": synced_messages,
+            "queued_media_rescues": len(pending_rescue_ids),
         }
 
     return {"status": "unhandled_event", "event": event_type}
+
+
+def _extract_valid_raw_media_info(raw_val: Any) -> dict[str, Any] | None:
+    """Extrai dicionário válido de metadados criptografados E2E quando presentes."""
+    if not isinstance(raw_val, dict):
+        return None
+    d_path = str(raw_val.get("direct_path") or raw_val.get("directPath") or "").strip()
+    m_key = str(raw_val.get("media_key") or raw_val.get("mediaKey") or "").strip()
+    if not d_path or not m_key:
+        return None
+    return dict(raw_val)
+
+
+async def _enrich_extra_sf_with_media(
+    session: AsyncSession,
+    media_url: str | None,
+    extra_sf: dict[str, Any],
+) -> None:
+    """Anexa metadados completos `ARQ-XXXX` + URL temporária assinada HMAC ao envelope de webhook."""
+    if not media_url:
+        return
+    try:
+        from src.slices.storage.service import format_file_code, get_stored_file
+        from src.slices.whatsapp.media_repository import build_hub_media_descriptor
+        from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
+
+        sf_fid = extract_stored_file_id_from_url(media_url)
+        if sf_fid:
+            sf_obj = await get_stored_file(session, sf_fid)
+            sf_code = format_file_code(sf_obj)
+            desc = build_hub_media_descriptor(sf_obj)
+            extra_sf["stored_file_id"] = str(sf_obj.id)
+            extra_sf["stored_file_code"] = sf_code
+            extra_sf["hub_media_url"] = f"/api/wa/data/media/{sf_code}"
+            extra_sf["signed_media_url"] = desc.get("signed_url")
+            extra_sf["media"] = desc
+    except Exception:
+        pass
+
+
+def _dispatch_agentic_channel_hook(
+    instance: WhatsAppInstance,
+    event_type: str,
+    gateway_data: dict[str, Any],
+    extra_sf: dict[str, Any],
+) -> None:
+    """Seam estruturado para o Objetivo 3 (Canal Agêntico via WhatsApp — preparado para futura ativação)."""
+    if not getattr(instance, "enable_agentic", False):
+        return
+    logger.debug(
+        f"[WhatsApp->Agentic] Evento preparado para Canal Agêntico "
+        f"[instance={instance.id}, event={event_type}, arq={extra_sf.get('stored_file_code')}]"
+    )
+    _ = gateway_data
+
+
+async def _enqueue_pending_media_rescue_jobs(
+    session: AsyncSession,
+    message_ids: list[uuid.UUID],
+) -> None:
+    """Enfileira jobs assíncronos no Arq após commit (READ COMMITTED) para resgatar mídias pendentes."""
+    if not message_ids:
+        return
+    try:
+        from src.core.queue import get_queue
+        from src.core.queue.client import FakeQueueClient
+
+        queue = await get_queue()
+        if not isinstance(queue, FakeQueueClient):
+            await session.commit()
+        for mid in message_ids[:50]:
+            await queue.enqueue("rescue_whatsapp_pending_media_task", message_id=str(mid))
+    except Exception as exc:
+        logger.warning(f"[WhatsApp->Worker] Falha ao enfileirar resgate de mídia pendente: {exc}")
+
+
+async def rescue_pending_whatsapp_media_by_id(
+    session: AsyncSession,
+    message_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Descriptografa e arquiva em `stored_files` (`ARQ-XXXX`) uma mídia pendente de `WhatsAppMessage`."""
+    stmt = (
+        select(WhatsAppMessage)
+        .options(selectinload(WhatsAppMessage.instance), selectinload(WhatsAppMessage.conversation))
+        .where(WhatsAppMessage.id == message_id)
+    )
+    msg = (await session.execute(stmt)).scalar_one_or_none()
+    if msg is None:
+        return {"status": "not_found", "message_id": str(message_id)}
+
+    if (msg.media_url or "").startswith("/api/v1/storage/files/"):
+        if msg.raw_media_info is not None:
+            msg.raw_media_info = None
+            session.add(msg)
+            await session.commit()
+        return {"status": "already_archived", "message_id": str(message_id)}
+
+    raw_info = dict(msg.raw_media_info) if isinstance(msg.raw_media_info, dict) else None
+    if not raw_info:
+        return {"status": "no_raw_media_info", "message_id": str(message_id)}
+
+    direct_path = str(raw_info.get("direct_path") or raw_info.get("directPath") or "").strip()
+    media_key = str(raw_info.get("media_key") or raw_info.get("mediaKey") or "").strip()
+    if not direct_path or not media_key:
+        msg.raw_media_info = None
+        session.add(msg)
+        await session.commit()
+        return {"status": "missing_keys", "message_id": str(message_id)}
+
+    file_enc = str(raw_info.get("file_enc_sha256") or raw_info.get("fileEncSHA256") or "").strip()
+    file_sha = str(raw_info.get("file_sha256") or raw_info.get("fileSHA256") or "").strip()
+    raw_len = raw_info.get("file_length") or raw_info.get("fileLength") or 0
+    if isinstance(raw_len, dict):
+        raw_len = raw_len.get("low", 0)
+    try:
+        file_len = max(0, int(raw_len))
+    except (TypeError, ValueError):
+        file_len = 0
+
+    max_vault_bytes = max(settings.MAX_UPLOAD_SIZE_MB, 100) * 1024 * 1024
+    if file_len > max_vault_bytes:
+        msg.raw_media_info = None
+        session.add(msg)
+        await session.commit()
+        return {"status": "exceeds_vault_limit", "message_id": str(message_id)}
+
+    attempts = int(raw_info.get("_rescue_attempts") or 0) + 1
+    mime_hint = str(raw_info.get("mimetype") or msg.media_mimetype or "").strip()
+    fname_hint = str(raw_info.get("filename") or msg.media_filename or "").strip() or None
+    media_kind = (msg.media_type or "document").strip().lower()
+
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.post(
+            f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{msg.instance_id}/download-media",
+            json={
+                "direct_path": direct_path,
+                "media_key": media_key,
+                "file_enc_sha256": file_enc,
+                "file_sha256": file_sha,
+                "file_length": file_len,
+                "media_type": media_kind,
+                "mimetype": mime_hint,
+            },
+        )
+    if resp.status_code != 200:
+        if resp.status_code in (404, 410) or attempts >= 5:
+            msg.raw_media_info = None
+        else:
+            raw_info["_rescue_attempts"] = attempts
+            msg.raw_media_info = raw_info
+        session.add(msg)
+        await session.commit()
+        return {
+            "status": "gateway_error",
+            "http_status": resp.status_code,
+            "attempts": attempts,
+            "message_id": str(message_id),
+        }
+
+    gw_data = resp.json()
+    b64_out = str(gw_data.get("data_base64") or "")
+    mime_out = str(gw_data.get("mimetype") or mime_hint or "application/octet-stream")
+    if not b64_out:
+        return {"status": "empty_payload", "message_id": str(message_id)}
+
+    from src.slices.storage.service import format_file_code
+    from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+    is_group = (msg.to_phone or "").endswith("@g.us")
+    peer_phone = None if is_group else (msg.to_phone if msg.direction == "outbound" else msg.from_phone)
+    ctx_group = "groups" if is_group else "direct"
+    ctx_id = msg.to_phone if is_group else str(msg.conversation_id or msg.instance_id)
+    ctx_label = (
+        (msg.conversation.contact_name if msg.conversation else None)
+        or (msg.to_phone if is_group else (peer_phone or "WhatsApp"))
+    )
+
+    stored_f, dl_url, _ = await bridge_whatsapp_media_to_storage(
+        session=session,
+        workspace_id=msg.workspace_id,
+        instance_id=msg.instance_id,
+        media_type=media_kind,
+        media_data_b64=b64_out,
+        media_filename=fname_hint,
+        media_mimetype=mime_out,
+        context_group=ctx_group,
+        context_id=ctx_id,
+        context_label=ctx_label,
+        target_route="/canais/whatsapp",
+        external_ref=msg.external_id,
+        sender_name=ctx_label,
+        caption=msg.caption,
+        occurred_at=msg.created_at,
+        contact_phone=peer_phone,
+    )
+    if stored_f is None or not dl_url:
+        return {"status": "bridge_failed", "message_id": str(message_id)}
+
+    msg.media_url = dl_url
+    msg.media_mimetype = stored_f.content_type
+    msg.media_size_bytes = stored_f.file_size_bytes
+    msg.raw_media_info = None
+    session.add(msg)
+
+    # Propaga também para ConversaThreadMessage / ConversaWhatsAppGroupMessage caso existam
+    if msg.external_id:
+        try:
+            from src.slices.conversa.models import (
+                ConversaThreadMessage,
+                ConversaWhatsAppGroupMessage,
+            )
+
+            ct_rows = (
+                await session.execute(
+                    select(ConversaThreadMessage).where(
+                        ConversaThreadMessage.workspace_id == msg.workspace_id,
+                        ConversaThreadMessage.external_id == msg.external_id,
+                    )
+                )
+            ).scalars().all()
+            for ct_r in ct_rows:
+                ct_r.media_url = dl_url
+                session.add(ct_r)
+
+            cg_rows = (
+                await session.execute(
+                    select(ConversaWhatsAppGroupMessage).where(
+                        ConversaWhatsAppGroupMessage.workspace_id == msg.workspace_id,
+                        ConversaWhatsAppGroupMessage.external_id == msg.external_id,
+                    )
+                )
+            ).scalars().all()
+            for cg_r in cg_rows:
+                cg_r.media_url = dl_url
+                session.add(cg_r)
+        except ImportError:
+            pass
+
+    await session.commit()
+    return {
+        "status": "rescued",
+        "message_id": str(message_id),
+        "stored_file_code": format_file_code(stored_f),
+    }
+
+
+async def sweep_pending_whatsapp_media(
+    session: AsyncSession,
+    batch_limit: int = 20,
+) -> dict[str, Any]:
+    """Varredura periódica de mídias recentes do WhatsApp ainda com `raw_media_info` pendente."""
+    from datetime import timedelta
+
+    from sqlalchemy import String, cast
+
+    cutoff = datetime.now(UTC) - timedelta(days=14)
+    stmt = (
+        select(WhatsAppMessage.id)
+        .where(
+            WhatsAppMessage.raw_media_info.is_not(None),
+            cast(WhatsAppMessage.raw_media_info, String) != "null",
+            WhatsAppMessage.created_at >= cutoff,
+        )
+        .order_by(WhatsAppMessage.created_at.desc())
+        .limit(batch_limit)
+    )
+    pending_ids = list((await session.execute(stmt)).scalars().all())
+    rescued = 0
+    for mid in pending_ids:
+        try:
+            res = await rescue_pending_whatsapp_media_by_id(session, mid)
+            if res.get("status") in ("rescued", "already_archived"):
+                rescued += 1
+        except Exception as exc:
+            logger.warning(f"[WhatsAppSweep] Falha ao resgatar mídia {mid}: {exc}")
+    return {"scanned": len(pending_ids), "rescued": rescued}
 

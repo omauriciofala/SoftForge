@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
-from src.core.errors import ForbiddenException
+from src.core.errors import ForbiddenException, NotFoundException
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user, get_optional_current_user
 from src.slices.auth.models import User
@@ -18,6 +18,7 @@ from src.slices.storage.schemas import (
     StorageBatchActionRequest,
     StorageBatchActionResponse,
     StorageExplorerResponse,
+    StorageFileModuleLinkCreateRequest,
     StorageFilePersonLinkInput,
     StorageFilePersonsReplaceRequest,
     StorageFolderCreateRequest,
@@ -45,6 +46,7 @@ from src.slices.storage.schemas import (
     StoredFileUpdateRequest,
 )
 from src.slices.storage.service import (
+    build_efficient_file_response,
     build_server_repo_zip_bytes,
     build_zip_archive_bytes,
     copy_workspace_file,
@@ -56,6 +58,7 @@ from src.slices.storage.service import (
     delete_server_repo_item,
     delete_workspace_file,
     empty_storage_trash,
+    ensure_file_module_link,
     execute_storage_batch_action,
     get_public_share_info,
     get_server_repo_explorer,
@@ -67,7 +70,6 @@ from src.slices.storage.service import (
     list_workspace_files,
     map_file_to_response,
     parse_spreadsheet_bytes,
-    read_bytes,
     read_server_repo_spreadsheet,
     read_server_repo_text,
     read_spreadsheet_preview,
@@ -597,7 +599,7 @@ async def batch_storage_action_endpoint(
     "/workspaces/{workspace_id}/storage/trash/empty",
     response_model=StorageBatchActionResponse,
     summary="Esvaziar lixeira do Gerenciador de Arquivos",
-    description="Remove definitivamente todos os arquivos e pastas que estão na lixeira.",
+    description="Remove definitivamente todos os arquivos e pastas que estão na lixeira (preservando itens do Acervo Protegido salvo force_purge_vault pelo Owner).",
 )
 async def empty_trash_endpoint(
     workspace_id: uuid.UUID,
@@ -605,12 +607,21 @@ async def empty_trash_endpoint(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
     request: Request,
+    force_purge: bool = Query(
+        default=False,
+        description="Somente Owner: autoriza expurgo definitivo de itens do Acervo Protegido",
+    ),
+    force_purge_vault: bool = Query(
+        default=False,
+        description="Alias retrocompatível para force_purge",
+    ),
 ) -> StorageBatchActionResponse:
     res = await empty_storage_trash(
         session=session,
         workspace_id=workspace_id,
         user=current_user,
         membership=membership,
+        force_purge_vault=bool(force_purge or force_purge_vault),
     )
     await log_audit_event(
         action="storage.trash_emptied",
@@ -1015,7 +1026,6 @@ async def replace_file_content(
     request: Request,
     file: UploadFile = File(...),
 ) -> StoredFileResponse:
-    _ = membership
     content = await file.read()
     updated = await replace_workspace_file_content(
         session=session,
@@ -1024,6 +1034,8 @@ async def replace_file_content(
         data=content,
         content_type=file.content_type,
         filename=file.filename,
+        user=current_user,
+        membership=membership,
     )
 
     await log_audit_event(
@@ -1054,11 +1066,69 @@ async def replace_file_content(
     return map_file_to_response(updated)
 
 
+@router.post(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/module-links",
+    response_model=StoredFileResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Vincular arquivo existente (ARQ-XXXX) a módulo OmniChannel sem copiar bytes",
+    description=(
+        "Associa de forma zero-cópia um arquivo já existente a Negócios, Tickets, Agendamentos, "
+        "Projetos ou qualquer entidade de módulo, fazendo-o aparecer imediatamente em ambos os contextos."
+    ),
+)
+async def add_file_module_link_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    req: StorageFileModuleLinkCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> StoredFileResponse:
+    _ = membership
+    stored = await get_stored_file(session, file_id)
+    if stored.workspace_id != workspace_id:
+        raise ForbiddenException(message="Arquivo não pertence a este workspace.")
+    if stored.is_trashed:
+        raise NotFoundException(message="Arquivo está na lixeira; restaure-o antes de vincular.")
+    await _authorize_file_read(session=session, file=stored, current_user=current_user)
+    if stored.scope == "personal":
+        raise ForbiddenException(
+            message="Mova o arquivo de 'Meus Arquivos' para 'Compartilhados' antes de vinculá-lo a módulos da equipe."
+        )
+
+    await ensure_file_module_link(
+        session=session,
+        workspace_id=workspace_id,
+        file_id=stored.id,
+        module_key=req.module_key,
+        context_group=req.context_group,
+        context_id=req.context_id,
+        context_label=req.context_label,
+        target_route=req.target_route,
+        external_ref=req.external_ref,
+        sender_name=current_user.full_name or current_user.email,
+        caption=req.caption,
+    )
+    await session.commit()
+    refreshed = await get_stored_file(session, stored.id)
+    await log_audit_event(
+        action="storage.module_link_added",
+        resource_type="stored_file",
+        resource_id=str(stored.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return map_file_to_response(refreshed)
+
+
 @router.delete(
     "/workspaces/{workspace_id}/storage/files/{file_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Excluir arquivo do workspace",
-    description="Exclui o arquivo do disco/storage e apaga o registro do banco de dados. Requer permissão de Membro.",
+    description="Exclui o arquivo do disco/storage e apaga o registro do banco de dados (respeitando Trava de Acervo Protegido).",
 )
 async def delete_file(
     workspace_id: uuid.UUID,
@@ -1068,8 +1138,13 @@ async def delete_file(
     session: Annotated[AsyncSession, Depends(get_db)],
     request: Request,
 ) -> None:
-    _ = membership
-    file = await delete_workspace_file(session, workspace_id, file_id)
+    file = await delete_workspace_file(
+        session,
+        workspace_id,
+        file_id,
+        user=current_user,
+        membership=membership,
+    )
 
     await log_audit_event(
         action="file.deleted",
@@ -1096,22 +1171,18 @@ async def delete_file(
 @router.get(
     "/storage/files/{file_id}/download",
     summary="Baixar ou visualizar arquivo",
-    description="Faz streaming do arquivo solicitado. Arquivos públicos (como avatares) não exigem autenticação.",
+    description="Faz streaming do arquivo solicitado com suporte a HTTP Range (206) e ETag SHA-256.",
 )
 async def download_file(
     file_id: uuid.UUID,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
+    thumb: bool = Query(default=False, description="Se True, serve a miniatura WebP quando disponível"),
 ) -> Response:
     file = await get_stored_file(session, file_id)
     await _authorize_file_read(session, file, current_user)
-
-    data = read_bytes(file.storage_path)
-    return Response(
-        content=data,
-        media_type=file.content_type,
-        headers={"Content-Disposition": f'inline; filename="{file.filename}"'},
-    )
+    return build_efficient_file_response(request, file, thumb=thumb)
 
 
 @router.get(
@@ -1121,25 +1192,13 @@ async def download_file(
 )
 async def download_thumbnail(
     file_id: uuid.UUID,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> Response:
     file = await get_stored_file(session, file_id)
     await _authorize_file_read(session, file, current_user)
-
-    target_path = file.thumbnail_path or file.storage_path
-    media_type = "image/webp" if file.thumbnail_path else file.content_type
-    try:
-        data = read_bytes(target_path)
-    except Exception:
-        data = read_bytes(file.storage_path)
-        media_type = file.content_type
-
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={"Content-Disposition": f'inline; filename="thumb_{file.filename}"'},
-    )
+    return build_efficient_file_response(request, file, thumb=True)
 
 
 @router.post(

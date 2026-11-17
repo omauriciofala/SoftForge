@@ -659,7 +659,7 @@ func (s *GatewayServer) handleDownloadRawMedia(w http.ResponseWriter, r *http.Re
 		mmsType = "audio"
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 	defer cancel()
 
 	data, err := client.DownloadMediaWithPath(ctx, req.DirectPath, encHash, fileHash, mediaKey, wmType, mmsType, len(fileHash) == 0)

@@ -11,13 +11,13 @@ import type { FeatureMetadata } from "@/features/registry";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "whatsapp",
-  appId: "conversa",
-  slug: "wpp",
-  aliases: ["canais", "whatsapp", "channels", "conex", "conexoes", "meta-cloud"],
+  appId: "core",
+  slug: "canais",
+  aliases: ["wpp", "whatsapp", "channels", "conex", "conexoes", "meta-cloud"],
   label: "Canais",
   icon: IconPlugConnected,
   category: "addon",
-  order: 90,
+  order: 68,
   showInSidebar: true,
   subNavSearchPlaceholder: "Filtrar canal ou plataforma...",
   subNav: [
