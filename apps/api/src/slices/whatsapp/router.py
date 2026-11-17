@@ -489,8 +489,9 @@ async def get_whatsapp_avatar(
     workspace_id: uuid.UUID,
     target: str,
     session: Annotated[AsyncSession, Depends(get_db)],
+    full: bool = False,
 ) -> Response:
-    avatar = await fetch_gateway_avatar(session, workspace_id, target)
+    avatar = await fetch_gateway_avatar(session, workspace_id, target, full=full)
     if not avatar:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     media_bytes, content_type = avatar
