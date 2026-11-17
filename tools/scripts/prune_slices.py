@@ -153,6 +153,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0027_add_tickets_app_slices": "tickets",
     "0038_add_suprimentos_justification_types": "suprimentos",
     "0041_whatsapp_api_hub_and_webhooks": "whatsapp",
+    "0042_conversa_thread_session_timestamps": "whatsapp",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
@@ -443,11 +444,15 @@ def prune_slices(
                 print(f"[-] Removendo fatia backend : {conversa_api.relative_to(root_dir)}")
                 if not dry_run:
                     shutil.rmtree(conversa_api)
-            wa_backfill_script = root_dir / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py"
-            if wa_backfill_script.exists():
-                print(f"[-] Removendo script CLI    : {wa_backfill_script.relative_to(root_dir)}")
-                if not dry_run:
-                    wa_backfill_script.unlink()
+            for wa_script_name in (
+                "backfill_whatsapp_media_to_storage.py",
+                "import_whatsapp_archive_history.py",
+            ):
+                wa_script_path = root_dir / "tools" / "scripts" / wa_script_name
+                if wa_script_path.exists():
+                    print(f"[-] Removendo script CLI    : {wa_script_path.relative_to(root_dir)}")
+                    if not dry_run:
+                        wa_script_path.unlink()
             for compose_name in ("docker-compose.yml", "docker-compose.prod.yml", "docker-compose.agy1.yml"):
                 c_file = root_dir / compose_name
                 if c_file.is_file():

@@ -706,3 +706,118 @@ async def test_conversa_etl_uuidv5_determinism(client: AsyncClient) -> None:
     assert u1 != u3
 
 
+@pytest.mark.asyncio
+async def test_conversa_close_thread_timestamps_and_independent_sessions_history(
+    client: AsyncClient,
+) -> None:
+    """
+    Valida o ciclo completo de Encerramento em /crm/inbox e Histórico em /crm/contatos:
+    1. Mensagem inbound inicia Sessão #1 com `started_at` preenchido e `closed_at=None`.
+    2. Encerrar (`status='resolved'`) grava `closed_at` e retira a conversa de `GET /conversa/threads?status=open`.
+    3. Nova mensagem futura do mesmo contato cria uma Sessão #2 independente (novo `id` e novo `started_at`),
+       mantendo a Sessão #1 congelada e íntegra no Histórico do contato (`GET /conversa/contacts/{id}/threads`).
+    """
+    workspace_id, headers = await _setup_workspace(client, "closehist")
+
+    in_1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "559991112233",
+            "phone": "559991112233",
+            "profile_name": "Marcos Representações",
+            "message_type": "text",
+            "body": "Olá, preciso cotar 20 sacos de cimento",
+            "external_id": "IN_SESS1_M1",
+        },
+        headers=headers,
+    )
+    assert in_1.status_code == 201
+    sess1_thread_id = in_1.json()["thread_id"]
+
+    open_before = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=open",
+        headers=headers,
+    )
+    assert open_before.status_code == 200
+    assert len(open_before.json()) == 1
+    sess1_obj = open_before.json()[0]
+    assert sess1_obj["id"] == sess1_thread_id
+    assert sess1_obj["started_at"] is not None
+    assert sess1_obj["closed_at"] is None
+    assert sess1_obj["messages_count"] == 1
+    contact_id = sess1_obj["contact_id"]
+
+    # Operador clica em "Encerrar"
+    close_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{sess1_thread_id}",
+        json={"status": "resolved", "mark_as_read": True},
+        headers=headers,
+    )
+    assert close_resp.status_code == 200
+    closed_data = close_resp.json()
+    assert closed_data["status"] == "resolved"
+    assert closed_data["closed_at"] is not None
+    assert closed_data["unread_count"] == 0
+
+    # Some imediatamente da sub-sidebar ativa (/crm/inbox)
+    open_after_close = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=open",
+        headers=headers,
+    )
+    assert open_after_close.status_code == 200
+    assert open_after_close.json() == []
+
+    # Tentar enviar mensagem na sessão encerrada deve ser bloqueado com 409 THREAD_CLOSED
+    send_on_closed = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{sess1_thread_id}/messages",
+        json={"message_type": "text", "body": "Tentativa em sessão encerrada"},
+        headers=headers,
+    )
+    assert send_on_closed.status_code == 409
+    assert "encerrada" in send_on_closed.json().get("message", "").lower()
+
+    # Nova mensagem em novo atendimento -> cria Sessão #2 independente!
+    in_2 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "559991112233",
+            "phone": "559991112233",
+            "profile_name": "Marcos Representações",
+            "message_type": "text",
+            "body": "Bom dia, quero fazer um segundo pedido!",
+            "external_id": "IN_SESS2_M1",
+        },
+        headers=headers,
+    )
+    assert in_2.status_code == 201
+    sess2_thread_id = in_2.json()["thread_id"]
+    assert sess2_thread_id != sess1_thread_id
+
+    # Endpoint da página /crm/contatos/<id>/historico retorna as 2 sessões (1 aberta + 1 encerrada)
+    contact_detail = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+        headers=headers,
+    )
+    assert contact_detail.status_code == 200
+    assert contact_detail.json()["name"] == "Marcos Representações"
+
+    contact_hist = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}/threads",
+        headers=headers,
+    )
+    assert contact_hist.status_code == 200
+    hist_items = contact_hist.json()
+    assert len(hist_items) == 2
+
+    by_id = {item["id"]: item for item in hist_items}
+    assert by_id[sess1_thread_id]["status"] == "resolved"
+    assert by_id[sess1_thread_id]["closed_at"] is not None
+    assert by_id[sess1_thread_id]["messages_count"] == 1
+    assert by_id[sess2_thread_id]["status"] == "open"
+    assert by_id[sess2_thread_id]["closed_at"] is None
+    assert by_id[sess2_thread_id]["messages_count"] == 1
+
+
+

@@ -1143,6 +1143,10 @@ async def hub_data_instances(
         )
         instances = list((await session.execute(stmt)).scalars().all())
 
+    from src.slices.whatsapp.service import reconcile_instances_live_status
+
+    await reconcile_instances_live_status(session, instances)
+
     wh_counts = await count_webhooks_by_instances(
         session, auth.workspace_id, [i.id for i in instances]
     )
