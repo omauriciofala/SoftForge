@@ -37,6 +37,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import {
   buildConversationGallery,
@@ -58,8 +59,6 @@ import { cn } from "@/lib/utils";
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
-
-const STORAGE_FICHA_PANEL_KEY = "softforge_conversa_ficha_open";
 
 interface ConversaContactItem {
   id: string;
@@ -304,14 +303,8 @@ export const ConversaInboxView: React.FC = () => {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
 
-  // Right Ficha Panel (Retrátil)
-  const [isFichaOpen, setIsFichaOpen] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(STORAGE_FICHA_PANEL_KEY);
-      return saved === null ? true : saved === "1";
-    }
-    return true;
-  });
+  // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
+  const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
 
   // Message composer + Attachment + Voice Recorder (PTT)
   const [draftText, setDraftText] = useState("");
@@ -354,11 +347,7 @@ export const ConversaInboxView: React.FC = () => {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   const toggleFichaPanel = () => {
-    const next = !isFichaOpen;
-    setIsFichaOpen(next);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_FICHA_PANEL_KEY, next ? "1" : "0");
-    }
+    setIsFichaOpen((prev) => !prev);
   };
 
   const fetchInboxData = useCallback(async () => {
@@ -1209,68 +1198,76 @@ export const ConversaInboxView: React.FC = () => {
                   <IconChevronLeft size={18} />
                 </button>
 
-                <ContactAvatar
-                  workspaceId={activeWorkspace.id}
-                  name={activeThread.contact_name}
-                  seed={
-                    activeThread.contact_phone ||
-                    activeThread.contact_wa_identity ||
-                    activeThread.contact_id
-                  }
-                  avatarTarget={
-                    activeThread.contact_phone || activeThread.contact_wa_identity
-                  }
-                  size="md"
-                  shape="rounded"
-                />
+                <button
+                  type="button"
+                  onClick={() => setIsFichaOpen(true)}
+                  title="Clique para abrir a Ficha do Contato"
+                  aria-label={`Abrir Ficha de ${activeThread.contact_name}`}
+                  className="flex items-center gap-2.5 min-w-0 text-left rounded-md py-1 pr-2 -ml-1 pl-1 hover:bg-muted/60 transition-colors cursor-pointer"
+                >
+                  <ContactAvatar
+                    workspaceId={activeWorkspace.id}
+                    name={activeThread.contact_name}
+                    seed={
+                      activeThread.contact_phone ||
+                      activeThread.contact_wa_identity ||
+                      activeThread.contact_id
+                    }
+                    avatarTarget={
+                      activeThread.contact_phone || activeThread.contact_wa_identity
+                    }
+                    size="md"
+                    shape="rounded"
+                  />
 
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    {renderChannelIcon(activeThread.channel, "h-4 w-4")}
-                    <h2 className="text-sm font-semibold text-foreground truncate">
-                      {activeThread.contact_name}
-                    </h2>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      {renderChannelIcon(activeThread.channel, "h-4 w-4")}
+                      <h2 className="text-sm font-semibold text-foreground truncate">
+                        {activeThread.contact_name}
+                      </h2>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      <span className="font-mono">
+                        {activeThread.contact_phone || activeThread.contact_wa_identity}
+                      </span>
+                      {activeThread.started_at && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <span>
+                            Início:{" "}
+                            {new Date(activeThread.started_at).toLocaleString("pt-BR", {
+                              day: "2-digit",
+                              month: "2-digit",
+                              year: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </>
+                      )}
+                      {hasOfficial24hWindow(activeThread.channel) && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <span
+                            className={cn(
+                              "font-medium",
+                              activeThread.window_open
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-amber-600 dark:text-amber-400"
+                            )}
+                          >
+                            {activeThread.window_open
+                              ? "Janela 24h ativa"
+                              : "Fora da janela de 24h (exige HSM)"}
+                          </span>
+                        </>
+                      )}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-muted-foreground truncate">
-                    <span className="font-mono">
-                      {activeThread.contact_phone || activeThread.contact_wa_identity}
-                    </span>
-                    {activeThread.started_at && (
-                      <>
-                        {" "}
-                        ·{" "}
-                        <span>
-                          Início:{" "}
-                          {new Date(activeThread.started_at).toLocaleString("pt-BR", {
-                            day: "2-digit",
-                            month: "2-digit",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </>
-                    )}
-                    {hasOfficial24hWindow(activeThread.channel) && (
-                      <>
-                        {" "}
-                        ·{" "}
-                        <span
-                          className={cn(
-                            "font-medium",
-                            activeThread.window_open
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-amber-600 dark:text-amber-400"
-                          )}
-                        >
-                          {activeThread.window_open
-                            ? "Janela 24h ativa"
-                            : "Fora da janela de 24h (exige HSM)"}
-                        </span>
-                      </>
-                    )}
-                  </p>
-                </div>
+                </button>
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
@@ -1817,36 +1814,48 @@ export const ConversaInboxView: React.FC = () => {
               </div>
             ) : (
               <>
-                {/* Identidade do Contato */}
-                <div className="rounded-lg border border-border/60 bg-muted/20 p-3 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Nome:</span>
-                    <span className="font-semibold text-foreground truncate">
-                      {activeContact.name}
-                    </span>
-                  </div>
-                  {activeContact.phone && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-muted-foreground">Telefone:</span>
-                      <span className="font-mono text-[11px] text-foreground">
-                        {activeContact.phone}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted-foreground">Origem do nome:</span>
-                    <span className="font-mono text-[11px] text-foreground">
+                {/* Hero Estilo WhatsApp Web: Avatar Grande Acima do Nome + Zoom Lightbox */}
+                <div className="flex flex-col items-center text-center pt-2 pb-4 border-b border-border/60">
+                  <FichaAvatarHero
+                    entityKey={activeContact.id}
+                    workspaceId={activeWorkspace.id}
+                    name={activeContact.name}
+                    seed={
+                      activeContact.phone ||
+                      activeContact.wa_identity ||
+                      activeContact.id
+                    }
+                    avatarTarget={
+                      activeContact.phone || activeContact.wa_identity
+                    }
+                    subtitle={activeContact.phone || activeContact.wa_identity}
+                    zoomLabel={`Ampliar foto de perfil de ${activeContact.name}`}
+                    staticLabel={`Avatar de ${activeContact.name}`}
+                    zoomTitle="Clique para ampliar a foto do perfil"
+                    emptyTitle="Contato sem foto de perfil disponível"
+                  />
+
+                  <h3 className="mt-3 text-base font-bold text-foreground leading-tight break-words max-w-full">
+                    {activeContact.name}
+                  </h3>
+                  <p className="mt-1 text-xs font-mono text-muted-foreground break-all">
+                    {activeContact.phone || activeContact.wa_identity}
+                  </p>
+                  {activeContact.phone &&
+                    activeContact.wa_identity &&
+                    activeContact.wa_identity !== activeContact.phone && (
+                      <p className="mt-0.5 text-[11px] font-mono text-muted-foreground/80 truncate max-w-full">
+                        {activeContact.wa_identity}
+                      </p>
+                    )}
+                  <div className="mt-1.5 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+                    {renderChannelIcon(activeContact.channel || activeThread.channel, "h-3.5 w-3.5")}
+                    <span>{formatChannelLabel(activeContact.channel || activeThread.channel)}</span>
+                    <span>·</span>
+                    <span className="font-mono" title="Origem do nome">
                       {activeContact.name_source}
                     </span>
                   </div>
-                  {activeContact.wa_identity && (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-muted-foreground">WA Identity:</span>
-                      <span className="font-mono text-[11px] text-foreground truncate max-w-[150px]">
-                        {activeContact.wa_identity}
-                      </span>
-                    </div>
-                  )}
                 </div>
 
                 {/* Lista de Atributos JSONB Qualificados */}

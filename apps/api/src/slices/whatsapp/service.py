@@ -1721,6 +1721,7 @@ async def fetch_gateway_avatar(
     workspace_id: uuid.UUID,
     target: str,
     instance_id: uuid.UUID | None = None,
+    full: bool = False,
 ) -> tuple[bytes, str] | None:
     """Busca o avatar de um contato ou grupo no gateway whatsmeow com cache em disco."""
     import time
@@ -1758,7 +1759,8 @@ async def fetch_gateway_avatar(
         return None
 
     encoded_target = urllib.parse.quote(cleaned_target)
-    url = f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{resolved_inst_id}/avatar?jid={encoded_target}"
+    full_qs = "&full=1" if full else ""
+    url = f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{resolved_inst_id}/avatar?jid={encoded_target}{full_qs}"
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(url)

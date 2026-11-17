@@ -52,7 +52,11 @@ export function pickAvatarTarget(
     if (!trimmed) continue;
     if (trimmed.startsWith("manual_") || trimmed.startsWith("bsuid:")) continue;
 
-    if (trimmed.endsWith("@g.us") || trimmed.endsWith("@s.whatsapp.net")) {
+    if (
+      trimmed.endsWith("@g.us") ||
+      trimmed.endsWith("@s.whatsapp.net") ||
+      trimmed.endsWith("@lid")
+    ) {
       const checkDigits = trimmed.replace(/@s\.whatsapp\.net$/i, "").replace(/\D/g, "");
       if (checkDigits && isDemoPhoneDigits(checkDigits)) {
         return null;
@@ -75,9 +79,15 @@ export interface ContactAvatarProps {
   seed: string;
   avatarTarget?: string | null;
   avatarUrl?: string | null;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl" | "2xl";
   shape?: "circle" | "rounded";
   isSelected?: boolean;
+  preferFullRes?: boolean;
+  onImageStatusChange?: (
+    hasImage: boolean,
+    resolvedSrc: string | null,
+    fallbackSrc: string | null
+  ) => void;
   className?: string;
 }
 
@@ -90,16 +100,20 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
   size = "md",
   shape = "circle",
   isSelected = false,
+  preferFullRes = false,
+  onImageStatusChange,
   className,
 }) => {
   const sizes = {
     sm: "h-8 w-8 text-[11px]",
     md: "h-9 w-9 text-xs",
     lg: "h-11 w-11 text-sm",
+    xl: "h-24 w-24 text-xl",
+    "2xl": "h-32 w-32 text-2xl",
   } as const;
 
   const resolvedTarget = pickAvatarTarget(avatarTarget, seed);
-  const src =
+  const basePreviewSrc =
     avatarUrl?.trim() ||
     (workspaceId && resolvedTarget
       ? `/api/v1/whatsapp/avatars/${workspaceId}?target=${encodeURIComponent(
@@ -107,7 +121,27 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
         )}`
       : null);
 
-  const cacheKey = src || "";
+  const primarySrc =
+    !avatarUrl?.trim() && preferFullRes && basePreviewSrc
+      ? `${basePreviewSrc}&full=1`
+      : basePreviewSrc;
+
+  const fallbackPreviewSrc =
+    primarySrc && basePreviewSrc && primarySrc !== basePreviewSrc
+      ? basePreviewSrc
+      : null;
+
+  const [useFallbackPreview, setUseFallbackPreview] = useState<boolean>(() =>
+    Boolean(
+      primarySrc &&
+        fallbackPreviewSrc &&
+        failedAvatarTargets.has(primarySrc) &&
+        !failedAvatarTargets.has(fallbackPreviewSrc)
+    )
+  );
+
+  const activeSrc = useFallbackPreview ? fallbackPreviewSrc : primarySrc;
+  const cacheKey = activeSrc || "";
 
   const [failed, setFailed] = useState<boolean>(() =>
     cacheKey ? failedAvatarTargets.has(cacheKey) : false
@@ -117,17 +151,48 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
   );
 
   useEffect(() => {
-    if (!cacheKey) {
+    const shouldFallback = Boolean(
+      primarySrc &&
+        fallbackPreviewSrc &&
+        failedAvatarTargets.has(primarySrc) &&
+        !failedAvatarTargets.has(fallbackPreviewSrc)
+    );
+    setUseFallbackPreview(shouldFallback);
+    const nextSrc = shouldFallback ? fallbackPreviewSrc : primarySrc;
+    if (!nextSrc) {
       setFailed(false);
       setLoaded(false);
       return;
     }
-    setFailed(failedAvatarTargets.has(cacheKey));
-    setLoaded(loadedAvatarTargets.has(cacheKey));
-  }, [cacheKey]);
+    setFailed(failedAvatarTargets.has(nextSrc));
+    setLoaded(loadedAvatarTargets.has(nextSrc));
+  }, [primarySrc, fallbackPreviewSrc]);
 
-  const showImg = Boolean(src) && !failed;
+  const showImg = Boolean(activeSrc) && !failed;
+  const hasLoadedImage = showImg && loaded;
+
+  useEffect(() => {
+    if (onImageStatusChange) {
+      onImageStatusChange(
+        hasLoadedImage,
+        hasLoadedImage ? activeSrc : null,
+        hasLoadedImage ? fallbackPreviewSrc : null
+      );
+    }
+  }, [hasLoadedImage, activeSrc, fallbackPreviewSrc, onImageStatusChange]);
+
   const shapeClass = shape === "circle" ? "rounded-full" : "rounded-lg";
+
+  const handleCandidateError = () => {
+    if (cacheKey) failedAvatarTargets.add(cacheKey);
+    if (!useFallbackPreview && fallbackPreviewSrc && !failedAvatarTargets.has(fallbackPreviewSrc)) {
+      setUseFallbackPreview(true);
+      setFailed(false);
+      setLoaded(loadedAvatarTargets.has(fallbackPreviewSrc));
+      return;
+    }
+    setFailed(true);
+  };
 
   return (
     <div
@@ -143,7 +208,7 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
       aria-hidden="true"
     >
       <span>{getInitials(name)}</span>
-      {showImg && src && (
+      {showImg && activeSrc && (
         <img
           ref={(el) => {
             if (el && el.complete && el.naturalWidth > 0 && !loaded && cacheKey) {
@@ -151,7 +216,7 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
               setLoaded(true);
             }
           }}
-          src={src}
+          src={activeSrc}
           alt={name}
           loading="lazy"
           decoding="async"
@@ -166,14 +231,10 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
               if (cacheKey) loadedAvatarTargets.add(cacheKey);
               setLoaded(true);
             } else {
-              if (cacheKey) failedAvatarTargets.add(cacheKey);
-              setFailed(true);
+              handleCandidateError();
             }
           }}
-          onError={() => {
-            if (cacheKey) failedAvatarTargets.add(cacheKey);
-            setFailed(true);
-          }}
+          onError={handleCandidateError}
         />
       )}
     </div>
