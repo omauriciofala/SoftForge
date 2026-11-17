@@ -1,10 +1,13 @@
 import React, { useState } from "react";
 import {
   IconBrandWhatsapp,
+  IconDatabase,
+  IconFolders,
   IconMessageDots,
   IconPlus,
   IconQrcode,
   IconRefresh,
+  IconRobot,
   IconTrash,
   IconUnlink,
   IconWebhook,
@@ -13,6 +16,8 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { Switch } from "@/components/ui/switch";
+import { useRouter } from "@/core/router";
 import type { WhatsAppInstance } from "../types";
 
 interface WhatsAppInstancesTabProps {
@@ -34,13 +39,43 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
   onOpenChat,
   onOpenApiHub,
 }) => {
+  const { navigate } = useRouter();
   const [isCreating, setIsCreating] = useState(false);
   const [newInstanceName, setNewInstanceName] = useState("");
   const [newPhone, setNewPhone] = useState("");
+  const [newEnableConversa, setNewEnableConversa] = useState(true);
+  const [newEnableExternalApi, setNewEnableExternalApi] = useState(true);
+  const [newEnableAgentic, setNewEnableAgentic] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [updatingObjKey, setUpdatingObjKey] = useState<string | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleToggleObjective = async (
+    instanceId: string,
+    field: "enable_conversa" | "enable_external_api" | "enable_agentic",
+    value: boolean
+  ) => {
+    const busyKey = `${instanceId}:${field}`;
+    setUpdatingObjKey(busyKey);
+    setErrorMessage(null);
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}`,
+        { [field]: value }
+      );
+      onRefresh();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+      setErrorMessage(
+        apiErr.response?.data?.message ||
+          "Não foi possível atualizar os objetivos desta conexão."
+      );
+    } finally {
+      setUpdatingObjKey(null);
+    }
+  };
 
   const handleSyncInstance = async (instanceId: string) => {
     setSyncingId(instanceId);
@@ -90,9 +125,15 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
       await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/whatsapp/instances`, {
         name: newInstanceName.trim(),
         phone_number: newPhone.trim() || null,
+        enable_conversa: newEnableConversa,
+        enable_external_api: newEnableExternalApi,
+        enable_agentic: newEnableAgentic,
       });
       setNewInstanceName("");
       setNewPhone("");
+      setNewEnableConversa(true);
+      setNewEnableExternalApi(true);
+      setNewEnableAgentic(false);
       setIsCreating(false);
       onRefresh();
     } catch (err: unknown) {
@@ -227,6 +268,75 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
                   />
                 </div>
               </div>
+
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+                <div className="text-xs font-semibold text-foreground">
+                  Objetivos do Motor SoftForge WhatsApp API
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground block">
+                        Acervo Único em Arquivos (ARQ-XXXX)
+                      </span>
+                      <span className="text-[11px] text-muted-foreground block">
+                        Sempre ativo — deduplicação SHA-256 e preservação
+                      </span>
+                    </div>
+                    <Switch
+                      checked={true}
+                      onCheckedChange={() => {}}
+                      disabled
+                      aria-label="Acervo Único em Arquivos sempre ativo"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground block">
+                        1. Conversação & OmniChannel
+                      </span>
+                      <span className="text-[11px] text-muted-foreground block">
+                        Caixa de Entrada, Grupos, Negócios, Tickets e Agenda
+                      </span>
+                    </div>
+                    <Switch
+                      checked={newEnableConversa}
+                      onCheckedChange={setNewEnableConversa}
+                      aria-label="Habilitar Conversação e OmniChannel na nova instância"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground block">
+                        2. API & Webhooks Externos (/api/wa)
+                      </span>
+                      <span className="text-[11px] text-muted-foreground block">
+                        Consumo M2M via apikey e Multi-Webhook Fan-Out
+                      </span>
+                    </div>
+                    <Switch
+                      checked={newEnableExternalApi}
+                      onCheckedChange={setNewEnableExternalApi}
+                      aria-label="Habilitar API e Webhooks Externos na nova instância"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-medium text-foreground block">
+                        3. Agêntico pelo WhatsApp (Futuro)
+                      </span>
+                      <span className="text-[11px] text-muted-foreground block">
+                        Slot preparado para operação autônoma de agentes IA
+                      </span>
+                    </div>
+                    <Switch
+                      checked={newEnableAgentic}
+                      onCheckedChange={setNewEnableAgentic}
+                      aria-label="Preparar slot Agêntico pelo WhatsApp na nova instância"
+                    />
+                  </div>
+                </div>
+              </div>
               {errorMessage && (
                 <div className="p-2 text-xs rounded-md bg-destructive/10 text-destructive border border-destructive/20">
                   {errorMessage}
@@ -319,18 +429,135 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
                   </div>
                 </div>
 
+                {/* Motor OmniChannel — 3 Objetivos + Repositório Único de Mídias (ADR-0010) */}
+                <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Motor OmniChannel & Acervo Único
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/arq/modulos")}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                    >
+                      <IconFolders className="h-3.5 w-3.5" />
+                      <span>Repositório ARQ</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <IconDatabase className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-medium text-foreground block truncate">
+                            Repositório Único de Mídias (Arquivos)
+                          </span>
+                          <span className="text-[11px] text-muted-foreground block truncate">
+                            Sempre ativo — SHA-256, Range HTTP e acervo protegido
+                          </span>
+                        </div>
+                      </div>
+                      <Switch
+                        checked={true}
+                        onCheckedChange={() => {}}
+                        disabled
+                        aria-label={`Acervo Único sempre ativo em ${inst.name}`}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <IconMessageDots className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-medium text-foreground block truncate">
+                            Conversação & OmniChannel
+                          </span>
+                          <span className="text-[11px] text-muted-foreground block truncate">
+                            Conversa, Grupos, Negócios, Tickets e Agendamentos
+                          </span>
+                        </div>
+                      </div>
+                      <Switch
+                        checked={inst.enable_conversa !== false}
+                        disabled={updatingObjKey === `${inst.id}:enable_conversa`}
+                        onCheckedChange={(val) =>
+                          handleToggleObjective(inst.id, "enable_conversa", val)
+                        }
+                        aria-label={`Conversação e OmniChannel em ${inst.name}`}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <IconWebhook className="h-3.5 w-3.5 text-primary shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-medium text-foreground block truncate">
+                            API Externa & Multi-Webhook (/api/wa)
+                          </span>
+                          <span className="text-[11px] text-muted-foreground block truncate">
+                            Consumo M2M via apikey e Fan-Out com URL assinada
+                          </span>
+                        </div>
+                      </div>
+                      <Switch
+                        checked={inst.enable_external_api !== false}
+                        disabled={updatingObjKey === `${inst.id}:enable_external_api`}
+                        onCheckedChange={(val) =>
+                          handleToggleObjective(inst.id, "enable_external_api", val)
+                        }
+                        aria-label={`API Externa e Webhooks em ${inst.name}`}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <IconRobot className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-medium text-foreground block truncate">
+                            Agêntico pelo WhatsApp (Preparado)
+                          </span>
+                          <span className="text-[11px] text-muted-foreground block truncate">
+                            Reservado para orquestração agêntica futura
+                          </span>
+                        </div>
+                      </div>
+                      <Switch
+                        checked={Boolean(inst.enable_agentic)}
+                        disabled={updatingObjKey === `${inst.id}:enable_agentic`}
+                        onCheckedChange={(val) =>
+                          handleToggleObjective(inst.id, "enable_agentic", val)
+                        }
+                        aria-label={`Agêntico pelo WhatsApp em ${inst.name}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     {inst.status === "connected" ? (
                       <>
-                        <Button
-                          size="sm"
-                          className="text-xs gap-1.5"
-                          onClick={() => onOpenChat(inst.id)}
-                        >
-                          <IconMessageDots className="h-3.5 w-3.5 shrink-0" />
-                          <span>Caixa de Entrada</span>
-                        </Button>
+                        {inst.enable_conversa !== false ? (
+                          <Button
+                            size="sm"
+                            className="text-xs gap-1.5"
+                            onClick={() => onOpenChat(inst.id)}
+                          >
+                            <IconMessageDots className="h-3.5 w-3.5 shrink-0" />
+                            <span>Caixa de Entrada</span>
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-xs gap-1.5"
+                            onClick={() => navigate("/arq/modulos")}
+                          >
+                            <IconFolders className="h-3.5 w-3.5 shrink-0" />
+                            <span>Acervo de Mídias</span>
+                          </Button>
+                        )}
                         <Button
                           variant="outline"
                           size="sm"

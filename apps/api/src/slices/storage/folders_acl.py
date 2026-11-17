@@ -872,6 +872,8 @@ async def update_text_file_content(
         data=data,
         content_type=guess_text_content_type(req.filename or file.filename, file.content_type),
         filename=req.filename,
+        user=user,
+        membership=membership,
     )
     return map_file_to_response(updated)
 

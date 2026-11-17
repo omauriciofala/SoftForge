@@ -8,11 +8,26 @@ from pydantic import BaseModel, ConfigDict, Field
 class WhatsAppInstanceCreate(BaseModel):
     name: str = Field(min_length=2, max_length=100, description="Nome identificador da instância")
     phone_number: str | None = Field(default=None, max_length=30, description="Número de telefone opcional")
+    enable_conversa: bool = Field(
+        default=True,
+        description="Objetivo 1: alimentar Conversa & Relacionamento OmniChannel (Inbox, Grupos, Negócios, Tickets, Agenda)",
+    )
+    enable_external_api: bool = Field(
+        default=True,
+        description="Habilitar consumo externo M2M via apikey da instância e Multi-Webhook Fan-Out",
+    )
+    enable_agentic: bool = Field(
+        default=False,
+        description="Objetivo 3 (reservado para o futuro): habilitar Canal Agêntico via WhatsApp",
+    )
 
 
 class WhatsAppInstanceUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=100)
     is_active: bool | None = None
+    enable_conversa: bool | None = None
+    enable_external_api: bool | None = None
+    enable_agentic: bool | None = None
 
 
 class WhatsAppInstanceResponse(BaseModel):
@@ -28,6 +43,13 @@ class WhatsAppInstanceResponse(BaseModel):
     api_key_prefix: str | None = None
     api_key: str | None = None
     webhooks_count: int = 0
+    enable_storage_vault: bool = Field(
+        default=True,
+        description="Objetivo 2 (Invariante do Motor): armazenamento deduplicado em Arquivos (ARQ-XXXX) sempre ativo",
+    )
+    enable_conversa: bool = True
+    enable_external_api: bool = True
+    enable_agentic: bool = False
     is_active: bool
     created_at: datetime
     updated_at: datetime

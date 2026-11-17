@@ -9,6 +9,10 @@ export interface WhatsAppInstance {
   api_key_prefix?: string | null;
   api_key?: string | null;
   webhooks_count?: number;
+  enable_storage_vault?: boolean;
+  enable_conversa?: boolean;
+  enable_external_api?: boolean;
+  enable_agentic?: boolean;
   is_active: boolean;
   created_at: string;
   updated_at: string;

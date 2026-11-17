@@ -572,7 +572,14 @@ def build_whatsapp_hub_envelope(
             or (instance.name if is_from_me else "")
         ).strip()
 
-        public_media_url = extra_sf.get("hub_media_url") or extra_sf.get("media_download_url")
+        raw_media_meta = extra_sf.get("media")
+        media_meta: dict[str, Any] = raw_media_meta if isinstance(raw_media_meta, dict) else {}
+        public_media_url = (
+            media_meta.get("signed_url")
+            or extra_sf.get("signed_media_url")
+            or extra_sf.get("hub_media_url")
+            or extra_sf.get("media_download_url")
+        )
         wa_msg_obj = _build_wa_e2e_message_dict(gateway_data, public_media_url)
 
         info_obj: dict[str, Any] = {
@@ -876,6 +883,9 @@ async def fanout_instance_event(
     extra_softforge: dict[str, Any] | None = None,
 ) -> list[WhatsAppWebhookDelivery]:
     """Persiste e enfileira (após commit em fila real) um evento para todos os webhooks assinantes."""
+    if not getattr(instance, "enable_external_api", True):
+        return []
+
     stmt = select(WhatsAppInstanceWebhook).where(
         WhatsAppInstanceWebhook.workspace_id == instance.workspace_id,
         WhatsAppInstanceWebhook.instance_id == instance.id,

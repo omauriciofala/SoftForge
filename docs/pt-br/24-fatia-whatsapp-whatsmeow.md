@@ -1,6 +1,6 @@
-# Fatia Vertical: WhatsApp API Hub Nativo (`whatsmeow` Gateway — `ADR-0009`)
+# Fatia Vertical: Motor OmniChannel WhatsApp & Repositório Único de Mídias (`ADR-0009` / `ADR-0010`)
 
-O **WhatsApp API Hub** do SoftForge combina um motor nativo em **Go** ([whatsmeow](https://github.com/tulir/whatsmeow)) com persistência criptográfica em **PostgreSQL** (`schema whatsmeow`), Fan-Out **Multi-Webhook** assíncrono (`Arq`) e exposição HTTP Dual (`/api/wa/*` e `/api/v1/wa/*`), permitindo que múltiplos sistemas externos (`conversa.redepronta.com`, `rdo.redepronta.com`, projetos derivados e automações) conectem-se a uma única API central no servidor sem duplicar engines de WhatsApp.
+O **SoftForge WhatsApp API Hub** (`/canais/whatsapp`, com redirecionamento transparente a partir de `/crm/wpp`) combina um motor nativo em **Go** ([whatsmeow](https://github.com/tulir/whatsmeow)) com persistência criptográfica em **PostgreSQL** (`schema whatsmeow`), Fan-Out **Multi-Webhook** assíncrono (`Arq`), **3 Objetivos combináveis por conexão** e o **Repositório Único de Mídias na API (`Arquivos` · `ARQ-XXXX`)** — garantindo economia de espaço em disco (deduplicação `SHA-256` zero-cópia), alta performance (`HTTP Range 206` + `ETag 304` + `?thumb=1` WebP + URL assinada HMAC) e preservação perpétua do acervo gerado pelo WhatsApp.
 
 ---
 
@@ -8,16 +8,17 @@ O **WhatsApp API Hub** do SoftForge combina um motor nativo em **Go** ([whatsmeo
 
 ```mermaid
 flowchart LR
-    subgraph Consumers["Sistemas Consumidores"]
-        UI["Painel /crm/wpp"]
-        ExtA["Conversa / Drop-in"]
-        ExtB["RDO / Forks / Bots"]
+    subgraph Consumers["Sistemas Consumidores & Módulos"]
+        UI["Painel /canais/whatsapp"]
+        Omni["Conversa / Negócios / Tickets / Agenda"]
+        ExtB["RDO / Forks / Sistemas Externos"]
     end
 
-    subgraph Backend["apps/api (FastAPI)"]
+    subgraph Backend["apps/api (FastAPI + Worker Arq)"]
         Router["router.py + hub_api.py (/api/wa)"]
         Fanout["webhook_fanout.py (Arq Retry)"]
-        Bridge["media_storage_bridge.py (ARQ-XXXX)"]
+        Repo["media_repository.py + Arquivos (ARQ-XXXX)"]
+        Rescue["rescue_whatsapp_pending_media_task (>15MB)"]
         DB[(PostgreSQL public)]
     end
 
@@ -31,15 +32,15 @@ flowchart LR
     end
 
     UI --> Router
-    ExtA <-->|apikey wpp_live_...| Router
-    ExtB <-->|apikey / Bearer sf_live_...| Router
-    Router --> Bridge
+    Omni <--> Router
+    ExtB <-->|apikey wpp_live_... / sf_live_...| Router
+    Router --> Repo
+    Rescue --> Repo
     Router --> DB
     Router <-->|REST HTTP| Gateway
     Gateway -->|Webhook HMAC| Router
     Router --> Fanout
-    Fanout -->|POST Multi-Webhook| ExtA
-    Fanout -->|POST Multi-Webhook| ExtB
+    Fanout -->|POST Multi-Webhook + signed_url| ExtB
     Gateway --> WMStore
     Gateway <-->|Noise / Signal E2E| Network
 ```
@@ -62,8 +63,12 @@ flowchart LR
 * **`hub_api.py` (`ADR-0009` — Contrato HTTP Dual `/api/wa/*`):**
   * **Camada A (Operações de Instância, Mensageria e Protocolo `/api/wa/*`):** `GET /instance/status`, `POST /instance/connect` (upsert seguro por URL sem sobrescrever outros sistemas conectados), `POST /instance/reconnect`, `GET /instance/qr`, `POST|DELETE /instance/logout`, `POST /send/text`, `POST /send/media` (aceita URL, base64 ou código `ARQ-XXXX`), `POST /send/reaction`, `POST /message/edit`, `POST /message/revoke`, `POST /chat/presence`, `POST /chat/mark-read`, `GET /group/list`, `POST /user/avatar`, `POST /chat/history-sync` e `POST /message/downloadmedia`.
   * **Camada B (API REST Rica de Dados e Mídias `/api/wa/data/*`):** `GET /data/instances`, `GET /data/chats`, `GET /data/groups`, `GET /data/contacts`, `GET /data/messages` e `GET /data/media/{ARQ-XXXX}` (streaming binário autenticado via `apikey` com bloqueio estrito de arquivos `scope="personal"`).
-* **`media_storage_bridge.py` (`ADR-0008` — Unificação de Mídias em `Arquivos`):**
-  * Toda mídia recebida, enviada, sincronizada via `HistorySync` ou baixada via `/message/downloadmedia` é ingerida em `stored_files` (`ARQ-XXXX`) com deduplicação `checksum_sha256` (`storage_file_module_links`) e vínculo automático com `Pessoas` (`/pes`).
+* **`media_storage_bridge.py` & `media_repository.py` (`ADR-0008` + `ADR-0010` — 3 Objetivos & Repositório Único de Mídias na API):**
+  * **3 Objetivos por Instância (`WhatsAppInstance`):**
+    1. **Conversação & OmniChannel (`enable_conversa`):** Alimenta `Conversa`, Grupos, Negócios, Tickets e Agendamentos.
+    2. **Repositório Único em `Arquivos` (`enable_storage_vault = True` — Sempre Ativo):** 100% das conexões persistem mensagens no Motor e deduplicam mídias (`SHA-256`) como `ARQ-XXXX`, inclusive com resgate assíncrono no `Arq` (`rescue_whatsapp_pending_media_task`) para vídeos `> 15 MB` antes que os links E2E da Meta expirem, e **Trava de Acervo Protegido (`is_protected_vault`)** que impede exclusão física por operadores comuns.
+    3. **Agêntico pelo WhatsApp (`enable_agentic`):** Slot estruturado reservado para operação autônoma futura de agentes IA.
+  * **Consumo Externo Controlado (`enable_external_api`):** Permite ativar/suspender o consumo M2M via `apikey` e o disparo de Multi-Webhooks por instância.
 * **Ciclo de Vida de Sessões em `/crm/inbox` e Histórico em `/crm/contatos`:**
   * Cada atendimento 1:1 (`ConversaThread`) registra carimbo de **Início (`started_at`)** e **Fim (`closed_at`)**. O botão **Encerrar** em `/crm/inbox` encerra silenciosamente o atendimento e retira o contato da sub-sidebar ativa; novos contatos futuros abrem uma nova sessão independente, enquanto todas as sessões encerradas e em andamento são auditáveis via menu kebab **Histórico** (`/crm/contatos/<id>/historico`).
 
@@ -100,4 +105,10 @@ flowchart LR
 | `POST` | `/api/wa/message/downloadmedia` | Drop-in | Baixa/descriptografa mídia em base64 e cataloga `ARQ-XXXX` |
 | `GET` | `/api/wa/data/chats` | Data REST | Conversas paginadas (1:1 e grupos) |
 | `GET` | `/api/wa/data/messages` | Data REST | Mensagens enriquecidas com `stored_file_code` (`ARQ-XXXX`) |
-| `GET` | `/api/wa/data/media/{code_or_id}` | Data REST | Download binário autenticado de `ARQ-XXXX` |
+| `GET` | `/api/wa/data/media` | Media Vault | Catálogo paginado do Repositório Único (filtros por tipo, SHA-256, módulo, pessoa, telefone) |
+| `GET` | `/api/wa/data/media/by-sha256/{sha256}` | Media Vault | Pre-flight `O(1)` de deduplicação antes do upload |
+| `POST` | `/api/wa/data/media` | Media Vault | Upload deduplicado (`multipart` ou `base64`/URL) retornando `ARQ-XXXX` |
+| `GET` | `/api/wa/data/media/{code_or_id}` | Media Vault | Streaming de alta performance (`HTTP Range 206`, `ETag 304` e `?thumb=1` WebP) |
+| `POST` | `/api/wa/data/media/{code_or_id}/sign` | Media Vault | Emite URL temporária assinada (`HMAC-SHA256`) sem expor `apikey` |
+| `GET` | `/api/wa/media/s/{signed_token}` | Media Vault | Streaming público temporário validado por assinatura HMAC |
+| `POST` | `/api/wa/data/media/{code_or_id}/links` | Media Vault | Vínculo OmniChannel Zero-Cópia a Negócios, Tickets, Agendamentos ou entidades externas |

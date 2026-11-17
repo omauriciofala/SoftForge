@@ -25,6 +25,7 @@ import {
   IconPaperclip,
   IconPhoto,
   IconPlayerStopFilled,
+  IconPlugConnected,
   IconPlus,
   IconRefresh,
   IconRobot,
@@ -255,7 +256,7 @@ function renderDocumentIcon(ext: string, isOutbound: boolean) {
 
 export const ConversaInboxView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { search } = useRouter();
+  const { search, navigate } = useRouter();
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
   const [contacts, setContacts] = useState<ConversaContactItem[]>([]);
@@ -913,6 +914,17 @@ export const ConversaInboxView: React.FC = () => {
                 className="h-7 w-7 p-0"
               >
                 <IconFilter size={13} />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => navigate("/canais/whatsapp")}
+                title="Gerenciar Canais & Conexões (/canais/whatsapp)"
+                aria-label="Gerenciar Canais"
+                className="h-7 w-7 p-0"
+              >
+                <IconPlugConnected size={13} />
               </Button>
               <Button
                 type="button"

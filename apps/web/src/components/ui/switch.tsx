@@ -9,6 +9,7 @@ export interface SwitchProps {
   disabled?: boolean;
   size?: "sm" | "md";
   className?: string;
+  "aria-label"?: string;
 }
 
 export const Switch: React.FC<SwitchProps> = ({
@@ -19,6 +20,7 @@ export const Switch: React.FC<SwitchProps> = ({
   disabled = false,
   size = "md",
   className,
+  "aria-label": ariaLabel,
 }) => {
   const isSm = size === "sm";
 
@@ -34,6 +36,7 @@ export const Switch: React.FC<SwitchProps> = ({
         type="button"
         role="switch"
         aria-checked={checked}
+        aria-label={ariaLabel || label}
         disabled={disabled}
         onClick={() => !disabled && onCheckedChange(!checked)}
         className={cn(

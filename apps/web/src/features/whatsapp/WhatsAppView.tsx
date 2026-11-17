@@ -163,7 +163,7 @@ export const WhatsAppView: React.FC = () => {
   }, [resolvedSub]);
 
   const navigateSubTab = (tab: CanaisSubTab) => {
-    navigate(`/crm/wpp/${tab}`);
+    navigate(`/canais/${tab}`);
   };
 
   const fetchInstances = useCallback(async () => {

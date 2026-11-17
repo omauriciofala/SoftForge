@@ -59,6 +59,38 @@ class StorageFilePersonsReplaceRequest(BaseModel):
     links: list[StorageFilePersonLinkInput] = Field(default_factory=list)
 
 
+class StorageFileModuleLinkCreateRequest(BaseModel):
+    """Cria ou atualiza um vínculo OmniChannel Zero-Cópia de um arquivo existente com um módulo/entidade (ADR-0010)."""
+
+    module_key: str = Field(
+        min_length=2,
+        max_length=60,
+        description="Módulo de destino (ex: conversa, whatsapp, tickets, suprimentos, financas, projects, pessoas)",
+    )
+    context_group: str = Field(
+        default="entity",
+        max_length=60,
+        description="Subpasta lógica no módulo (ex: deals, bookings, chamados, tarefas, acionamentos, direct, groups)",
+    )
+    context_id: str = Field(
+        min_length=1,
+        max_length=140,
+        description="ID ou código da entidade vinculada (ex: ID do negócio, chamado, agendamento ou obra)",
+    )
+    context_label: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Título legível da entidade vinculada",
+    )
+    target_route: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Rota interna opcional de navegação (ex: /crm/negocios, /tkt/chamados)",
+    )
+    external_ref: str | None = Field(default=None, max_length=160)
+    caption: str | None = Field(default=None, max_length=500)
+
+
 class StorageFileModuleLinkResponse(BaseModel):
     """Representação de uma origem/ocorrência de módulo vinculada a um arquivo (ADR-0008)."""
 
@@ -111,6 +143,10 @@ class StoredFileResponse(BaseModel):
 
     is_trashed: bool = False
     trashed_at: datetime | None = None
+    is_protected_vault: bool = Field(
+        default=False,
+        description="Indica se o arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp (expurgo físico restrito ao Owner)",
+    )
     is_text_editable: bool = False
     is_spreadsheet_previewable: bool = False
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")

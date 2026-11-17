@@ -125,10 +125,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
       const matchedApp = parsed.matchedApp || registeredApps[0];
       const targetAppId = matchedApp?.id || "core";
       const matchedFeature = parsed.sliceSegment
-        ? resolveFeatureBySlug(parsed.sliceSegment, accessibleFeatures, targetAppId)
+        ? resolveFeatureBySlug(parsed.sliceSegment, accessibleFeatures, targetAppId) ||
+          resolveFeatureBySlug(parsed.sliceSegment, accessibleFeatures)
         : undefined;
       return {
-        appId: targetAppId,
+        appId: matchedFeature?.appId || targetAppId,
         matchedFeature,
         subSegment: parsed.subSegment,
         restSegments: parsed.restSegments,

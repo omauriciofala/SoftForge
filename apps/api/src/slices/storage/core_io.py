@@ -3,12 +3,16 @@ import mimetypes
 import os
 import re
 import secrets
+import urllib.parse
 import uuid
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from fastapi import Request, Response
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -234,27 +238,24 @@ def _shorten_storage_folder_segment(effective_scope: str, entity_type: str | Non
     return cleaned_sc or "rede"
 
 
-def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> bytes | None:
-    """Procura e restaura automaticamente no caminho esperado caso uma cópia íntegra exista em /var/repo/."""
+def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> bool:
+    """Restaura sem usar RAM a partir de STORAGE_FALLBACK_DIRS (nunca mistura dev e prod sem configuração explícita)."""
+    import shutil
+
     basename = target.name
     if not basename:
-        return None
+        return False
     suffix_name = _strip_storage_prefix(basename) or basename
 
-    candidate_roots: list[Path] = []
     env_fallbacks = os.environ.get("STORAGE_FALLBACK_DIRS", "").strip()
-    if env_fallbacks:
-        for raw_dir in env_fallbacks.split(os.pathsep):
-            if raw_dir.strip():
-                candidate_roots.append(Path(raw_dir.strip()))
+    if not env_fallbacks:
+        return False
 
-    candidate_roots.extend(
-        [
-            get_local_storage_root(),
-            Path("/var/repo/softforge.redepronta.com/uploads"),
-            Path("/var/repo/dev-softforge.redepronta.com/uploads"),
-        ]
-    )
+    candidate_roots: list[Path] = [
+        Path(raw_dir.strip())
+        for raw_dir in env_fallbacks.split(os.pathsep)
+        if raw_dir.strip()
+    ]
 
     seen_roots: set[str] = set()
     for cand_root in candidate_roots:
@@ -267,28 +268,41 @@ def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> byte
             continue
         seen_roots.add(root_key)
 
-        direct = resolved_cand / storage_path
-        if direct.is_file() and direct != target and direct.stat().st_size > 0:
-            data = direct.read_bytes()
+        try:
+            direct = (resolved_cand / storage_path).resolve()
+        except Exception:
+            direct = None
+        if (
+            direct is not None
+            and direct.is_relative_to(resolved_cand)
+            and direct.is_file()
+            and direct != target
+            and direct.stat().st_size > 0
+        ):
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            return data
+            shutil.copyfile(direct, target)
+            return True
 
         for pattern in (basename, f"*_{suffix_name}"):
             try:
                 for match in resolved_cand.rglob(pattern):
-                    if match.is_file() and match != target and match.stat().st_size > 0:
-                        data = match.read_bytes()
+                    resolved_match = match.resolve()
+                    if (
+                        resolved_match.is_relative_to(resolved_cand)
+                        and resolved_match.is_file()
+                        and resolved_match != target
+                        and resolved_match.stat().st_size > 0
+                    ):
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(data)
-                        return data
+                        shutil.copyfile(resolved_match, target)
+                        return True
             except Exception:
                 continue
-    return None
+    return False
 
 
-def read_bytes(storage_path: str) -> bytes:
-    """Lê os bytes do arquivo a partir do storage (com auto-recuperação a partir de /var/repo/ quando aplicável)."""
+def resolve_local_storage_file_path(storage_path: str) -> Path:
+    """Resolve o caminho físico seguro no disco (com auto-recuperação se necessário), sem ler o binário inteiro em RAM."""
     root = get_local_storage_root()
     target = (root / storage_path).resolve()
     if not target.is_relative_to(root):
@@ -298,10 +312,163 @@ def read_bytes(storage_path: str) -> bytes:
         )
     if not target.exists():
         healed = _try_self_heal_missing_storage_file(storage_path, target)
-        if healed is not None:
-            return healed
-        raise NotFoundException(message="Arquivo físico não encontrado no storage.")
+        if not healed or not target.exists():
+            raise NotFoundException(message="Arquivo físico não encontrado no storage.")
+    return target
+
+
+def read_bytes(storage_path: str) -> bytes:
+    """Lê os bytes do arquivo a partir do storage (com auto-recuperação a partir de /var/repo/ quando aplicável)."""
+    target = resolve_local_storage_file_path(storage_path)
     return target.read_bytes()
+
+
+_BYTE_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$", re.IGNORECASE)
+
+
+def _iter_file_byte_range(path: Path, start: int, end: int, chunk_size: int = 65536) -> Iterator[bytes]:
+    remaining = end - start + 1
+    with path.open("rb") as fh:
+        fh.seek(start)
+        while remaining > 0:
+            block = fh.read(min(chunk_size, remaining))
+            if not block:
+                break
+            remaining -= len(block)
+            yield block
+
+
+def build_efficient_file_response(
+    request: Request | None,
+    file: StoredFile,
+    *,
+    thumb: bool = False,
+    disposition: str = "inline",
+    cache_control: str = "private, max-age=3600",
+    extra_headers: dict[str, str] | None = None,
+) -> Response:
+    """Serve `StoredFile` ou miniatura WebP via `FileResponse` / `HTTP Range (206)` + `ETag SHA-256 (304)`."""
+    use_thumb = bool(thumb and file.thumbnail_path)
+    target_path: Path
+    effective_media_type = file.content_type or "application/octet-stream"
+    effective_filename = file.filename or "arquivo"
+
+    if use_thumb and file.thumbnail_path:
+        try:
+            target_path = resolve_local_storage_file_path(file.thumbnail_path)
+            effective_media_type = "image/webp"
+            effective_filename = f"thumb_{Path(effective_filename).stem}.webp"
+        except Exception:
+            use_thumb = False
+            target_path = resolve_local_storage_file_path(file.storage_path)
+    else:
+        target_path = resolve_local_storage_file_path(file.storage_path)
+
+    total_size = target_path.stat().st_size
+    safe_disp_name = urllib.parse.quote(effective_filename)
+    etag_val: str | None = None
+    if file.checksum_sha256:
+        suffix = "-thumb" if use_thumb else ""
+        etag_val = f'"{file.checksum_sha256}{suffix}"'
+
+    headers: dict[str, str] = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": cache_control,
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{safe_disp_name}",
+        "X-Stored-File-Code": format_file_code(file),
+    }
+    if file.checksum_sha256:
+        headers["X-Checksum-SHA256"] = file.checksum_sha256
+    if etag_val:
+        headers["ETag"] = etag_val
+    if extra_headers:
+        headers.update(extra_headers)
+
+    if request is not None and etag_val:
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm:
+            inm_tokens = [tok.strip().removeprefix("W/") for tok in inm.split(",")]
+            if "*" in inm_tokens or etag_val in inm_tokens:
+                return Response(status_code=304, headers=headers)
+
+    range_header = (request.headers.get("range") or "").strip() if request is not None else ""
+    if range_header and total_size > 0:
+        m = _BYTE_RANGE_RE.match(range_header)
+        if m:
+            raw_start, raw_end = m.group(1), m.group(2)
+            start: int
+            end: int
+            valid_range = True
+            if raw_start == "" and raw_end == "":
+                valid_range = False
+                start, end = 0, 0
+            elif raw_start == "":
+                suffix_len = int(raw_end)
+                if suffix_len <= 0:
+                    valid_range = False
+                    start, end = 0, 0
+                else:
+                    start = max(0, total_size - suffix_len)
+                    end = total_size - 1
+            else:
+                start = int(raw_start)
+                end = int(raw_end) if raw_end != "" else (total_size - 1)
+                if start >= total_size or end < start:
+                    valid_range = False
+                else:
+                    end = min(end, total_size - 1)
+
+            if not valid_range:
+                err_headers = dict(headers)
+                err_headers["Content-Range"] = f"bytes */{total_size}"
+                return Response(status_code=416, headers=err_headers)
+
+            part_headers = dict(headers)
+            part_headers["Content-Range"] = f"bytes {start}-{end}/{total_size}"
+            part_headers["Content-Length"] = str(end - start + 1)
+            return StreamingResponse(
+                _iter_file_byte_range(target_path, start, end),
+                status_code=206,
+                media_type=effective_media_type,
+                headers=part_headers,
+            )
+
+    return FileResponse(
+        path=str(target_path),
+        media_type=effective_media_type,
+        headers=headers,
+    )
+
+
+def is_protected_vault_file(file: StoredFile) -> bool:
+    """Retorna True se o arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp/Módulos (ADR-0010)."""
+    try:
+        if getattr(file, "module_links", None):
+            return True
+    except Exception:
+        pass
+    et = (file.entity_type or "").strip().lower()
+    return et in ("whatsapp", "conversa", "conversa_inbox", "conversa_groups")
+
+
+def assert_can_purge_protected_vault_file(
+    file: StoredFile,
+    user: User | None,
+    membership: WorkspaceMember | None,
+) -> None:
+    """Impede em modo fail-closed que operadores comuns destruam ou sobrescrevam mídias do Acervo Protegido (restrito ao Owner)."""
+    if not is_protected_vault_file(file):
+        return
+    if user is not None and user.is_superuser:
+        return
+    if membership is not None and membership.role == WorkspaceRole.OWNER:
+        return
+    raise ForbiddenException(
+        message=(
+            "Este arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp e não pode ser apagado "
+            "ou sobrescrito fisicamente por operadores comuns. Apenas o Proprietário (Owner) do Workspace pode autorizar esta ação."
+        )
+    )
 
 
 def delete_bytes(storage_path: str | None) -> None:
@@ -485,6 +652,7 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
         height=f.height,
         is_trashed=bool(f.is_trashed),
         trashed_at=f.trashed_at,
+        is_protected_vault=is_protected_vault_file(f),
         is_text_editable=is_text_editable_file(f.filename, f.content_type),
         is_spreadsheet_previewable=is_spreadsheet_previewable_file(f.filename, f.content_type),
         host_file_path=build_host_file_path(f.storage_path),
@@ -872,15 +1040,19 @@ async def get_workspace_file_by_code(
     if found_by_code:
         return found_by_code
 
-    # Fallback determinístico pelos primeiros caracteres do UUID caso code seja nulo
-    all_res = await session.execute(
-        select(StoredFile)
-        .where(StoredFile.workspace_id == workspace_id)
-        .order_by(StoredFile.created_at.desc())
-    )
-    for fi in all_res.scalars().all():
-        if format_file_code(fi).upper() in (with_prefix, norm) or fi.id.hex.upper().startswith(short_hex):
-            return fi
+    # Fallback determinístico pelos primeiros caracteres do UUID apenas para registros sem code gravado
+    if len(short_hex) >= 4:
+        all_res = await session.execute(
+            select(StoredFile)
+            .where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.code.is_(None),
+            )
+            .order_by(StoredFile.created_at.desc())
+        )
+        for fi in all_res.scalars().all():
+            if format_file_code(fi).upper() in (with_prefix, norm) or fi.id.hex.upper().startswith(short_hex):
+                return fi
 
     raise NotFoundException(message=f"Arquivo com código '{raw}' não encontrado neste workspace.")
 
@@ -1125,6 +1297,8 @@ async def replace_workspace_file_content(
     data: bytes,
     content_type: str | None = None,
     filename: str | None = None,
+    user: User | None = None,
+    membership: WorkspaceMember | None = None,
 ) -> StoredFile:
     """Substitui de forma atômica o conteúdo binário de um arquivo (ex: após Crop ou Rotação de imagem)."""
     max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
@@ -1135,14 +1309,20 @@ async def replace_workspace_file_content(
             code="FILE_TOO_LARGE",
         )
 
-    stmt = select(StoredFile).where(
-        StoredFile.id == file_id,
-        StoredFile.workspace_id == workspace_id,
+    stmt = (
+        select(StoredFile)
+        .options(selectinload(StoredFile.module_links))
+        .where(
+            StoredFile.id == file_id,
+            StoredFile.workspace_id == workspace_id,
+        )
     )
     res = await session.execute(stmt)
     file = res.scalar_one_or_none()
     if not file:
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
+
+    assert_can_purge_protected_vault_file(file, user, membership)
 
     old_checksum = file.checksum_sha256
     if file.thumbnail_path:
@@ -1196,16 +1376,24 @@ async def delete_workspace_file(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
+    user: User | None = None,
+    membership: WorkspaceMember | None = None,
 ) -> StoredFile:
-    """Remove o arquivo físico, eventual miniatura e o registro no banco de dados."""
-    stmt = select(StoredFile).where(
-        StoredFile.id == file_id,
-        StoredFile.workspace_id == workspace_id,
+    """Remove o arquivo físico, eventual miniatura e o registro no banco de dados (respeitando Trava de Acervo Protegido)."""
+    stmt = (
+        select(StoredFile)
+        .options(selectinload(StoredFile.module_links))
+        .where(
+            StoredFile.id == file_id,
+            StoredFile.workspace_id == workspace_id,
+        )
     )
     res = await session.execute(stmt)
     file = res.scalar_one_or_none()
     if not file:
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
+
+    assert_can_purge_protected_vault_file(file, user, membership)
 
     delete_bytes(file.storage_path)
     if file.thumbnail_path:
@@ -1302,9 +1490,13 @@ async def execute_storage_batch_action(
                     affected_folders += 1
 
     if req.file_ids:
-        fi_stmt = select(StoredFile).where(
-            StoredFile.workspace_id == workspace_id,
-            StoredFile.id.in_(req.file_ids),
+        fi_stmt = (
+            select(StoredFile)
+            .options(selectinload(StoredFile.module_links))
+            .where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.id.in_(req.file_ids),
+            )
         )
         fi_res = await session.execute(fi_stmt)
         files = list(fi_res.scalars().all())
@@ -1322,6 +1514,7 @@ async def execute_storage_batch_action(
                 session.add(fi)
                 affected_files += 1
             elif action == "delete_permanent":
+                assert_can_purge_protected_vault_file(fi, user, membership)
                 delete_bytes(fi.storage_path)
                 if fi.thumbnail_path:
                     delete_bytes(fi.thumbnail_path)
@@ -1347,26 +1540,41 @@ async def empty_storage_trash(
     workspace_id: uuid.UUID,
     user: User,
     membership: WorkspaceMember | None,
+    force_purge_vault: bool = False,
 ) -> StorageBatchActionResponse:
-    """Esvazia definitivamente os itens na lixeira do workspace (ou da lixeira pessoal do usuário)."""
+    """Esvazia os itens na lixeira do workspace preservando itens do Acervo Protegido salvo expurgo explícito do Owner."""
     role = membership.role if membership else WorkspaceRole.VIEWER
     if role == WorkspaceRole.VIEWER and not user.is_superuser:
         raise ForbiddenException(message="Sem permissão para esvaziar a lixeira.")
 
-    fi_stmt = select(StoredFile).where(
-        StoredFile.workspace_id == workspace_id,
-        StoredFile.is_trashed.is_(True),
+    is_owner = role == WorkspaceRole.OWNER or bool(user.is_superuser)
+    fi_stmt = (
+        select(StoredFile)
+        .options(selectinload(StoredFile.module_links))
+        .where(
+            StoredFile.workspace_id == workspace_id,
+            StoredFile.is_trashed.is_(True),
+        )
     )
     if role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN) and not user.is_superuser:
         fi_stmt = fi_stmt.where(StoredFile.uploaded_by_user_id == user.id)
 
     fi_res = await session.execute(fi_stmt)
     trashed_files = list(fi_res.scalars().all())
+    purged_files = 0
     for fi in trashed_files:
+        if is_protected_vault_file(fi) and not (is_owner and force_purge_vault):
+            # Restaura automaticamente do lixo para evitar destruição acidental de acervo do WhatsApp/Módulos
+            fi.is_trashed = False
+            fi.trashed_at = None
+            fi.trashed_by_user_id = None
+            session.add(fi)
+            continue
         delete_bytes(fi.storage_path)
         if fi.thumbnail_path:
             delete_bytes(fi.thumbnail_path)
         await session.delete(fi)
+        purged_files += 1
 
     fl_stmt = select(StorageFolder).where(
         StorageFolder.workspace_id == workspace_id,
@@ -1383,7 +1591,7 @@ async def empty_storage_trash(
     await session.commit()
     return StorageBatchActionResponse(
         action="empty_trash",
-        affected_files=len(trashed_files),
+        affected_files=purged_files,
         affected_folders=len(trashed_folders),
     )
 

@@ -153,6 +153,9 @@ for _spec in CANONICAL_MODULES:
 CONTEXT_GROUP_LABELS: dict[str, str] = {
     "direct": "Conversas 1:1",
     "groups": "Grupos",
+    "instances": "Instâncias WhatsApp API",
+    "deals": "Negócios (Pipeline)",
+    "bookings": "Agendamentos",
     "social": "Redes Sociais",
     "chamados": "Chamados",
     "tarefas": "Tarefas Operacionais",
@@ -200,6 +203,10 @@ def resolve_module_meta(module_key: str) -> tuple[str, str]:
     norm = normalize_module_key(module_key) or module_key.strip().lower()
     spec = _SPEC_BY_KEY.get(norm)
     if spec:
+        if norm == "conversa":
+            slices_root = Path(__file__).resolve().parent.parent
+            if not (slices_root / "conversa").is_dir() and (slices_root / "whatsapp").is_dir():
+                return "WhatsApp API", "wpp"
         return spec.label, spec.slug
     if norm == "tenant_branding":
         return "Identidade da Empresa", "empresa"
@@ -219,7 +226,19 @@ def discover_installed_module_specs() -> list[CanonicalModuleSpec]:
     installed: list[CanonicalModuleSpec] = []
     for spec in CANONICAL_MODULES:
         if any((slices_root / d).is_dir() for d in spec.slice_dirs):
-            installed.append(spec)
+            if spec.key == "conversa" and not (slices_root / "conversa").is_dir():
+                installed.append(
+                    CanonicalModuleSpec(
+                        key="conversa",
+                        slug="wpp",
+                        label="WhatsApp API",
+                        order=spec.order,
+                        slice_dirs=spec.slice_dirs,
+                        aliases=spec.aliases,
+                    )
+                )
+            else:
+                installed.append(spec)
     return sorted(installed, key=lambda s: s.order)
 
 
@@ -622,6 +641,7 @@ async def ingest_or_link_module_file(
     extra_person_ids: list[uuid.UUID] | None = None,
     tags: list[str] | None = None,
     metadata_json: dict[str, Any] | None = None,
+    max_size_mb: int | None = None,
     commit: bool = False,
 ) -> StoredFile:
     """Ingere ou deduplica por SHA-256 um arquivo de módulo no Hub Único (`stored_files`), vinculando origem e Pessoas."""
@@ -640,10 +660,11 @@ async def ingest_or_link_module_file(
     if not data:
         raise AppException(message="Conteúdo binário vazio na ingestão de mídia.", status_code=400)
 
-    max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    limit_mb = max_size_mb if max_size_mb is not None else max(settings.MAX_UPLOAD_SIZE_MB, 100)
+    max_bytes = limit_mb * 1024 * 1024
     if len(data) > max_bytes:
         raise AppException(
-            message=f"Arquivo excede o limite máximo permitido de {settings.MAX_UPLOAD_SIZE_MB}MB.",
+            message=f"Arquivo excede o limite máximo permitido de {limit_mb}MB.",
             status_code=413,
             code="FILE_TOO_LARGE",
         )

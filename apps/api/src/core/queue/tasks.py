@@ -241,4 +241,34 @@ async def dispatch_whatsapp_instance_webhook_task(
         )
 
 
+async def rescue_whatsapp_pending_media_task(
+    ctx: dict[str, Any],
+    message_id: str,
+) -> dict[str, Any]:
+    """Resgata em segundo plano mídias/vídeos grandes (> 15 MB) do WhatsApp antes que o link da Meta expire (ADR-0010)."""
+    try:
+        from src.slices.whatsapp.service import rescue_pending_whatsapp_media_by_id
+    except ImportError:
+        return {"status": "slice_unavailable", "message_id": message_id}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        return await rescue_pending_whatsapp_media_by_id(
+            session=session,
+            message_id=uuid.UUID(message_id),
+        )
+
+
+async def rescue_pending_whatsapp_media_sweep(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron periódico de segurança para reprocessar mídias pendentes do WhatsApp (ADR-0010)."""
+    try:
+        from src.slices.whatsapp.service import sweep_pending_whatsapp_media
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        return await sweep_pending_whatsapp_media(session=session)
+
+
 
