@@ -5,16 +5,22 @@ from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.slices.whatsapp.hub_api import hub_router
 from src.slices.whatsapp.schemas import (
     WhatsAppConversationResponse,
     WhatsAppInstanceCreate,
     WhatsAppInstanceResponse,
+    WhatsAppInstanceRotateKeyResponse,
     WhatsAppInstanceUpdate,
+    WhatsAppInstanceWebhookCreate,
+    WhatsAppInstanceWebhookResponse,
+    WhatsAppInstanceWebhookUpdate,
     WhatsAppMediaSendRequest,
     WhatsAppMessageResponse,
     WhatsAppMessageSendRequest,
     WhatsAppQRCodeResponse,
     WhatsAppStatusResponse,
+    WhatsAppWebhookDeliveryResponse,
     WhatsAppWebhookPayload,
 )
 from src.slices.whatsapp.service import (
@@ -31,16 +37,35 @@ from src.slices.whatsapp.service import (
     list_conversations,
     list_instances,
     list_messages,
+    reconnect_session,
     send_media_message,
     send_message,
+    serialize_instance_response,
+    serialize_instances_response,
     start_session,
     sync_instance_data,
     update_instance,
+)
+from src.slices.whatsapp.webhook_fanout import (
+    create_instance_webhook,
+    delete_instance_webhook,
+    list_instance_webhook_deliveries,
+    list_instance_webhooks,
+    rotate_instance_api_key,
+    trigger_test_instance_webhook,
+    update_instance_webhook,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(tags=["WhatsApp"])
+
+
+def _can_read_secret_key(membership: WorkspaceMember | None) -> bool:
+    if membership is None:
+        return False
+    role_val = membership.role.value if hasattr(membership.role, "value") else str(membership.role)
+    return role_val.lower() in ("owner", "admin")
 
 
 @router.post(
@@ -55,9 +80,10 @@ async def create(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatsAppInstanceResponse:
-    _ = membership
     item = await create_instance(session, workspace_id, req)
-    return WhatsAppInstanceResponse.model_validate(item)
+    return await serialize_instance_response(
+        session, item, include_secret_key=_can_read_secret_key(membership), webhooks_count=0
+    )
 
 
 @router.get(
@@ -70,9 +96,10 @@ async def list_all(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[WhatsAppInstanceResponse]:
-    _ = membership
     items = await list_instances(session, workspace_id)
-    return [WhatsAppInstanceResponse.model_validate(i) for i in items]
+    return await serialize_instances_response(
+        session, workspace_id, items, include_secret_key=_can_read_secret_key(membership)
+    )
 
 
 @router.get(
@@ -86,9 +113,10 @@ async def get_by_id(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatsAppInstanceResponse:
-    _ = membership
     item = await get_instance(session, workspace_id, instance_id)
-    return WhatsAppInstanceResponse.model_validate(item)
+    return await serialize_instance_response(
+        session, item, include_secret_key=_can_read_secret_key(membership)
+    )
 
 
 @router.patch(
@@ -103,9 +131,10 @@ async def update(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatsAppInstanceResponse:
-    _ = membership
     item = await update_instance(session, workspace_id, instance_id, req)
-    return WhatsAppInstanceResponse.model_validate(item)
+    return await serialize_instance_response(
+        session, item, include_secret_key=_can_read_secret_key(membership)
+    )
 
 
 @router.delete(
@@ -179,9 +208,160 @@ async def disconnect(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> WhatsAppInstanceResponse:
-    _ = membership
     item = await disconnect_session(session, workspace_id, instance_id)
-    return WhatsAppInstanceResponse.model_validate(item)
+    return await serialize_instance_response(
+        session, item, include_secret_key=_can_read_secret_key(membership)
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/reconnect",
+    response_model=WhatsAppStatusResponse,
+    summary="Reconectar WebSocket da instância sem fazer logout",
+)
+async def reconnect(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppStatusResponse:
+    _ = membership
+    return await reconnect_session(session, workspace_id, instance_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/rotate-key",
+    response_model=WhatsAppInstanceRotateKeyResponse,
+    summary="Rotacionar chave de API dedicada (apikey) da instância",
+)
+async def rotate_key_endpoint(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceRotateKeyResponse:
+    _ = membership
+    inst, raw_key = await rotate_instance_api_key(session, workspace_id, instance_id)
+    return WhatsAppInstanceRotateKeyResponse(
+        instance_id=inst.id,
+        api_key_prefix=inst.api_key_prefix or "",
+        api_key=raw_key,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/webhooks",
+    response_model=list[WhatsAppInstanceWebhookResponse],
+    summary="Listar assinaturas Multi-Webhook da instância",
+)
+async def list_webhooks_endpoint(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[WhatsAppInstanceWebhookResponse]:
+    _ = await get_instance(session, workspace_id, instance_id)
+    can_read_sec = _can_read_secret_key(membership)
+    subs = await list_instance_webhooks(session, workspace_id, instance_id)
+    out: list[WhatsAppInstanceWebhookResponse] = []
+    for s in subs:
+        item = WhatsAppInstanceWebhookResponse.model_validate(s)
+        if not can_read_sec and item.secret:
+            item.secret = f"{item.secret[:10]}..."
+        out.append(item)
+    return out
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/webhooks",
+    response_model=WhatsAppInstanceWebhookResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastrar ou atualizar assinatura Multi-Webhook na instância",
+)
+async def create_webhook_endpoint_route(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    req: WhatsAppInstanceWebhookCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceWebhookResponse:
+    _ = membership
+    _ = await get_instance(session, workspace_id, instance_id)
+    sub = await create_instance_webhook(session, workspace_id, instance_id, req)
+    return WhatsAppInstanceWebhookResponse.model_validate(sub)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/webhooks/{webhook_id}",
+    response_model=WhatsAppInstanceWebhookResponse,
+    summary="Atualizar assinatura Multi-Webhook da instância",
+)
+async def update_webhook_endpoint_route(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    webhook_id: uuid.UUID,
+    req: WhatsAppInstanceWebhookUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppInstanceWebhookResponse:
+    _ = membership
+    _ = await get_instance(session, workspace_id, instance_id)
+    sub = await update_instance_webhook(session, workspace_id, instance_id, webhook_id, req)
+    return WhatsAppInstanceWebhookResponse.model_validate(sub)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/webhooks/{webhook_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover assinatura Multi-Webhook da instância",
+)
+async def delete_webhook_endpoint_route(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    webhook_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    _ = await get_instance(session, workspace_id, instance_id)
+    await delete_instance_webhook(session, workspace_id, instance_id, webhook_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/webhooks/{webhook_id}/test",
+    response_model=WhatsAppWebhookDeliveryResponse,
+    summary="Disparar ping de teste assinado para uma assinatura Multi-Webhook",
+)
+async def test_webhook_endpoint_route(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    webhook_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppWebhookDeliveryResponse:
+    _ = membership
+    delivery = await trigger_test_instance_webhook(session, workspace_id, instance_id, webhook_id)
+    return WhatsAppWebhookDeliveryResponse.model_validate(delivery)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/webhooks/{webhook_id}/deliveries",
+    response_model=list[WhatsAppWebhookDeliveryResponse],
+    summary="Listar histórico recente de entregas de uma assinatura Multi-Webhook",
+)
+async def list_webhook_deliveries_route(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    webhook_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = 30,
+) -> list[WhatsAppWebhookDeliveryResponse]:
+    _ = membership
+    items = await list_instance_webhook_deliveries(
+        session, workspace_id, instance_id, webhook_id, limit=limit
+    )
+    return [WhatsAppWebhookDeliveryResponse.model_validate(d) for d in items]
 
 
 @router.post(
@@ -358,3 +538,8 @@ async def receive_webhook(
         signature=x_webhook_signature,
         raw_body=raw_body,
     )
+
+
+router.include_router(hub_router, prefix="/wa")
+extra_routers: list[tuple[str, APIRouter]] = [("/api/wa", hub_router)]
+

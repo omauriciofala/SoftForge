@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core.discovery import BASE_DIR, discover_routers
+from src.core.discovery import BASE_DIR, discover_extra_routers, discover_routers
 from src.main import app
 
 
@@ -24,20 +24,22 @@ def _write_slice(root: Path, package: str, name: str, prefix: str) -> None:
     )
 
 
-def _iter_route_paths(routes) -> list[str]:
+def _iter_route_paths(routes, prefix: str = "") -> list[str]:
     """Coleta todos os caminhos de rota recursivamente.
 
-    Starlette >= 1.0 representa include_router como _IncludedRouter (wrapper sem .path);
-    navegamos até as rotas reais via original_router.routes.
+    FastAPI >= 0.115 representa include_router como _IncludedRouter com include_context.prefix;
+    navegamos até as rotas reais via original_router.routes preservando o prefixo.
     """
     paths: list[str] = []
     for route in routes:
         if hasattr(route, "path"):
-            paths.append(route.path)
+            paths.append(f"{prefix}{route.path}")
+        inc_ctx = getattr(route, "include_context", None)
+        sub_prefix = f"{prefix}{getattr(inc_ctx, 'prefix', '')}" if inc_ctx is not None else prefix
         for attr in ("original_router",):
             nested = getattr(route, attr, None)
             if nested is not None:
-                paths.extend(_iter_route_paths(getattr(nested, "routes", [])))
+                paths.extend(_iter_route_paths(getattr(nested, "routes", []), prefix=sub_prefix))
     return paths
 
 
@@ -49,6 +51,10 @@ def test_every_framework_slice_router_is_registered() -> None:
     assert len(discover_routers()) == len(slice_routers)
     for path in registered:
         assert f"/api/v1{path}" in openapi_paths or path.endswith("/ws")
+
+    for extra_prefix, extra_router in discover_extra_routers():
+        for path in _iter_route_paths(extra_router.routes):
+            assert f"{extra_prefix}{path}" in openapi_paths or path.endswith("/ws")
 
 
 def test_product_slices_are_discovered_after_framework(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

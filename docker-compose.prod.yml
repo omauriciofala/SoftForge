@@ -17,6 +17,7 @@ services:
     ports: !reset []
 
   whatsapp-gateway:
+    env_file: .env.prod
     ports: !reset []
 
   api:

@@ -153,6 +153,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0026_add_suprimentos_app_slices": "suprimentos",
     "0027_add_tickets_app_slices": "tickets",
     "0038_add_suprimentos_justification_types": "suprimentos",
+    "0041_whatsapp_api_hub_and_webhooks": "whatsapp",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
@@ -371,6 +372,33 @@ def downgrade() -> None:
     return baseline_path
 
 
+def _prune_compose_2space_blocks(compose_path: Path, target_keys: set[str]) -> bool:
+    """Remove blocos de 2 espaços (ex.: `  whatsapp-gateway:` e `  whatsapp_data:`) de arquivos docker-compose."""
+    if not compose_path.is_file():
+        return False
+    lines = compose_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    out: list[str] = []
+    skipping = False
+    modified = False
+
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if stripped and not stripped.startswith("#"):
+            indent = len(stripped) - len(stripped.lstrip(" "))
+            if indent == 2 and stripped.lstrip(" ").split(":", 1)[0] in target_keys:
+                skipping = True
+                modified = True
+                continue
+            if skipping and indent <= 2:
+                skipping = False
+        if not skipping:
+            out.append(line)
+
+    if modified:
+        compose_path.write_text("".join(out), encoding="utf-8")
+    return modified
+
+
 def prune_slices(
     root_dir: Path,
     keep_optional: set[str],
@@ -421,6 +449,12 @@ def prune_slices(
                 print(f"[-] Removendo script CLI    : {wa_backfill_script.relative_to(root_dir)}")
                 if not dry_run:
                     wa_backfill_script.unlink()
+            for compose_name in ("docker-compose.yml", "docker-compose.prod.yml", "docker-compose.agy1.yml"):
+                c_file = root_dir / compose_name
+                if c_file.is_file():
+                    print(f"[-] Podando whatsapp-gateway : {compose_name}")
+                    if not dry_run:
+                        _prune_compose_2space_blocks(c_file, {"whatsapp-gateway", "whatsapp_data"})
 
         if slice_name == "dev_tasks":
             dev_tasks_script = root_dir / "tools" / "scripts" / "dev_tasks.py"

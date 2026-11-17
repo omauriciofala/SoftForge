@@ -52,15 +52,15 @@ function renderContactChannelIcon(channel: string) {
 
 const CHANNEL_OPTIONS: SearchableOption[] = [
   { value: "all", label: "Todos os canais" },
-  { value: "evolution", label: "WhatsApp (Evolution GO)" },
-  { value: "whatsapp", label: "WhatsApp Cloud API" },
+  { value: "whatsapp", label: "WhatsApp (QR Code / API Hub)" },
+  { value: "whatsapp_cloud", label: "WhatsApp Cloud API (Oficial)" },
   { value: "instagram", label: "Instagram Direct" },
   { value: "messenger", label: "Facebook Messenger" },
 ];
 
 const CREATE_CHANNEL_OPTIONS: SearchableOption[] = [
-  { value: "evolution", label: "WhatsApp (Evolution GO)" },
-  { value: "whatsapp", label: "WhatsApp Cloud API" },
+  { value: "whatsapp", label: "WhatsApp (QR Code / API Hub)" },
+  { value: "whatsapp_cloud", label: "WhatsApp Cloud API (Oficial)" },
   { value: "instagram", label: "Instagram Direct" },
   { value: "messenger", label: "Facebook Messenger" },
 ];
@@ -80,7 +80,7 @@ export const ConversaContactsView: React.FC = () => {
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
   const [newWaIdentity, setNewWaIdentity] = useState("");
-  const [newChannel, setNewChannel] = useState("evolution");
+  const [newChannel, setNewChannel] = useState("whatsapp");
   const [submitting, setSubmitting] = useState(false);
 
   // Edit contact modal inline
