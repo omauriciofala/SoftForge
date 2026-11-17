@@ -349,11 +349,13 @@ def normalize_whatsapp_target(raw_target: str) -> tuple[str, str, bool]:
     Retorna `(gateway_to, storage_key, is_group)`.
     """
     cleaned = str(raw_target or "").strip()
-    if cleaned.lower().startswith("evogo:"):
-        cleaned = cleaned[6:].strip()
-        # Suporta formato `evogo:<instance>:<phone>` usado em Conversa multi-instância
-        if ":" in cleaned and "@" not in cleaned:
-            cleaned = cleaned.split(":")[-1].strip()
+    # Remove prefixos nominais de canal/instância (ex.: `wa:<phone>` ou `wpp:<instancia>:<phone>`)
+    while ":" in cleaned:
+        head, tail = cleaned.split(":", 1)
+        if head and head[0].isalpha() and "@" not in head:
+            cleaned = tail.strip()
+        else:
+            break
 
     lower = cleaned.lower()
     if lower.endswith("@g.us"):

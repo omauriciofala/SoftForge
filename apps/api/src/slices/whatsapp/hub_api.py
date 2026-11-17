@@ -1,8 +1,8 @@
-"""Camada HTTP Dual do WhatsApp API Hub (`/api/wa/*` e `/api/v1/wa/*` — ADR-0009).
+"""Camada HTTP Dual da SoftForge WhatsApp API (`/api/wa/*` e `/api/v1/wa/*` — ADR-0009).
 
 Exposição unificada com autenticação M2M (`apikey: wpp_live_...` por instância ou `Bearer sf_live_...` por workspace):
-1. Contrato Drop-in `Evolution GO` (`/instance/*`, `/send/*`, `/message/*`, `/chat/*`, `/group/list`, `/user/avatar`)
-2. Contrato REST Rico de Dados e Mídias (`/data/instances`, `/data/chats`, `/data/groups`, `/data/contacts`, `/data/messages`, `/data/media/{code_or_id}`)
+1. Camada Operacional & Protocolo (`/instance/*`, `/send/*`, `/message/*`, `/chat/*`, `/group/list`, `/user/avatar`)
+2. Camada REST Rica de Dados e Mídias (`/data/instances`, `/data/chats`, `/data/groups`, `/data/contacts`, `/data/messages`, `/data/media/{code_or_id}`)
 """
 
 from __future__ import annotations
@@ -234,7 +234,7 @@ async def require_hub_write_instance(
 
 
 # ---------------------------------------------------------------------------
-# Schemas Drop-in Evolution GO & Ações de Protocolo
+# Schemas Operacionais & Ações de Protocolo da SoftForge WhatsApp API
 # ---------------------------------------------------------------------------
 
 
@@ -334,11 +334,11 @@ class HubAvatarRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Camada A — Endpoints Drop-in Compatíveis com Evolution GO
+# Camada A — Endpoints Operacionais & Ações de Protocolo (`/api/wa/*`)
 # ---------------------------------------------------------------------------
 
 
-@hub_router.get("/instance/status", summary="Status da instância (compatível Evolution GO)")
+@hub_router.get("/instance/status", summary="Status de conexão da instância WhatsApp")
 async def hub_instance_status(
     instance: Annotated[WhatsAppInstance, Depends(require_hub_instance)],
     session: Annotated[AsyncSession, Depends(get_db)],
@@ -516,7 +516,7 @@ async def hub_send_media(
         (req.mimetype and "webp" in req.mimetype.lower())
         or (req.filename and req.filename.lower().endswith(".webp") and not (req.caption or "").strip())
     ):
-        # Compatibilidade com clientes Evolution GO que enviam figurinhas como type="image" + .webp sem legenda
+        # Converte automaticamente envios .webp sem legenda (type="image") em figurinha nativa (sticker)
         m_type = "sticker"
 
     q_id = (req.quoted.messageId or req.quoted.message_id) if req.quoted else None
@@ -769,7 +769,7 @@ async def hub_chat_mark_read(
     return {"ok": True, "data": {"count": len(ids)}}
 
 
-@hub_router.get("/group/list", summary="Lista grupos ativos (@g.us) da instância (compatível Evolution GO)")
+@hub_router.get("/group/list", summary="Lista grupos ativos (@g.us) da instância WhatsApp")
 async def hub_group_list(
     instance: Annotated[WhatsAppInstance, Depends(require_hub_instance)],
     session: Annotated[AsyncSession, Depends(get_db)],

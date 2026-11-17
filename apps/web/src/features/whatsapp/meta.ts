@@ -13,7 +13,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "whatsapp",
   appId: "conversa",
   slug: "wpp",
-  aliases: ["canais", "whatsapp", "channels"],
+  aliases: ["canais", "whatsapp", "channels", "conex", "conexoes", "meta-cloud"],
   label: "Canais",
   icon: IconPlugConnected,
   category: "addon",

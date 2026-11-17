@@ -68,7 +68,7 @@ from src.slices.conversa.schemas import (
 )
 
 # Apenas conexões da API Oficial da Meta (WhatsApp Cloud API) exigem Janela de 24h e Modelo HSM.
-# Sessões via QR Code (whatsmeow / evolution) têm envio livre a qualquer momento.
+# Sessões via QR Code (whatsmeow / whatsapp) têm envio livre a qualquer momento.
 META_24H_WINDOW_CHANNELS = {"whatsapp_cloud"}
 
 
@@ -750,7 +750,7 @@ async def create_or_get_thread(
         return serialize_thread(existing)
 
     now = datetime.now(UTC)
-    # Em canais Evolution GO ou conversas de laboratório, já nasce pronta para envio;
+    # Em canais WhatsApp QR Code (whatsmeow) ou conversas de laboratório, já nasce pronta para envio;
     # em canais Cloud API novos sem inbound prévio, last_inbound_at fica None (exigindo Template HSM).
     thread = ConversaThread(
         workspace_id=workspace_id,

@@ -9,7 +9,7 @@ from src.core.database import Base
 
 
 class ConversaChannelConnection(Base):
-    """Credenciais e conexões multicanal do App Conversa (WhatsApp Cloud, Evolution GO, IG, Messenger, GBP)."""
+    """Credenciais e conexões multicanal do App Conversa (WhatsApp Gateway, WhatsApp Cloud, IG, Messenger, GBP)."""
 
     __tablename__ = "conversa_channel_connections"
 
@@ -23,7 +23,7 @@ class ConversaChannelConnection(Base):
         String(30),
         index=True,
         nullable=False,
-    )  # whatsapp_cloud | evolution | instagram | messenger | gbp
+    )  # whatsapp | whatsapp_cloud | instagram | messenger | gbp
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     external_account_id: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
     encrypted_token: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -89,7 +89,7 @@ class ConversaContact(Base):
         default="whatsapp",
         index=True,
         nullable=False,
-    )  # whatsapp | evolution | instagram | messenger | gbp
+    )  # whatsapp | whatsapp_cloud | instagram | messenger | gbp
     wa_identity: Mapped[str] = mapped_column(String(140), index=True, nullable=False)
     phone: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
     wa_user_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -139,7 +139,7 @@ class ConversaThread(Base):
         default="whatsapp",
         index=True,
         nullable=False,
-    )  # whatsapp | evolution | instagram | messenger
+    )  # whatsapp | whatsapp_cloud | instagram | messenger
     status: Mapped[str] = mapped_column(
         String(30),
         default="open",
@@ -223,7 +223,7 @@ class ConversaThreadMessage(Base):
 
 
 class ConversaWhatsAppGroup(Base):
-    """Grupo de WhatsApp monitorado via Evolution GO no App Conversa."""
+    """Grupo de WhatsApp monitorado via SoftForge WhatsApp Gateway no App Conversa."""
 
     __tablename__ = "conversa_whatsapp_groups"
     __table_args__ = (
