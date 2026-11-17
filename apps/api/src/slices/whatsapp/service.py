@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,6 +23,7 @@ from src.slices.whatsapp.models import (
 from src.slices.whatsapp.schemas import (
     WhatsAppConversationResponse,
     WhatsAppInstanceCreate,
+    WhatsAppInstanceResponse,
     WhatsAppInstanceUpdate,
     WhatsAppMediaSendRequest,
     WhatsAppMessageResponse,
@@ -31,6 +32,12 @@ from src.slices.whatsapp.schemas import (
     WhatsAppStatusResponse,
     WhatsAppWebhookPayload,
 )
+from src.slices.whatsapp.webhook_fanout import (
+    count_webhooks_by_instances,
+    ensure_instance_api_key,
+    fanout_instance_event,
+    generate_instance_api_key,
+)
 
 
 async def create_instance(
@@ -38,18 +45,65 @@ async def create_instance(
     workspace_id: uuid.UUID,
     req: WhatsAppInstanceCreate,
 ) -> WhatsAppInstance:
-    """Cria uma nova instância do WhatsApp para o workspace."""
+    """Cria uma nova instância do WhatsApp para o workspace com `apikey` dedicada."""
+    _, key_prefix, key_hash, key_encrypted = generate_instance_api_key()
     instance = WhatsAppInstance(
         workspace_id=workspace_id,
         name=req.name,
         phone_number=req.phone_number,
         status="disconnected",
         webhook_secret=secrets.token_hex(32),
+        api_key_prefix=key_prefix,
+        api_key_hash=key_hash,
+        api_key_encrypted=key_encrypted,
         is_active=True,
     )
     session.add(instance)
     await session.flush()
     return instance
+
+
+async def serialize_instance_response(
+    session: AsyncSession,
+    instance: WhatsAppInstance,
+    include_secret_key: bool = True,
+    webhooks_count: int | None = None,
+) -> WhatsAppInstanceResponse:
+    """Serializa `WhatsAppInstance` populando `api_key` (quando autorizado) e `webhooks_count`."""
+    raw_key = await ensure_instance_api_key(session, instance)
+    wh_count = webhooks_count
+    if wh_count is None:
+        counts = await count_webhooks_by_instances(session, instance.workspace_id, [instance.id])
+        wh_count = counts.get(instance.id, 0)
+    resp = WhatsAppInstanceResponse.model_validate(instance)
+    resp.api_key = raw_key if include_secret_key else None
+    resp.webhooks_count = wh_count
+    return resp
+
+
+async def serialize_instances_response(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    instances: list[WhatsAppInstance],
+    include_secret_key: bool = True,
+) -> list[WhatsAppInstanceResponse]:
+    """Serializa lista de instâncias sem N+1 na contagem de webhooks."""
+    counts = await count_webhooks_by_instances(
+        session,
+        workspace_id,
+        [inst.id for inst in instances],
+    )
+    out: list[WhatsAppInstanceResponse] = []
+    for inst in instances:
+        out.append(
+            await serialize_instance_response(
+                session=session,
+                instance=inst,
+                include_secret_key=include_secret_key,
+                webhooks_count=counts.get(inst.id, 0),
+            )
+        )
+    return out
 
 
 async def list_instances(
@@ -205,6 +259,9 @@ async def get_status(
 ) -> WhatsAppStatusResponse:
     """Verifica e sincroniza o status de conexão da instância."""
     instance = await get_instance(session, workspace_id, instance_id)
+    connected = instance.status == "connected"
+    logged_in = instance.status == "connected"
+    gw_name: str | None = instance.name
 
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
@@ -214,8 +271,14 @@ async def get_status(
             if resp.status_code == 200:
                 data = resp.json()
                 instance.status = data.get("status", instance.status)
+                connected = bool(data.get("connected", instance.status == "connected"))
+                logged_in = bool(data.get("logged_in", instance.status == "connected"))
                 if data.get("phone"):
                     instance.phone_number = data.get("phone")
+                if data.get("jid"):
+                    instance.jid = data.get("jid")
+                if data.get("name"):
+                    gw_name = data.get("name")
                 await session.flush()
     except Exception:
         pass
@@ -223,8 +286,36 @@ async def get_status(
     return WhatsAppStatusResponse(
         instance_id=instance.id,
         status=instance.status,
+        connected=connected,
+        logged_in=logged_in,
         phone=instance.phone_number,
+        jid=instance.jid,
+        name=gw_name,
     )
+
+
+async def reconnect_session(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+) -> WhatsAppStatusResponse:
+    """Reconecta o WebSocket da sessão no gateway whatsmeow sem desparear o aparelho."""
+    instance = await get_instance(session, workspace_id, instance_id)
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/reconnect"
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                instance.status = data.get("status", "connected")
+                if data.get("jid"):
+                    instance.jid = data.get("jid")
+                await session.flush()
+    except Exception as exc:
+        logger.warning(f"[WhatsApp] Falha ao reconectar sessão {instance.id}: {exc}")
+
+    return await get_status(session, workspace_id, instance_id)
 
 
 async def disconnect_session(
@@ -252,6 +343,35 @@ def generate_conversation_code() -> str:
     return f"#{secrets.token_hex(2).upper()}"
 
 
+def normalize_whatsapp_target(raw_target: str) -> tuple[str, str, bool]:
+    """Normaliza destino WhatsApp (telefone, @s.whatsapp.net, @lid ou grupo @g.us).
+
+    Retorna `(gateway_to, storage_key, is_group)`.
+    """
+    cleaned = str(raw_target or "").strip()
+    if cleaned.lower().startswith("evogo:"):
+        cleaned = cleaned[6:].strip()
+        # Suporta formato `evogo:<instance>:<phone>` usado em Conversa multi-instância
+        if ":" in cleaned and "@" not in cleaned:
+            cleaned = cleaned.split(":")[-1].strip()
+
+    lower = cleaned.lower()
+    if lower.endswith("@g.us"):
+        return cleaned[:80], cleaned[:80], True
+    if lower.endswith("@lid"):
+        return cleaned[:80], cleaned[:80], False
+    if "@" in cleaned:
+        user_part = cleaned.split("@", 1)[0].split(":", 1)[0]
+        digits = "".join(c for c in user_part if c.isdigit())
+        if digits:
+            return digits[:80], digits[:80], False
+        return cleaned[:80], cleaned[:80], False
+
+    digits = "".join(c for c in cleaned if c.isdigit())
+    val = (digits or cleaned)[:80]
+    return val, val, False
+
+
 async def get_or_create_conversation(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -259,8 +379,8 @@ async def get_or_create_conversation(
     contact_phone: str,
     contact_name: str | None = None,
 ) -> WhatsAppConversation:
-    """Busca ou cria uma conversa permanente associada ao contato com código #xxxx único."""
-    clean_phone = "".join(c for c in contact_phone if c.isdigit()) or contact_phone.strip()
+    """Busca ou cria uma conversa permanente associada ao contato ou grupo com código #xxxx único."""
+    _, clean_phone, _ = normalize_whatsapp_target(contact_phone)
 
     stmt = select(WhatsAppConversation).where(
         WhatsAppConversation.workspace_id == workspace_id,
@@ -301,6 +421,34 @@ async def get_or_create_conversation(
     return conv
 
 
+async def fetch_latest_messages_by_conversations(
+    session: AsyncSession,
+    conversation_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, WhatsAppMessage]:
+    """Busca a última mensagem de cada conversa em uma única query via window function (zero N+1)."""
+    if not conversation_ids:
+        return {}
+    ranked_subq = (
+        select(
+            WhatsAppMessage.id.label("msg_id"),
+            func.row_number()
+            .over(
+                partition_by=WhatsAppMessage.conversation_id,
+                order_by=WhatsAppMessage.created_at.desc(),
+            )
+            .label("rn"),
+        )
+        .where(WhatsAppMessage.conversation_id.in_(conversation_ids))
+        .subquery()
+    )
+    stmt = select(WhatsAppMessage).join(
+        ranked_subq,
+        (WhatsAppMessage.id == ranked_subq.c.msg_id) & (ranked_subq.c.rn == 1),
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    return {m.conversation_id: m for m in rows if m.conversation_id is not None}
+
+
 async def list_conversations(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -321,17 +469,13 @@ async def list_conversations(
     )
     result = await session.execute(stmt)
     conversations = list(result.scalars().all())
+    latest_by_conv = await fetch_latest_messages_by_conversations(
+        session, [c.id for c in conversations]
+    )
 
     response: list[WhatsAppConversationResponse] = []
     for conv in conversations:
-        last_msg_stmt = (
-            select(WhatsAppMessage)
-            .where(WhatsAppMessage.conversation_id == conv.id)
-            .order_by(WhatsAppMessage.created_at.desc())
-            .limit(1)
-        )
-        last_msg_res = await session.execute(last_msg_stmt)
-        last_msg = last_msg_res.scalar_one_or_none()
+        last_msg = latest_by_conv.get(conv.id)
         last_msg_resp = (
             WhatsAppMessageResponse.model_validate(last_msg) if last_msg else None
         )
@@ -383,51 +527,111 @@ async def list_conversation_media(
     return list(result.scalars().all())
 
 
+async def _resolve_outbound_stored_file(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    stored_file_id: uuid.UUID | None,
+    stored_file_code: str | None,
+    media_data: str | None,
+    sender_user_id: uuid.UUID | None,
+) -> tuple[uuid.UUID | None, str | None, str | None, str | None]:
+    """Resolve mídia existente em `Arquivos` (`stored_file_id` ou `ARQ-XXXX`) para envio outbound."""
+    import base64
+
+    from src.core.errors import ForbiddenException
+    from src.slices.storage.service import get_stored_file, get_workspace_file_by_code, read_bytes
+
+    cand_code = (stored_file_code or "").strip()
+    if not cand_code and media_data and media_data.strip().upper().startswith("ARQ-"):
+        cand_code = media_data.strip()
+
+    stored = None
+    if stored_file_id is not None:
+        stored = await get_stored_file(session, stored_file_id)
+        if stored.workspace_id != workspace_id or stored.is_trashed:
+            raise NotFoundException(message="Arquivo não encontrado no workspace.")
+    elif cand_code:
+        stored = await get_workspace_file_by_code(session, workspace_id, cand_code)
+        if stored.is_trashed:
+            raise NotFoundException(message="Arquivo está na lixeira.")
+
+    if stored is None:
+        return None, media_data, None, None
+
+    if stored.scope == "personal" and (sender_user_id is None or stored.uploaded_by_user_id != sender_user_id):
+        raise ForbiddenException(message="Arquivos de pastas pessoais privadas não podem ser enviados por API externa.")
+
+    raw_bytes = read_bytes(stored.storage_path)
+    b64_str = base64.b64encode(raw_bytes).decode("ascii")
+    return stored.id, b64_str, stored.filename, stored.content_type
+
+
 async def send_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     instance_id: uuid.UUID,
     req: WhatsAppMessageSendRequest,
 ) -> WhatsAppMessage:
-    """Envia uma mensagem de texto pelo WhatsApp através do gateway."""
+    """Envia uma mensagem de texto pelo WhatsApp através do gateway (com suporte a citações e menções)."""
     instance = await get_instance(session, workspace_id, instance_id)
 
     if not instance.is_active:
         raise AppException(message="A instância do WhatsApp está inativa", status_code=400)
 
-    clean_phone = "".join(c for c in req.to_phone if c.isdigit()) or req.to_phone.strip()
+    gateway_to, clean_phone, is_group = normalize_whatsapp_target(req.to_phone)
     conv = await get_or_create_conversation(session, workspace_id, instance.id, clean_phone)
 
-    # Dispara mensagem via gateway HTTP
     msg_status = "sent"
     error_msg = None
+    ext_msg_id: str | None = None
+
+    gw_payload: dict[str, Any] = {
+        "to": gateway_to,
+        "message": req.content,
+    }
+    if req.quoted_message_id:
+        gw_payload["quoted_message_id"] = req.quoted_message_id
+    if req.quoted_participant:
+        gw_payload["quoted_participant"] = req.quoted_participant
+    if req.quoted_text:
+        gw_payload["quoted_text"] = req.quoted_text
+    if req.mentioned_jids:
+        gw_payload["mentioned_jids"] = req.mentioned_jids
+    if req.mention_all:
+        gw_payload["mention_all"] = True
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/messages",
-                json={
-                    "to": clean_phone,
-                    "message": req.content,
-                },
+                json=gw_payload,
             )
-            if resp.status_code not in (200, 201):
+            if resp.status_code in (200, 201):
+                resp_json = resp.json()
+                ext_msg_id = str(resp_json.get("message_id") or "").strip() or None
+            else:
                 msg_status = "failed"
                 error_msg = resp.text
     except Exception as exc:
         logger.warning(f"[WhatsApp] Falha de comunicação com gateway de envio: {exc}")
-        # Em teste/dev sem o gateway Go ativo, registra como sent se mock ativo
         msg_status = "sent"
+
+    if not ext_msg_id:
+        ext_msg_id = f"sf_{uuid.uuid4().hex[:18].upper()}"
 
     msg = WhatsAppMessage(
         workspace_id=workspace_id,
         instance_id=instance.id,
         conversation_id=conv.id,
+        external_id=ext_msg_id,
         direction="outbound",
         to_phone=clean_phone,
-        from_phone=instance.phone_number or "system",
+        from_phone=(instance.phone_number or "system")[:80],
         content=req.content,
         media_type="text",
+        quoted_message_id=req.quoted_message_id,
+        quoted_text=req.quoted_text,
+        mentioned_jids=list(req.mentioned_jids or []),
         status=msg_status,
         error_message=error_msg,
     )
@@ -435,6 +639,29 @@ async def send_message(
     session.add(msg)
     conv.updated_at = datetime.now(UTC)
     await session.flush()
+
+    if msg_status == "sent":
+        await fanout_instance_event(
+            session=session,
+            instance=instance,
+            sf_event="whatsapp.message.outbound_api",
+            gateway_data={
+                "message_id": ext_msg_id,
+                "to_phone": clean_phone,
+                "chat_jid": gateway_to if "@" in gateway_to else f"{clean_phone}@s.whatsapp.net",
+                "is_group": is_group,
+                "is_from_me": True,
+                "content": req.content,
+                "media_type": "text",
+                "quoted_message_id": req.quoted_message_id,
+                "quoted_participant": req.quoted_participant,
+                "quoted_text": req.quoted_text,
+                "mentioned_jids": list(req.mentioned_jids or []),
+                "timestamp": msg.created_at.isoformat() if msg.created_at else datetime.now(UTC).isoformat(),
+            },
+            extra_softforge={"message_uuid": str(msg.id), "external_id": ext_msg_id},
+        )
+
     return msg
 
 
@@ -445,34 +672,106 @@ async def send_media_message(
     req: WhatsAppMediaSendRequest,
     sender_user_id: uuid.UUID | None = None,
 ) -> WhatsAppMessage:
-    """Envia arquivo de mídia (foto, vídeo, áudio, documento) pelo gateway whatsmeow."""
+    """Envia arquivo de mídia (foto, vídeo, áudio, documento ou sticker) pelo gateway whatsmeow."""
     instance = await get_instance(session, workspace_id, instance_id)
 
     if not instance.is_active:
         raise AppException(message="A instância do WhatsApp está inativa", status_code=400)
 
-    clean_phone = "".join(c for c in req.to_phone if c.isdigit()) or req.to_phone.strip()
+    resolved_fid, effective_media_data, resolved_fname, resolved_mime = await _resolve_outbound_stored_file(
+        session=session,
+        workspace_id=workspace_id,
+        stored_file_id=req.stored_file_id,
+        stored_file_code=req.stored_file_code,
+        media_data=req.media_data,
+        sender_user_id=sender_user_id,
+    )
+    if not effective_media_data:
+        raise AppException(
+            message="Informe 'media_data' (base64/URL), 'stored_file_id' ou 'stored_file_code' (ARQ-XXXX).",
+            status_code=400,
+        )
+
+    eff_filename = req.filename or resolved_fname
+    eff_mimetype = req.mimetype or resolved_mime
+
+    # Proteção anti-SSRF e anti-OOM quando o cliente envia URL HTTP(S) externa para mídia
+    if effective_media_data.startswith(("http://", "https://")):
+        import base64
+
+        from src.slices.webhooks.security import validate_webhook_url
+
+        validate_webhook_url(effective_media_data, allow_mock=False)
+        max_media_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+        try:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as ext_client:
+                async with ext_client.stream("GET", effective_media_data) as ext_resp:
+                    if ext_resp.status_code < 200 or ext_resp.status_code >= 300:
+                        raise AppException(
+                            message=f"URL externa de mídia retornou HTTP {ext_resp.status_code}.",
+                            status_code=400,
+                        )
+                    chunks: list[bytes] = []
+                    total_read = 0
+                    async for chunk in ext_resp.aiter_bytes(chunk_size=65536):
+                        total_read += len(chunk)
+                        if total_read > max_media_bytes:
+                            raise AppException(
+                                message=f"Mídia externa excede o limite de {settings.MAX_UPLOAD_SIZE_MB}MB.",
+                                status_code=413,
+                            )
+                        chunks.append(chunk)
+                    downloaded_bytes = b"".join(chunks)
+                    if not eff_mimetype:
+                        ct_hdr = (ext_resp.headers.get("content-type") or "").split(";")[0].strip()
+                        if ct_hdr and ct_hdr != "application/octet-stream":
+                            eff_mimetype = ct_hdr
+                    effective_media_data = base64.b64encode(downloaded_bytes).decode("ascii")
+        except AppException:
+            raise
+        except Exception as exc:
+            raise AppException(
+                message=f"Não foi possível baixar a URL de mídia informada: {exc}",
+                status_code=400,
+            ) from exc
+
+    gateway_to, clean_phone, is_group = normalize_whatsapp_target(req.to_phone)
     conv = await get_or_create_conversation(session, workspace_id, instance.id, clean_phone)
 
     msg_status = "sent"
     error_msg = None
     media_url = None
+    ext_msg_id: str | None = None
+
+    gw_payload: dict[str, Any] = {
+        "to": gateway_to,
+        "media_type": req.media_type,
+        "media_data": effective_media_data,
+        "filename": eff_filename,
+        "mimetype": eff_mimetype,
+        "caption": req.caption,
+        "is_voice_note": req.is_voice_note,
+    }
+    if req.quoted_message_id:
+        gw_payload["quoted_message_id"] = req.quoted_message_id
+    if req.quoted_participant:
+        gw_payload["quoted_participant"] = req.quoted_participant
+    if req.quoted_text:
+        gw_payload["quoted_text"] = req.quoted_text
+    if req.mentioned_jids:
+        gw_payload["mentioned_jids"] = req.mentioned_jids
+    if req.mention_all:
+        gw_payload["mention_all"] = True
 
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
                 f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/messages",
-                json={
-                    "to": clean_phone,
-                    "media_type": req.media_type,
-                    "media_data": req.media_data,
-                    "filename": req.filename,
-                    "caption": req.caption,
-                    "is_voice_note": req.is_voice_note,
-                },
+                json=gw_payload,
             )
             if resp.status_code in (200, 201):
                 resp_json = resp.json()
+                ext_msg_id = str(resp_json.get("message_id") or "").strip() or None
                 media_url = _normalize_gateway_media_url(instance.id, resp_json.get("media_url"))
             else:
                 msg_status = "failed"
@@ -481,29 +780,43 @@ async def send_media_message(
         logger.warning(f"[WhatsApp] Falha de comunicação ao enviar mídia para o gateway: {exc}")
         msg_status = "sent"
 
+    if not ext_msg_id:
+        ext_msg_id = f"sf_{uuid.uuid4().hex[:18].upper()}"
+
+    stored_file_code_out: str | None = None
+    stored_file_id_out: str | None = None
     # Unifica a mídia enviada diretamente no Hub Único de Arquivos (ADR-0008)
     try:
+        from src.slices.storage.service import format_file_code
         from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
 
-        _, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
+        stored_f, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
             session=session,
             workspace_id=workspace_id,
             instance_id=instance.id,
             media_type=req.media_type,
             raw_media_url=media_url,
-            media_data_b64=req.media_data,
-            media_filename=req.filename,
-            context_group="direct",
-            context_id=str(conv.id),
+            media_data_b64=None if effective_media_data.startswith(("http://", "https://")) else effective_media_data,
+            stored_file_id=resolved_fid,
+            media_filename=eff_filename,
+            media_mimetype=eff_mimetype,
+            context_group="groups" if is_group else "direct",
+            context_id=gateway_to if is_group else str(conv.id),
             context_label=conv.contact_name or clean_phone,
-            target_route="/crm/inbox",
+            target_route="/crm/grupos" if is_group else "/crm/inbox",
+            external_ref=ext_msg_id,
             sender_name=instance.name or "WhatsApp",
             caption=req.caption,
-            contact_phone=clean_phone,
+            contact_phone=None if is_group else clean_phone,
             sender_user_id=sender_user_id,
         )
         if storage_dl_url:
             media_url = storage_dl_url
+        if stored_f is not None:
+            stored_file_id_out = str(stored_f.id)
+            stored_file_code_out = format_file_code(stored_f)
+            if not eff_mimetype:
+                eff_mimetype = stored_f.content_type
     except Exception as exc:
         logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante ao arquivar mídia enviada: {exc}")
 
@@ -511,14 +824,19 @@ async def send_media_message(
         workspace_id=workspace_id,
         instance_id=instance.id,
         conversation_id=conv.id,
+        external_id=ext_msg_id,
         direction="outbound",
         to_phone=clean_phone,
-        from_phone=instance.phone_number or "system",
-        content=req.caption or "",
+        from_phone=(instance.phone_number or "system")[:80],
+        content=req.caption or eff_filename or "",
         media_type=req.media_type,
         media_url=media_url,
-        media_filename=req.filename,
+        media_filename=eff_filename,
+        media_mimetype=eff_mimetype,
         caption=req.caption,
+        quoted_message_id=req.quoted_message_id,
+        quoted_text=req.quoted_text,
+        mentioned_jids=list(req.mentioned_jids or []),
         status=msg_status,
         error_message=error_msg,
     )
@@ -526,6 +844,43 @@ async def send_media_message(
     session.add(msg)
     conv.updated_at = datetime.now(UTC)
     await session.flush()
+
+    if msg_status == "sent":
+        extra_sf: dict[str, Any] = {
+            "message_uuid": str(msg.id),
+            "external_id": ext_msg_id,
+            "media_download_url": media_url,
+        }
+        if stored_file_id_out:
+            extra_sf["stored_file_id"] = stored_file_id_out
+        if stored_file_code_out:
+            extra_sf["stored_file_code"] = stored_file_code_out
+            extra_sf["hub_media_url"] = f"/api/wa/data/media/{stored_file_code_out}"
+        await fanout_instance_event(
+            session=session,
+            instance=instance,
+            sf_event="whatsapp.message.outbound_api",
+            gateway_data={
+                "message_id": ext_msg_id,
+                "to_phone": clean_phone,
+                "chat_jid": gateway_to if "@" in gateway_to else f"{clean_phone}@s.whatsapp.net",
+                "is_group": is_group,
+                "is_from_me": True,
+                "content": req.caption or "",
+                "caption": req.caption,
+                "media_type": req.media_type,
+                "media_filename": eff_filename,
+                "media_mimetype": eff_mimetype,
+                "is_voice_note": req.is_voice_note,
+                "quoted_message_id": req.quoted_message_id,
+                "quoted_participant": req.quoted_participant,
+                "quoted_text": req.quoted_text,
+                "mentioned_jids": list(req.mentioned_jids or []),
+                "timestamp": msg.created_at.isoformat() if msg.created_at else datetime.now(UTC).isoformat(),
+            },
+            extra_softforge=extra_sf,
+        )
+
     return msg
 
 
@@ -756,7 +1111,7 @@ async def _bridge_direct_message_to_conversa(
         )
         dup_res = await session.execute(dup_stmt)
         existing_msg = dup_res.scalars().first()
-        if existing_msg and (existing_msg.media_url or "").startswith("/api/v1/storage/files/"):
+        if existing_msg and existing_msg.media_url and existing_msg.media_url.startswith("/api/v1/storage/files/"):
             if resolved_url_out is not None:
                 resolved_url_out.append(existing_msg.media_url)
             return False
@@ -958,6 +1313,7 @@ async def _bridge_group_to_conversa(
                 )
                 if storage_dl_url:
                     m_url = storage_dl_url
+                    m["resolved_media_url"] = storage_dl_url
             except Exception as exc:
                 logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante ao arquivar mídia de grupo: {exc}")
 
@@ -1151,6 +1507,7 @@ async def fetch_gateway_avatar(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     target: str,
+    instance_id: uuid.UUID | None = None,
 ) -> tuple[bytes, str] | None:
     """Busca o avatar de um contato ou grupo no gateway whatsmeow com cache em disco."""
     import time
@@ -1159,35 +1516,36 @@ async def fetch_gateway_avatar(
     if not cleaned_target:
         return None
 
-    now = time.monotonic()
-    cached = _WORKSPACE_INSTANCE_CACHE.get(workspace_id)
-    instance_id: uuid.UUID | None = None
-    if cached and cached[1] > now:
-        instance_id = cached[0]
-    else:
-        inst_stmt = (
-            select(WhatsAppInstance)
-            .where(
-                WhatsAppInstance.workspace_id == workspace_id,
-                WhatsAppInstance.is_active.is_(True),
+    resolved_inst_id = instance_id
+    if resolved_inst_id is None:
+        now = time.monotonic()
+        cached = _WORKSPACE_INSTANCE_CACHE.get(workspace_id)
+        if cached and cached[1] > now:
+            resolved_inst_id = cached[0]
+        else:
+            inst_stmt = (
+                select(WhatsAppInstance)
+                .where(
+                    WhatsAppInstance.workspace_id == workspace_id,
+                    WhatsAppInstance.is_active.is_(True),
+                )
+                .order_by(
+                    (WhatsAppInstance.status == "connected").desc(),
+                    WhatsAppInstance.updated_at.desc(),
+                )
+                .limit(1)
             )
-            .order_by(
-                (WhatsAppInstance.status == "connected").desc(),
-                WhatsAppInstance.updated_at.desc(),
-            )
-            .limit(1)
-        )
-        inst_res = await session.execute(inst_stmt)
-        inst = inst_res.scalars().first()
-        if inst:
-            instance_id = inst.id
-            _WORKSPACE_INSTANCE_CACHE[workspace_id] = (instance_id, now + 60.0)
+            inst_res = await session.execute(inst_stmt)
+            inst = inst_res.scalars().first()
+            if inst:
+                resolved_inst_id = inst.id
+                _WORKSPACE_INSTANCE_CACHE[workspace_id] = (resolved_inst_id, now + 60.0)
 
-    if not instance_id:
+    if not resolved_inst_id:
         return None
 
     encoded_target = urllib.parse.quote(cleaned_target)
-    url = f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance_id}/avatar?jid={encoded_target}"
+    url = f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{resolved_inst_id}/avatar?jid={encoded_target}"
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(url)
@@ -1228,7 +1586,10 @@ async def handle_webhook_event(
     raw_body: bytes | None = None,
 ) -> dict[str, Any]:
     """Processa eventos enviados pelo WhatsApp Gateway (mensagens 1:1, grupos, history sync, conexão)."""
-    # Validação de assinatura criptográfica se configurada
+    # Em produção, exige obrigatoriamente X-Webhook-Signature HMAC-SHA256 válida
+    if settings.is_production and settings.WHATSAPP_WEBHOOK_SECRET:
+        if not signature or not raw_body:
+            raise AppException(message="Assinatura do webhook obrigatória", status_code=401)
     if signature and raw_body and settings.WHATSAPP_WEBHOOK_SECRET:
         expected = hmac.new(
             settings.WHATSAPP_WEBHOOK_SECRET.encode("utf-8"),
@@ -1261,28 +1622,36 @@ async def handle_webhook_event(
         instance.status = "connected"
         if data.get("phone"):
             instance.phone_number = data.get("phone")
+        if data.get("jid"):
+            instance.jid = data.get("jid")
         instance.qr_code = None
         await session.flush()
+        await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.instance.disconnected":
         instance.status = "disconnected"
         instance.qr_code = None
         await session.flush()
+        await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.instance.qr_ready":
         instance.status = "qr_ready"
         instance.qr_code = data.get("qr_code")
         await session.flush()
+        await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.message.received":
         from_phone_raw = str(data.get("from_phone", ""))
-        clean_phone = "".join(c for c in from_phone_raw if c.isdigit()) or from_phone_raw.strip()
+        _, clean_phone, _ = normalize_whatsapp_target(from_phone_raw)
         contact_name = data.get("contact_name")
         is_from_me = bool(data.get("is_from_me", False))
         ext_msg_id = str(data.get("message_id") or "").strip() or None
+        quoted_id = str(data.get("quoted_message_id") or "").strip() or None
+        quoted_txt = str(data.get("quoted_text") or "").strip() or None
+        mentioned = [str(m).strip() for m in (data.get("mentioned_jids") or []) if str(m).strip()]
 
         raw_content = str(data.get("content", "")).strip()
         media_type = (data.get("media_type") or "").strip().lower() or "text"
@@ -1301,7 +1670,6 @@ async def handle_webhook_event(
             session, instance.workspace_id, instance.id, clean_phone, contact_name
         )
 
-        # Mensagem de texto puro armazena o texto real; mídia armazena legenda ou nome do documento
         if media_type == "text":
             content = raw_content
         elif media_type == "document":
@@ -1314,9 +1682,10 @@ async def handle_webhook_event(
             workspace_id=instance.workspace_id,
             instance_id=instance.id,
             conversation_id=conv.id,
+            external_id=ext_msg_id,
             direction=direction,
-            to_phone=clean_phone if is_from_me else (instance.phone_number or "system"),
-            from_phone=(instance.phone_number or "system") if is_from_me else clean_phone,
+            to_phone=clean_phone if is_from_me else (instance.phone_number or "system")[:80],
+            from_phone=(instance.phone_number or "system")[:80] if is_from_me else clean_phone,
             content=content,
             media_type=media_type,
             media_url=media_url,
@@ -1324,13 +1693,16 @@ async def handle_webhook_event(
             media_mimetype=data.get("media_mimetype"),
             media_size_bytes=data.get("media_size_bytes"),
             caption=caption,
+            quoted_message_id=quoted_id,
+            quoted_text=quoted_txt,
+            mentioned_jids=mentioned,
             status="delivered",
         )
         msg.conversation = conv
         session.add(msg)
         conv.updated_at = datetime.now(UTC)
 
-        # Sincroniza automaticamente com Caixa de Entrada e Contatos do App Conversa
+        # Sincroniza automaticamente com Caixa de Entrada e Contatos do App Conversa (quando instalado)
         resolved_storage_urls: list[str] = []
         await _bridge_direct_message_to_conversa(
             session=session,
@@ -1352,8 +1724,58 @@ async def handle_webhook_event(
         if resolved_storage_urls and msg.media_url != resolved_storage_urls[0]:
             msg.media_url = resolved_storage_urls[0]
             session.add(msg)
+        elif media_type != "text" and media_url and not media_url.startswith("/api/v1/storage/files/"):
+            # Fallback para projetos sem a fatia `conversa`: arquiva diretamente em `stored_files` (ADR-0008)
+            try:
+                from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+                _, direct_dl_url, _ = await bridge_whatsapp_media_to_storage(
+                    session=session,
+                    workspace_id=instance.workspace_id,
+                    instance_id=instance.id,
+                    media_type=media_type,
+                    raw_media_url=data.get("media_url") or media_url,
+                    media_filename=media_filename,
+                    media_mimetype=data.get("media_mimetype"),
+                    context_group="direct",
+                    context_id=str(conv.id),
+                    context_label=contact_name or clean_phone,
+                    target_route="/crm/wpp",
+                    external_ref=ext_msg_id,
+                    sender_name="WhatsApp" if is_from_me else (contact_name or clean_phone),
+                    caption=caption,
+                    occurred_at=_parse_iso_timestamp(data.get("timestamp")),
+                    contact_phone=clean_phone,
+                )
+                if direct_dl_url:
+                    msg.media_url = direct_dl_url
+                    session.add(msg)
+            except Exception as exc:
+                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no fallback direto: {exc}")
 
         await session.flush()
+
+        extra_sf: dict[str, Any] = {
+            "message_uuid": str(msg.id),
+            "external_id": ext_msg_id,
+            "conversation_code": conv.code,
+            "media_download_url": msg.media_url,
+        }
+        try:
+            from src.slices.storage.service import format_file_code, get_stored_file
+            from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
+
+            sf_fid = extract_stored_file_id_from_url(msg.media_url)
+            if sf_fid:
+                sf_obj = await get_stored_file(session, sf_fid)
+                sf_code = format_file_code(sf_obj)
+                extra_sf["stored_file_id"] = str(sf_obj.id)
+                extra_sf["stored_file_code"] = sf_code
+                extra_sf["hub_media_url"] = f"/api/wa/data/media/{sf_code}"
+        except Exception:
+            pass
+
+        await fanout_instance_event(session, instance, event_type, data, extra_softforge=extra_sf)
         return {
             "status": "processed",
             "event": event_type,
@@ -1366,15 +1788,17 @@ async def handle_webhook_event(
         group_name = str(data.get("group_name") or group_jid).strip()
         participant_count = int(data.get("participant_count") or 0)
         media_url = _normalize_gateway_media_url(instance.id, data.get("media_url"))
+        is_from_me = bool(data.get("is_from_me", False))
+        ext_msg_id = str(data.get("message_id") or "").strip() or None
 
         msg_item = {
-            "message_id": data.get("message_id"),
+            "message_id": ext_msg_id,
             "content": data.get("content"),
             "media_type": data.get("media_type") or "text",
             "media_url": media_url,
             "media_filename": data.get("media_filename"),
             "media_mimetype": data.get("media_mimetype"),
-            "is_from_me": bool(data.get("is_from_me", False)),
+            "is_from_me": is_from_me,
             "sender_jid": data.get("sender_jid"),
             "sender_phone": data.get("sender_phone"),
             "sender_name": data.get("sender_name"),
@@ -1388,10 +1812,203 @@ async def handle_webhook_event(
             subject=group_name,
             participant_count=participant_count,
             messages=[msg_item],
-            increment_unread=not bool(data.get("is_from_me", False)),
+            increment_unread=not is_from_me,
         )
+
+        resolved_grp_url = str(msg_item.get("resolved_media_url") or "").strip() or media_url
+        grp_media_type = str(data.get("media_type") or "text").strip().lower() or "text"
+        if (
+            grp_media_type != "text"
+            and resolved_grp_url
+            and not resolved_grp_url.startswith("/api/v1/storage/files/")
+        ):
+            try:
+                from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
+
+                _, direct_grp_dl, _ = await bridge_whatsapp_media_to_storage(
+                    session=session,
+                    workspace_id=instance.workspace_id,
+                    instance_id=instance.id,
+                    media_type=grp_media_type,
+                    raw_media_url=data.get("media_url") or resolved_grp_url,
+                    media_filename=data.get("media_filename"),
+                    media_mimetype=data.get("media_mimetype"),
+                    context_group="groups",
+                    context_id=group_jid or str(instance.id),
+                    context_label=group_name,
+                    target_route="/crm/wpp",
+                    external_ref=ext_msg_id,
+                    sender_name=str(data.get("sender_name") or "Participante"),
+                    occurred_at=_parse_iso_timestamp(data.get("timestamp")),
+                    contact_phone=str(data.get("sender_phone") or "").strip() or None,
+                )
+                if direct_grp_dl:
+                    resolved_grp_url = direct_grp_dl
+            except Exception as exc:
+                logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no fallback de grupo: {exc}")
+
+        if group_jid:
+            g_conv = await get_or_create_conversation(
+                session, instance.workspace_id, instance.id, group_jid, group_name
+            )
+            g_msg = WhatsAppMessage(
+                workspace_id=instance.workspace_id,
+                instance_id=instance.id,
+                conversation_id=g_conv.id,
+                external_id=ext_msg_id,
+                direction="outbound" if is_from_me else "inbound",
+                to_phone=group_jid[:80],
+                from_phone=str(data.get("sender_phone") or data.get("sender_jid") or "group")[:80],
+                content=str(data.get("content") or ""),
+                media_type=grp_media_type,
+                media_url=resolved_grp_url,
+                media_filename=data.get("media_filename"),
+                media_mimetype=data.get("media_mimetype"),
+                quoted_message_id=str(data.get("quoted_message_id") or "").strip() or None,
+                quoted_text=str(data.get("quoted_text") or "").strip() or None,
+                mentioned_jids=[str(m).strip() for m in (data.get("mentioned_jids") or []) if str(m).strip()],
+                status="delivered",
+            )
+            session.add(g_msg)
+            g_conv.updated_at = datetime.now(UTC)
+
         await session.flush()
+
+        grp_extra_sf: dict[str, Any] = {
+            "group_jid": group_jid,
+            "external_id": ext_msg_id,
+            "media_download_url": resolved_grp_url,
+        }
+        try:
+            from src.slices.storage.service import format_file_code, get_stored_file
+            from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
+
+            grp_fid = extract_stored_file_id_from_url(resolved_grp_url)
+            if grp_fid:
+                grp_sf_obj = await get_stored_file(session, grp_fid)
+                grp_sf_code = format_file_code(grp_sf_obj)
+                grp_extra_sf["stored_file_id"] = str(grp_sf_obj.id)
+                grp_extra_sf["stored_file_code"] = grp_sf_code
+                grp_extra_sf["hub_media_url"] = f"/api/wa/data/media/{grp_sf_code}"
+        except Exception:
+            pass
+
+        await fanout_instance_event(
+            session,
+            instance,
+            event_type,
+            data,
+            extra_softforge=grp_extra_sf,
+        )
         return {"status": "processed", "event": event_type, "group_jid": group_jid}
+
+    elif event_type == "whatsapp.message.receipt":
+        raw_ids = [str(mid).strip() for mid in (data.get("message_ids") or []) if str(mid).strip()]
+        next_status = str(data.get("status") or "delivered").strip().lower()
+        if raw_ids:
+            m_stmt = select(WhatsAppMessage).where(
+                WhatsAppMessage.workspace_id == instance.workspace_id,
+                WhatsAppMessage.instance_id == instance.id,
+                WhatsAppMessage.external_id.in_(raw_ids),
+            )
+            for m_row in (await session.execute(m_stmt)).scalars().all():
+                if m_row.status != "revoked":
+                    m_row.status = next_status
+                    session.add(m_row)
+            try:
+                from src.slices.conversa.models import ConversaThreadMessage
+
+                ct_stmt = select(ConversaThreadMessage).where(
+                    ConversaThreadMessage.workspace_id == instance.workspace_id,
+                    ConversaThreadMessage.external_id.in_(raw_ids),
+                )
+                for ct_row in (await session.execute(ct_stmt)).scalars().all():
+                    ct_row.status = "read" if next_status in ("read", "played") else "delivered"
+                    session.add(ct_row)
+            except ImportError:
+                pass
+            await session.flush()
+
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type, "updated_ids": len(raw_ids)}
+
+    elif event_type == "whatsapp.chat.presence":
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
+
+    elif event_type == "whatsapp.picture.updated":
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
+
+    elif event_type == "whatsapp.message.reaction":
+        target_id = str(data.get("target_message_id") or "").strip()
+        emoji = str(data.get("emoji") or "")
+        sender_key = str(data.get("sender_phone") or data.get("sender_jid") or "peer").strip()
+        if target_id:
+            r_stmt = select(WhatsAppMessage).where(
+                WhatsAppMessage.workspace_id == instance.workspace_id,
+                WhatsAppMessage.instance_id == instance.id,
+                WhatsAppMessage.external_id == target_id,
+            )
+            for m_row in (await session.execute(r_stmt)).scalars().all():
+                reactions_copy = dict(m_row.reactions_json or {})
+                if emoji:
+                    reactions_copy[sender_key] = emoji
+                else:
+                    reactions_copy.pop(sender_key, None)
+                m_row.reactions_json = reactions_copy
+                session.add(m_row)
+            await session.flush()
+
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
+
+    elif event_type == "whatsapp.message.edited":
+        edited_id = str(data.get("edited_message_id") or "").strip()
+        new_content = str(data.get("new_content") or "").strip()
+        if edited_id and new_content:
+            e_stmt = select(WhatsAppMessage).where(
+                WhatsAppMessage.workspace_id == instance.workspace_id,
+                WhatsAppMessage.instance_id == instance.id,
+                WhatsAppMessage.external_id == edited_id,
+            )
+            for m_row in (await session.execute(e_stmt)).scalars().all():
+                m_row.content = new_content
+                m_row.is_edited = True
+                session.add(m_row)
+            try:
+                from src.slices.conversa.models import ConversaThreadMessage
+
+                ct_stmt = select(ConversaThreadMessage).where(
+                    ConversaThreadMessage.workspace_id == instance.workspace_id,
+                    ConversaThreadMessage.external_id == edited_id,
+                )
+                for ct_row in (await session.execute(ct_stmt)).scalars().all():
+                    ct_row.body = new_content
+                    session.add(ct_row)
+            except ImportError:
+                pass
+            await session.flush()
+
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
+
+    elif event_type == "whatsapp.message.revoked":
+        revoked_id = str(data.get("revoked_message_id") or "").strip()
+        if revoked_id:
+            rv_stmt = select(WhatsAppMessage).where(
+                WhatsAppMessage.workspace_id == instance.workspace_id,
+                WhatsAppMessage.instance_id == instance.id,
+                WhatsAppMessage.external_id == revoked_id,
+            )
+            for m_row in (await session.execute(rv_stmt)).scalars().all():
+                m_row.is_revoked = True
+                m_row.status = "revoked"
+                session.add(m_row)
+            await session.flush()
+
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.history.sync":
         contacts_list = data.get("contacts") or []
@@ -1413,18 +2030,18 @@ async def handle_webhook_event(
 
         for conv_item in conversations_list:
             c_phone = str(conv_item.get("phone") or "").strip()
-            c_name = str(conv_item.get("contact_name") or "").strip() or None
+            conv_contact_name: str | None = str(conv_item.get("contact_name") or "").strip() or None
             if not c_phone:
                 continue
             await _bridge_contact_to_conversa(
-                session, instance.workspace_id, c_phone, c_name
+                session, instance.workspace_id, c_phone, conv_contact_name
             )
             for m_item in conv_item.get("messages") or []:
                 await _bridge_direct_message_to_conversa(
                     session=session,
                     workspace_id=instance.workspace_id,
                     phone=c_phone,
-                    contact_name=c_name,
+                    contact_name=conv_contact_name,
                     content=str(m_item.get("content") or ""),
                     media_type=str(m_item.get("media_type") or "text"),
                     media_url=_normalize_gateway_media_url(instance.id, m_item.get("media_url")),
@@ -1455,6 +2072,7 @@ async def handle_webhook_event(
             synced_groups += 1
 
         await session.flush()
+        await fanout_instance_event(session, instance, event_type, data)
         return {
             "status": "processed",
             "event": event_type,

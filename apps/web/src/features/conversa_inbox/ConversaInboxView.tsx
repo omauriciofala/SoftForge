@@ -332,7 +332,7 @@ export const ConversaInboxView: React.FC = () => {
       window.location.hostname === "localhost" ||
       window.location.hostname === "127.0.0.1");
   const [showInboundForm, setShowInboundForm] = useState(false);
-  const [inboundChannel, setInboundChannel] = useState("evolution");
+  const [inboundChannel, setInboundChannel] = useState("whatsapp");
   const [inboundPhone, setInboundPhone] = useState("");
   const [inboundPushName, setInboundPushName] = useState("");
   const [inboundContent, setInboundContent] = useState("");

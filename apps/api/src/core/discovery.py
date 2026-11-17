@@ -54,6 +54,25 @@ def discover_routers(
     return routers
 
 
+def discover_extra_routers(
+    packages: tuple[str, ...] = SLICE_PACKAGES,
+    base_dir: Path = BASE_DIR,
+) -> list[tuple[str, APIRouter]]:
+    """Retorna listas opcionais `extra_routers: list[tuple[str, APIRouter]]` exportadas pelos slices."""
+    extra: list[tuple[str, APIRouter]] = []
+    for module in iter_slice_modules("router", packages, base_dir):
+        items = getattr(module, "extra_routers", None)
+        if not items:
+            continue
+        for prefix, r in items:
+            if not isinstance(prefix, str) or not isinstance(r, APIRouter):
+                raise RuntimeError(
+                    f"{module.__name__}.extra_routers deve conter tuplas `(prefix: str, router: APIRouter)`."
+                )
+            extra.append((prefix, r))
+    return extra
+
+
 def discover_mcp_modules(
     packages: tuple[str, ...] = SLICE_PACKAGES,
     base_dir: Path = BASE_DIR,
