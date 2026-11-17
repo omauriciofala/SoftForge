@@ -1,0 +1,772 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+func (s *GatewayServer) parseRecipientTarget(raw string) (types.JID, error) {
+	cleaned := strings.TrimSpace(strings.TrimPrefix(raw, "evogo:"))
+	if cleaned == "" {
+		return types.EmptyJID, fmt.Errorf("destinatário vazio")
+	}
+	if strings.Contains(cleaned, "@") {
+		return types.ParseJID(cleaned)
+	}
+	digitsOnly := cleanPhoneNumber(cleaned)
+	if digitsOnly == "" {
+		return types.EmptyJID, fmt.Errorf("destinatário sem dígitos válidos")
+	}
+	if pn := s.lookupPNFromLID(digitsOnly); pn != "" {
+		return types.NewJID(digitsOnly, types.HiddenUserServer), nil
+	}
+	if len(digitsOnly) >= 14 && !strings.HasPrefix(digitsOnly, "55") {
+		return types.NewJID(digitsOnly, types.HiddenUserServer), nil
+	}
+	return types.NewJID(digitsOnly, types.DefaultUserServer), nil
+}
+
+func normalizeMentionJIDString(raw string) string {
+	clean := strings.TrimSpace(strings.TrimPrefix(raw, "evogo:"))
+	if clean == "" {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(clean), "@lid") {
+		return clean
+	}
+	if strings.Contains(clean, "@") {
+		userPart := strings.Split(strings.Split(clean, "@")[0], ":")[0]
+		digits := cleanPhoneNumber(userPart)
+		if len(digits) >= 8 {
+			return digits + "@s.whatsapp.net"
+		}
+		return ""
+	}
+	digits := cleanPhoneNumber(clean)
+	if len(digits) >= 8 {
+		return digits + "@s.whatsapp.net"
+	}
+	return ""
+}
+
+func (s *GatewayServer) buildContextInfo(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	recipientJID types.JID,
+	quotedMessageID string,
+	quotedParticipant string,
+	quotedText string,
+	mentionedJIDs []string,
+	mentionAll bool,
+) *waE2E.ContextInfo {
+	qID := strings.TrimSpace(quotedMessageID)
+	qPart := strings.TrimSpace(quotedParticipant)
+
+	mentionSet := make(map[string]struct{})
+	var finalMentions []string
+	for _, m := range mentionedJIDs {
+		norm := normalizeMentionJIDString(m)
+		if norm != "" {
+			if _, exists := mentionSet[norm]; !exists {
+				mentionSet[norm] = struct{}{}
+				finalMentions = append(finalMentions, norm)
+			}
+		}
+	}
+
+	if mentionAll && recipientJID.Server == types.GroupServer && client != nil {
+		gCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		gInfo, err := client.GetGroupInfo(gCtx, recipientJID)
+		cancel()
+		if err == nil && gInfo != nil {
+			for _, p := range gInfo.Participants {
+				pStr := p.JID.ToNonAD().String()
+				if pStr != "" {
+					if _, exists := mentionSet[pStr]; !exists {
+						mentionSet[pStr] = struct{}{}
+						finalMentions = append(finalMentions, pStr)
+					}
+				}
+			}
+		}
+	}
+
+	if qID == "" && len(finalMentions) == 0 {
+		return nil
+	}
+
+	ci := &waE2E.ContextInfo{}
+	if len(finalMentions) > 0 {
+		ci.MentionedJID = finalMentions
+	}
+	if qID != "" {
+		ci.StanzaID = proto.String(qID)
+		if qPart != "" {
+			normPart := normalizeMentionJIDString(qPart)
+			if normPart == "" && strings.Contains(qPart, "@") {
+				normPart = qPart
+			}
+			if normPart != "" {
+				ci.Participant = proto.String(normPart)
+			}
+		} else if recipientJID.Server != types.GroupServer {
+			ci.Participant = proto.String(recipientJID.ToNonAD().String())
+		}
+		ci.QuotedMessage = &waE2E.Message{
+			Conversation: proto.String(quotedText),
+		}
+	}
+	return ci
+}
+
+// POST /api/sessions/{id}/reconnect — Reconecta o WebSocket sem fazer logout
+func (s *GatewayServer) handleReconnectSession(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	if instanceID == "" {
+		respondError(w, http.StatusBadRequest, "ID da instância ausente")
+		return
+	}
+
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.Lock()
+	client := sess.Client
+	sess.mu.Unlock()
+
+	if client == nil || client.Store == nil || client.Store.ID == nil {
+		respondError(w, http.StatusServiceUnavailable, "Sessão não pareada")
+		return
+	}
+
+	if client.IsConnected() {
+		client.Disconnect()
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err := client.Connect(); err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Falha ao reconectar sessão: %v", err))
+		return
+	}
+	_ = client.SendPresence(context.Background(), types.PresenceAvailable)
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"instance_id": instanceID,
+		"status":      "connected",
+		"jid":         client.Store.ID.String(),
+	})
+}
+
+// GET /api/sessions/{id}/groups — Lista grupos ativos da instância conectada
+func (s *GatewayServer) handleListGroups(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.RLock()
+	client := sess.Client
+	sess.mu.RUnlock()
+
+	if client == nil || client.Store == nil || client.Store.ID == nil || !client.IsLoggedIn() {
+		respondError(w, http.StatusServiceUnavailable, "Sessão do WhatsApp não está conectada")
+		return
+	}
+	if !client.IsConnected() {
+		_ = client.Connect()
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	joined, err := client.GetJoinedGroups(ctx)
+	if err != nil {
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao listar grupos: %v", err))
+		return
+	}
+
+	groups := make([]map[string]any, 0, len(joined))
+	for _, g := range joined {
+		subject := strings.TrimSpace(g.GroupName.Name)
+		if subject == "" {
+			subject = g.JID.String()
+		}
+		pCount := len(g.Participants)
+		s.groupCache.Store(g.JID.String(), groupMeta{
+			Subject:          subject,
+			ParticipantCount: pCount,
+		})
+		participants := make([]map[string]any, 0, pCount)
+		for _, p := range g.Participants {
+			participants = append(participants, map[string]any{
+				"jid":            p.JID.ToNonAD().String(),
+				"phone":          s.resolvePhoneFromJID(p.JID),
+				"is_admin":       p.IsAdmin,
+				"is_super_admin": p.IsSuperAdmin,
+			})
+		}
+		groups = append(groups, map[string]any{
+			"JID":               g.JID.String(),
+			"jid":               g.JID.String(),
+			"Name":              subject,
+			"name":              subject,
+			"subject":           subject,
+			"description":       g.GroupTopic.Topic,
+			"participant_count": pCount,
+			"participants":      participants,
+		})
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"data":   groups,
+		"groups": groups,
+	})
+}
+
+type ReactionRequest struct {
+	To        string `json:"to"`
+	MessageID string `json:"message_id"`
+	SenderJID string `json:"sender_jid,omitempty"`
+	Emoji     string `json:"emoji"`
+}
+
+// POST /api/sessions/{id}/reactions — Envia ou remove reação emoji em uma mensagem
+func (s *GatewayServer) handleSendReaction(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req ReactionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" || req.MessageID == "" {
+		respondError(w, http.StatusBadRequest, "Parâmetros 'to' e 'message_id' são obrigatórios")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	chatJID, err := s.parseRecipientTarget(req.To)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var senderJID types.JID
+	if strings.TrimSpace(req.SenderJID) != "" {
+		senderJID, _ = s.parseRecipientTarget(req.SenderJID)
+	}
+
+	reactionMsg := client.BuildReaction(chatJID, senderJID, types.MessageID(req.MessageID), req.Emoji)
+	resp, err := client.SendMessage(r.Context(), chatJID, reactionMsg)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar reação: %v", err))
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"message_id": resp.ID,
+		"target_id":  req.MessageID,
+		"emoji":      req.Emoji,
+		"timestamp":  resp.Timestamp.Format(time.RFC3339),
+	})
+}
+
+type EditMessageRequest struct {
+	To   string `json:"to"`
+	Text string `json:"text"`
+}
+
+// POST /api/sessions/{id}/messages/{message_id}/edit — Edita texto de mensagem enviada
+func (s *GatewayServer) handleEditMessage(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	targetMsgID := r.PathValue("message_id")
+	var req EditMessageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" || strings.TrimSpace(req.Text) == "" || targetMsgID == "" {
+		respondError(w, http.StatusBadRequest, "Parâmetros 'to', 'message_id' e 'text' são obrigatórios")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	chatJID, err := s.parseRecipientTarget(req.To)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	editPayload := client.BuildEdit(chatJID, types.MessageID(targetMsgID), &waE2E.Message{
+		Conversation: proto.String(req.Text),
+	})
+	resp, err := client.SendMessage(r.Context(), chatJID, editPayload)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao editar mensagem: %v", err))
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"message_id":        resp.ID,
+		"edited_message_id": targetMsgID,
+		"timestamp":         resp.Timestamp.Format(time.RFC3339),
+	})
+}
+
+type RevokeMessageRequest struct {
+	To        string `json:"to"`
+	SenderJID string `json:"sender_jid,omitempty"`
+}
+
+// POST /api/sessions/{id}/messages/{message_id}/revoke — Apaga mensagem para todos
+func (s *GatewayServer) handleRevokeMessage(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	targetMsgID := r.PathValue("message_id")
+	var req RevokeMessageRequest
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	if req.To == "" {
+		req.To = r.URL.Query().Get("to")
+	}
+	if req.SenderJID == "" {
+		req.SenderJID = r.URL.Query().Get("sender_jid")
+	}
+	if req.To == "" || targetMsgID == "" {
+		respondError(w, http.StatusBadRequest, "Parâmetros 'to' e 'message_id' são obrigatórios")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	chatJID, err := s.parseRecipientTarget(req.To)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	senderJID := types.EmptyJID
+	if strings.TrimSpace(req.SenderJID) != "" {
+		senderJID, _ = s.parseRecipientTarget(req.SenderJID)
+	}
+
+	revokePayload := client.BuildRevoke(chatJID, senderJID, types.MessageID(targetMsgID))
+	resp, err := client.SendMessage(r.Context(), chatJID, revokePayload)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao apagar mensagem: %v", err))
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":                 true,
+		"message_id":         resp.ID,
+		"revoked_message_id": targetMsgID,
+		"timestamp":          resp.Timestamp.Format(time.RFC3339),
+	})
+}
+
+type PresenceRequest struct {
+	To    string `json:"to"`
+	State string `json:"state"` // "composing", "recording", "paused"
+}
+
+// POST /api/sessions/{id}/presence — Envia indicador digitando / gravando áudio
+func (s *GatewayServer) handleSendPresence(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req PresenceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" {
+		respondError(w, http.StatusBadRequest, "Parâmetro 'to' é obrigatório")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	chatJID, err := s.parseRecipientTarget(req.To)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	state := types.ChatPresenceComposing
+	media := types.ChatPresenceMediaText
+	switch strings.ToLower(strings.TrimSpace(req.State)) {
+	case "recording", "audio":
+		state = types.ChatPresenceComposing
+		media = types.ChatPresenceMediaAudio
+	case "paused", "stop", "available":
+		state = types.ChatPresencePaused
+	}
+
+	_ = client.SendPresence(r.Context(), types.PresenceAvailable)
+	if err := client.SendChatPresence(r.Context(), chatJID, state, media); err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar presença: %v", err))
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"state": req.State,
+	})
+}
+
+type MarkReadRequest struct {
+	To         string   `json:"to"`
+	SenderJID  string   `json:"sender_jid,omitempty"`
+	MessageIDs []string `json:"message_ids"`
+	Played     bool     `json:"played,omitempty"`
+}
+
+// POST /api/sessions/{id}/read — Confirma leitura / reprodução de mensagens
+func (s *GatewayServer) handleMarkRead(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req MarkReadRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" || len(req.MessageIDs) == 0 {
+		respondError(w, http.StatusBadRequest, "Parâmetros 'to' e 'message_ids' são obrigatórios")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	chatJID, err := s.parseRecipientTarget(req.To)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	senderJID := types.EmptyJID
+	if strings.TrimSpace(req.SenderJID) != "" {
+		senderJID, _ = s.parseRecipientTarget(req.SenderJID)
+	}
+
+	ids := make([]types.MessageID, 0, len(req.MessageIDs))
+	for _, rawID := range req.MessageIDs {
+		if trimmed := strings.TrimSpace(rawID); trimmed != "" {
+			ids = append(ids, types.MessageID(trimmed))
+		}
+	}
+
+	var errMark error
+	if req.Played {
+		errMark = client.MarkRead(r.Context(), ids, time.Now(), chatJID, senderJID, types.ReceiptTypePlayed)
+	} else {
+		errMark = client.MarkRead(r.Context(), ids, time.Now(), chatJID, senderJID)
+	}
+	if errMark != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao marcar leitura: %v", errMark))
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"count": len(ids),
+	})
+}
+
+type HistorySyncOnDemandRequest struct {
+	Count       int `json:"count"`
+	MessageInfo struct {
+		Chat      string `json:"Chat"`
+		Sender    string `json:"Sender"`
+		IsFromMe  bool   `json:"IsFromMe"`
+		IsGroup   bool   `json:"IsGroup"`
+		ID        string `json:"ID"`
+		Timestamp string `json:"Timestamp"`
+	} `json:"messageInfo"`
+	ChatJID   string `json:"chat_jid"`
+	SenderJID string `json:"sender_jid"`
+	MessageID string `json:"message_id"`
+	IsFromMe  bool   `json:"is_from_me"`
+	Timestamp string `json:"timestamp"`
+}
+
+// POST /api/sessions/{id}/history-sync — Solicita lote de histórico sob demanda ao aparelho principal
+func (s *GatewayServer) handleHistorySyncOnDemand(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req HistorySyncOnDemandRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "Payload JSON inválido")
+		return
+	}
+
+	chatStr := strings.TrimSpace(req.MessageInfo.Chat)
+	if chatStr == "" {
+		chatStr = strings.TrimSpace(req.ChatJID)
+	}
+	if chatStr == "" {
+		respondError(w, http.StatusBadRequest, "Chat JID obrigatório")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	chatJID, err := s.parseRecipientTarget(chatStr)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	senderStr := strings.TrimSpace(req.MessageInfo.Sender)
+	if senderStr == "" {
+		senderStr = strings.TrimSpace(req.SenderJID)
+	}
+	senderJID := chatJID
+	if senderStr != "" {
+		if parsed, pErr := s.parseRecipientTarget(senderStr); pErr == nil {
+			senderJID = parsed
+		}
+	}
+
+	msgID := strings.TrimSpace(req.MessageInfo.ID)
+	if msgID == "" {
+		msgID = strings.TrimSpace(req.MessageID)
+	}
+	if msgID == "" {
+		msgID = "3EB00000000000000000"
+	}
+
+	tsStr := strings.TrimSpace(req.MessageInfo.Timestamp)
+	if tsStr == "" {
+		tsStr = strings.TrimSpace(req.Timestamp)
+	}
+	ts := time.Now().UTC()
+	if tsStr != "" {
+		if parsedTS, tErr := time.Parse(time.RFC3339, tsStr); tErr == nil {
+			ts = parsedTS
+		}
+	}
+
+	count := req.Count
+	if count <= 0 || count > 200 {
+		count = 50
+	}
+
+	isFromMe := req.MessageInfo.IsFromMe || req.IsFromMe
+	isGroup := req.MessageInfo.IsGroup || chatJID.Server == types.GroupServer
+
+	info := &types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:     chatJID,
+			Sender:   senderJID,
+			IsFromMe: isFromMe,
+			IsGroup:  isGroup,
+		},
+		ID:        types.MessageID(msgID),
+		Timestamp: ts,
+	}
+
+	syncReqMsg := client.BuildHistorySyncRequest(info, count)
+	resp, err := client.SendPeerMessage(r.Context(), syncReqMsg)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Falha ao solicitar history-sync: %v", err))
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"request_id": resp.ID,
+		"count":      count,
+	})
+}
+
+type DownloadRawMediaRequest struct {
+	DirectPath    string `json:"direct_path"`
+	MediaKeyB64   string `json:"media_key"`
+	FileEncSHA256 string `json:"file_enc_sha256"`
+	FileSHA256    string `json:"file_sha256"`
+	FileLength    uint64 `json:"file_length"`
+	MediaType     string `json:"media_type"`
+	MimeType      string `json:"mimetype"`
+}
+
+// POST /api/sessions/{id}/download-media — Descriptografa mídia E2E sob demanda via DownloadMediaWithPath
+func (s *GatewayServer) handleDownloadRawMedia(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req DownloadRawMediaRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DirectPath == "" || req.MediaKeyB64 == "" {
+		respondError(w, http.StatusBadRequest, "Parâmetros 'direct_path' e 'media_key' são obrigatórios")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	mediaKey, err := base64.StdEncoding.DecodeString(req.MediaKeyB64)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "media_key base64 inválido")
+		return
+	}
+	encHash, _ := base64.StdEncoding.DecodeString(req.FileEncSHA256)
+	fileHash, _ := base64.StdEncoding.DecodeString(req.FileSHA256)
+
+	wmType := whatsmeow.MediaDocument
+	mmsType := "document"
+	switch strings.ToLower(strings.TrimSpace(req.MediaType)) {
+	case "image", "sticker":
+		wmType = whatsmeow.MediaImage
+		mmsType = "image"
+	case "video":
+		wmType = whatsmeow.MediaVideo
+		mmsType = "video"
+	case "audio":
+		wmType = whatsmeow.MediaAudio
+		mmsType = "audio"
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	data, err := client.DownloadMediaWithPath(ctx, req.DirectPath, encHash, fileHash, mediaKey, wmType, mmsType, len(fileHash) == 0)
+	if err != nil {
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao descriptografar mídia: %v", err))
+		return
+	}
+
+	mime := req.MimeType
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"data_base64": base64.StdEncoding.EncodeToString(data),
+		"mimetype":    mime,
+		"size_bytes":  len(data),
+	})
+}
+
+func (s *GatewayServer) requireAuthenticatedClient(instanceID string) (*whatsmeow.Client, error) {
+	sess := s.getOrRestoreSession(instanceID)
+	sess.mu.Lock()
+	client := sess.Client
+	if client != nil && client.Store != nil && client.Store.ID != nil && !client.IsConnected() {
+		_ = client.Connect()
+	}
+	sess.mu.Unlock()
+
+	if client == nil || client.Store == nil || client.Store.ID == nil {
+		return nil, fmt.Errorf("cliente WhatsApp não está autenticado nem pareado")
+	}
+	return client, nil
+}
+
+func isRestrictedMediaIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	return ip.IsLoopback() ||
+		ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() ||
+		ip.IsUnspecified()
+}
+
+func validateExternalMediaURL(ctx context.Context, rawURL string) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("URL de mídia inválida")
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" || !strings.Contains(host, ".") || host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("host de mídia restrito (proteção SSRF)")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isRestrictedMediaIP(ip) {
+			return fmt.Errorf("IP de destino restrito (proteção SSRF)")
+		}
+		return nil
+	}
+	addrs, lookupErr := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if lookupErr != nil || len(addrs) == 0 {
+		return fmt.Errorf("não foi possível resolver host de mídia: %v", lookupErr)
+	}
+	for _, addr := range addrs {
+		if isRestrictedMediaIP(addr.IP) {
+			return fmt.Errorf("endereço resolvido restrito (proteção SSRF)")
+		}
+	}
+	return nil
+}
+
+func fetchSafeExternalMedia(ctx context.Context, rawURL string, maxBytes int64) ([]byte, error) {
+	if err := validateExternalMediaURL(ctx, rawURL); err != nil {
+		return nil, err
+	}
+	safeDialer := &net.Dialer{Timeout: 8 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+			h, p, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(dialCtx, h)
+			if err != nil || len(ips) == 0 {
+				return nil, fmt.Errorf("falha DNS para %s", h)
+			}
+			for _, ipAddr := range ips {
+				if isRestrictedMediaIP(ipAddr.IP) {
+					return nil, fmt.Errorf("conexão bloqueada para IP interno (SSRF)")
+				}
+			}
+			return safeDialer.DialContext(dialCtx, network, net.JoinHostPort(ips[0].IP.String(), p))
+		},
+	}
+	httpClient := &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("excesso de redirecionamentos")
+			}
+			return validateExternalMediaURL(req.Context(), req.URL.String())
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("servidor de mídia retornou HTTP %d", resp.StatusCode)
+	}
+	limited := io.LimitReader(resp.Body, maxBytes+1)
+	data, err := io.ReadAll(limited)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("mídia excede o limite máximo de %d bytes", maxBytes)
+	}
+	return data, nil
+}

@@ -1,6 +1,6 @@
-# Fatia Vertical: Integração WhatsApp (whatsmeow Gateway)
+# Fatia Vertical: WhatsApp API Hub Nativo (`whatsmeow` Gateway — `ADR-0009`)
 
-A integração com o WhatsApp no SoftForge foi projetada combinando a robustez do microserviço sidecar em **Go** ([whatsmeow](https://github.com/tulir/whatsmeow)) com a arquitetura de fatias verticais e isolamento multi-tenant do **FastAPI**.
+O **WhatsApp API Hub** do SoftForge combina um motor nativo em **Go** ([whatsmeow](https://github.com/tulir/whatsmeow)) com persistência criptográfica em **PostgreSQL** (`schema whatsmeow`), Fan-Out **Multi-Webhook** assíncrono (`Arq`) e exposição HTTP Dual (`/api/wa/*` e `/api/v1/wa/*`), permitindo que múltiplos sistemas externos (`conversa.redepronta.com`, `rdo.redepronta.com`, projetos derivados e automações) conectem-se a uma única API central no servidor sem duplicar engines de WhatsApp.
 
 ---
 
@@ -8,19 +8,22 @@ A integração com o WhatsApp no SoftForge foi projetada combinando a robustez d
 
 ```mermaid
 flowchart LR
-    subgraph Frontend["apps/web"]
-        UI["Tela de Gestão WhatsApp"]
+    subgraph Consumers["Sistemas Consumidores"]
+        UI["Painel /crm/wpp"]
+        ExtA["Conversa / Drop-in"]
+        ExtB["RDO / Forks / Bots"]
     end
 
     subgraph Backend["apps/api (FastAPI)"]
-        Router["src/slices/whatsapp/router.py"]
-        Service["src/slices/whatsapp/service.py"]
-        DB[(PostgreSQL / SQLite)]
+        Router["router.py + hub_api.py (/api/wa)"]
+        Fanout["webhook_fanout.py (Arq Retry)"]
+        Bridge["media_storage_bridge.py (ARQ-XXXX)"]
+        DB[(PostgreSQL public)]
     end
 
-    subgraph Sidecar["services/whatsapp-gateway (Go)"]
-        Gateway["main.go (whatsmeow)"]
-        Store[(Session DB)]
+    subgraph Sidecar["services/whatsapp-gateway (Go 1.26)"]
+        Gateway["main.go + protocol_actions.go"]
+        WMStore[(PostgreSQL schema whatsmeow)]
     end
 
     subgraph Meta["Rede WhatsApp"]
@@ -28,60 +31,70 @@ flowchart LR
     end
 
     UI --> Router
-    Router --> Service
-    Service --> DB
-    Service <-->|REST HTTP| Gateway
-    Gateway <-->|Webhooks| Router
+    ExtA <-->|apikey wpp_live_...| Router
+    ExtB <-->|apikey / Bearer sf_live_...| Router
+    Router --> Bridge
+    Router --> DB
+    Router <-->|REST HTTP| Gateway
+    Gateway -->|Webhook HMAC| Router
+    Router --> Fanout
+    Fanout -->|POST Multi-Webhook| ExtA
+    Fanout -->|POST Multi-Webhook| ExtB
+    Gateway --> WMStore
     Gateway <-->|Noise / Signal E2E| Network
 ```
 
 ---
 
-## 2. Componentes
+## 2. Componentes Principais
 
-### 2.1 Microserviço Sidecar em Go (`services/whatsapp-gateway/`)
-* **Linguagem:** Go 1.23
-* **Biblioteca:** `go.mau.fi/whatsmeow`
-* **Consumo de Memória:** ~20MB a 50MB por sessão ativa
-* **Persistência de Sessão:** SQLite ou PostgreSQL
-* **Webhooks:** Notificações de eventos em tempo real com assinatura HMAC-SHA256 (`X-Webhook-Signature`).
+### 2.1 Engine Go (`services/whatsapp-gateway/`)
+* **Linguagem & Runtime:** Go 1.26 (`CGO_ENABLED=0`, binário estático leve) + `go.mau.fi/whatsmeow`.
+* **Persistência Signal E2E (`store_helpers.go`):** Armazena chaves criptográficas no PostgreSQL em schema isolado `whatsmeow` (`search_path=whatsmeow,public`), com importação automática única a partir de `sessions.db` legado.
+* **Paridade Completa de Protocolo (`protocol_actions.go`):** Respostas citadas (`ContextInfo`), menções em grupos (`mentioned_jids` e `mention_all` / `@todos`), figurinhas (`sticker`), reações (`BuildReaction`), edição de mensagens (`BuildEdit`), exclusão para todos (`BuildRevoke`), presença (`SendChatPresence`), recibos de leitura (`MarkRead` + `*events.Receipt`), `HistorySync` sob demanda (`BuildHistorySyncRequest`) e descriptografia E2E sob demanda (`DownloadMediaWithPath`).
 
 ### 2.2 Fatia Vertical FastAPI (`apps/api/src/slices/whatsapp/`)
 * **`models.py`:**
-  * `WhatsAppInstance`: Entidade multi-tenant protegida por `workspace_id`.
-  * `WhatsAppConversation`: Conversa permanente identificada por código exclusivo `#xxxx` (ex: `#A8F2`), isolando o histórico e anexos por contato.
-  * `WhatsAppMessage`: Histórico auditável de mensagens de texto e anexos de mídia (`media_type`, `media_url`, `caption`, `media_filename`).
-* **`service.py`:**
-  * Comunicação assíncrona HTTP via `httpx.AsyncClient`.
-  * Geração e resolução de conversas com códigos `#xxxx`.
-  * Envio e recebimento de mídias (fotos, vídeos, áudios PTT nativos e documentos).
-  * Fallbacks resilientes e compatibilidade com mock para testes.
-  * Processador de eventos de webhook para atualização automática de status e mensagens recebidas.
+  * `WhatsAppInstance`: Instância multi-tenant com `apikey` dedicada (`wpp_live_...`, lookup SHA-256 + cifra autenticada reversível para exibição/rotação no painel e cabeçalho `apikey` nos webhooks).
+  * `WhatsAppInstanceWebhook` & `WhatsAppWebhookDelivery`: Assinaturas Multi-Webhook (`UniqueConstraint("instance_id", "url")`) e histórico auditável de entregas HTTP com retentativas exponenciais no `Arq`.
+  * `WhatsAppConversation` & `WhatsAppMessage`: Conversas (`#xxxx`, 1:1 e grupos `@g.us`) e mensagens com `external_id`, citações, menções, reações JSON e flags `is_edited` / `is_revoked`.
+* **`hub_api.py` (`ADR-0009` — Contrato HTTP Dual `/api/wa/*`):**
+  * **Camada A (Drop-in compatível com clientes `Evolution GO`):** `GET /instance/status`, `POST /instance/connect` (upsert seguro por URL sem sobrescrever outros sistemas conectados), `POST /instance/reconnect`, `GET /instance/qr`, `POST|DELETE /instance/logout`, `POST /send/text`, `POST /send/media` (aceita URL, base64 ou código `ARQ-XXXX`), `POST /send/reaction`, `POST /message/edit`, `POST /message/revoke`, `POST /chat/presence`, `POST /chat/mark-read`, `GET /group/list`, `POST /user/avatar`, `POST /chat/history-sync` e `POST /message/downloadmedia`.
+  * **Camada B (API REST Rica de Dados e Mídias `/api/wa/data/*`):** `GET /data/instances`, `GET /data/chats`, `GET /data/groups`, `GET /data/contacts`, `GET /data/messages` e `GET /data/media/{ARQ-XXXX}` (streaming binário autenticado via `apikey` com bloqueio estrito de arquivos `scope="personal"`).
 * **`media_storage_bridge.py` (`ADR-0008` — Unificação de Mídias em `Arquivos`):**
-  * Toda mídia recebida ou enviada no WhatsApp/Conversa (`image`, `document`, `video`, `audio`/PTT `.ogg` e `sticker` `.webp`) é ingerida diretamente em `stored_files` (`/var/repo/<dominio>/uploads/ws/<slug>/crm/...`) com código curto `ARQ-XXXX`, hash `checksum_sha256` (deduplicando encaminhamentos idênticos no workspace via `storage_file_module_links`), miniatura WebP, vínculo automático com `Pessoas` (`/pes`) e remoção imediata do arquivo temporário do sidecar Go.
-  * Suporta envio de arquivos já catalogados em `Arquivos` via `stored_file_id` (`StorageFilePickerModal`), compatibilidade retroativa na rota `/api/v1/whatsapp/media/{instance_id}/{filename}`, sinalização discreta `media_deleted` quando um arquivo é excluído permanentemente em `Arquivos` e migração histórica idempotente via `python tools/scripts/backfill_whatsapp_media_to_storage.py --cleanup-gateway-files`.
-* **`router.py`:**
-  * Endpoints RESTful protegidos por RBAC (`require_workspace_role`).
+  * Toda mídia recebida, enviada ou baixada via `/message/downloadmedia` é ingerida em `stored_files` (`ARQ-XXXX`) com deduplicação `checksum_sha256` (`storage_file_module_links`) e vínculo automático com `Pessoas` (`/pes`).
 
 ---
 
-## 3. Endpoints da API
+## 3. Endpoints Principais
+
+### 3.1 Gestão Interna por Workspace (JWT / RBAC)
 
 | Método | Rota | Papel Mínimo | Descrição |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances` | `MEMBER` | Cria nova instância |
+| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances` | `MEMBER` | Cria instância com `apikey` dedicada |
 | `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances` | `VIEWER` | Lista instâncias do workspace |
-| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}` | `VIEWER` | Detalhes da instância |
-| `PATCH` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}` | `MEMBER` | Atualiza parâmetros |
-| `DELETE` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}` | `ADMIN` | Exclui instância |
-| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/start` | `MEMBER` | Inicia pareamento e retorna QR Code |
-| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/qr` | `VIEWER` | Consulta QR Code atual |
-| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/status` | `VIEWER` | Consulta status de conexão |
-| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/disconnect` | `MEMBER` | Desconecta sessão |
-| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/messages` | `MEMBER` | Envia mensagem de texto |
-| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/messages/media` | `MEMBER` | Envia mídia (foto, vídeo, áudio PTT ou documento) |
-| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/conversations` | `VIEWER` | Lista conversas identificadas por `#xxxx` |
-| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/conversations/{conv_id}/media` | `VIEWER` | Lista anexos de mídia da conversa `#xxxx` |
-| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/messages` | `VIEWER` | Histórico de mensagens |
-| `POST` | `/api/v1/whatsapp/webhook` | Público (Validado) | Webhook receiver do gateway |
+| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/rotate-key` | `ADMIN` | Rotaciona a `apikey` da instância |
+| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/webhooks` | `VIEWER` | Lista assinantes Multi-Webhook |
+| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/webhooks` | `MEMBER` | Adiciona/atualiza assinante Multi-Webhook |
+| `POST` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/webhooks/{wh_id}/test` | `MEMBER` | Dispara ping de teste assinado |
+| `GET` | `/api/v1/workspaces/{workspace_id}/whatsapp/instances/{id}/webhooks/{wh_id}/deliveries` | `VIEWER` | Histórico de entregas HTTP |
 
+### 3.2 WhatsApp API Hub Externo (`/api/wa/*` e `/api/v1/wa/*` — Header `apikey`)
+
+| Método | Rota | Camada | Descrição |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/wa/instance/status` | Drop-in | Status `Connected`, `LoggedIn`, `JID` e `Name` |
+| `POST` | `/api/wa/instance/connect` | Drop-in | Registra webhook assinante (sem apagar outros) e conecta |
+| `POST` | `/api/wa/instance/reconnect` | Drop-in | Reconecta WebSocket sem logout |
+| `GET` | `/api/wa/instance/qr` | Drop-in | Retorna QR Code (`qrcode` / `base64`) |
+| `POST` | `/api/wa/send/text` | Drop-in | Envia texto com citação (`quoted`) e menções (`mentionedJid` / `mentionAll`) |
+| `POST` | `/api/wa/send/media` | Drop-in | Envia mídia via URL, base64 ou `ARQ-XXXX` |
+| `POST` | `/api/wa/send/reaction` | Drop-in | Envia/remove reação emoji |
+| `POST` | `/api/wa/message/edit` | Drop-in | Edita texto de mensagem enviada |
+| `POST` | `/api/wa/message/revoke` | Drop-in | Apaga mensagem para todos |
+| `GET` | `/api/wa/group/list` | Drop-in | Lista grupos `@g.us` e participantes |
+| `POST` | `/api/wa/message/downloadmedia` | Drop-in | Baixa/descriptografa mídia em base64 e cataloga `ARQ-XXXX` |
+| `GET` | `/api/wa/data/chats` | Data REST | Conversas paginadas (1:1 e grupos) |
+| `GET` | `/api/wa/data/messages` | Data REST | Mensagens enriquecidas com `stored_file_code` (`ARQ-XXXX`) |
+| `GET` | `/api/wa/data/media/{code_or_id}` | Data REST | Download binário autenticado de `ARQ-XXXX` |

@@ -221,4 +221,24 @@ async def record_system_incident_task(
         return {"status": "persisted", "incident_id": incident.incident_id}
 
 
+async def dispatch_whatsapp_instance_webhook_task(
+    ctx: dict[str, Any],
+    delivery_id: str,
+    attempt: int = 1,
+) -> dict[str, Any]:
+    """Despacha tentativa de entrega fan-out de webhook de instância WhatsApp (soft-import compatível com prune_slices)."""
+    try:
+        from src.slices.whatsapp.webhook_fanout import process_queued_whatsapp_webhook_delivery
+    except ImportError:
+        return {"status": "slice_unavailable", "delivery_id": delivery_id}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        return await process_queued_whatsapp_webhook_delivery(
+            session=session,
+            delivery_id=uuid.UUID(delivery_id),
+            attempt=attempt,
+        )
+
+
 

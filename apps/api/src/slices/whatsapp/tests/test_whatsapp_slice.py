@@ -31,15 +31,55 @@ def mock_whatsapp_gateway_calls(monkeypatch: pytest.MonkeyPatch) -> None:
                 return httpx.Response(200, json={
                     "instance_id": "mock_id",
                     "status": "qr_ready",
+                    "connected": False,
+                    "logged_in": False,
                     "phone": ""
                 })
+            elif request.method == "POST" and "/reconnect" in url_str:
+                return httpx.Response(200, json={
+                    "ok": True,
+                    "status": "connected",
+                    "jid": "5511999998888@s.whatsapp.net",
+                })
+            elif request.method == "GET" and "/groups" in url_str:
+                return httpx.Response(200, json={
+                    "data": [
+                        {
+                            "JID": "120363048888@g.us",
+                            "Name": "Grupo Obra Norte",
+                            "subject": "Grupo Obra Norte",
+                            "participant_count": 12,
+                        }
+                    ],
+                })
+            elif request.method == "GET" and "/avatar" in url_str:
+                return httpx.Response(
+                    200,
+                    content=b"\xff\xd8\xff\xe0" + (b"x" * 160),
+                    headers={"content-type": "image/jpeg"},
+                )
+            elif request.method == "POST" and "/download-media" in url_str:
+                return httpx.Response(200, json={
+                    "data_base64": "aGVsbG8td2hhdHNhcHAtZTJl",
+                    "mimetype": "image/jpeg",
+                    "size_bytes": 18,
+                })
+            elif request.method == "POST" and (
+                "/reactions" in url_str
+                or "/edit" in url_str
+                or "/revoke" in url_str
+                or "/presence" in url_str
+                or "/read" in url_str
+                or "/history-sync" in url_str
+            ):
+                return httpx.Response(200, json={"ok": True, "message_id": "proto_ack_1"})
             elif request.method == "DELETE":
                 return httpx.Response(200, json={
                     "status": "disconnected"
                 })
             elif request.method == "POST" and "/messages" in url_str:
                 return httpx.Response(200, json={
-                    "message_id": "mock_msg_id",
+                    "message_id": f"mock_msg_{uuid.uuid4().hex[:8]}",
                     "status": "sent",
                     "media_url": "http://localhost:8085/media/mock_id/file.bin",
                 })
@@ -62,6 +102,7 @@ def mock_whatsapp_gateway_calls(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("httpx.AsyncClient", PatchedAsyncClient)
     monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", PatchedAsyncClient)
+    monkeypatch.setattr("src.slices.whatsapp.hub_api.httpx.AsyncClient", PatchedAsyncClient)
 
 
 @pytest.mark.asyncio
@@ -1097,6 +1138,508 @@ async def test_backfill_whatsapp_media_to_storage_dry_run_and_idempotency(
     assert second_stats["thread_messages_migrated"] == 0
     assert second_stats["whatsapp_messages_migrated"] == 0
     assert second_stats["disk_orphans_ingested"] == 0
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_api_hub_dropin_and_multi_webhook_fanout(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida ADR-0009: contrato Drop-in /api/wa/* (Evolution GO), Multi-Webhook Fan-Out sem sobrescrita, ações de protocolo e rotação de apikey."""
+    from pathlib import Path
+
+    from src.config import settings
+
+    isolated_uploads = Path(str(tmp_path)) / "hub_uploads"
+    isolated_uploads.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated_uploads))
+
+    email = f"hub_owner_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Hub Owner"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "API Hub Org", "slug": f"hub-org-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Criar instância -> gera apikey dedicada wpp_live_...
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "Central RedePronta", "phone_number": "5511999998888"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    inst = inst_resp.json()
+    instance_id = inst["id"]
+    api_key = inst["api_key"]
+    assert api_key and api_key.startswith("wpp_live_")
+
+    hub_headers = {"apikey": api_key}
+
+    # 2. Status via /api/wa/instance/status
+    st_resp = await client.get("/api/wa/instance/status", headers=hub_headers)
+    assert st_resp.status_code == 200
+    assert "Connected" in st_resp.json()["data"]
+    assert st_resp.json()["data"]["Name"] == "Central RedePronta"
+
+    # 3. Conectar 2 sistemas distintos via POST /api/wa/instance/connect sem sobrescrever o 1º!
+    conn_1 = await client.post(
+        "/api/wa/instance/connect",
+        headers=hub_headers,
+        json={
+            "name": "Conversa Prod",
+            "webhookUrl": "mock://conversa.redepronta.com/api/webhooks/evolution",
+            "subscribe": ["MESSAGE", "SEND_MESSAGE", "READ_RECEIPT"],
+        },
+    )
+    assert conn_1.status_code == 200
+    assert conn_1.json()["ok"] is True
+
+    conn_2 = await client.post(
+        "/api/wa/instance/connect",
+        headers=hub_headers,
+        json={
+            "name": "RDO Alertas",
+            "webhookUrl": "mock://rdo.redepronta.com/api/webhooks/whatsapp",
+            "subscribe": ["MESSAGE"],
+        },
+    )
+    assert conn_2.status_code == 200
+
+    wh_list = await client.get(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{instance_id}/webhooks",
+        headers=headers,
+    )
+    assert wh_list.status_code == 200
+    subs = wh_list.json()
+    assert len(subs) == 2
+    sub_conversa = next(s for s in subs if "conversa" in s["url"])
+    sub_rdo = next(s for s in subs if "rdo" in s["url"])
+
+    # 4. Enviar texto com citação e menção via /api/wa/send/text
+    send_txt = await client.post(
+        "/api/wa/send/text",
+        headers=hub_headers,
+        json={
+            "number": "5511977776666",
+            "text": "Orçamento aprovado!",
+            "quoted": {"messageId": "ORIG_100", "participant": "5511977776666@s.whatsapp.net"},
+            "mentionedJid": ["5511977776666@s.whatsapp.net"],
+        },
+    )
+    assert send_txt.status_code == 200
+    sent_ext_id = send_txt.json()["data"]["Info"]["ID"]
+    assert sent_ext_id
+
+    # Conversa (inscrito em SEND_MESSAGE) recebeu 1 entrega; RDO (apenas MESSAGE) recebeu 0
+    deliv_conv_1 = await client.get(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{instance_id}/webhooks/{sub_conversa['id']}/deliveries",
+        headers=headers,
+    )
+    deliv_rdo_1 = await client.get(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{instance_id}/webhooks/{sub_rdo['id']}/deliveries",
+        headers=headers,
+    )
+    assert len(deliv_conv_1.json()) == 1
+    assert deliv_conv_1.json()[0]["event_type"] == "SendMessage"
+    assert len(deliv_rdo_1.json()) == 0
+
+    # 5. Mensagem inbound recebida do gateway -> Fan-out entrega para AMBOS os sistemas!
+    in_wh = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": instance_id,
+                "message_id": "INBOUND_WA_777",
+                "from_phone": "5511977776666",
+                "contact_name": "Engenheiro Marcos",
+                "is_from_me": False,
+                "content": "Perfeito, obrigado pelo envio!",
+                "quoted_message_id": sent_ext_id,
+                "quoted_text": "Orçamento aprovado!",
+            },
+        },
+    )
+    assert in_wh.status_code == 200
+
+    deliv_conv_2 = await client.get(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{instance_id}/webhooks/{sub_conversa['id']}/deliveries",
+        headers=headers,
+    )
+    deliv_rdo_2 = await client.get(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{instance_id}/webhooks/{sub_rdo['id']}/deliveries",
+        headers=headers,
+    )
+    assert len(deliv_conv_2.json()) == 2
+    assert len(deliv_rdo_2.json()) == 1
+    assert deliv_rdo_2.json()[0]["status"] == "success"
+
+    # 6. Eventos de recibo de leitura, reação, edição e exclusão atualizam estado real da mensagem
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": instance_id,
+                "message_ids": ["INBOUND_WA_777"],
+                "status": "read",
+            },
+        },
+    )
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.reaction",
+            "payload": {
+                "instance_id": instance_id,
+                "target_message_id": "INBOUND_WA_777",
+                "sender_phone": "5511977776666",
+                "emoji": "🔥",
+            },
+        },
+    )
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.edited",
+            "payload": {
+                "instance_id": instance_id,
+                "edited_message_id": "INBOUND_WA_777",
+                "new_content": "Perfeito, obrigado pelo envio rápido!",
+            },
+        },
+    )
+
+    msgs_data = await client.get("/api/wa/data/messages?phone=5511977776666", headers=hub_headers)
+    assert msgs_data.status_code == 200
+    inbound_item = next(m for m in msgs_data.json()["items"] if m["external_id"] == "INBOUND_WA_777")
+    assert inbound_item["status"] == "read"
+    assert inbound_item["reactions"]["5511977776666"] == "🔥"
+    assert inbound_item["is_edited"] is True
+    assert inbound_item["content"] == "Perfeito, obrigado pelo envio rápido!"
+
+    # 7. Endpoints Drop-in complementares: group/list, user/avatar, downloadmedia, reaction, edit, revoke, mark-read, presence
+    grp_resp = await client.get("/api/wa/group/list", headers=hub_headers)
+    assert grp_resp.status_code == 200
+    assert any(g["jid"] == "120363048888@g.us" for g in grp_resp.json()["data"])
+
+    # Marcar instância como connected para resolver avatar
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": instance_id,
+                "phone": "5511999998888",
+                "jid": "5511999998888@s.whatsapp.net",
+                "status": "connected",
+            },
+        },
+    )
+    av_resp = await client.post(
+        "/api/wa/user/avatar",
+        headers=hub_headers,
+        json={"number": "5511977776666@s.whatsapp.net", "preview": True},
+    )
+    assert av_resp.status_code == 200
+    assert "/api/v1/whatsapp/avatars/" in av_resp.json()["data"]["url"]
+
+    dl_resp = await client.post(
+        "/api/wa/message/downloadmedia",
+        headers=hub_headers,
+        json={
+            "message": {
+                "imageMessage": {
+                    "directPath": "/v/t62.7118-24/mock.enc",
+                    "mediaKey": "bW9ja2tleQ==",
+                    "mimetype": "image/jpeg",
+                }
+            }
+        },
+    )
+    assert dl_resp.status_code == 200
+    assert dl_resp.json()["data"]["Data"] == "aGVsbG8td2hhdHNhcHAtZTJl"
+    assert dl_resp.json()["data"]["stored_file_code"].startswith("ARQ-")
+
+    assert (
+        await client.post(
+            "/api/wa/send/reaction",
+            headers=hub_headers,
+            json={"number": "5511977776666", "messageId": sent_ext_id, "emoji": "✅"},
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            "/api/wa/message/edit",
+            headers=hub_headers,
+            json={"number": "5511977776666", "messageId": sent_ext_id, "text": "Orçamento aprovado (v2)!"},
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            "/api/wa/chat/presence",
+            headers=hub_headers,
+            json={"number": "5511977776666", "state": "composing"},
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            "/api/wa/chat/mark-read",
+            headers=hub_headers,
+            json={"number": "5511977776666", "messageIds": ["INBOUND_WA_777"]},
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            "/api/wa/message/revoke",
+            headers=hub_headers,
+            json={"number": "5511977776666", "messageId": sent_ext_id},
+        )
+    ).status_code == 200
+
+    # 8. Rotação de chave invalida imediatamente a apikey anterior
+    rot_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{instance_id}/rotate-key",
+        headers=headers,
+    )
+    assert rot_resp.status_code == 200
+    new_key = rot_resp.json()["api_key"]
+    assert new_key != api_key
+
+    old_try = await client.get("/api/wa/instance/status", headers={"apikey": api_key})
+    assert old_try.status_code == 401
+
+    new_try = await client.get("/api/wa/instance/status", headers={"apikey": new_key})
+    assert new_try.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_api_hub_data_endpoints_and_tenant_isolation(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida endpoints /api/wa/data/*, envio e streaming de mídia ARQ-XXXX, isolamento multi-tenant e bloqueio de pastas pessoais."""
+    from pathlib import Path
+
+    from src.config import settings
+
+    isolated_uploads = Path(str(tmp_path)) / "hub_iso_uploads"
+    isolated_uploads.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated_uploads))
+
+    # Workspace A
+    email_a = f"iso_a_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email_a, "password": "Password123!", "full_name": "Org A"},
+    )
+    tok_a = (
+        await client.post("/api/v1/auth/login", json={"email": email_a, "password": "Password123!"})
+    ).json()["access_token"]
+    hdr_a = {"Authorization": f"Bearer {tok_a}"}
+    ws_a = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Tenant A", "slug": f"ten-a-{uuid.uuid4().hex[:6]}"},
+            headers=hdr_a,
+        )
+    ).json()["id"]
+    inst_a = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/whatsapp/instances",
+            json={"name": "Inst A"},
+            headers=hdr_a,
+        )
+    ).json()
+    key_a = inst_a["api_key"]
+
+    # Workspace B
+    email_b = f"iso_b_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email_b, "password": "Password123!", "full_name": "Org B"},
+    )
+    tok_b = (
+        await client.post("/api/v1/auth/login", json={"email": email_b, "password": "Password123!"})
+    ).json()["access_token"]
+    hdr_b = {"Authorization": f"Bearer {tok_b}"}
+    ws_b = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Tenant B", "slug": f"ten-b-{uuid.uuid4().hex[:6]}"},
+            headers=hdr_b,
+        )
+    ).json()["id"]
+    inst_b = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_b}/whatsapp/instances",
+            json={"name": "Inst B"},
+            headers=hdr_b,
+        )
+    ).json()
+    key_b = inst_b["api_key"]
+
+    # 1. Envia mídia base64 via /api/wa/send/media no Tenant A -> gera ARQ-XXXX automaticamente
+    send_m = await client.post(
+        "/api/wa/send/media",
+        headers={"apikey": key_a},
+        json={
+            "number": "5511955554444",
+            "type": "document",
+            "url": "JVBERi0xLjQKJeLjz9MK",
+            "filename": "laudo_obra.pdf",
+            "mimetype": "application/pdf",
+            "caption": "Laudo técnico",
+        },
+    )
+    assert send_m.status_code == 200
+    arq_code = send_m.json()["data"]["stored_file_code"]
+    assert arq_code and arq_code.startswith("ARQ-")
+
+    # 2. Reenvia a mesma mídia referenciando apenas o código ARQ-XXXX
+    resend_m = await client.post(
+        "/api/wa/send/media",
+        headers={"apikey": key_a},
+        json={
+            "number": "120363048888@g.us",
+            "type": "document",
+            "storedFileCode": arq_code,
+            "caption": "Cópia para o grupo da engenharia",
+        },
+    )
+    assert resend_m.status_code == 200
+    assert resend_m.json()["data"]["stored_file_code"] == arq_code
+
+    # 3. Consulta /data/instances, /data/chats, /data/groups, /data/contacts e /data/messages
+    assert (await client.get("/api/wa/data/instances", headers={"apikey": key_a})).json()["total"] == 1
+    chats_res = await client.get("/api/wa/data/chats", headers={"apikey": key_a})
+    assert chats_res.status_code == 200
+    assert chats_res.json()["total"] == 2
+    assert (await client.get("/api/wa/data/groups", headers={"apikey": key_a})).status_code == 200
+    assert (await client.get("/api/wa/data/contacts", headers={"apikey": key_a})).status_code == 200
+    msgs_res = await client.get("/api/wa/data/messages", headers={"apikey": key_a})
+    assert msgs_res.status_code == 200
+    assert any(m["stored_file_code"] == arq_code for m in msgs_res.json()["items"])
+
+    # 4. Streaming binário autenticado de ARQ-XXXX no Tenant A funciona (200 OK)
+    dl_ok = await client.get(f"/api/wa/data/media/{arq_code}", headers={"apikey": key_a})
+    assert dl_ok.status_code == 200
+    assert dl_ok.headers["x-stored-file-code"] == arq_code
+
+    # 5. Isolamento Cross-Tenant: Tenant B NÃO consegue baixar ARQ-XXXX do Tenant A (404)
+    dl_cross = await client.get(f"/api/wa/data/media/{arq_code}", headers={"apikey": key_b})
+    assert dl_cross.status_code == 404
+
+    # 6. Proteção de privacidade: arquivo em escopo pessoal ("personal") é bloqueado no Hub (403)
+    up_personal = await client.post(
+        f"/api/v1/workspaces/{ws_a}/storage/upload",
+        headers=hdr_a,
+        files={"file": ("segredo_pessoal.txt", b"dados privados", "text/plain")},
+        data={"scope": "personal"},
+    )
+    assert up_personal.status_code == 201
+    personal_code = up_personal.json()["code"]
+
+    dl_personal = await client.get(
+        f"/api/wa/data/media/{personal_code}",
+        headers={"apikey": key_a},
+    )
+    assert dl_personal.status_code == 403
+
+    # 7. Proteção anti-SSRF em /api/wa/send/media bloqueia hosts internos e loopback
+    ssrf_try = await client.post(
+        "/api/wa/send/media",
+        headers={"apikey": key_a},
+        json={
+            "number": "5511955554444",
+            "type": "document",
+            "url": "http://api:8000/health",
+            "filename": "ssrf.json",
+        },
+    )
+    assert ssrf_try.status_code == 400
+
+    # 8. Filtro conversation_id em /data/messages e enriquecimento Pessoas em /data/contacts
+    first_chat_id = chats_res.json()["items"][0]["id"]
+    filtered_msgs = await client.get(
+        f"/api/wa/data/messages?conversation_id={first_chat_id}",
+        headers={"apikey": key_a},
+    )
+    assert filtered_msgs.status_code == 200
+    assert all(m["conversation_id"] == first_chat_id for m in filtered_msgs.json()["items"])
+
+    person_a = await client.post(
+        f"/api/v1/workspaces/{ws_a}/pessoas/items",
+        headers=hdr_a,
+        json={
+            "name": "Engenheiro Vinculado",
+            "person_type": "PF",
+            "ct_whatsapp_phone": "5511955554444",
+            "is_customer": True,
+        },
+    )
+    assert person_a.status_code in (200, 201)
+    contacts_enriched = await client.get("/api/wa/data/contacts", headers={"apikey": key_a})
+    assert contacts_enriched.status_code == 200
+    matched_c = next(
+        c for c in contacts_enriched.json()["items"] if "5511955554444" in (c.get("phone") or "")
+    )
+    assert matched_c["person_id"] == person_a.json()["id"]
+
+    # 9. Envelope HistorySync compatível com Evolution GO e apikey mascarada em repouso
+    from src.slices.whatsapp.models import WhatsAppInstance
+    from src.slices.whatsapp.webhook_fanout import build_evolution_compatible_envelope
+
+    dummy_inst = WhatsAppInstance(
+        id=uuid.UUID(inst_a["id"]),
+        workspace_id=uuid.UUID(ws_a),
+        name="Inst A",
+        webhook_secret="sec",
+    )
+    _, evo_ev, env_dict = build_evolution_compatible_envelope(
+        instance=dummy_inst,
+        raw_api_key=key_a,
+        sf_event="whatsapp.history.sync",
+        gateway_data={
+            "sync_type": "ON_DEMAND",
+            "conversations": [
+                {
+                    "phone": "5511955554444",
+                    "contact_name": "Cliente Hist",
+                    "messages": [{"message_id": "H1", "content": "Oi", "media_type": "text", "is_from_me": False}],
+                }
+            ],
+            "groups": [
+                {
+                    "group_jid": "120363048888@g.us",
+                    "subject": "Grupo Hist",
+                    "messages": [{"message_id": "G1", "content": "Alô grupo", "media_type": "text", "is_from_me": True}],
+                }
+            ],
+        },
+    )
+    assert evo_ev == "HistorySync"
+    assert env_dict["apikey"] == "[REDACTED]"
+    assert env_dict["data"]["syncType"] == "ON_DEMAND"
+    assert len(env_dict["data"]["conversations"]) == 2
+    assert env_dict["data"]["conversations"][0]["id"] == "5511955554444@s.whatsapp.net"
+    assert env_dict["data"]["conversations"][1]["id"] == "120363048888@g.us"
+    assert env_dict["data"]["conversations"][1]["isGroup"] is True
+
+
 
 
 

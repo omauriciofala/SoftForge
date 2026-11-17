@@ -18,6 +18,7 @@ import {
   IconTemplate,
   IconTrash,
   IconUnlink,
+  IconWebhook,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
@@ -31,6 +32,7 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { WhatsAppApiHubModal } from "./components/WhatsAppApiHubModal";
 import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
 import type { WhatsAppInstance } from "./types";
@@ -48,7 +50,7 @@ type CanaisSubTab =
 interface ConversaChannelItem {
   id: string;
   name: string;
-  channel_type: "whatsapp_cloud" | "evolution" | "instagram" | "messenger" | "gbp" | string;
+  channel_type: "whatsapp_cloud" | "instagram" | "messenger" | "gbp" | string;
   external_account_id: string;
   token_last4?: string | null;
   webhook_verify_token: string;
@@ -98,6 +100,7 @@ export const WhatsAppView: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const [connectingInstance, setConnectingInstance] = useState<WhatsAppInstance | null>(null);
+  const [apiHubInstance, setApiHubInstance] = useState<WhatsAppInstance | null>(null);
 
   // All Omnichannel connections
   const [channels, setChannels] = useState<ConversaChannelItem[]>([]);
@@ -1003,7 +1006,7 @@ export const WhatsAppView: React.FC = () => {
                               {inst.name}
                             </CardTitle>
                             <p className="text-xs text-muted-foreground truncate">
-                              WhatsApp Gateway • QR Code (Whatsmeow)
+                              WhatsApp API Hub • QR Code (Whatsmeow)
                             </p>
                           </div>
                         </div>
@@ -1050,10 +1053,10 @@ export const WhatsAppView: React.FC = () => {
                         </div>
                         <div className="space-y-0.5 sm:text-right">
                           <span className="text-[11px] text-muted-foreground block">
-                            Criado em
+                            API Hub & Webhooks
                           </span>
                           <span className="font-medium text-foreground">
-                            {new Date(inst.created_at).toLocaleDateString("pt-BR")}
+                            {inst.webhooks_count || 0} assinante(s)
                           </span>
                         </div>
                       </div>
@@ -1088,6 +1091,15 @@ export const WhatsAppView: React.FC = () => {
                                     : "Sincronizar"}
                                 </span>
                               </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-xs gap-1.5"
+                                onClick={() => setApiHubInstance(inst)}
+                              >
+                                <IconWebhook className="h-3.5 w-3.5 shrink-0" />
+                                <span>API & Webhooks ({inst.webhooks_count || 0})</span>
+                              </Button>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">
                               <Button
@@ -1112,15 +1124,26 @@ export const WhatsAppView: React.FC = () => {
                           </>
                         ) : (
                           <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="text-xs gap-1.5"
-                              onClick={() => handleOpenConnect(inst)}
-                            >
-                              <IconQrcode className="h-4 w-4 shrink-0" />
-                              <span>Conectar via QR Code</span>
-                            </Button>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs gap-1.5"
+                                onClick={() => handleOpenConnect(inst)}
+                              >
+                                <IconQrcode className="h-4 w-4 shrink-0" />
+                                <span>Conectar via QR Code</span>
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="text-xs gap-1.5"
+                                onClick={() => setApiHubInstance(inst)}
+                              >
+                                <IconWebhook className="h-3.5 w-3.5 shrink-0" />
+                                <span>API & Webhooks ({inst.webhooks_count || 0})</span>
+                              </Button>
+                            </div>
                             <Button
                               variant="ghost"
                               size="sm"
@@ -1157,6 +1180,7 @@ export const WhatsAppView: React.FC = () => {
             onRefresh={fetchInstances}
             onConnect={handleOpenConnect}
             onOpenChat={handleOpenChat}
+            onOpenApiHub={(inst) => setApiHubInstance(inst)}
           />
 
           <div className="space-y-4 pt-4 border-t border-border">
@@ -1740,6 +1764,14 @@ export const WhatsAppView: React.FC = () => {
           onStatusUpdated={fetchInstances}
         />
       )}
+
+      <WhatsAppApiHubModal
+        open={Boolean(apiHubInstance)}
+        workspaceId={activeWorkspace.id}
+        instance={apiHubInstance}
+        onClose={() => setApiHubInstance(null)}
+        onUpdated={fetchInstances}
+      />
     </div>
   );
 };

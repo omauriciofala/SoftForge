@@ -21,12 +21,73 @@ class WhatsAppInstanceResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     name: str
-    phone_number: str | None
+    phone_number: str | None = None
+    jid: str | None = None
     status: str
-    qr_code: str | None
+    qr_code: str | None = None
+    api_key_prefix: str | None = None
+    api_key: str | None = None
+    webhooks_count: int = 0
     is_active: bool
     created_at: datetime
     updated_at: datetime
+
+
+class WhatsAppInstanceRotateKeyResponse(BaseModel):
+    instance_id: uuid.UUID
+    api_key_prefix: str
+    api_key: str
+
+
+class WhatsAppInstanceWebhookCreate(BaseModel):
+    name: str = Field(default="Sistema Conectado", min_length=2, max_length=120)
+    url: str = Field(min_length=8, max_length=500, description="URL HTTP/HTTPS receptora dos eventos")
+    subscribed_events: list[str] = Field(
+        default_factory=lambda: ["ALL"],
+        description="Eventos inscritos (ex: ALL, MESSAGE, SEND_MESSAGE, READ_RECEIPT, PRESENCE, HISTORY_SYNC, CONNECTION, GROUP, QRCODE, PICTURE)",
+    )
+    is_active: bool = True
+
+
+class WhatsAppInstanceWebhookUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    url: str | None = Field(default=None, min_length=8, max_length=500)
+    subscribed_events: list[str] | None = None
+    is_active: bool | None = None
+
+
+class WhatsAppInstanceWebhookResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    instance_id: uuid.UUID
+    name: str
+    url: str
+    secret: str
+    subscribed_events: list[str]
+    is_active: bool
+    last_status_code: int | None = None
+    last_triggered_at: datetime | None = None
+    failure_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class WhatsAppWebhookDeliveryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    subscription_id: uuid.UUID
+    instance_id: uuid.UUID
+    event_type: str
+    status: str
+    attempt: int
+    response_status_code: int | None = None
+    response_excerpt: str | None = None
+    error_message: str | None = None
+    delivered_at: datetime | None = None
+    created_at: datetime
 
 
 class WhatsAppQRCodeResponse(BaseModel):
@@ -39,47 +100,71 @@ class WhatsAppQRCodeResponse(BaseModel):
 class WhatsAppStatusResponse(BaseModel):
     instance_id: uuid.UUID
     status: str
+    connected: bool = False
+    logged_in: bool = False
     phone: str | None = None
+    jid: str | None = None
+    name: str | None = None
 
 
 class WhatsAppMessageSendRequest(BaseModel):
     to_phone: str = Field(
         min_length=8,
-        max_length=30,
-        description="Número de destino no formato internacional (ex: 5511999999999)",
+        max_length=80,
+        description="Número de destino ou JID de grupo (@g.us)",
     )
     content: str = Field(
         min_length=1,
         max_length=4096,
         description="Conteúdo em texto da mensagem",
     )
+    quoted_message_id: str | None = None
+    quoted_participant: str | None = None
+    quoted_text: str | None = None
+    mentioned_jids: list[str] = Field(default_factory=list)
+    mention_all: bool = False
 
 
 class WhatsAppMediaSendRequest(BaseModel):
     to_phone: str = Field(
         min_length=8,
-        max_length=30,
-        description="Número de destino no formato internacional (ex: 5511999999999)",
+        max_length=80,
+        description="Número de destino ou JID de grupo (@g.us)",
     )
     media_type: str = Field(
-        description="Tipo de mídia: 'image', 'video', 'audio', ou 'document'"
+        description="Tipo de mídia: 'image', 'video', 'audio', 'document' ou 'sticker'"
     )
-    media_data: str = Field(
-        description="Arquivo codificado em base64 (com ou sem data prefix) ou URL HTTP"
+    media_data: str | None = Field(
+        default=None,
+        description="Arquivo codificado em base64 (com ou sem data prefix) ou URL HTTP",
+    )
+    stored_file_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID opcional de StoredFile existente no Hub de Arquivos (ARQ-XXXX)",
+    )
+    stored_file_code: str | None = Field(
+        default=None,
+        description="Código curto ARQ-XXXX opcional de arquivo existente em Arquivos",
     )
     filename: str | None = Field(
         default=None,
         description="Nome do arquivo incluindo extensão (ex: foto.jpg, video.mp4, audio.ogg)",
     )
+    mimetype: str | None = None
     caption: str | None = Field(
         default=None,
         max_length=1024,
-        description="Legenda opcional para a imagem ou vídeo",
+        description="Legenda opcional para a imagem, vídeo ou documento",
     )
     is_voice_note: bool = Field(
         default=False,
         description="Se for áudio, define se deve ser enviado como nota de voz nativa (PTT)",
     )
+    quoted_message_id: str | None = None
+    quoted_participant: str | None = None
+    quoted_text: str | None = None
+    mentioned_jids: list[str] = Field(default_factory=list)
+    mention_all: bool = False
 
 
 class WhatsAppMessageResponse(BaseModel):
@@ -90,6 +175,7 @@ class WhatsAppMessageResponse(BaseModel):
     instance_id: uuid.UUID
     conversation_id: uuid.UUID | None = None
     conversation_code: str | None = None
+    external_id: str | None = None
     direction: str
     to_phone: str
     from_phone: str
@@ -100,6 +186,12 @@ class WhatsAppMessageResponse(BaseModel):
     media_mimetype: str | None = None
     media_size_bytes: int | None = None
     caption: str | None = None
+    quoted_message_id: str | None = None
+    quoted_text: str | None = None
+    mentioned_jids: list[str] = Field(default_factory=list)
+    reactions_json: dict[str, str] = Field(default_factory=dict)
+    is_edited: bool = False
+    is_revoked: bool = False
     status: str
     error_message: str | None = None
     created_at: datetime

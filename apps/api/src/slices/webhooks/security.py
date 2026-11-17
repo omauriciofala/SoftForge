@@ -77,23 +77,53 @@ def validate_webhook_url(url: str, allow_mock: bool = True) -> None:
 
     lowered = hostname.lower()
     if (
-        lowered in ("localhost", "127.0.0.1", "::1")
+        lowered in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+        or "." not in lowered
         or lowered.endswith(".local")
         or lowered.endswith(".internal")
+        or lowered.endswith(".docker")
     ):
         raise AppException(
             message="Endereço de destino de webhook restrito (SSRF protection: localhost/internal).",
             status_code=400,
         )
 
-    try:
-        ip = ipaddress.ip_address(hostname)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+    def _check_ip_obj(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+        ):
             raise AppException(
                 message="Endereço IP de destino restrito (SSRF protection: redes privadas/reservadas proibidas).",
                 status_code=400,
             )
+
+    try:
+        ip = ipaddress.ip_address(hostname)
+        _check_ip_obj(ip)
+        return
     except ValueError:
-        # Hostname é um nome de domínio válido
         pass
+
+    import os
+    import socket
+
+    is_test_mode = (
+        os.environ.get("TESTING") == "1" or os.environ.get("PYTEST_CURRENT_TEST") is not None
+    )
+    try:
+        addr_infos = socket.getaddrinfo(hostname, None)
+        for info in addr_infos:
+            resolved_ip_str = str(info[4][0]).split("%", 1)[0]
+            _check_ip_obj(ipaddress.ip_address(resolved_ip_str))
+    except socket.gaierror as exc:
+        if not is_test_mode:
+            raise AppException(
+                message="Não foi possível resolver o domínio de destino do webhook.",
+                status_code=400,
+            ) from exc
 

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.config import settings
 from src.core.database import engine
-from src.core.discovery import discover_routers
+from src.core.discovery import discover_extra_routers, discover_routers
 from src.core.errors import register_exception_handlers
 from src.core.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, get_translations_catalog, t
 from src.core.logging import logger, setup_logging
@@ -65,6 +65,9 @@ app.add_middleware(
 # Para adicionar um slice basta criar <pacote>/<slice>/router.py expondo `router`.
 for slice_router in discover_routers():
     app.include_router(slice_router, prefix=settings.API_V1_STR)
+
+for extra_prefix, extra_router in discover_extra_routers():
+    app.include_router(extra_router, prefix=extra_prefix)
 
 
 @app.get("/health", tags=["Sistema"])

@@ -9,6 +9,7 @@ from src.core.database import AsyncSessionLocal
 from src.core.queue.tasks import (
     cleanup_revoked_tokens,
     dispatch_webhook_task,
+    dispatch_whatsapp_instance_webhook_task,
     process_subscription_renewal,
     record_audit_log_task,
     record_system_incident_task,
@@ -35,6 +36,7 @@ class WorkerSettings:
         record_audit_log_task,
         record_system_incident_task,
         dispatch_webhook_task,
+        dispatch_whatsapp_instance_webhook_task,
     ]
 
     # Tarefa cron diária às 03:00 UTC para limpeza de tokens revogados
