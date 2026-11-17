@@ -483,7 +483,7 @@ async def get_tickets_bootstrap(
         tickets=tickets_out,
         tasks=tasks_out,
         field_occurs=occurs_out,
-        persons=[TicketsRefOption(id=p.id, name=p.name, subtitle=p.document) for p in persons],
+        persons=[TicketsRefOption(id=p.id, name=p.name, subtitle=p.doc_num) for p in persons],
         depots=[
             TicketsRefOption(id=d.id, name=f"{d.code} — {d.name}", subtitle=d.city) for d in depots
         ],

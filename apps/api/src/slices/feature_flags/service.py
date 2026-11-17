@@ -1,7 +1,9 @@
 import uuid
 from collections.abc import Sequence
+from typing import Any, cast
 
 from sqlalchemy import delete, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, NotFoundException
@@ -114,11 +116,14 @@ class FeatureFlagService:
         flag_id: uuid.UUID,
         workspace_id: uuid.UUID,
     ) -> bool:
-        result = await db.execute(
-            delete(FeatureFlagOverride).where(
-                FeatureFlagOverride.feature_flag_id == flag_id,
-                FeatureFlagOverride.workspace_id == workspace_id,
-            )
+        result = cast(
+            CursorResult[Any],
+            await db.execute(
+                delete(FeatureFlagOverride).where(
+                    FeatureFlagOverride.feature_flag_id == flag_id,
+                    FeatureFlagOverride.workspace_id == workspace_id,
+                )
+            ),
         )
         await db.commit()
         return (result.rowcount or 0) > 0

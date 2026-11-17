@@ -329,7 +329,7 @@ async def lookup_cep(raw_cep: str) -> BrasilApiCepResponse:
         raise NotFoundException(message=f"CEP {digits} não encontrado.")
 
     coords = (data.get("location") or {}).get("coordinates") or {}
-    normalized = {
+    normalized: dict[str, Any] = {
         "cep": digits,
         "state": str(data.get("state") or ""),
         "city": str(data.get("city") or ""),
@@ -369,7 +369,7 @@ async def lookup_ddd(raw_ddd: str) -> BrasilApiDddResponse:
     except Exception:
         cities = []
 
-    normalized = {
+    normalized: dict[str, Any] = {
         "ddd": digits,
         "state": uf,
         "state_name": state_name,
@@ -606,8 +606,8 @@ async def enrich_conversa_contact_via_brasilapi(
             ficha["endereco"] = f"{cnpj_data.logradouro}{num}"
         if cnpj_data.qsa:
             ficha["socios"] = ", ".join(s.nome_socio for s in cnpj_data.qsa[:3])
-        if cnpj_data.email and not contact.email:
-            contact.email = cnpj_data.email.lower()
+        if cnpj_data.email and not ficha.get("email"):
+            ficha["email"] = cnpj_data.email.lower()
         enriched_fields.update(
             {
                 "cnpj": cnpj_data.cnpj,

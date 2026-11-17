@@ -1,6 +1,8 @@
 import uuid
+from typing import Any, cast
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import NotFoundException
@@ -150,7 +152,7 @@ async def delete_project(
     project_id: uuid.UUID,
 ) -> None:
     stmt = delete(Project).where(Project.id == project_id, Project.workspace_id == workspace_id)
-    result = await session.execute(stmt)
+    result = cast(CursorResult[Any], await session.execute(stmt))
     if result.rowcount == 0:
         raise NotFoundException(message="Projeto não encontrado")
 

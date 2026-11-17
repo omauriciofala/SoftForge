@@ -713,6 +713,12 @@ class SuprimentosService(
                 )
             )
 
+        def _rfo_unit_symbol(material_id: uuid.UUID) -> str:
+            mat_item = mat_map.get(material_id)
+            if mat_item is not None and mat_item.unit_id is not None and mat_item.unit_id in unit_map:
+                return unit_map[mat_item.unit_id].symbol
+            return "UN"
+
         rfo_read = [
             SuprimentosRfoCheckRead(
                 id=r.id,
@@ -724,9 +730,7 @@ class SuprimentosService(
                 material_name=mat_map[r.material_id].name
                 if r.material_id in mat_map
                 else "Material",
-                unit_symbol=unit_map[mat_map[r.material_id].unit_id].symbol
-                if (r.material_id in mat_map and mat_map[r.material_id].unit_id in unit_map)
-                else "UN",
+                unit_symbol=_rfo_unit_symbol(r.material_id),
                 depot_id=r.depot_id,
                 depot_name=depot_map[r.depot_id].name if r.depot_id in depot_map else None,
                 technician_person_id=r.technician_person_id,

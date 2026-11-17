@@ -126,12 +126,12 @@ async def execute_slice_tool(
 
     if tool_name == "update_project":
         proj_id = uuid.UUID(str(arguments["project_id"]))
-        req = ProjectUpdate(
+        upd_req = ProjectUpdate(
             name=arguments.get("name"),
             description=arguments.get("description"),
             is_archived=arguments.get("is_archived"),
         )
-        proj = await update_project(session, workspace_id, proj_id, req)
+        proj = await update_project(session, workspace_id, proj_id, upd_req)
         await session.commit()
         return {"content": [{"type": "text", "text": json.dumps(proj.model_dump(mode="json"), indent=2)}]}
 

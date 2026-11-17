@@ -310,10 +310,10 @@ async def oauth_authorize(
 )
 async def oauth_callback(
     provider: str,
+    request: Request,
+    response: Response,
     code: str = Query(..., description="Código de autorização retornado pelo provedor"),
     state: str = Query(..., description="Token de validação CSRF"),
-    request: Request = None,
-    response: Response = None,
     session: AsyncSession = Depends(get_db),
 ) -> OAuthCallbackResponse:
     _ = state

@@ -134,8 +134,10 @@ def resolve_folder_permissions(
 
     for node in chain:
         acl = node.acl_rules if isinstance(node.acl_rules, dict) else {}
-        users_acl = acl.get("users") if isinstance(acl.get("users"), dict) else {}
-        roles_acl = acl.get("roles") if isinstance(acl.get("roles"), dict) else {}
+        raw_users_acl = acl.get("users")
+        users_acl: dict[str, Any] = raw_users_acl if isinstance(raw_users_acl, dict) else {}
+        raw_roles_acl = acl.get("roles")
+        roles_acl: dict[str, Any] = raw_roles_acl if isinstance(raw_roles_acl, dict) else {}
 
         matched_rule: dict[str, Any] | None = None
         if str(user.id) in users_acl and isinstance(users_acl[str(user.id)], dict):
