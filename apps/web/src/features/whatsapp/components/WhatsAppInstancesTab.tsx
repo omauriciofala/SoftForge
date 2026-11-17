@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   IconBrandWhatsapp,
   IconDatabase,
@@ -7,18 +7,386 @@ import {
   IconPlus,
   IconQrcode,
   IconRefresh,
-  IconRobot,
   IconTrash,
   IconUnlink,
   IconWebhook,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import {
+  ActionMenu,
+  ActionMenuItem,
+  ActionMenuSeparator,
+} from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { ListingFilters } from "@/components/ui/listing-filters";
+import { Modal } from "@/components/ui/modal";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import type { WhatsAppInstance } from "../types";
+import type { ApiHubModalTab } from "./WhatsAppApiHubModal";
+
+export interface ExtraWhatsAppCloudChannel {
+  id: string;
+  name: string;
+  external_account_id: string;
+  token_last4?: string | null;
+  status: string;
+  created_at: string;
+}
+
+export function renderConnectionStatusDot(status: string): React.ReactNode {
+  if (status === "connected") {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+        <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+        <span>Conectado</span>
+      </span>
+    );
+  }
+  if (status === "qr_ready") {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+        <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+        <span>Aguardando QR</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+      <span className="h-2 w-2 rounded-full bg-muted-foreground/40 shrink-0" />
+      <span>Desconectado</span>
+    </span>
+  );
+}
+
+interface WhatsAppInstanceRowProps {
+  instance: WhatsAppInstance;
+  syncing: boolean;
+  updatingObjKey: string | null;
+  onToggleObjective: (
+    instanceId: string,
+    field: "enable_conversa" | "enable_external_api" | "enable_agentic",
+    value: boolean
+  ) => void;
+  onOpenApiHub: (instance: WhatsAppInstance, initialTab?: ApiHubModalTab) => void;
+  onConnect: (instance: WhatsAppInstance) => void;
+  onOpenChat: (instanceId: string) => void;
+  onNavigateArq: () => void;
+  onSync: (instanceId: string) => void;
+  onDisconnect: (instanceId: string) => void;
+  onDelete: (instanceId: string) => void;
+}
+
+export const WhatsAppInstanceRow: React.FC<WhatsAppInstanceRowProps> = ({
+  instance: inst,
+  syncing: isSyncing,
+  updatingObjKey,
+  onToggleObjective,
+  onOpenApiHub,
+  onConnect,
+  onOpenChat,
+  onNavigateArq,
+  onSync,
+  onDisconnect,
+  onDelete,
+}) => {
+  const isConnected = inst.status === "connected";
+
+  return (
+    <tr className="hover:bg-muted/30 transition-colors">
+      <td className="px-4 py-3">
+        <div className="font-semibold text-foreground">{inst.name}</div>
+        <div className="text-[11px] text-muted-foreground">WhatsApp QR (Whatsmeow)</div>
+      </td>
+
+      <td className="px-4 py-3 font-mono">
+        <div className="text-foreground">
+          {inst.phone_number ? `+${inst.phone_number}` : "Não pareado"}
+        </div>
+        {inst.api_key_prefix ? (
+          <div className="text-[11px] text-muted-foreground">{inst.api_key_prefix}</div>
+        ) : null}
+      </td>
+
+      <td className="px-4 py-3 whitespace-nowrap">
+        {renderConnectionStatusDot(inst.status)}
+      </td>
+
+      <td className="px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+            title="Repositório Único em Arquivos (ARQ-XXXX) sempre ativo"
+          >
+            <IconDatabase size={13} />
+            <span>ARQ Sempre</span>
+          </span>
+
+          <Switch
+            size="sm"
+            label="Conversa"
+            checked={inst.enable_conversa !== false}
+            disabled={updatingObjKey === `${inst.id}:enable_conversa`}
+            onCheckedChange={(val) => onToggleObjective(inst.id, "enable_conversa", val)}
+            aria-label={`Conversação e OmniChannel em ${inst.name}`}
+          />
+
+          <Switch
+            size="sm"
+            label="API"
+            checked={inst.enable_external_api !== false}
+            disabled={updatingObjKey === `${inst.id}:enable_external_api`}
+            onCheckedChange={(val) =>
+              onToggleObjective(inst.id, "enable_external_api", val)
+            }
+            aria-label={`API Externa e Webhooks em ${inst.name}`}
+          />
+
+          <Switch
+            size="sm"
+            label="Agêntico"
+            checked={Boolean(inst.enable_agentic)}
+            disabled={updatingObjKey === `${inst.id}:enable_agentic`}
+            onCheckedChange={(val) => onToggleObjective(inst.id, "enable_agentic", val)}
+            aria-label={`Agêntico pelo WhatsApp em ${inst.name}`}
+          />
+        </div>
+      </td>
+
+      <td className="px-4 py-3 whitespace-nowrap">
+        <button
+          type="button"
+          onClick={() => onOpenApiHub(inst, "webhooks")}
+          className="font-mono text-xs text-primary hover:underline"
+          title="Gerenciar assinantes Multi-Webhook"
+        >
+          {inst.webhooks_count || 0} assinante(s)
+        </button>
+      </td>
+
+      <td className="px-4 py-3 text-right whitespace-nowrap">
+        <div className="inline-flex items-center justify-end gap-1.5">
+          {!isConnected ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onConnect(inst)}
+              className="h-7 px-2.5 text-xs gap-1"
+            >
+              <IconQrcode size={13} />
+              <span>QR Code</span>
+            </Button>
+          ) : null}
+
+          <ActionMenu align="right" title={`Ações de ${inst.name}`}>
+            <ActionMenuItem
+              icon={<IconWebhook size={14} />}
+              label={`API Hub & Webhooks (${inst.webhooks_count || 0})`}
+              onClick={() => onOpenApiHub(inst, "credentials")}
+            />
+            {inst.enable_conversa !== false ? (
+              <ActionMenuItem
+                icon={<IconMessageDots size={14} />}
+                label="Caixa de Entrada"
+                onClick={() => onOpenChat(inst.id)}
+              />
+            ) : null}
+            <ActionMenuItem
+              icon={<IconFolders size={14} />}
+              label="Repositório ARQ"
+              onClick={onNavigateArq}
+            />
+            {isConnected ? (
+              <ActionMenuItem
+                icon={<IconRefresh size={14} />}
+                label={isSyncing ? "Sincronizando..." : "Sincronizar Histórico"}
+                disabled={isSyncing}
+                onClick={() => onSync(inst.id)}
+              />
+            ) : (
+              <ActionMenuItem
+                icon={<IconQrcode size={14} />}
+                label="Parear via QR Code"
+                onClick={() => onConnect(inst)}
+              />
+            )}
+            {isConnected ? (
+              <ActionMenuItem
+                icon={<IconUnlink size={14} />}
+                label="Desconectar Sessão"
+                onClick={() => onDisconnect(inst.id)}
+              />
+            ) : null}
+            <ActionMenuSeparator />
+            <ActionMenuItem
+              icon={<IconTrash size={14} />}
+              label="Excluir Instância"
+              variant="danger"
+              onClick={() => onDelete(inst.id)}
+            />
+          </ActionMenu>
+        </div>
+      </td>
+    </tr>
+  );
+};
+
+interface WhatsAppCreateInstanceModalProps {
+  open: boolean;
+  workspaceId: string;
+  onClose: () => void;
+  onCreated: () => void;
+}
+
+export const WhatsAppCreateInstanceModal: React.FC<
+  WhatsAppCreateInstanceModalProps
+> = ({ open, workspaceId, onClose, onCreated }) => {
+  const [newInstanceName, setNewInstanceName] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [newEnableConversa, setNewEnableConversa] = useState(true);
+  const [newEnableExternalApi, setNewEnableExternalApi] = useState(true);
+  const [newEnableAgentic, setNewEnableAgentic] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleClose = () => {
+    setErrorMessage(null);
+    onClose();
+  };
+
+  const handleCreateInstance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newInstanceName.trim()) return;
+
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/whatsapp/instances`, {
+        name: newInstanceName.trim(),
+        phone_number: newPhone.trim() || null,
+        enable_conversa: newEnableConversa,
+        enable_external_api: newEnableExternalApi,
+        enable_agentic: newEnableAgentic,
+      });
+      setNewInstanceName("");
+      setNewPhone("");
+      setNewEnableConversa(true);
+      setNewEnableExternalApi(true);
+      setNewEnableAgentic(false);
+      onCreated();
+      onClose();
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
+      setErrorMessage(
+        apiErr.response?.data?.message || apiErr.message || "Erro ao salvar instância"
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={handleClose}
+      size="md"
+      icon={<IconBrandWhatsapp size={18} />}
+      title="Nova Instância WhatsApp (QR Code)"
+      subtitle="Sessão dedicada no SoftForge WhatsApp API com chave apikey e 3 Objetivos."
+      footer={
+        <div className="flex w-full items-center justify-end gap-2">
+          <Button variant="ghost" size="sm" onClick={handleClose}>
+            Cancelar
+          </Button>
+          <Button
+            type="submit"
+            form="create-wa-instance-form"
+            size="sm"
+            disabled={submitting || !newInstanceName.trim()}
+          >
+            {submitting ? "Salvando..." : "Salvar"}
+          </Button>
+        </div>
+      }
+    >
+      <form
+        id="create-wa-instance-form"
+        onSubmit={handleCreateInstance}
+        className="space-y-4"
+      >
+        <div className="space-y-3">
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Nome da Instância *
+            </label>
+            <ClearableInput
+              placeholder="Ex: M&M Representações, SAC, Coleta RDO"
+              value={newInstanceName}
+              onChange={(e) => setNewInstanceName(e.target.value)}
+              onClear={() => setNewInstanceName("")}
+              required
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Telefone (Opcional — preenchido ao ler o QR Code)
+            </label>
+            <ClearableInput
+              placeholder="Ex: 5511999998888"
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+              onClear={() => setNewPhone("")}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-foreground">Objetivos Iniciais</span>
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+              ARQ Sempre Ativo
+            </span>
+          </div>
+          <div className="space-y-2 pt-0.5">
+            <Switch
+              size="sm"
+              label="1. Conversação & OmniChannel"
+              description="Caixa de Entrada, Grupos, Negócios, Tickets e Agenda"
+              checked={newEnableConversa}
+              onCheckedChange={setNewEnableConversa}
+              aria-label="Habilitar Conversação e OmniChannel na nova instância"
+            />
+            <Switch
+              size="sm"
+              label="2. API & Webhooks Externos (/api/wa)"
+              description="Consumo M2M via apikey e Multi-Webhook Fan-Out"
+              checked={newEnableExternalApi}
+              onCheckedChange={setNewEnableExternalApi}
+              aria-label="Habilitar API e Webhooks Externos na nova instância"
+            />
+            <Switch
+              size="sm"
+              label="3. Agêntico pelo WhatsApp (Preparado)"
+              description="Reservado para operação autônoma de agentes IA"
+              checked={newEnableAgentic}
+              onCheckedChange={setNewEnableAgentic}
+              aria-label="Preparar slot Agêntico pelo WhatsApp na nova instância"
+            />
+          </div>
+        </div>
+
+        {errorMessage ? (
+          <div className="rounded-md border border-destructive/20 bg-destructive/10 p-2 text-xs text-destructive">
+            {errorMessage}
+          </div>
+        ) : null}
+      </form>
+    </Modal>
+  );
+};
 
 interface WhatsAppInstancesTabProps {
   instances: WhatsAppInstance[];
@@ -27,7 +395,14 @@ interface WhatsAppInstancesTabProps {
   onRefresh: () => void;
   onConnect: (instance: WhatsAppInstance) => void;
   onOpenChat: (instanceId: string) => void;
-  onOpenApiHub: (instance: WhatsAppInstance) => void;
+  onOpenApiHub: (instance: WhatsAppInstance, initialTab?: ApiHubModalTab) => void;
+  cloudChannels?: ExtraWhatsAppCloudChannel[];
+  syncingChannelId?: string | null;
+  onSyncCloudChannel?: (channelId: string) => void;
+  onDeleteCloudChannel?: (channelId: string, name?: string) => void;
+  createModalOpen?: boolean;
+  onCreateModalOpenChange?: (open: boolean) => void;
+  onOpenCreateCloudModal?: () => void;
 }
 
 export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
@@ -38,19 +413,52 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
   onConnect,
   onOpenChat,
   onOpenApiHub,
+  cloudChannels = [],
+  syncingChannelId = null,
+  onSyncCloudChannel,
+  onDeleteCloudChannel,
+  createModalOpen,
+  onCreateModalOpenChange,
+  onOpenCreateCloudModal,
 }) => {
   const { navigate } = useRouter();
-  const [isCreating, setIsCreating] = useState(false);
-  const [newInstanceName, setNewInstanceName] = useState("");
-  const [newPhone, setNewPhone] = useState("");
-  const [newEnableConversa, setNewEnableConversa] = useState(true);
-  const [newEnableExternalApi, setNewEnableExternalApi] = useState(true);
-  const [newEnableAgentic, setNewEnableAgentic] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  const [internalCreateOpen, setInternalCreateOpen] = useState(false);
+  const isCreating =
+    createModalOpen !== undefined ? createModalOpen : internalCreateOpen;
+  const setIsCreating = (open: boolean) => {
+    if (onCreateModalOpenChange) {
+      onCreateModalOpenChange(open);
+    } else {
+      setInternalCreateOpen(open);
+    }
+  };
+
+  const [search, setSearch] = useState("");
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [updatingObjKey, setUpdatingObjKey] = useState<string | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const filteredInstances = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return instances;
+    return instances.filter(
+      (i) =>
+        i.name.toLowerCase().includes(q) ||
+        (i.phone_number || "").toLowerCase().includes(q) ||
+        (i.api_key_prefix || "").toLowerCase().includes(q)
+    );
+  }, [instances, search]);
+
+  const filteredCloud = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return cloudChannels;
+    return cloudChannels.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.external_account_id.toLowerCase().includes(q)
+    );
+  }, [cloudChannels, search]);
 
   const handleToggleObjective = async (
     instanceId: string,
@@ -96,14 +504,13 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
       } = res.data;
       const historyNote =
         history_requests_sent > 0
-          ? ` e ${history_requests_sent} lote(s) de histórico solicitados ao celular (chegam automaticamente em segundo plano)`
+          ? ` e ${history_requests_sent} lote(s) de histórico solicitados`
           : "";
       setSyncFeedback(
-        `Sincronização concluída: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s), ${backfilled_messages} mensagem(ns) espelhada(s)${historyNote}.`
+        `Sincronização concluída: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s), ${backfilled_messages} mensagem(ns)${historyNote}.`
       );
       onRefresh();
     } catch (err: unknown) {
-      console.error("Erro ao sincronizar instância:", err);
       const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
       setErrorMessage(
         apiErr.response?.data?.message ||
@@ -112,36 +519,6 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
       onRefresh();
     } finally {
       setSyncingId(null);
-    }
-  };
-
-  const handleCreateInstance = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newInstanceName.trim()) return;
-
-    setSubmitting(true);
-    setErrorMessage(null);
-    try {
-      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/whatsapp/instances`, {
-        name: newInstanceName.trim(),
-        phone_number: newPhone.trim() || null,
-        enable_conversa: newEnableConversa,
-        enable_external_api: newEnableExternalApi,
-        enable_agentic: newEnableAgentic,
-      });
-      setNewInstanceName("");
-      setNewPhone("");
-      setNewEnableConversa(true);
-      setNewEnableExternalApi(true);
-      setNewEnableAgentic(false);
-      setIsCreating(false);
-      onRefresh();
-    } catch (err: unknown) {
-      console.error("Erro ao criar instância do WhatsApp:", err);
-      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
-      setErrorMessage(apiErr.response?.data?.message || apiErr.message || "Erro ao salvar instância");
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -168,460 +545,171 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
     }
   };
 
-  const renderStatusPill = (status: string, phone: string | null) => {
-    if (status === "connected") {
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-          <span className="h-2 w-2 rounded-full bg-emerald-500" />
-          Conectado {phone ? `(+${phone})` : ""}
-        </span>
-      );
-    }
-    if (status === "qr_ready") {
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/20 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-600 dark:text-amber-400">
-          <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-          Aguardando Leitura
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-        <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
-        Desconectado
-      </span>
-    );
-  };
+  const totalRows = filteredInstances.length + filteredCloud.length;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-bold tracking-tight text-foreground">
-            Instâncias do WhatsApp API Hub
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Gerencie sessões whatsmeow (PostgreSQL) com chave de API dedicada e Multi-Webhook Fan-Out.
-          </p>
-        </div>
+    <div className="space-y-4">
+      <ListingFilters
+        search={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Filtrar instância por nome, número ou apikey..."
+        tableKey="whatsapp-instances-grid"
+        rightSlot={
+          createModalOpen === undefined ? (
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={onRefresh}
+                disabled={loading}
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                <span>Atualizar</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setIsCreating(true)}
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconPlus className="h-3.5 w-3.5" />
+                <span>Nova Instância</span>
+              </Button>
+            </div>
+          ) : onOpenCreateCloudModal ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onOpenCreateCloudModal}
+              className="h-8 text-xs gap-1.5"
+            >
+              <IconPlus className="h-3.5 w-3.5" />
+              <span>Conectar Cloud API</span>
+            </Button>
+          ) : undefined
+        }
+      />
 
-        <div className="flex items-center space-x-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onRefresh}
-            disabled={loading}
-            className="text-xs gap-1.5"
-          >
-            <IconRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>Atualizar</span>
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => setIsCreating(!isCreating)}
-            className="text-xs gap-1.5"
-          >
-            <IconPlus className="h-4 w-4" />
-            <span>Nova Instância</span>
-          </Button>
-        </div>
-      </div>
-
-      {syncFeedback && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+      {syncFeedback ? (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
           {syncFeedback}
         </div>
-      )}
+      ) : null}
 
-      {isCreating && (
-        <Card className="border-primary/30 bg-card shadow-sm">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-semibold">Adicionar Nova Instância</CardTitle>
-            <CardDescription className="text-xs">
-              Crie uma instância para conectar um número comercial via QR Code e expor via /api/wa.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreateInstance} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-normal text-muted-foreground">
-                    Nome da Instância *
-                  </label>
-                  <ClearableInput
-                    placeholder="Ex: Atendimento Comercial, SAC, Alertas"
-                    value={newInstanceName}
-                    onChange={(e) => setNewInstanceName(e.target.value)}
-                    onClear={() => setNewInstanceName("")}
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-normal text-muted-foreground">
-                    Telefone (Opcional - preenchido ao ler o QR)
-                  </label>
-                  <ClearableInput
-                    placeholder="Ex: 5511999998888"
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    onClear={() => setNewPhone("")}
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
-                <div className="text-xs font-semibold text-foreground">
-                  Objetivos do Motor SoftForge WhatsApp API
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
-                    <div className="min-w-0">
-                      <span className="font-medium text-foreground block">
-                        Acervo Único em Arquivos (ARQ-XXXX)
-                      </span>
-                      <span className="text-[11px] text-muted-foreground block">
-                        Sempre ativo — deduplicação SHA-256 e preservação
-                      </span>
-                    </div>
-                    <Switch
-                      checked={true}
-                      onCheckedChange={() => {}}
-                      disabled
-                      aria-label="Acervo Único em Arquivos sempre ativo"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
-                    <div className="min-w-0">
-                      <span className="font-medium text-foreground block">
-                        1. Conversação & OmniChannel
-                      </span>
-                      <span className="text-[11px] text-muted-foreground block">
-                        Caixa de Entrada, Grupos, Negócios, Tickets e Agenda
-                      </span>
-                    </div>
-                    <Switch
-                      checked={newEnableConversa}
-                      onCheckedChange={setNewEnableConversa}
-                      aria-label="Habilitar Conversação e OmniChannel na nova instância"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
-                    <div className="min-w-0">
-                      <span className="font-medium text-foreground block">
-                        2. API & Webhooks Externos (/api/wa)
-                      </span>
-                      <span className="text-[11px] text-muted-foreground block">
-                        Consumo M2M via apikey e Multi-Webhook Fan-Out
-                      </span>
-                    </div>
-                    <Switch
-                      checked={newEnableExternalApi}
-                      onCheckedChange={setNewEnableExternalApi}
-                      aria-label="Habilitar API e Webhooks Externos na nova instância"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 bg-background px-3 py-2">
-                    <div className="min-w-0">
-                      <span className="font-medium text-foreground block">
-                        3. Agêntico pelo WhatsApp (Futuro)
-                      </span>
-                      <span className="text-[11px] text-muted-foreground block">
-                        Slot preparado para operação autônoma de agentes IA
-                      </span>
-                    </div>
-                    <Switch
-                      checked={newEnableAgentic}
-                      onCheckedChange={setNewEnableAgentic}
-                      aria-label="Preparar slot Agêntico pelo WhatsApp na nova instância"
-                    />
-                  </div>
-                </div>
-              </div>
-              {errorMessage && (
-                <div className="p-2 text-xs rounded-md bg-destructive/10 text-destructive border border-destructive/20">
-                  {errorMessage}
-                </div>
-              )}
-              <div className="flex justify-end space-x-2 pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setIsCreating(false)}
-                  className="text-xs"
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={submitting || !newInstanceName.trim()}
-                  className="text-xs"
-                >
-                  {submitting ? "Salvando..." : "Salvar"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      )}
-
-      {instances.length === 0 && !loading ? (
-        <Card className="border-dashed border-border bg-muted/10 p-12 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 mb-3">
-            <IconBrandWhatsapp className="h-6 w-6" />
-          </div>
-          <h3 className="text-base font-semibold text-foreground">Nenhuma instância cadastrada</h3>
-          <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-            Crie sua primeira instância do WhatsApp para parear via QR Code e disponibilizar a API Hub central.
-          </p>
-          <Button
-            size="sm"
-            onClick={() => setIsCreating(true)}
-            className="mt-4 text-xs"
-          >
-            <IconPlus className="h-4 w-4 mr-1" />
-            Criar Instância Agora
-          </Button>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {instances.map((inst) => (
-            <Card
-              key={inst.id}
-              className="border-border bg-card shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
-            >
-              <CardHeader className="pb-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <CardTitle className="text-base font-semibold text-foreground truncate">
-                      {inst.name}
-                    </CardTitle>
-                    <p className="text-xs text-muted-foreground font-mono truncate">
-                      {inst.api_key_prefix
-                        ? `apikey: ${inst.api_key_prefix}`
-                        : `ID: ${inst.id}`}
-                    </p>
-                  </div>
-                  <div className="shrink-0">
-                    {renderStatusPill(inst.status, inst.phone_number)}
-                  </div>
-                </div>
-              </CardHeader>
-
-              <CardContent className="space-y-4 pt-0">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-muted/40 p-3 rounded-lg text-xs border border-border/50">
-                  <div className="space-y-0.5">
-                    <span className="text-[11px] text-muted-foreground block">
-                      Telefone Conectado
-                    </span>
-                    <span className="font-semibold text-foreground font-mono">
-                      {inst.phone_number ? `+${inst.phone_number}` : "Aguardando pareamento"}
-                    </span>
-                  </div>
-                  <div className="space-y-0.5 sm:text-right">
-                    <span className="text-[11px] text-muted-foreground block">
-                      API Hub & Webhooks
-                    </span>
-                    <span className="font-medium text-foreground">
-                      {inst.webhooks_count || 0} assinante(s)
-                    </span>
-                  </div>
-                </div>
-
-                {/* Motor OmniChannel — 3 Objetivos + Repositório Único de Mídias (ADR-0010) */}
-                <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Motor OmniChannel & Acervo Único
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => navigate("/arq/modulos")}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                    >
-                      <IconFolders className="h-3.5 w-3.5" />
-                      <span>Repositório ARQ</span>
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <IconDatabase className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                        <div className="min-w-0">
-                          <span className="font-medium text-foreground block truncate">
-                            Repositório Único de Mídias (Arquivos)
-                          </span>
-                          <span className="text-[11px] text-muted-foreground block truncate">
-                            Sempre ativo — SHA-256, Range HTTP e acervo protegido
-                          </span>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={true}
-                        onCheckedChange={() => {}}
-                        disabled
-                        aria-label={`Acervo Único sempre ativo em ${inst.name}`}
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <IconMessageDots className="h-3.5 w-3.5 text-primary shrink-0" />
-                        <div className="min-w-0">
-                          <span className="font-medium text-foreground block truncate">
-                            Conversação & OmniChannel
-                          </span>
-                          <span className="text-[11px] text-muted-foreground block truncate">
-                            Conversa, Grupos, Negócios, Tickets e Agendamentos
-                          </span>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={inst.enable_conversa !== false}
-                        disabled={updatingObjKey === `${inst.id}:enable_conversa`}
-                        onCheckedChange={(val) =>
-                          handleToggleObjective(inst.id, "enable_conversa", val)
-                        }
-                        aria-label={`Conversação e OmniChannel em ${inst.name}`}
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <IconWebhook className="h-3.5 w-3.5 text-primary shrink-0" />
-                        <div className="min-w-0">
-                          <span className="font-medium text-foreground block truncate">
-                            API Externa & Multi-Webhook (/api/wa)
-                          </span>
-                          <span className="text-[11px] text-muted-foreground block truncate">
-                            Consumo M2M via apikey e Fan-Out com URL assinada
-                          </span>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={inst.enable_external_api !== false}
-                        disabled={updatingObjKey === `${inst.id}:enable_external_api`}
-                        onCheckedChange={(val) =>
-                          handleToggleObjective(inst.id, "enable_external_api", val)
-                        }
-                        aria-label={`API Externa e Webhooks em ${inst.name}`}
-                      />
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 bg-background px-2.5 py-1.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <IconRobot className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                        <div className="min-w-0">
-                          <span className="font-medium text-foreground block truncate">
-                            Agêntico pelo WhatsApp (Preparado)
-                          </span>
-                          <span className="text-[11px] text-muted-foreground block truncate">
-                            Reservado para orquestração agêntica futura
-                          </span>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={Boolean(inst.enable_agentic)}
-                        disabled={updatingObjKey === `${inst.id}:enable_agentic`}
-                        onCheckedChange={(val) =>
-                          handleToggleObjective(inst.id, "enable_agentic", val)
-                        }
-                        aria-label={`Agêntico pelo WhatsApp em ${inst.name}`}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {inst.status === "connected" ? (
-                      <>
-                        {inst.enable_conversa !== false ? (
-                          <Button
-                            size="sm"
-                            className="text-xs gap-1.5"
-                            onClick={() => onOpenChat(inst.id)}
-                          >
-                            <IconMessageDots className="h-3.5 w-3.5 shrink-0" />
-                            <span>Caixa de Entrada</span>
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-xs gap-1.5"
-                            onClick={() => navigate("/arq/modulos")}
-                          >
-                            <IconFolders className="h-3.5 w-3.5 shrink-0" />
-                            <span>Acervo de Mídias</span>
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={syncingId === inst.id}
-                          onClick={() => handleSyncInstance(inst.id)}
-                          className="text-xs gap-1.5"
-                        >
-                          <IconRefresh
-                            className={`h-3.5 w-3.5 shrink-0 ${syncingId === inst.id ? "animate-spin" : ""}`}
-                          />
-                          <span>{syncingId === inst.id ? "Sincronizando..." : "Sincronizar"}</span>
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        size="sm"
-                        className="text-xs gap-1.5"
-                        onClick={() => onConnect(inst)}
-                      >
-                        <IconQrcode className="h-3.5 w-3.5 shrink-0" />
-                        <span>Conectar QR Code</span>
-                      </Button>
-                    )}
-
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-xs gap-1.5"
-                      onClick={() => onOpenApiHub(inst)}
-                    >
-                      <IconWebhook className="h-3.5 w-3.5 shrink-0" />
-                      <span>API & Webhooks ({inst.webhooks_count || 0})</span>
-                    </Button>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {inst.status === "connected" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleDisconnect(inst.id)}
-                        className="text-xs gap-1.5 text-amber-600 hover:text-amber-700"
-                        title="Desconectar sessão"
-                      >
-                        <IconUnlink className="h-3.5 w-3.5 shrink-0" />
-                        <span className="hidden sm:inline">Desconectar</span>
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleDelete(inst.id)}
-                      className="text-xs text-muted-foreground hover:text-destructive hover:bg-destructive/10 px-2.5"
-                      title="Excluir instância"
-                    >
-                      <IconTrash className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+      {errorMessage ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
+          {errorMessage}
         </div>
-      )}
+      ) : null}
+
+      <DataTableCard tableKey="whatsapp-instances-grid">
+        {loading && totalRows === 0 ? (
+          <div className="py-12 text-center text-xs text-muted-foreground">
+            Carregando conexões do WhatsApp...
+          </div>
+        ) : totalRows === 0 ? (
+          <EmptyState
+            icon={<IconBrandWhatsapp className="h-5 w-5" />}
+            title="Nenhuma instância encontrada"
+            description="Cadastre uma instância WhatsApp QR Code (Whatsmeow) ou Cloud API Oficial."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Conexão</th>
+                  <th className="px-4 py-3 font-semibold">Número / ID</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Objetivos</th>
+                  <th className="px-4 py-3 font-semibold">Webhooks</th>
+                  <th className="px-4 py-3 text-right font-semibold">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {filteredInstances.map((inst) => (
+                  <WhatsAppInstanceRow
+                    key={inst.id}
+                    instance={inst}
+                    syncing={syncingId === inst.id}
+                    updatingObjKey={updatingObjKey}
+                    onToggleObjective={handleToggleObjective}
+                    onOpenApiHub={onOpenApiHub}
+                    onConnect={onConnect}
+                    onOpenChat={onOpenChat}
+                    onNavigateArq={() => navigate("/arq/modulos")}
+                    onSync={handleSyncInstance}
+                    onDisconnect={handleDisconnect}
+                    onDelete={handleDelete}
+                  />
+                ))}
+
+                {filteredCloud.map((ch) => {
+                  const isConnected = ch.status.toLowerCase() === "connected";
+                  const isSyncingCh = syncingChannelId === ch.id;
+                  return (
+                    <tr key={`waba-${ch.id}`} className="hover:bg-muted/30 transition-colors">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-foreground">{ch.name}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          WhatsApp Cloud API (Oficial)
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-foreground">
+                        {ch.external_account_id}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {renderConnectionStatusDot(isConnected ? "connected" : "disconnected")}
+                      </td>
+                      <td className="px-4 py-3 text-[11px] text-muted-foreground">
+                        Conversa · HSM (24h)
+                      </td>
+                      <td className="px-4 py-3 font-mono text-muted-foreground">
+                        Meta Webhook
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ActionMenu align="right" title={`Ações de ${ch.name}`}>
+                          <ActionMenuItem
+                            icon={<IconMessageDots size={14} />}
+                            label="Caixa de Entrada"
+                            onClick={() => onOpenChat(ch.id)}
+                          />
+                          {onSyncCloudChannel ? (
+                            <ActionMenuItem
+                              icon={<IconRefresh size={14} />}
+                              label={isSyncingCh ? "Sincronizando..." : "Sincronizar"}
+                              disabled={isSyncingCh}
+                              onClick={() => onSyncCloudChannel(ch.id)}
+                            />
+                          ) : null}
+                          {onDeleteCloudChannel ? (
+                            <>
+                              <ActionMenuSeparator />
+                              <ActionMenuItem
+                                icon={<IconTrash size={14} />}
+                                label="Remover Conexão"
+                                variant="danger"
+                                onClick={() => onDeleteCloudChannel(ch.id, ch.name)}
+                              />
+                            </>
+                          ) : null}
+                        </ActionMenu>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </DataTableCard>
+
+      <WhatsAppCreateInstanceModal
+        open={isCreating}
+        workspaceId={workspaceId}
+        onClose={() => setIsCreating(false)}
+        onCreated={onRefresh}
+      />
     </div>
   );
 };

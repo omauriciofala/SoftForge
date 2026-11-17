@@ -1,39 +1,47 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconBrandFacebook,
   IconBrandGoogle,
   IconBrandInstagram,
-  IconBrandMeta,
   IconBrandWhatsapp,
   IconCheck,
   IconCopy,
   IconExternalLink,
   IconMessageDots,
   IconPlugConnected,
-  IconPlus,
-  IconQrcode,
   IconRefresh,
   IconSparkles,
   IconStar,
   IconTemplate,
   IconTrash,
-  IconUnlink,
   IconWebhook,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
+import {
+  ActionMenu,
+  ActionMenuItem,
+  ActionMenuSeparator,
+} from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
-import { PageHeader } from "@/components/ui/page-header";
+import { ListingFilters } from "@/components/ui/listing-filters";
+import { ListingHeader } from "@/components/ui/listing-header";
+import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { WhatsAppApiHubModal } from "./components/WhatsAppApiHubModal";
-import { WhatsAppInstancesTab } from "./components/WhatsAppInstancesTab";
+import {
+  type ApiHubModalTab,
+  WhatsAppApiHubModal,
+} from "./components/WhatsAppApiHubModal";
+import {
+  WhatsAppCreateInstanceModal,
+  WhatsAppInstanceRow,
+  WhatsAppInstancesTab,
+  renderConnectionStatusDot,
+} from "./components/WhatsAppInstancesTab";
 import { WhatsAppQRModal } from "./components/WhatsAppQRModal";
 import type { WhatsAppInstance } from "./types";
 
@@ -84,7 +92,7 @@ export const WhatsAppView: React.FC = () => {
   const { segments, navigate } = useRouter();
 
   const rawSub = parseAppRouteSegments(segments).subSegment;
-  const resolvedSub: CanaisSubTab =
+  const activeSubTab: CanaisSubTab =
     rawSub === "whatsapp" ||
     rawSub === "instagram" ||
     rawSub === "messenger" ||
@@ -95,26 +103,36 @@ export const WhatsAppView: React.FC = () => {
         ? "instagram"
         : "instancias";
 
-  const [activeSubTab, setActiveSubTab] = useState<CanaisSubTab>(resolvedSub);
-  const [instances, setInstances] = useState<WhatsAppInstance[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
-  const [connectingInstance, setConnectingInstance] = useState<WhatsAppInstance | null>(null);
-  const [apiHubInstance, setApiHubInstance] = useState<WhatsAppInstance | null>(null);
+  const workspaceId = activeWorkspace?.id;
 
-  // All Omnichannel connections
+  const [instances, setInstances] = useState<WhatsAppInstance[]>([]);
   const [channels, setChannels] = useState<ConversaChannelItem[]>([]);
+  const [templates, setTemplates] = useState<ConversaTemplateItem[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [overviewFilter, setOverviewFilter] = useState<string>("all");
+
+  const [connectingInstance, setConnectingInstance] = useState<WhatsAppInstance | null>(null);
+  const [apiHubInstanceId, setApiHubInstanceId] = useState<string | null>(null);
+  const [apiHubInitialTab, setApiHubInitialTab] = useState<ApiHubModalTab>("credentials");
+
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [syncingChannelId, setSyncingChannelId] = useState<string | null>(null);
   const [syncingWaId, setSyncingWaId] = useState<string | null>(null);
+  const [updatingObjKey, setUpdatingObjKey] = useState<string | null>(null);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Quick WhatsApp QR creation on Overview tab
-  const [showNewQrForm, setShowNewQrForm] = useState(false);
-  const [newQrName, setNewQrName] = useState("");
-  const [newQrPhone, setNewQrPhone] = useState("");
-  const [creatingQr, setCreatingQr] = useState(false);
+  // Modals per section (zero fixed forms on page!)
+  const [isWaQrModalOpen, setIsWaQrModalOpen] = useState(false);
+  const [isWabaModalOpen, setIsWabaModalOpen] = useState(false);
+  const [isIgModalOpen, setIsIgModalOpen] = useState(false);
+  const [igModalMode, setIgModalMode] = useState<"discover" | "manual" | "webhook">("discover");
+  const [isFbModalOpen, setIsFbModalOpen] = useState(false);
+  const [fbModalMode, setFbModalMode] = useState<"discover" | "manual" | "webhook">("discover");
+  const [isGbpModalOpen, setIsGbpModalOpen] = useState(false);
+  const [isTplModalOpen, setIsTplModalOpen] = useState(false);
 
   // WhatsApp Cloud API form state
   const [wabaName, setWabaName] = useState("");
@@ -150,51 +168,49 @@ export const WhatsAppView: React.FC = () => {
   const [savingGbp, setSavingGbp] = useState(false);
 
   // HSM Templates state
-  const [templates, setTemplates] = useState<ConversaTemplateItem[]>([]);
   const [tplName, setTplName] = useState("");
   const [tplCategory, setTplCategory] = useState("UTILITY");
   const [tplBody, setTplBody] = useState("");
   const [savingTpl, setSavingTpl] = useState(false);
 
   useEffect(() => {
-    setActiveSubTab(resolvedSub);
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setSearchQuery("");
     setFeedbackBanner(null);
     setErrorBanner(null);
-  }, [resolvedSub]);
-
-  const navigateSubTab = (tab: CanaisSubTab) => {
-    navigate(`/crm/wpp/${tab}`);
-  };
+  }, [activeSubTab]);
 
   const fetchInstances = useCallback(async () => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     setLoading(true);
     try {
       const res = await AXIOS_INSTANCE.get<WhatsAppInstance[]>(
-        `/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances`
+        `/api/v1/workspaces/${workspaceId}/whatsapp/instances`
       );
       setInstances(res.data);
-
-      if (!selectedInstanceId && res.data.length > 0) {
-        const connected = res.data.find((i) => i.status === "connected");
-        setSelectedInstanceId(connected ? connected.id : res.data[0].id);
-      }
     } catch (err) {
       console.error("Erro ao carregar instâncias do WhatsApp:", err);
     } finally {
       setLoading(false);
     }
-  }, [activeWorkspace, selectedInstanceId]);
+  }, [workspaceId]);
 
   const fetchCloudChannelsAndTemplates = useCallback(async () => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     try {
       const [chRes, tplRes] = await Promise.all([
         AXIOS_INSTANCE.get<ConversaChannelItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels`
+          `/api/v1/workspaces/${workspaceId}/conversa/channels`
         ),
         AXIOS_INSTANCE.get<ConversaTemplateItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/templates`
+          `/api/v1/workspaces/${workspaceId}/conversa/templates`
         ),
       ]);
       setChannels(chRes.data);
@@ -202,12 +218,24 @@ export const WhatsAppView: React.FC = () => {
     } catch (err) {
       console.error("Erro ao carregar canais Omnichannel e templates HSM:", err);
     }
-  }, [activeWorkspace]);
+  }, [workspaceId]);
 
-  useEffect(() => {
+  const refreshAll = useCallback(() => {
     fetchInstances();
     fetchCloudChannelsAndTemplates();
-  }, [fetchInstances, fetchCloudChannelsAndTemplates, activeSubTab]);
+  }, [fetchInstances, fetchCloudChannelsAndTemplates]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  const activeApiHubInstance = useMemo(
+    () => instances.find((i) => i.id === apiHubInstanceId) || null,
+    [instances, apiHubInstanceId]
+  );
+
+  const isAnyCustomModalOpen =
+    isWabaModalOpen || isIgModalOpen || isFbModalOpen || isGbpModalOpen || isTplModalOpen;
 
   const handleOpenChat = (_instanceId?: string) => {
     navigate("/crm/inbox");
@@ -217,46 +245,46 @@ export const WhatsAppView: React.FC = () => {
     navigate("/crm/social");
   };
 
-  const handleOpenConnect = (instance: WhatsAppInstance) => {
-    setConnectingInstance(instance);
+  const handleOpenApiHub = (inst: WhatsAppInstance, tab: ApiHubModalTab = "credentials") => {
+    setApiHubInitialTab(tab);
+    setApiHubInstanceId(inst.id);
   };
 
   const handleCopyWebhookUrl = () => {
     const url = `${window.location.origin}/api/v1/webhooks/meta`;
-    navigator.clipboard.writeText(url);
+    navigator.clipboard.writeText(url).catch(() => {});
     setCopiedWebhook(true);
-    setTimeout(() => setCopiedWebhook(false), 2000);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => setCopiedWebhook(false), 2000);
   };
 
-  const handleCreateQrInstance = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !newQrName.trim()) return;
-    setCreatingQr(true);
-    setErrorBanner(null);
+  const handleToggleWaObjective = async (
+    instanceId: string,
+    field: "enable_conversa" | "enable_external_api" | "enable_agentic",
+    value: boolean
+  ) => {
+    if (!workspaceId) return;
+    const key = `${instanceId}:${field}`;
+    setUpdatingObjKey(key);
     try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances`,
-        {
-          name: newQrName.trim(),
-          phone_number: newQrPhone.trim() || null,
-        }
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}`,
+        { [field]: value }
       );
-      setNewQrName("");
-      setNewQrPhone("");
-      setShowNewQrForm(false);
-      setFeedbackBanner("Nova instância de WhatsApp criada. Clique em Conectar via QR Code para parear.");
       await fetchInstances();
     } catch (err: any) {
       setErrorBanner(
-        err?.response?.data?.message || "Não foi possível criar a instância de WhatsApp."
+        err?.response?.data?.message || "Não foi possível atualizar o objetivo da instância."
       );
     } finally {
-      setCreatingQr(false);
+      setUpdatingObjKey(null);
     }
   };
 
   const handleSyncWaInstance = async (instanceId: string) => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     setSyncingWaId(instanceId);
     setFeedbackBanner(null);
     setErrorBanner(null);
@@ -265,24 +293,37 @@ export const WhatsAppView: React.FC = () => {
         backfilled_messages: number;
         gateway_groups: number;
         gateway_contacts: number;
-      }>(`/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances/${instanceId}/sync`);
-      const { backfilled_messages, gateway_groups, gateway_contacts } = res.data;
+        history_requests_sent?: number;
+      }>(`/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}/sync`);
+      const {
+        backfilled_messages,
+        gateway_groups,
+        gateway_contacts,
+        history_requests_sent = 0,
+      } = res.data;
+      const historyNote =
+        history_requests_sent > 0
+          ? ` e ${history_requests_sent} lote(s) de histórico solicitados`
+          : "";
       setFeedbackBanner(
-        `WhatsApp sincronizado: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s) e ${backfilled_messages} mensagem(ns).`
+        `WhatsApp sincronizado: ${gateway_contacts} contato(s), ${gateway_groups} grupo(s), ${backfilled_messages} mensagem(ns)${historyNote}.`
       );
       await fetchInstances();
-    } catch {
-      setErrorBanner("Falha ao sincronizar conversas e grupos da instância WhatsApp.");
+    } catch (err: any) {
+      setErrorBanner(
+        err?.response?.data?.message ||
+          "Falha ao sincronizar conversas e grupos da instância WhatsApp."
+      );
     } finally {
       setSyncingWaId(null);
     }
   };
 
   const handleDisconnectWaInstance = async (instanceId: string) => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     try {
       await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances/${instanceId}/disconnect`
+        `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}/disconnect`
       );
       await fetchInstances();
     } catch (err) {
@@ -291,11 +332,11 @@ export const WhatsAppView: React.FC = () => {
   };
 
   const handleDeleteWaInstance = async (instanceId: string) => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     if (!window.confirm("Tem certeza que deseja remover esta instância do WhatsApp?")) return;
     try {
       await AXIOS_INSTANCE.delete(
-        `/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances/${instanceId}`
+        `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}`
       );
       await fetchInstances();
     } catch (err) {
@@ -304,7 +345,7 @@ export const WhatsAppView: React.FC = () => {
   };
 
   const handleMetaDiscover = async (targetTypes: ("instagram" | "messenger")[]) => {
-    if (!activeWorkspace || !metaDiscoverToken.trim()) return;
+    if (!workspaceId || !metaDiscoverToken.trim()) return;
     setDiscoveringMeta(true);
     setFeedbackBanner(null);
     setErrorBanner(null);
@@ -312,12 +353,13 @@ export const WhatsAppView: React.FC = () => {
       const res = await AXIOS_INSTANCE.post<{
         discovered_pages: number;
         connected_count: number;
-        connections: Array<{ channel_type: string; name: string; external_account_id: string }>;
-      }>(`/api/v1/workspaces/${activeWorkspace.id}/conversa/channels/meta-discover`, {
+      }>(`/api/v1/workspaces/${workspaceId}/conversa/channels/meta-discover`, {
         user_access_token: metaDiscoverToken.trim(),
         channel_types: targetTypes,
       });
       setMetaDiscoverToken("");
+      setIsIgModalOpen(false);
+      setIsFbModalOpen(false);
       setFeedbackBanner(
         `Descoberta concluída na Meta Graph API: ${res.data.connected_count} conexão(ões) configurada(s) em ${res.data.discovered_pages} página(s).`
       );
@@ -325,7 +367,7 @@ export const WhatsAppView: React.FC = () => {
     } catch (err: any) {
       setErrorBanner(
         err?.response?.data?.message ||
-          "Falha ao consultar a Meta Graph API. Verifique se o User Access Token possui permissões pages_show_list e instagram_basic."
+          "Falha ao consultar a Meta Graph API. Verifique as permissões do User Access Token."
       );
     } finally {
       setDiscoveringMeta(false);
@@ -334,28 +376,25 @@ export const WhatsAppView: React.FC = () => {
 
   const handleSaveWaba = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !wabaName.trim() || !wabaPhoneId.trim()) return;
+    if (!workspaceId || !wabaName.trim() || !wabaPhoneId.trim()) return;
     setSavingWaba(true);
-    setFeedbackBanner(null);
     setErrorBanner(null);
     try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels`,
-        {
-          name: wabaName.trim(),
-          channel_type: "whatsapp_cloud",
-          external_account_id: wabaPhoneId.trim(),
-          access_token: wabaToken.trim() || undefined,
-          config_json: {
-            waba_id: wabaAccountId.trim() || undefined,
-            platform_label: "WhatsApp Cloud API (Oficial)",
-          },
-        }
-      );
+      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/conversa/channels`, {
+        name: wabaName.trim(),
+        channel_type: "whatsapp_cloud",
+        external_account_id: wabaPhoneId.trim(),
+        access_token: wabaToken.trim() || undefined,
+        config_json: {
+          waba_id: wabaAccountId.trim() || undefined,
+          platform_label: "WhatsApp Cloud API (Oficial)",
+        },
+      });
       setWabaName("");
       setWabaPhoneId("");
       setWabaAccountId("");
       setWabaToken("");
+      setIsWabaModalOpen(false);
       setFeedbackBanner("Conexão oficial WhatsApp Cloud API salva com sucesso.");
       await fetchCloudChannelsAndTemplates();
     } catch (err: any) {
@@ -367,36 +406,33 @@ export const WhatsAppView: React.FC = () => {
 
   const handleSaveInstagramManual = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !igName.trim() || !igAccountId.trim()) return;
+    if (!workspaceId || !igName.trim() || !igAccountId.trim()) return;
     setSavingIg(true);
-    setFeedbackBanner(null);
     setErrorBanner(null);
     try {
       const formattedHandle = igName.trim().startsWith("@")
         ? igName.trim()
         : `@${igName.trim()}`;
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels`,
-        {
-          name: formattedHandle,
-          channel_type: "instagram",
-          external_account_id: igAccountId.trim(),
-          access_token: igToken.trim() || undefined,
-          config_json: {
-            username: formattedHandle.replace(/^@/, ""),
-            page_id: igPageId.trim() || undefined,
-            source: "manual",
-          },
-        }
-      );
+      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/conversa/channels`, {
+        name: formattedHandle,
+        channel_type: "instagram",
+        external_account_id: igAccountId.trim(),
+        access_token: igToken.trim() || undefined,
+        config_json: {
+          username: formattedHandle.replace(/^@/, ""),
+          page_id: igPageId.trim() || undefined,
+          source: "manual",
+        },
+      });
       setIgName("");
       setIgAccountId("");
       setIgPageId("");
       setIgToken("");
-      setFeedbackBanner(`Conta do Instagram ${formattedHandle} conectada com sucesso.`);
+      setIsIgModalOpen(false);
+      setFeedbackBanner(`Conta ${formattedHandle} conectada com sucesso.`);
       await fetchCloudChannelsAndTemplates();
     } catch (err: any) {
-      setErrorBanner(err?.response?.data?.message || "Erro ao conectar conta do Instagram.");
+      setErrorBanner(err?.response?.data?.message || "Erro ao conectar Instagram.");
     } finally {
       setSavingIg(false);
     }
@@ -404,32 +440,25 @@ export const WhatsAppView: React.FC = () => {
 
   const handleSaveMessengerManual = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !fbPageName.trim() || !fbPageId.trim()) return;
+    if (!workspaceId || !fbPageName.trim() || !fbPageId.trim()) return;
     setSavingFb(true);
-    setFeedbackBanner(null);
     setErrorBanner(null);
     try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels`,
-        {
-          name: fbPageName.trim(),
-          channel_type: "messenger",
-          external_account_id: fbPageId.trim(),
-          access_token: fbPageToken.trim() || undefined,
-          config_json: {
-            page_id: fbPageId.trim(),
-            page_name: fbPageName.trim(),
-            source: "manual",
-          },
-        }
-      );
+      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/conversa/channels`, {
+        name: fbPageName.trim(),
+        channel_type: "messenger",
+        external_account_id: fbPageId.trim(),
+        access_token: fbPageToken.trim() || undefined,
+        config_json: { page_id: fbPageId.trim(), source: "manual" },
+      });
       setFbPageName("");
       setFbPageId("");
       setFbPageToken("");
-      setFeedbackBanner(`Página do Facebook "${fbPageName.trim()}" conectada com sucesso.`);
+      setIsFbModalOpen(false);
+      setFeedbackBanner(`Página "${fbPageName.trim()}" conectada com sucesso.`);
       await fetchCloudChannelsAndTemplates();
     } catch (err: any) {
-      setErrorBanner(err?.response?.data?.message || "Erro ao conectar Página do Facebook.");
+      setErrorBanner(err?.response?.data?.message || "Erro ao conectar Facebook Messenger.");
     } finally {
       setSavingFb(false);
     }
@@ -437,61 +466,67 @@ export const WhatsAppView: React.FC = () => {
 
   const handleSaveGbp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !gbpLocationName.trim() || !gbpLocationId.trim()) return;
+    if (!workspaceId || !gbpLocationName.trim() || !gbpLocationId.trim()) return;
     setSavingGbp(true);
-    setFeedbackBanner(null);
     setErrorBanner(null);
     try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels`,
-        {
-          name: gbpLocationName.trim(),
-          channel_type: "gbp",
-          external_account_id: gbpLocationId.trim(),
-          access_token: gbpRefreshToken.trim() || undefined,
-          config_json: {
-            google_email: gbpEmail.trim() || undefined,
-            client_id: gbpClientId.trim() || undefined,
-            has_client_secret: Boolean(gbpClientSecret.trim()),
-            location_id: gbpLocationId.trim(),
-          },
-        }
-      );
+      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/conversa/channels`, {
+        name: gbpLocationName.trim(),
+        channel_type: "gbp",
+        external_account_id: gbpLocationId.trim(),
+        access_token: gbpRefreshToken.trim() || undefined,
+        config_json: {
+          google_email: gbpEmail.trim() || undefined,
+          client_id: gbpClientId.trim() || undefined,
+          has_client_secret: Boolean(gbpClientSecret.trim()),
+        },
+      });
       setGbpLocationName("");
       setGbpLocationId("");
       setGbpEmail("");
       setGbpClientId("");
       setGbpClientSecret("");
       setGbpRefreshToken("");
-      setFeedbackBanner("Ficha do Google Meu Negócio conectada com sucesso.");
+      setIsGbpModalOpen(false);
+      setFeedbackBanner(
+        `Ficha "${gbpLocationName.trim()}" conectada ao Google Meu Negócio com sucesso.`
+      );
       await fetchCloudChannelsAndTemplates();
     } catch (err: any) {
-      setErrorBanner(err?.response?.data?.message || "Erro ao conectar Google Meu Negócio.");
+      setErrorBanner(
+        err?.response?.data?.message || "Erro ao conectar ficha do Google Meu Negócio."
+      );
     } finally {
       setSavingGbp(false);
     }
   };
 
   const handleSyncChannel = async (channelId: string) => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     setSyncingChannelId(channelId);
     setFeedbackBanner(null);
     setErrorBanner(null);
     try {
-      const res = await AXIOS_INSTANCE.post<{ message: string }>(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels/${channelId}/sync`
+      const res = await AXIOS_INSTANCE.post<{
+        synced_items?: number;
+        message?: string;
+      }>(`/api/v1/workspaces/${workspaceId}/conversa/channels/${channelId}/sync`);
+      setFeedbackBanner(
+        res.data?.message ||
+          `Sincronização concluída (${res.data?.synced_items ?? 0} item(ns)).`
       );
-      setFeedbackBanner(res.data.message || "Canal sincronizado com sucesso.");
       await fetchCloudChannelsAndTemplates();
-    } catch {
-      setErrorBanner("Falha ao sincronizar o canal selecionado.");
+    } catch (err: any) {
+      setErrorBanner(
+        err?.response?.data?.message || "Falha ao sincronizar canal."
+      );
     } finally {
       setSyncingChannelId(null);
     }
   };
 
   const handleDeleteChannel = async (channelId: string, channelName?: string) => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
     if (
       channelName &&
       !window.confirm(`Deseja realmente remover a conexão "${channelName}"?`)
@@ -500,7 +535,7 @@ export const WhatsAppView: React.FC = () => {
     }
     try {
       await AXIOS_INSTANCE.delete(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/channels/${channelId}`
+        `/api/v1/workspaces/${workspaceId}/conversa/channels/${channelId}`
       );
       await fetchCloudChannelsAndTemplates();
     } catch (err) {
@@ -510,34 +545,35 @@ export const WhatsAppView: React.FC = () => {
 
   const handleCreateTemplate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !tplName.trim() || !tplBody.trim()) return;
+    if (!workspaceId || !tplName.trim() || !tplBody.trim()) return;
     setSavingTpl(true);
+    setErrorBanner(null);
     try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/templates`,
-        {
-          name: tplName.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_"),
-          category: tplCategory,
-          language: "pt_BR",
-          body_text: tplBody.trim(),
-          status: "APPROVED",
-        }
-      );
+      await AXIOS_INSTANCE.post(`/api/v1/workspaces/${workspaceId}/conversa/templates`, {
+        name: tplName.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_"),
+        category: tplCategory,
+        language: "pt_BR",
+        body_text: tplBody.trim(),
+        status: "APPROVED",
+      });
       setTplName("");
       setTplBody("");
+      setIsTplModalOpen(false);
+      setFeedbackBanner("Modelo HSM cadastrado com sucesso.");
       await fetchCloudChannelsAndTemplates();
-    } catch (err) {
-      console.error("Erro ao criar modelo HSM:", err);
+    } catch (err: any) {
+      setErrorBanner(err?.response?.data?.message || "Erro ao criar modelo HSM.");
     } finally {
       setSavingTpl(false);
     }
   };
 
   const handleDeleteTemplate = async (templateId: string) => {
-    if (!activeWorkspace) return;
+    if (!workspaceId) return;
+    if (!window.confirm("Tem certeza que deseja excluir este modelo HSM?")) return;
     try {
       await AXIOS_INSTANCE.delete(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/templates/${templateId}`
+        `/api/v1/workspaces/${workspaceId}/conversa/templates/${templateId}`
       );
       await fetchCloudChannelsAndTemplates();
     } catch (err) {
@@ -545,1168 +581,558 @@ export const WhatsAppView: React.FC = () => {
     }
   };
 
+  const wabaChannels = useMemo(
+    () => channels.filter((c) => c.channel_type === "whatsapp_cloud"),
+    [channels]
+  );
+  const igChannels = useMemo(
+    () => channels.filter((c) => c.channel_type === "instagram"),
+    [channels]
+  );
+  const fbChannels = useMemo(
+    () => channels.filter((c) => c.channel_type === "messenger"),
+    [channels]
+  );
+  const gbpChannels = useMemo(
+    () => channels.filter((c) => c.channel_type === "gbp"),
+    [channels]
+  );
+
+  const qLower = searchQuery.trim().toLowerCase();
+
+  const overviewInstances = useMemo(() => {
+    return instances.filter((i) => {
+      if (overviewFilter === "connected" && i.status !== "connected") return false;
+      if (!qLower) return true;
+      return (
+        i.name.toLowerCase().includes(qLower) ||
+        (i.phone_number || "").toLowerCase().includes(qLower) ||
+        (i.api_key_prefix || "").toLowerCase().includes(qLower)
+      );
+    });
+  }, [instances, overviewFilter, qLower]);
+
+  const overviewChannels = useMemo(() => {
+    return channels.filter((c) => {
+      const isConn = c.status.toLowerCase() === "connected";
+      if (overviewFilter === "connected" && !isConn) return false;
+      if (!qLower) return true;
+      return (
+        c.name.toLowerCase().includes(qLower) ||
+        c.external_account_id.toLowerCase().includes(qLower) ||
+        c.channel_type.toLowerCase().includes(qLower)
+      );
+    });
+  }, [channels, overviewFilter, qLower]);
+
+  const filteredTemplates = useMemo(() => {
+    if (!qLower) return templates;
+    return templates.filter(
+      (t) =>
+        t.name.toLowerCase().includes(qLower) ||
+        t.category.toLowerCase().includes(qLower) ||
+        t.body_text.toLowerCase().includes(qLower)
+    );
+  }, [templates, qLower]);
+
   if (!activeWorkspace) {
     return (
       <div className="p-8 text-center text-muted-foreground text-sm">
-        Selecione um workspace para gerenciar os Canais do Conversa.
+        Selecione um workspace para gerenciar os Canais.
       </div>
     );
   }
 
-  const wabaChannels = channels.filter((c) => c.channel_type === "whatsapp_cloud");
-  const igChannels = channels.filter((c) => c.channel_type === "instagram");
-  const fbChannels = channels.filter((c) => c.channel_type === "messenger");
-  const gbpChannels = channels.filter((c) => c.channel_type === "gbp");
-
-  const totalWaCount = instances.length + wabaChannels.length;
+  const totalAllCount = instances.length + channels.length;
   const totalConnectedCount =
     instances.filter((i) => i.status === "connected").length +
     channels.filter((c) => c.status.toLowerCase() === "connected").length;
 
-  const getChannelPlatformMeta = (channelType: string) => {
+  const getChannelLabel = (channelType: string) => {
     switch (channelType) {
       case "whatsapp_cloud":
-        return {
-          label: "WhatsApp Cloud API (Oficial)",
-          icon: <IconBrandWhatsapp className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />,
-          bgClass: "bg-emerald-500/10 border-emerald-500/20",
-          subTab: "whatsapp" as CanaisSubTab,
-          idLabel: "Phone Number ID",
-        };
+        return "WhatsApp Cloud API";
       case "instagram":
-        return {
-          label: "Instagram Direct & Comentários",
-          icon: <IconBrandInstagram className="h-5 w-5 text-pink-600 dark:text-pink-400" />,
-          bgClass: "bg-pink-500/10 border-pink-500/20",
-          subTab: "instagram" as CanaisSubTab,
-          idLabel: "IG Business Account ID",
-        };
+        return "Instagram Direct";
       case "messenger":
-        return {
-          label: "Facebook Page & Messenger",
-          icon: <IconBrandFacebook className="h-5 w-5 text-blue-600 dark:text-blue-400" />,
-          bgClass: "bg-blue-500/10 border-blue-500/20",
-          subTab: "messenger" as CanaisSubTab,
-          idLabel: "Facebook Page ID",
-        };
+        return "Facebook Messenger";
       case "gbp":
-        return {
-          label: "Google Meu Negócio",
-          icon: <IconBrandGoogle className="h-5 w-5 text-amber-600 dark:text-amber-400" />,
-          bgClass: "bg-amber-500/10 border-amber-500/20",
-          subTab: "gbp" as CanaisSubTab,
-          idLabel: "Location ID (Ficha)",
-        };
+        return "Google Meu Negócio";
       default:
-        return {
-          label: channelType,
-          icon: <IconPlugConnected className="h-5 w-5 text-primary" />,
-          bgClass: "bg-primary/10 border-primary/20",
-          subTab: "instancias" as CanaisSubTab,
-          idLabel: "Identificador Externo",
-        };
+        return channelType;
     }
   };
 
-  const renderChannelCard = (ch: ConversaChannelItem) => {
-    const meta = getChannelPlatformMeta(ch.channel_type);
-    const isConnected = ch.status.toLowerCase() === "connected";
-    const lastSync = ch.config_json?.last_sync_at
-      ? new Date(ch.config_json.last_sync_at).toLocaleString("pt-BR", {
-          day: "2-digit",
-          month: "2-digit",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : new Date(ch.created_at).toLocaleDateString("pt-BR");
+  const renderModalErrorBanner = () =>
+    errorBanner ? (
+      <div className="rounded-md border border-destructive/20 bg-destructive/10 p-2 text-xs text-destructive">
+        {errorBanner}
+      </div>
+    ) : null;
 
+  const renderSocialChannelGrid = (
+    list: ConversaChannelItem[],
+    emptyIcon: React.ReactNode,
+    emptyTitle: string,
+    emptyDesc: string,
+    tableKey: string
+  ) => {
+    const filtered = list.filter(
+      (c) =>
+        !qLower ||
+        c.name.toLowerCase().includes(qLower) ||
+        c.external_account_id.toLowerCase().includes(qLower)
+    );
     return (
-      <Card
-        key={ch.id}
-        className="border-border bg-card shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
-      >
-        <CardHeader className="pb-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${meta.bgClass}`}
-              >
-                {meta.icon}
-              </div>
-              <div className="min-w-0">
-                <CardTitle className="text-base font-semibold text-foreground truncate">
-                  {ch.name}
-                </CardTitle>
-                <p className="text-xs text-muted-foreground truncate">{meta.label}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium border ${
-                  isConnected
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                    : "bg-muted text-muted-foreground border-border"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    isConnected ? "bg-emerald-500" : "bg-muted-foreground/50"
-                  }`}
-                />
-                {isConnected ? "Conectado" : ch.status}
-              </span>
-            </div>
+      <DataTableCard tableKey={tableKey}>
+        {filtered.length === 0 ? (
+          <EmptyState icon={emptyIcon} title={emptyTitle} description={emptyDesc} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-3 font-semibold">Conexão</th>
+                  <th className="px-4 py-3 font-semibold">Identificador Externo</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 font-semibold">Token / Última Sync</th>
+                  <th className="px-4 py-3 text-right font-semibold">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {filtered.map((ch) => {
+                  const isConnected = ch.status.toLowerCase() === "connected";
+                  const isSyncing = syncingChannelId === ch.id;
+                  const lastSync = ch.config_json?.last_sync_at
+                    ? new Date(ch.config_json.last_sync_at).toLocaleString("pt-BR", {
+                        day: "2-digit",
+                        month: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : new Date(ch.created_at).toLocaleDateString("pt-BR");
+
+                  return (
+                    <tr key={ch.id} className="hover:bg-muted/30 transition-colors">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-foreground">{ch.name}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {getChannelLabel(ch.channel_type)}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-foreground">
+                        {ch.external_account_id}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {renderConnectionStatusDot(isConnected ? "connected" : "disconnected")}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground">
+                        {ch.channel_type === "gbp"
+                          ? ch.config_json?.google_email || ch.token_last4 || "OAuth2"
+                          : `${ch.token_last4 || "Configurado"} · ${lastSync}`}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <ActionMenu align="right" title={`Ações de ${ch.name}`}>
+                          {ch.channel_type === "gbp" ? (
+                            <ActionMenuItem
+                              icon={<IconStar size={14} />}
+                              label="Ver Avaliações"
+                              onClick={handleOpenSocial}
+                            />
+                          ) : (
+                            <ActionMenuItem
+                              icon={<IconMessageDots size={14} />}
+                              label="Caixa de Entrada"
+                              onClick={() => handleOpenChat(ch.id)}
+                            />
+                          )}
+                          {ch.channel_type === "instagram" ||
+                          ch.channel_type === "messenger" ? (
+                            <ActionMenuItem
+                              icon={<IconExternalLink size={14} />}
+                              label="Comentários & Social"
+                              onClick={handleOpenSocial}
+                            />
+                          ) : null}
+                          <ActionMenuItem
+                            icon={<IconRefresh size={14} />}
+                            label={isSyncing ? "Sincronizando..." : "Sincronizar"}
+                            disabled={isSyncing}
+                            onClick={() => handleSyncChannel(ch.id)}
+                          />
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconTrash size={14} />}
+                            label="Remover Conexão"
+                            variant="danger"
+                            onClick={() => handleDeleteChannel(ch.id, ch.name)}
+                          />
+                        </ActionMenu>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
-        </CardHeader>
-
-        <CardContent className="space-y-4 pt-0">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-muted/40 p-3 rounded-lg text-xs border border-border/50">
-            <div className="space-y-0.5 min-w-0">
-              <span className="text-[11px] text-muted-foreground block">
-                {meta.idLabel}
-              </span>
-              <span className="font-semibold text-foreground font-mono truncate block">
-                {ch.external_account_id}
-              </span>
-            </div>
-            <div className="space-y-0.5 sm:text-right">
-              <span className="text-[11px] text-muted-foreground block">
-                {ch.channel_type === "gbp" ? "Conta Google / OAuth" : "Token / Sincronização"}
-              </span>
-              <span className="font-medium text-foreground font-mono">
-                {ch.channel_type === "gbp"
-                  ? ch.config_json?.google_email || ch.token_last4 || "OAuth2 Ativo"
-                  : `${ch.token_last4 || "Configurado"} • ${lastSync}`}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60">
-            <div className="flex items-center gap-2 flex-wrap">
-              {ch.channel_type === "gbp" ? (
-                <Button
-                  size="sm"
-                  className="text-xs gap-1.5"
-                  onClick={handleOpenSocial}
-                >
-                  <IconStar className="h-3.5 w-3.5 shrink-0" />
-                  <span>Ver Avaliações</span>
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  className="text-xs gap-1.5"
-                  onClick={() => handleOpenChat(ch.id)}
-                >
-                  <IconMessageDots className="h-3.5 w-3.5 shrink-0" />
-                  <span>Caixa de Entrada</span>
-                </Button>
-              )}
-
-              {(ch.channel_type === "instagram" || ch.channel_type === "messenger") && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="text-xs gap-1.5"
-                  onClick={handleOpenSocial}
-                >
-                  <IconExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  <span>Comentários</span>
-                </Button>
-              )}
-
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={syncingChannelId === ch.id}
-                onClick={() => handleSyncChannel(ch.id)}
-                className="text-xs gap-1.5"
-              >
-                <IconRefresh
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    syncingChannelId === ch.id ? "animate-spin" : ""
-                  }`}
-                />
-                <span>
-                  {syncingChannelId === ch.id ? "Sincronizando..." : "Sincronizar"}
-                </span>
-              </Button>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => handleDeleteChannel(ch.id, ch.name)}
-                className="text-muted-foreground hover:text-destructive hover:bg-destructive/10 px-2.5"
-                title="Remover conexão"
-              >
-                <IconTrash className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+        )}
+      </DataTableCard>
     );
   };
 
+  const handlePrimaryHeaderAction = () => {
+    setErrorBanner(null);
+    if (activeSubTab === "instagram") {
+      setIgModalMode("discover");
+      setIsIgModalOpen(true);
+    } else if (activeSubTab === "messenger") {
+      setFbModalMode("discover");
+      setIsFbModalOpen(true);
+    } else if (activeSubTab === "gbp") {
+      setIsGbpModalOpen(true);
+    } else if (activeSubTab === "templates") {
+      setIsTplModalOpen(true);
+    } else {
+      setIsWaQrModalOpen(true);
+    }
+  };
+
+  const primaryActionLabel =
+    activeSubTab === "instagram"
+      ? "Conectar Instagram"
+      : activeSubTab === "messenger"
+        ? "Conectar Página"
+        : activeSubTab === "gbp"
+          ? "Conectar Ficha Google"
+          : activeSubTab === "templates"
+            ? "Novo Modelo HSM"
+            : "Nova Instância";
+
   return (
-    <div className="space-y-6">
-      <PageHeader
+    <div className="space-y-4">
+      <ListingHeader
         title="Canais"
         subtitle="Conexões de WhatsApp, Instagram, Messenger, Google e HSM."
+        primaryActionLabel={primaryActionLabel}
+        onPrimaryAction={handlePrimaryHeaderAction}
         actions={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                fetchInstances();
-                fetchCloudChannelsAndTemplates();
-              }}
-            >
-              <IconRefresh className="mr-1.5 h-4 w-4" />
-              Atualizar Tudo
-            </Button>
-          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={refreshAll}
+            disabled={loading}
+            className="h-8 text-xs gap-1.5"
+          >
+            <IconRefresh className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>Atualizar</span>
+          </Button>
         }
       />
 
-      {feedbackBanner && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+      {feedbackBanner ? (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
           {feedbackBanner}
         </div>
-      )}
+      ) : null}
 
-      {errorBanner && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive">
+      {errorBanner && !isAnyCustomModalOpen ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs font-medium text-destructive">
           {errorBanner}
         </div>
-      )}
+      ) : null}
 
       {/* ===================================================================
-          1. VISÃO GERAL & INSTÂNCIAS (TODOS OS CANAIS EM 2 COLUNAS)
+          1. VISÃO GERAL (APENAS 1 GRID UNIFICADA DE TODAS AS CONEXÕES)
          =================================================================== */}
       {activeSubTab === "instancias" && (
-        <div className="space-y-6">
-          {/* Atalhos Rápidos por Plataforma */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card
-              className="cursor-pointer border-border hover:border-emerald-500/50 transition-colors"
-              onClick={() => navigateSubTab("whatsapp")}
-            >
-              <CardContent className="p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                    <IconBrandWhatsapp className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground truncate">
-                      WhatsApp
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {totalWaCount} conexão(ões) • QR & Cloud
-                    </p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" className="text-xs shrink-0">
-                  Configurar
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card
-              className="cursor-pointer border-border hover:border-pink-500/50 transition-colors"
-              onClick={() => navigateSubTab("instagram")}
-            >
-              <CardContent className="p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-pink-500/10 text-pink-600 dark:text-pink-400 border border-pink-500/20">
-                    <IconBrandInstagram className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground truncate">
-                      Instagram
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {igChannels.length} conta(s) • Direct & Posts
-                    </p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" className="text-xs shrink-0">
-                  Configurar
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card
-              className="cursor-pointer border-border hover:border-blue-500/50 transition-colors"
-              onClick={() => navigateSubTab("messenger")}
-            >
-              <CardContent className="p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                    <IconBrandFacebook className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground truncate">
-                      Facebook
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {fbChannels.length} página(s) • Messenger
-                    </p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" className="text-xs shrink-0">
-                  Configurar
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card
-              className="cursor-pointer border-border hover:border-amber-500/50 transition-colors"
-              onClick={() => navigateSubTab("gbp")}
-            >
-              <CardContent className="p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                    <IconBrandGoogle className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground truncate">
-                      Google Meu Negócio
-                    </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {gbpChannels.length} ficha(s) • Avaliações ⭐
-                    </p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" className="text-xs shrink-0">
-                  Configurar
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Barra de Título das Conexões Ativas + Botões de Adição Rápida */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <div>
-              <h2 className="text-lg font-bold tracking-tight text-foreground">
-                Canais Conectados ({totalConnectedCount} ativo
-                {totalConnectedCount === 1 ? "" : "s"})
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Visualize e opere todas as conexões de WhatsApp, Instagram, Facebook Messenger e Google Meu Negócio em um só lugar.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-xs gap-1.5"
-                onClick={() => setShowNewQrForm(!showNewQrForm)}
-              >
-                <IconQrcode className="h-3.5 w-3.5" />
-                <span>Nova Instância WhatsApp QR</span>
-              </Button>
-              <Button
-                size="sm"
-                 variant="outline"
-                className="text-xs gap-1.5"
-                onClick={() => navigateSubTab("instagram")}
-              >
-                <IconBrandMeta className="h-3.5 w-3.5" />
-                <span>Conectar Meta / Google</span>
-              </Button>
-            </div>
-          </div>
-
-          {showNewQrForm && (
-            <Card className="border-emerald-500/30 bg-card shadow-sm">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-semibold">
-                  Adicionar Nova Instância WhatsApp (QR Code)
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Crie uma sessão no Gateway Whatsmeow (Go) para parear seu número comercial via QR Code.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form
-                  onSubmit={handleCreateQrInstance}
-                  className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-                >
-                  <ClearableInput
-                    placeholder="Nome da instância (ex: Comercial)"
-                    value={newQrName}
-                    onChange={(e) => setNewQrName(e.target.value)}
-                    onClear={() => setNewQrName("")}
-                  />
-                  <ClearableInput
-                    placeholder="Telefone opcional (ex: 5511999998888)"
-                    value={newQrPhone}
-                    onChange={(e) => setNewQrPhone(e.target.value)}
-                    onClear={() => setNewQrPhone("")}
-                  />
-                  <div className="flex items-center justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setShowNewQrForm(false)}
-                    >
-                      Cancelar
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={creatingQr || !newQrName.trim()}
-                    >
-                      <IconPlus className="mr-1.5 h-4 w-4" />
-                      {creatingQr ? "Criando..." : "Criar Instância"}
-                    </Button>
-                  </div>
-                </form>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Grid unificado de 2 colunas com TODAS as conexões (WhatsApp QR + Cloud + IG + Messenger + GBP) */}
-          {instances.length === 0 && channels.length === 0 && !loading ? (
-            <Card className="border-dashed border-border bg-muted/10 p-10 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary mb-3">
-                <IconPlugConnected className="h-6 w-6" />
-              </div>
-              <h3 className="text-base font-semibold text-foreground">
-                Nenhum canal conectado neste workspace
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                Escolha uma das plataformas acima para conectar seu WhatsApp (QR Code ou Cloud API), Instagram Direct, Facebook Messenger ou Google Meu Negócio.
-              </p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {/* Cards de Instâncias WhatsApp Gateway (QR Code) */}
-              {instances.map((inst) => {
-                const isConnected = inst.status === "connected";
-                const isQrReady = inst.status === "qr_ready";
-                return (
-                  <Card
-                    key={`wa-${inst.id}`}
-                    className="border-border bg-card shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
-                  >
-                    <CardHeader className="pb-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-emerald-500/10 border-emerald-500/20 text-emerald-600 dark:text-emerald-400">
-                            <IconBrandWhatsapp className="h-5 w-5" />
-                          </div>
-                          <div className="min-w-0">
-                            <CardTitle className="text-base font-semibold text-foreground truncate">
-                              {inst.name}
-                            </CardTitle>
-                            <p className="text-xs text-muted-foreground truncate">
-                              WhatsApp API Hub • QR Code (Whatsmeow)
-                            </p>
-                          </div>
-                        </div>
-                        <div className="shrink-0">
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium border ${
-                              isConnected
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                                : isQrReady
-                                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
-                                  : "bg-muted text-muted-foreground border-border"
-                            }`}
-                          >
-                            <span
-                              className={`h-2 w-2 rounded-full ${
-                                isConnected
-                                  ? "bg-emerald-500"
-                                  : isQrReady
-                                    ? "bg-amber-500 animate-pulse"
-                                    : "bg-muted-foreground/50"
-                              }`}
-                            />
-                            {isConnected
-                              ? `Conectado ${inst.phone_number ? `(+${inst.phone_number})` : ""}`
-                              : isQrReady
-                                ? "Aguardando QR"
-                                : "Desconectado"}
-                          </span>
-                        </div>
-                      </div>
-                    </CardHeader>
-
-                    <CardContent className="space-y-4 pt-0">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-muted/40 p-3 rounded-lg text-xs border border-border/50">
-                        <div className="space-y-0.5 min-w-0">
-                          <span className="text-[11px] text-muted-foreground block">
-                            Telefone Conectado
-                          </span>
-                          <span className="font-semibold text-foreground font-mono truncate block">
-                            {inst.phone_number
-                              ? `+${inst.phone_number}`
-                              : "Aguardando pareamento"}
-                          </span>
-                        </div>
-                        <div className="space-y-0.5 sm:text-right">
-                          <span className="text-[11px] text-muted-foreground block">
-                            API Hub & Webhooks
-                          </span>
-                          <span className="font-medium text-foreground">
-                            {inst.webhooks_count || 0} assinante(s)
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60">
-                        {isConnected ? (
-                          <>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <Button
-                                size="sm"
-                                className="text-xs gap-1.5"
-                                onClick={() => handleOpenChat(inst.id)}
-                              >
-                                <IconMessageDots className="h-3.5 w-3.5 shrink-0" />
-                                <span>Caixa de Entrada</span>
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={syncingWaId === inst.id}
-                                onClick={() => handleSyncWaInstance(inst.id)}
-                                className="text-xs gap-1.5"
-                              >
-                                <IconRefresh
-                                  className={`h-3.5 w-3.5 shrink-0 ${
-                                    syncingWaId === inst.id ? "animate-spin" : ""
-                                  }`}
-                                />
-                                <span>
-                                  {syncingWaId === inst.id
-                                    ? "Sincronizando..."
-                                    : "Sincronizar"}
-                                </span>
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="text-xs gap-1.5"
-                                onClick={() => setApiHubInstance(inst)}
-                              >
-                                <IconWebhook className="h-3.5 w-3.5 shrink-0" />
-                                <span>API & Webhooks ({inst.webhooks_count || 0})</span>
-                              </Button>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleDisconnectWaInstance(inst.id)}
-                                className="text-xs gap-1.5 text-amber-600 hover:text-amber-700"
-                              >
-                                <IconUnlink className="h-3.5 w-3.5 shrink-0" />
-                                <span>Desconectar</span>
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleDeleteWaInstance(inst.id)}
-                                className="text-muted-foreground hover:text-destructive hover:bg-destructive/10 px-2.5"
-                                title="Excluir instância"
-                              >
-                                <IconTrash className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="text-xs gap-1.5"
-                                onClick={() => handleOpenConnect(inst)}
-                              >
-                                <IconQrcode className="h-4 w-4 shrink-0" />
-                                <span>Conectar via QR Code</span>
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="text-xs gap-1.5"
-                                onClick={() => setApiHubInstance(inst)}
-                              >
-                                <IconWebhook className="h-3.5 w-3.5 shrink-0" />
-                                <span>API & Webhooks ({inst.webhooks_count || 0})</span>
-                              </Button>
-                            </div>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleDeleteWaInstance(inst.id)}
-                              className="text-muted-foreground hover:text-destructive hover:bg-destructive/10 px-2.5"
-                              title="Excluir instância"
-                            >
-                              <IconTrash className="h-4 w-4" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-
-              {/* Cards de Conexões Oficiais (WhatsApp Cloud, Instagram, Facebook Messenger, Google Meu Negócio) */}
-              {channels.map((ch) => renderChannelCard(ch))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ===================================================================
-          2. WHATSAPP (GATEWAY QR CODE + WHATSAPP CLOUD API OFICIAL)
-         =================================================================== */}
-      {activeSubTab === "whatsapp" && (
-        <div className="space-y-8">
-          <WhatsAppInstancesTab
-            instances={instances}
-            workspaceId={activeWorkspace.id}
-            loading={loading}
-            onRefresh={fetchInstances}
-            onConnect={handleOpenConnect}
-            onOpenChat={handleOpenChat}
-            onOpenApiHub={(inst) => setApiHubInstance(inst)}
+        <div className="space-y-4">
+          <ListingFilters
+            tabs={[
+              { id: "all", label: "Todos", count: totalAllCount },
+              { id: "connected", label: "Conectados", count: totalConnectedCount },
+            ]}
+            activeTab={overviewFilter}
+            onTabChange={setOverviewFilter}
+            search={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Filtrar conexão por nome, número ou canal..."
+            tableKey="canais-overview-grid"
           />
 
-          <div className="space-y-4 pt-4 border-t border-border">
-            <div>
-              <h3 className="text-base font-bold text-foreground">
-                WhatsApp Cloud API Oficial (Meta Graph API)
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Conecte números oficiais da Meta (WABA) para disparo de modelos HSM e operação sem aparelho conectado.
-              </p>
-            </div>
-
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm">
-                  Adicionar Número WhatsApp Cloud API (WABA)
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Informe o Phone Number ID, o WABA ID e o System User Access Token permanente gerado no Meta Business Suite.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form
-                  onSubmit={handleSaveWaba}
-                  className="grid grid-cols-1 gap-3 md:grid-cols-5"
-                >
-                  <ClearableInput
-                    placeholder="Nome da conexão (ex: WABA Oficial)"
-                    value={wabaName}
-                    onChange={(e) => setWabaName(e.target.value)}
-                    onClear={() => setWabaName("")}
-                  />
-                  <ClearableInput
-                    placeholder="Phone Number ID *"
-                    value={wabaPhoneId}
-                    onChange={(e) => setWabaPhoneId(e.target.value)}
-                    onClear={() => setWabaPhoneId("")}
-                  />
-                  <ClearableInput
-                    placeholder="WABA Account ID"
-                    value={wabaAccountId}
-                    onChange={(e) => setWabaAccountId(e.target.value)}
-                    onClear={() => setWabaAccountId("")}
-                  />
-                  <ClearableInput
-                    placeholder="System User Access Token *"
-                    value={wabaToken}
-                    onChange={(e) => setWabaToken(e.target.value)}
-                    onClear={() => setWabaToken("")}
-                  />
-                  <Button type="submit" size="sm" disabled={savingWaba}>
-                    <IconPlus className="mr-1.5 h-4 w-4" />
-                    {savingWaba ? "Salvando..." : "Conectar Cloud API"}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-
-            {wabaChannels.length > 0 && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {wabaChannels.map((ch) => renderChannelCard(ch))}
+          <DataTableCard tableKey="canais-overview-grid">
+            {loading && totalAllCount === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                Carregando conexões...
               </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ===================================================================
-          3. INSTAGRAM (DESCOBERTA AUTOMÁTICA META + MANUAL + WEBHOOK)
-         =================================================================== */}
-      {activeSubTab === "instagram" && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Card 1: Descoberta Automática via Meta Graph API */}
-            <Card className="border-pink-500/30">
-              <CardHeader className="pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-pink-500/10 text-pink-600 dark:text-pink-400 border border-pink-500/20">
-                    <IconSparkles className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-sm">
-                      Descoberta Automática via Meta Graph API
-                    </CardTitle>
-                    <CardDescription className="text-xs">
-                      Cole seu User Access Token da Meta para localizar e vincular automaticamente todas as contas Instagram Profissional.
-                    </CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <ClearableInput
-                  placeholder="Cole o User Access Token (EAA...)"
-                  value={metaDiscoverToken}
-                  onChange={(e) => setMetaDiscoverToken(e.target.value)}
-                  onClear={() => setMetaDiscoverToken("")}
-                />
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] text-muted-foreground">
-                    Permissões: <code>pages_show_list</code>, <code>instagram_basic</code>, <code>instagram_manage_messages</code>
-                  </span>
-                  <Button
-                    size="sm"
-                    disabled={discoveringMeta || !metaDiscoverToken.trim()}
-                    onClick={() => handleMetaDiscover(["instagram"])}
-                  >
-                    <IconSparkles className="mr-1.5 h-4 w-4" />
-                    {discoveringMeta ? "Descobrindo..." : "Descobrir Instagram"}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Card 2: Configuração de Webhook Meta */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm">
-                  Webhook de Recebimento em Tempo Real (Meta for Developers)
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Configure a URL de Callback abaixo no painel da Meta em Instagram → Webhooks (eventos <code>messages</code> e <code>comments</code>).
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-mono">
-                  <span className="truncate">
-                    {`${window.location.origin}/api/v1/webhooks/meta`}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs shrink-0"
-                    onClick={handleCopyWebhookUrl}
-                  >
-                    {copiedWebhook ? (
-                      <>
-                        <IconCheck className="mr-1 h-3.5 w-3.5 text-emerald-500" />
-                        Copiado
-                      </>
-                    ) : (
-                      <>
-                        <IconCopy className="mr-1 h-3.5 w-3.5" />
-                        Copiar URL
-                      </>
-                    )}
-                  </Button>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Cada conta conectada gera automaticamente seu próprio <code>webhook_verify_token</code> exibido nos detalhes da conexão.
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Card de Conexão Manual do Instagram */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">
-                Conectar Conta do Instagram Manualmente
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Caso prefira informar diretamente o ID da conta Instagram Business e o Token de Acesso da Página vinculada.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={handleSaveInstagramManual}
-                className="grid grid-cols-1 gap-3 md:grid-cols-5"
-              >
-                <ClearableInput
-                  placeholder="@usuario da conta *"
-                  value={igName}
-                  onChange={(e) => setIgName(e.target.value)}
-                  onClear={() => setIgName("")}
-                />
-                <ClearableInput
-                  placeholder="IG Business Account ID *"
-                  value={igAccountId}
-                  onChange={(e) => setIgAccountId(e.target.value)}
-                  onClear={() => setIgAccountId("")}
-                />
-                <ClearableInput
-                  placeholder="Facebook Page ID vinculada"
-                  value={igPageId}
-                  onChange={(e) => setIgPageId(e.target.value)}
-                  onClear={() => setIgPageId("")}
-                />
-                <ClearableInput
-                  placeholder="Access Token Permanente *"
-                  value={igToken}
-                  onChange={(e) => setIgToken(e.target.value)}
-                  onClear={() => setIgToken("")}
-                />
-                <Button type="submit" size="sm" disabled={savingIg}>
-                  <IconPlus className="mr-1.5 h-4 w-4" />
-                  {savingIg ? "Salvando..." : "Conectar Instagram"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          {/* Lista de Contas do Instagram em 2 Colunas */}
-          {igChannels.length === 0 ? (
-            <Card className="border-dashed border-border bg-muted/10 p-10 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-pink-500/10 text-pink-600 mb-3">
-                <IconBrandInstagram className="h-6 w-6" />
-              </div>
-              <h3 className="text-base font-semibold text-foreground">
-                Nenhuma conta do Instagram conectada
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                Use a Descoberta Automática com seu token da Meta ou preencha os dados manualmente acima para receber Directs e comentários.
-              </p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {igChannels.map((ch) => renderChannelCard(ch))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ===================================================================
-          4. FACEBOOK MESSENGER (DESCOBERTA AUTOMÁTICA + MANUAL + WEBHOOK)
-         =================================================================== */}
-      {activeSubTab === "messenger" && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Card 1: Descoberta Automática de Páginas */}
-            <Card className="border-blue-500/30">
-              <CardHeader className="pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                    <IconBrandFacebook className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-sm">
-                      Descoberta Automática de Páginas do Facebook
-                    </CardTitle>
-                    <CardDescription className="text-xs">
-                      Cole seu User Access Token da Meta para importar todas as Páginas do Facebook e tokens de Messenger automaticamente.
-                    </CardDescription>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <ClearableInput
-                  placeholder="Cole o User Access Token (EAA...)"
-                  value={metaDiscoverToken}
-                  onChange={(e) => setMetaDiscoverToken(e.target.value)}
-                  onClear={() => setMetaDiscoverToken("")}
-                />
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] text-muted-foreground">
-                    Permissões: <code>pages_show_list</code>, <code>pages_messaging</code>, <code>pages_read_engagement</code>
-                  </span>
-                  <Button
-                    size="sm"
-                    disabled={discoveringMeta || !metaDiscoverToken.trim()}
-                    onClick={() => handleMetaDiscover(["messenger"])}
-                  >
-                    <IconSparkles className="mr-1.5 h-4 w-4" />
-                    {discoveringMeta ? "Descobrindo..." : "Descobrir Páginas"}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Card 2: Webhook Messenger */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm">
-                  Webhook do Facebook Messenger & Comentários
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Assine os eventos <code>messages</code>, <code>messaging_postbacks</code> e <code>feed</code> no painel Meta for Developers.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-mono">
-                  <span className="truncate">
-                    {`${window.location.origin}/api/v1/webhooks/meta`}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2 text-xs shrink-0"
-                    onClick={handleCopyWebhookUrl}
-                  >
-                    {copiedWebhook ? (
-                      <>
-                        <IconCheck className="mr-1 h-3.5 w-3.5 text-emerald-500" />
-                        Copiado
-                      </>
-                    ) : (
-                      <>
-                        <IconCopy className="mr-1 h-3.5 w-3.5" />
-                        Copiar URL
-                      </>
-                    )}
-                  </Button>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  As mensagens do Messenger caem diretamente na Caixa de Entrada e os comentários das publicações em Social & Avaliações.
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Card de Conexão Manual de Página do Facebook */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">
-                Conectar Página do Facebook Manualmente
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Registre diretamente o Page ID e o Page Access Token permanente da Página do Facebook.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={handleSaveMessengerManual}
-                className="grid grid-cols-1 gap-3 md:grid-cols-4"
-              >
-                <ClearableInput
-                  placeholder="Nome da Página *"
-                  value={fbPageName}
-                  onChange={(e) => setFbPageName(e.target.value)}
-                  onClear={() => setFbPageName("")}
-                />
-                <ClearableInput
-                  placeholder="Facebook Page ID *"
-                  value={fbPageId}
-                  onChange={(e) => setFbPageId(e.target.value)}
-                  onClear={() => setFbPageId("")}
-                />
-                <ClearableInput
-                  placeholder="Page Access Token Permanente *"
-                  value={fbPageToken}
-                  onChange={(e) => setFbPageToken(e.target.value)}
-                  onClear={() => setFbPageToken("")}
-                />
-                <Button type="submit" size="sm" disabled={savingFb}>
-                  <IconPlus className="mr-1.5 h-4 w-4" />
-                  {savingFb ? "Salvando..." : "Conectar Página"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          {/* Lista de Páginas do Facebook em 2 Colunas */}
-          {fbChannels.length === 0 ? (
-            <Card className="border-dashed border-border bg-muted/10 p-10 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-500/10 text-blue-600 mb-3">
-                <IconBrandFacebook className="h-6 w-6" />
-              </div>
-              <h3 className="text-base font-semibold text-foreground">
-                Nenhuma Página do Facebook conectada
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                Use a Descoberta Automática acima ou insira o Page ID manualmente para centralizar o Messenger e os comentários.
-              </p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {fbChannels.map((ch) => renderChannelCard(ch))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ===================================================================
-          5. GOOGLE MEU NEGÓCIO (GOOGLE BUSINESS PROFILE OAUTH2)
-         =================================================================== */}
-      {activeSubTab === "gbp" && (
-        <div className="space-y-6">
-          <Card className="border-amber-500/30">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                  <IconBrandGoogle className="h-5 w-5" />
-                </div>
-                <div>
-                  <CardTitle className="text-sm">
-                    Conectar Ficha do Google Meu Negócio (Business Profile API)
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Configure as credenciais OAuth2 da sua conta Google Business Profile para sincronizar e responder avaliações (⭐ 1 a 5 estrelas) com apoio de IA.
-                  </CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSaveGbp} className="space-y-3">
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  <ClearableInput
-                    placeholder="Nome da Ficha / Unidade (ex: Matriz SP) *"
-                    value={gbpLocationName}
-                    onChange={(e) => setGbpLocationName(e.target.value)}
-                    onClear={() => setGbpLocationName("")}
-                  />
-                  <ClearableInput
-                    placeholder="Location ID (ex: locations/123456789) *"
-                    value={gbpLocationId}
-                    onChange={(e) => setGbpLocationId(e.target.value)}
-                    onClear={() => setGbpLocationId("")}
-                  />
-                  <ClearableInput
-                    placeholder="E-mail da Conta Google gestora"
-                    value={gbpEmail}
-                    onChange={(e) => setGbpEmail(e.target.value)}
-                    onClear={() => setGbpEmail("")}
-                  />
-                </div>
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                  <ClearableInput
-                    placeholder="Google OAuth2 Client ID"
-                    value={gbpClientId}
-                    onChange={(e) => setGbpClientId(e.target.value)}
-                    onClear={() => setGbpClientId("")}
-                  />
-                  <ClearableInput
-                    placeholder="Google OAuth2 Client Secret"
-                    value={gbpClientSecret}
-                    onChange={(e) => setGbpClientSecret(e.target.value)}
-                    onClear={() => setGbpClientSecret("")}
-                  />
-                  <ClearableInput
-                    placeholder="Google OAuth2 Refresh Token *"
-                    value={gbpRefreshToken}
-                    onChange={(e) => setGbpRefreshToken(e.target.value)}
-                    onClear={() => setGbpRefreshToken("")}
-                  />
-                  <Button type="submit" size="sm" disabled={savingGbp}>
-                    <IconPlus className="mr-1.5 h-4 w-4" />
-                    {savingGbp ? "Conectando..." : "Conectar Ficha Google"}
-                  </Button>
-                </div>
-              </form>
-            </CardContent>
-          </Card>
-
-          {gbpChannels.length === 0 ? (
-            <Card className="border-dashed border-border bg-muted/10 p-10 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 mb-3">
-                <IconBrandGoogle className="h-6 w-6" />
-              </div>
-              <h3 className="text-base font-semibold text-foreground">
-                Nenhuma ficha do Google Meu Negócio conectada
-              </h3>
-              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
-                Cadastre sua ficha acima para sincronizar avaliações do Google Maps e respondê-las diretamente pelo módulo Social & Avaliações.
-              </p>
-            </Card>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              {gbpChannels.map((ch) => renderChannelCard(ch))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ===================================================================
-          6. MODELOS HSM (JANELA DE 24H)
-         =================================================================== */}
-      {activeSubTab === "templates" && (
-        <div className="space-y-6">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm">
-                Cadastrar Modelo HSM (Retomada fora da Janela de 24h)
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Use marcadores posicionais como {"{{1}}"} e {"{{2}}"} no corpo do template para detecção automática de variáveis.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                onSubmit={handleCreateTemplate}
-                className="grid grid-cols-1 gap-3 md:grid-cols-5"
-              >
-                <ClearableInput
-                  placeholder="Nome (ex: boas_vindas_lead)"
-                  value={tplName}
-                  onChange={(e) => setTplName(e.target.value)}
-                  onClear={() => setTplName("")}
-                />
-                <SearchableSelect
-                  options={TEMPLATE_CATEGORY_OPTIONS}
-                  value={tplCategory}
-                  onChange={setTplCategory}
-                  placeholder="Categoria"
-                />
-                <div className="md:col-span-2">
-                  <ClearableInput
-                    placeholder="Corpo (ex: Olá {{1}}, seu consultor {{2}} está disponível.)"
-                    value={tplBody}
-                    onChange={(e) => setTplBody(e.target.value)}
-                    onClear={() => setTplBody("")}
-                  />
-                </div>
-                <Button type="submit" size="sm" disabled={savingTpl}>
-                  <IconPlus className="mr-1.5 h-4 w-4" />
-                  Salvar
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <div className="flex justify-end">
-            <ColumnSelector />
-          </div>
-
-          <DataTableCard>
-            {templates.length === 0 ? (
+            ) : overviewInstances.length === 0 && overviewChannels.length === 0 ? (
               <EmptyState
-                icon={<IconTemplate className="h-5 w-5" />}
-                title="Nenhum modelo HSM cadastrado"
-                description="Cadastre modelos HSM para permitir o disparo de mensagens quando a janela de 24h estiver expirada."
+                icon={<IconPlugConnected className="h-5 w-5" />}
+                title="Nenhum canal encontrado"
+                description="Conecte seu WhatsApp (QR Code ou Cloud API), Instagram, Messenger ou Google Meu Negócio."
               />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <thead className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Conexão</th>
+                      <th className="px-4 py-3 font-semibold">Número / ID</th>
+                      <th className="px-4 py-3 font-semibold">Status</th>
+                      <th className="px-4 py-3 font-semibold">Objetivos</th>
+                      <th className="px-4 py-3 font-semibold">Webhooks</th>
+                      <th className="px-4 py-3 text-right font-semibold">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {overviewInstances.map((inst) => (
+                      <WhatsAppInstanceRow
+                        key={`wa-${inst.id}`}
+                        instance={inst}
+                        syncing={syncingWaId === inst.id}
+                        updatingObjKey={updatingObjKey}
+                        onToggleObjective={handleToggleWaObjective}
+                        onOpenApiHub={handleOpenApiHub}
+                        onConnect={(target) => setConnectingInstance(target)}
+                        onOpenChat={handleOpenChat}
+                        onNavigateArq={() => navigate("/arq/modulos")}
+                        onSync={handleSyncWaInstance}
+                        onDisconnect={handleDisconnectWaInstance}
+                        onDelete={handleDeleteWaInstance}
+                      />
+                    ))}
+
+                    {overviewChannels.map((ch) => {
+                      const isConnected = ch.status.toLowerCase() === "connected";
+                      const isSyncing = syncingChannelId === ch.id;
+                      return (
+                        <tr
+                          key={`ch-${ch.id}`}
+                          className="hover:bg-muted/30 transition-colors"
+                        >
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-foreground">{ch.name}</div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {getChannelLabel(ch.channel_type)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-foreground">
+                            {ch.external_account_id}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            {renderConnectionStatusDot(
+                              isConnected ? "connected" : "disconnected"
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-[11px] text-muted-foreground">
+                            {ch.channel_type === "whatsapp_cloud"
+                              ? "Conversa · HSM (24h)"
+                              : ch.channel_type === "gbp"
+                                ? "Social · Avaliações"
+                                : "Conversa · Social"}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground">
+                            {ch.channel_type === "gbp" ? "OAuth2" : "Meta Webhook"}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <ActionMenu align="right" title={`Ações de ${ch.name}`}>
+                              {ch.channel_type === "gbp" ? (
+                                <ActionMenuItem
+                                  icon={<IconStar size={14} />}
+                                  label="Ver Avaliações"
+                                  onClick={handleOpenSocial}
+                                />
+                              ) : (
+                                <ActionMenuItem
+                                  icon={<IconMessageDots size={14} />}
+                                  label="Caixa de Entrada"
+                                  onClick={() => handleOpenChat(ch.id)}
+                                />
+                              )}
+                              {ch.channel_type === "instagram" ||
+                              ch.channel_type === "messenger" ? (
+                                <ActionMenuItem
+                                  icon={<IconExternalLink size={14} />}
+                                  label="Comentários & Social"
+                                  onClick={handleOpenSocial}
+                                />
+                              ) : null}
+                              <ActionMenuItem
+                                icon={<IconRefresh size={14} />}
+                                label={isSyncing ? "Sincronizando..." : "Sincronizar"}
+                                disabled={isSyncing}
+                                onClick={() => handleSyncChannel(ch.id)}
+                              />
+                              <ActionMenuSeparator />
+                              <ActionMenuItem
+                                icon={<IconTrash size={14} />}
+                                label="Remover Conexão"
+                                variant="danger"
+                                onClick={() => handleDeleteChannel(ch.id, ch.name)}
+                              />
+                            </ActionMenu>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </DataTableCard>
+        </div>
+      )}
+
+      {/* ===================================================================
+          2. WHATSAPP (APENAS 1 GRID UNIFICADA QR + CLOUD API)
+         =================================================================== */}
+      {activeSubTab === "whatsapp" && (
+        <WhatsAppInstancesTab
+          instances={instances}
+          workspaceId={activeWorkspace.id}
+          loading={loading}
+          onRefresh={refreshAll}
+          onConnect={(inst) => setConnectingInstance(inst)}
+          onOpenChat={handleOpenChat}
+          onOpenApiHub={handleOpenApiHub}
+          cloudChannels={wabaChannels}
+          syncingChannelId={syncingChannelId}
+          onSyncCloudChannel={handleSyncChannel}
+          onDeleteCloudChannel={handleDeleteChannel}
+          createModalOpen={isWaQrModalOpen}
+          onCreateModalOpenChange={setIsWaQrModalOpen}
+          onOpenCreateCloudModal={() => {
+            setErrorBanner(null);
+            setIsWabaModalOpen(true);
+          }}
+        />
+      )}
+
+      {/* Modal de Nova Instância quando acionado fora da aba "whatsapp" (ex.: Visão Geral) */}
+      {activeSubTab !== "whatsapp" ? (
+        <WhatsAppCreateInstanceModal
+          open={isWaQrModalOpen}
+          workspaceId={activeWorkspace.id}
+          onClose={() => setIsWaQrModalOpen(false)}
+          onCreated={fetchInstances}
+        />
+      ) : null}
+
+      {/* ===================================================================
+          3. INSTAGRAM (APENAS 1 GRID SIMPLES)
+         =================================================================== */}
+      {activeSubTab === "instagram" && (
+        <div className="space-y-4">
+          <ListingFilters
+            search={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Filtrar conta do Instagram..."
+            tableKey="canais-instagram-grid"
+            rightSlot={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setErrorBanner(null);
+                  setIgModalMode("webhook");
+                  setIsIgModalOpen(true);
+                }}
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconWebhook size={14} />
+                <span>Webhook Meta</span>
+              </Button>
+            }
+          />
+          {renderSocialChannelGrid(
+            igChannels,
+            <IconBrandInstagram className="h-5 w-5" />,
+            "Nenhuma conta do Instagram conectada",
+            "Clique em Conectar Instagram para vincular via Meta Graph API ou token manual.",
+            "canais-instagram-grid"
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================
+          4. FACEBOOK MESSENGER (APENAS 1 GRID SIMPLES)
+         =================================================================== */}
+      {activeSubTab === "messenger" && (
+        <div className="space-y-4">
+          <ListingFilters
+            search={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Filtrar página do Facebook..."
+            tableKey="canais-messenger-grid"
+            rightSlot={
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setErrorBanner(null);
+                  setFbModalMode("webhook");
+                  setIsFbModalOpen(true);
+                }}
+                className="h-8 text-xs gap-1.5"
+              >
+                <IconWebhook size={14} />
+                <span>Webhook Meta</span>
+              </Button>
+            }
+          />
+          {renderSocialChannelGrid(
+            fbChannels,
+            <IconBrandFacebook className="h-5 w-5" />,
+            "Nenhuma Página do Facebook conectada",
+            "Clique em Conectar Página para importar via Meta Graph API ou Page ID manual.",
+            "canais-messenger-grid"
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================
+          5. GOOGLE MEU NEGÓCIO (APENAS 1 GRID SIMPLES)
+         =================================================================== */}
+      {activeSubTab === "gbp" && (
+        <div className="space-y-4">
+          <ListingFilters
+            search={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Filtrar ficha do Google Meu Negócio..."
+            tableKey="canais-gbp-grid"
+          />
+          {renderSocialChannelGrid(
+            gbpChannels,
+            <IconBrandGoogle className="h-5 w-5" />,
+            "Nenhuma ficha do Google Meu Negócio conectada",
+            "Clique em Conectar Ficha Google para sincronizar avaliações com OAuth2.",
+            "canais-gbp-grid"
+          )}
+        </div>
+      )}
+
+      {/* ===================================================================
+          6. MODELOS HSM (APENAS 1 GRID SIMPLES)
+         =================================================================== */}
+      {activeSubTab === "templates" && (
+        <div className="space-y-4">
+          <ListingFilters
+            search={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Filtrar template por nome, categoria ou corpo..."
+            tableKey="canais-templates-grid"
+          />
+
+          <DataTableCard tableKey="canais-templates-grid">
+            {filteredTemplates.length === 0 ? (
+              <EmptyState
+                icon={<IconTemplate className="h-5 w-5" />}
+                title="Nenhum modelo HSM encontrado"
+                description="Cadastre modelos HSM para disparo de mensagens fora da janela de 24h."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
                     <tr>
                       <th className="px-4 py-3 font-semibold">Template</th>
                       <th className="px-4 py-3 font-semibold">Categoria</th>
@@ -1717,14 +1143,12 @@ export const WhatsAppView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
-                    {templates.map((tpl) => (
+                    {filteredTemplates.map((tpl) => (
                       <tr key={tpl.id} className="hover:bg-muted/30 transition-colors">
                         <td className="px-4 py-3 font-mono font-medium text-foreground">
                           {tpl.name}
                         </td>
-                        <td className="px-4 py-3 text-muted-foreground">
-                          {tpl.category}
-                        </td>
+                        <td className="px-4 py-3 text-muted-foreground">{tpl.category}</td>
                         <td className="px-4 py-3 text-foreground max-w-md truncate">
                           {tpl.body_text}
                         </td>
@@ -1737,12 +1161,11 @@ export const WhatsAppView: React.FC = () => {
                         <td className="px-4 py-3 text-right">
                           <ActionMenu align="right" title={`Ações do template ${tpl.name}`}>
                             <ActionMenuItem
-                              icon={<IconTrash className="h-4 w-4" />}
+                              icon={<IconTrash size={14} />}
+                              label="Excluir Modelo HSM"
                               variant="danger"
                               onClick={() => handleDeleteTemplate(tpl.id)}
-                            >
-                              Excluir Modelo HSM
-                            </ActionMenuItem>
+                            />
                           </ActionMenu>
                         </td>
                       </tr>
@@ -1755,7 +1178,646 @@ export const WhatsAppView: React.FC = () => {
         </div>
       )}
 
-      {connectingInstance && (
+      {/* ===================================================================
+          MODAIS DE CONEXÃO / CADASTRO (ZERO POLUIÇÃO FIXA NA PÁGINA)
+         =================================================================== */}
+
+      {/* Modal: WhatsApp Cloud API (WABA) */}
+      <Modal
+        open={isWabaModalOpen}
+        onClose={() => {
+          setErrorBanner(null);
+          setIsWabaModalOpen(false);
+        }}
+        size="md"
+        icon={<IconBrandWhatsapp size={18} />}
+        title="Conectar WhatsApp Cloud API (Oficial)"
+        subtitle="Informe Phone Number ID, WABA ID e System User Access Token."
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setErrorBanner(null);
+                setIsWabaModalOpen(false);
+              }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="waba-connect-form"
+              size="sm"
+              disabled={savingWaba || !wabaName.trim() || !wabaPhoneId.trim()}
+            >
+              {savingWaba ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="waba-connect-form" onSubmit={handleSaveWaba} className="space-y-3">
+          {renderModalErrorBanner()}
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Nome da Conexão *
+            </label>
+            <ClearableInput
+              placeholder="Ex: WABA Oficial"
+              value={wabaName}
+              onChange={(e) => setWabaName(e.target.value)}
+              onClear={() => setWabaName("")}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Phone Number ID *
+            </label>
+            <ClearableInput
+              placeholder="Ex: 1092837465"
+              value={wabaPhoneId}
+              onChange={(e) => setWabaPhoneId(e.target.value)}
+              onClear={() => setWabaPhoneId("")}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              WABA Account ID (Opcional)
+            </label>
+            <ClearableInput
+              placeholder="Ex: 9876543210"
+              value={wabaAccountId}
+              onChange={(e) => setWabaAccountId(e.target.value)}
+              onClear={() => setWabaAccountId("")}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              System User Access Token
+            </label>
+            <ClearableInput
+              type="password"
+              autoComplete="off"
+              placeholder="EAA..."
+              value={wabaToken}
+              onChange={(e) => setWabaToken(e.target.value)}
+              onClear={() => setWabaToken("")}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Conectar Instagram (3 abas internas enxutas) */}
+      <Modal
+        open={isIgModalOpen}
+        onClose={() => {
+          setErrorBanner(null);
+          setMetaDiscoverToken("");
+          setIsIgModalOpen(false);
+        }}
+        size="md"
+        icon={<IconBrandInstagram size={18} />}
+        title="Conectar Instagram Profissional"
+        subtitle="Descoberta Meta Graph API, conexão manual ou Webhook."
+        subHeader={
+          <div
+            role="tablist"
+            aria-label="Modos de conexão do Instagram"
+            className="flex items-center gap-1"
+          >
+            {(
+              [
+                { id: "discover", label: "Descoberta Automática" },
+                { id: "manual", label: "Manual" },
+                { id: "webhook", label: "Webhook Meta" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={igModalMode === t.id}
+                onClick={() => {
+                  setErrorBanner(null);
+                  setIgModalMode(t.id);
+                }}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  igModalMode === t.id
+                    ? "bg-background text-primary border border-border shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        }
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setErrorBanner(null);
+                setMetaDiscoverToken("");
+                setIsIgModalOpen(false);
+              }}
+            >
+              Fechar
+            </Button>
+            {igModalMode === "discover" ? (
+              <Button
+                size="sm"
+                disabled={discoveringMeta || !metaDiscoverToken.trim()}
+                onClick={() => handleMetaDiscover(["instagram"])}
+              >
+                <IconSparkles size={14} className="mr-1.5" />
+                {discoveringMeta ? "Descobrindo..." : "Descobrir Contas"}
+              </Button>
+            ) : null}
+            {igModalMode === "manual" ? (
+              <Button
+                type="submit"
+                form="ig-manual-form"
+                size="sm"
+                disabled={savingIg || !igName.trim() || !igAccountId.trim()}
+              >
+                {savingIg ? "Salvando..." : "Salvar"}
+              </Button>
+            ) : null}
+          </div>
+        }
+      >
+        {igModalMode === "discover" && (
+          <div className="space-y-3">
+            {renderModalErrorBanner()}
+            <p className="text-xs text-muted-foreground">
+              Cole seu User Access Token da Meta com permissões{" "}
+              <code>pages_show_list</code>, <code>instagram_basic</code> e{" "}
+              <code>instagram_manage_messages</code>.
+            </p>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                User Access Token *
+              </label>
+              <ClearableInput
+                type="password"
+                autoComplete="off"
+                placeholder="EAA..."
+                value={metaDiscoverToken}
+                onChange={(e) => setMetaDiscoverToken(e.target.value)}
+                onClear={() => setMetaDiscoverToken("")}
+              />
+            </div>
+          </div>
+        )}
+        {igModalMode === "manual" && (
+          <form id="ig-manual-form" onSubmit={handleSaveInstagramManual} className="space-y-3">
+            {renderModalErrorBanner()}
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                @usuario da Conta *
+              </label>
+              <ClearableInput
+                placeholder="Ex: @suaempresa"
+                value={igName}
+                onChange={(e) => setIgName(e.target.value)}
+                onClear={() => setIgName("")}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                IG Business Account ID *
+              </label>
+              <ClearableInput
+                placeholder="Ex: 17841400000000"
+                value={igAccountId}
+                onChange={(e) => setIgAccountId(e.target.value)}
+                onClear={() => setIgAccountId("")}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Facebook Page ID Vinculada (Opcional)
+              </label>
+              <ClearableInput
+                placeholder="Ex: 1020304050"
+                value={igPageId}
+                onChange={(e) => setIgPageId(e.target.value)}
+                onClear={() => setIgPageId("")}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Access Token Permanente
+              </label>
+              <ClearableInput
+                type="password"
+                autoComplete="off"
+                placeholder="EAA..."
+                value={igToken}
+                onChange={(e) => setIgToken(e.target.value)}
+                onClear={() => setIgToken("")}
+              />
+            </div>
+          </form>
+        )}
+        {igModalMode === "webhook" && (
+          <div className="space-y-2.5">
+            <p className="text-xs text-muted-foreground">
+              Configure a URL de Callback abaixo em Meta for Developers (eventos{" "}
+              <code>messages</code> e <code>comments</code>):
+            </p>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-mono">
+              <span className="truncate">
+                {`${window.location.origin}/api/v1/webhooks/meta`}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs shrink-0"
+                onClick={handleCopyWebhookUrl}
+                title="Copiar URL de Webhook Meta"
+                aria-label="Copiar URL de Webhook Meta"
+              >
+                {copiedWebhook ? (
+                  <IconCheck size={14} className="text-emerald-600" />
+                ) : (
+                  <IconCopy size={14} />
+                )}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: Conectar Facebook Messenger */}
+      <Modal
+        open={isFbModalOpen}
+        onClose={() => {
+          setErrorBanner(null);
+          setMetaDiscoverToken("");
+          setIsFbModalOpen(false);
+        }}
+        size="md"
+        icon={<IconBrandFacebook size={18} />}
+        title="Conectar Facebook Messenger"
+        subtitle="Descoberta de Páginas, registro manual ou Webhook."
+        subHeader={
+          <div
+            role="tablist"
+            aria-label="Modos de conexão do Facebook Messenger"
+            className="flex items-center gap-1"
+          >
+            {(
+              [
+                { id: "discover", label: "Descoberta Automática" },
+                { id: "manual", label: "Manual" },
+                { id: "webhook", label: "Webhook Meta" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={fbModalMode === t.id}
+                onClick={() => {
+                  setErrorBanner(null);
+                  setFbModalMode(t.id);
+                }}
+                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  fbModalMode === t.id
+                    ? "bg-background text-primary border border-border shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        }
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setErrorBanner(null);
+                setMetaDiscoverToken("");
+                setIsFbModalOpen(false);
+              }}
+            >
+              Fechar
+            </Button>
+            {fbModalMode === "discover" ? (
+              <Button
+                size="sm"
+                disabled={discoveringMeta || !metaDiscoverToken.trim()}
+                onClick={() => handleMetaDiscover(["messenger"])}
+              >
+                <IconSparkles size={14} className="mr-1.5" />
+                {discoveringMeta ? "Descobrindo..." : "Descobrir Páginas"}
+              </Button>
+            ) : null}
+            {fbModalMode === "manual" ? (
+              <Button
+                type="submit"
+                form="fb-manual-form"
+                size="sm"
+                disabled={savingFb || !fbPageName.trim() || !fbPageId.trim()}
+              >
+                {savingFb ? "Salvando..." : "Salvar"}
+              </Button>
+            ) : null}
+          </div>
+        }
+      >
+        {fbModalMode === "discover" && (
+          <div className="space-y-3">
+            {renderModalErrorBanner()}
+            <p className="text-xs text-muted-foreground">
+              Cole seu User Access Token com permissões <code>pages_show_list</code>,{" "}
+              <code>pages_messaging</code> e <code>pages_read_engagement</code>.
+            </p>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                User Access Token *
+              </label>
+              <ClearableInput
+                type="password"
+                autoComplete="off"
+                placeholder="EAA..."
+                value={metaDiscoverToken}
+                onChange={(e) => setMetaDiscoverToken(e.target.value)}
+                onClear={() => setMetaDiscoverToken("")}
+              />
+            </div>
+          </div>
+        )}
+        {fbModalMode === "manual" && (
+          <form id="fb-manual-form" onSubmit={handleSaveMessengerManual} className="space-y-3">
+            {renderModalErrorBanner()}
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Nome da Página *
+              </label>
+              <ClearableInput
+                placeholder="Ex: Página Oficial"
+                value={fbPageName}
+                onChange={(e) => setFbPageName(e.target.value)}
+                onClear={() => setFbPageName("")}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Facebook Page ID *
+              </label>
+              <ClearableInput
+                placeholder="Ex: 1020304050"
+                value={fbPageId}
+                onChange={(e) => setFbPageId(e.target.value)}
+                onClear={() => setFbPageId("")}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Page Access Token Permanente
+              </label>
+              <ClearableInput
+                type="password"
+                autoComplete="off"
+                placeholder="EAA..."
+                value={fbPageToken}
+                onChange={(e) => setFbPageToken(e.target.value)}
+                onClear={() => setFbPageToken("")}
+              />
+            </div>
+          </form>
+        )}
+        {fbModalMode === "webhook" && (
+          <div className="space-y-2.5">
+            <p className="text-xs text-muted-foreground">
+              Assine <code>messages</code>, <code>messaging_postbacks</code> e{" "}
+              <code>feed</code> apontando para:
+            </p>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs font-mono">
+              <span className="truncate">
+                {`${window.location.origin}/api/v1/webhooks/meta`}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs shrink-0"
+                onClick={handleCopyWebhookUrl}
+                title="Copiar URL de Webhook Meta"
+                aria-label="Copiar URL de Webhook Meta"
+              >
+                {copiedWebhook ? (
+                  <IconCheck size={14} className="text-emerald-600" />
+                ) : (
+                  <IconCopy size={14} />
+                )}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: Conectar Ficha Google Meu Negócio */}
+      <Modal
+        open={isGbpModalOpen}
+        onClose={() => {
+          setErrorBanner(null);
+          setIsGbpModalOpen(false);
+        }}
+        size="md"
+        icon={<IconBrandGoogle size={18} />}
+        title="Conectar Ficha Google Meu Negócio"
+        subtitle="Credenciais OAuth2 da Google Business Profile API."
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setErrorBanner(null);
+                setIsGbpModalOpen(false);
+              }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="gbp-connect-form"
+              size="sm"
+              disabled={savingGbp || !gbpLocationName.trim() || !gbpLocationId.trim()}
+            >
+              {savingGbp ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="gbp-connect-form" onSubmit={handleSaveGbp} className="space-y-3">
+          {renderModalErrorBanner()}
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Nome da Ficha / Unidade *
+            </label>
+            <ClearableInput
+              placeholder="Ex: Matriz SP"
+              value={gbpLocationName}
+              onChange={(e) => setGbpLocationName(e.target.value)}
+              onClear={() => setGbpLocationName("")}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Location ID *
+            </label>
+            <ClearableInput
+              placeholder="Ex: locations/123456789"
+              value={gbpLocationId}
+              onChange={(e) => setGbpLocationId(e.target.value)}
+              onClear={() => setGbpLocationId("")}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              E-mail da Conta Google Gestora
+            </label>
+            <ClearableInput
+              type="email"
+              placeholder="gestao@empresa.com"
+              value={gbpEmail}
+              onChange={(e) => setGbpEmail(e.target.value)}
+              onClear={() => setGbpEmail("")}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Google OAuth2 Client ID
+            </label>
+            <ClearableInput
+              placeholder="Client ID..."
+              value={gbpClientId}
+              onChange={(e) => setGbpClientId(e.target.value)}
+              onClear={() => setGbpClientId("")}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Google OAuth2 Client Secret
+            </label>
+            <ClearableInput
+              type="password"
+              autoComplete="off"
+              placeholder="Client Secret..."
+              value={gbpClientSecret}
+              onChange={(e) => setGbpClientSecret(e.target.value)}
+              onClear={() => setGbpClientSecret("")}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Google OAuth2 Refresh Token
+            </label>
+            <ClearableInput
+              type="password"
+              autoComplete="off"
+              placeholder="1//0g..."
+              value={gbpRefreshToken}
+              onChange={(e) => setGbpRefreshToken(e.target.value)}
+              onClear={() => setGbpRefreshToken("")}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Novo Modelo HSM */}
+      <Modal
+        open={isTplModalOpen}
+        onClose={() => {
+          setErrorBanner(null);
+          setIsTplModalOpen(false);
+        }}
+        size="md"
+        icon={<IconTemplate size={18} />}
+        title="Novo Modelo HSM (Janela de 24h)"
+        subtitle="Use {{1}}, {{2}} no corpo para detecção automática de variáveis."
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setErrorBanner(null);
+                setIsTplModalOpen(false);
+              }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="create-hsm-form"
+              size="sm"
+              disabled={savingTpl || !tplName.trim() || !tplBody.trim()}
+            >
+              {savingTpl ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="create-hsm-form" onSubmit={handleCreateTemplate} className="space-y-3">
+          {renderModalErrorBanner()}
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Nome do Template *
+            </label>
+            <ClearableInput
+              placeholder="Ex: boas_vindas_lead"
+              value={tplName}
+              onChange={(e) => setTplName(e.target.value)}
+              onClear={() => setTplName("")}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Categoria
+            </label>
+            <SearchableSelect
+              options={TEMPLATE_CATEGORY_OPTIONS}
+              value={tplCategory}
+              onChange={setTplCategory}
+              placeholder="Categoria"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Corpo da Mensagem *
+            </label>
+            <ClearableInput
+              placeholder="Ex: Olá {{1}}, seu consultor {{2}} está disponível."
+              value={tplBody}
+              onChange={(e) => setTplBody(e.target.value)}
+              onClear={() => setTplBody("")}
+              required
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {connectingInstance ? (
         <WhatsAppQRModal
           instance={connectingInstance}
           workspaceId={activeWorkspace.id}
@@ -1763,13 +1825,14 @@ export const WhatsAppView: React.FC = () => {
           onGoToChat={handleOpenChat}
           onStatusUpdated={fetchInstances}
         />
-      )}
+      ) : null}
 
       <WhatsAppApiHubModal
-        open={Boolean(apiHubInstance)}
+        open={Boolean(activeApiHubInstance)}
         workspaceId={activeWorkspace.id}
-        instance={apiHubInstance}
-        onClose={() => setApiHubInstance(null)}
+        instance={activeApiHubInstance}
+        initialTab={apiHubInitialTab}
+        onClose={() => setApiHubInstanceId(null)}
         onUpdated={fetchInstances}
       />
     </div>
