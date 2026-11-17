@@ -1442,12 +1442,12 @@ async def build_zip_archive_bytes(
 
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for fid in file_ids:
-            fi = files_by_id.get(fid)
-            if fi:
-                _add_file_to_zip(zf, fi, "")
+            target_fi = files_by_id.get(fid)
+            if target_fi:
+                _add_file_to_zip(zf, target_fi, "")
         for fl_id in folder_ids:
-            fl = folders_by_id.get(fl_id)
-            if fl:
-                _add_folder_recursive(zf, fl, "")
+            target_fl = folders_by_id.get(fl_id)
+            if target_fl:
+                _add_folder_recursive(zf, target_fl, "")
 
     return buf.getvalue()

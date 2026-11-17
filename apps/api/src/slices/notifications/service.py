@@ -1,7 +1,9 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import NotFoundException
@@ -133,6 +135,6 @@ async def mark_all_as_read(session: AsyncSession, user_id: uuid.UUID) -> int:
         .where(Notification.user_id == user_id, Notification.is_read == False)  # noqa: E712
         .values(is_read=True, read_at=now)
     )
-    result = await session.execute(stmt)
+    result = cast(CursorResult[Any], await session.execute(stmt))
     await session.commit()
     return result.rowcount or 0

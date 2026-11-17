@@ -1,20 +1,31 @@
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from fastapi import Request
 from loguru import logger
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import AsyncSessionLocal
-from src.core.flight_recorder import sanitize_data
+from src.core.flight_recorder import generate_incident_id, sanitize_data
 from src.core.queue import get_queue
 from src.slices.audit.models import AuditLog, ObserverReport, SystemIncident
 
+
+class _BridgeRpcCallable(Protocol):
+    async def __call__(
+        self, payload: dict[str, Any], timeout: float = ...
+    ) -> dict[str, Any] | None: ...
+
+
+_bridge_rpc: _BridgeRpcCallable | None
 try:
-    from src.slices.terminal.service import _bridge_rpc
+    from src.slices.terminal.service import _bridge_rpc as _imported_bridge_rpc
+
+    _bridge_rpc = _imported_bridge_rpc
 except ModuleNotFoundError:  # pragma: no cover - quando terminal é podada em forks derivados
     _bridge_rpc = None
 
@@ -120,6 +131,14 @@ async def create_system_incident(
     sanitized_error = sanitize_data(error_message) if error_message else None
     sanitized_tb = sanitize_data(traceback) if traceback else None
 
+    existing = (
+        await session.execute(select(SystemIncident).where(SystemIncident.incident_id == incident_id))
+    ).scalar_one_or_none()
+    if existing is not None:
+        if request_id and existing.request_id == request_id:
+            return existing
+        incident_id = generate_incident_id()
+
     incident = SystemIncident(
         incident_id=incident_id,
         request_id=request_id,
@@ -139,7 +158,18 @@ async def create_system_incident(
         user_agent=user_agent,
     )
     session.add(incident)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        dup = (
+            await session.execute(
+                select(SystemIncident).where(SystemIncident.incident_id == incident_id)
+            )
+        ).scalar_one_or_none()
+        if dup is not None:
+            return dup
+        raise
     await session.refresh(incident)
     return incident
 
@@ -149,7 +179,7 @@ async def record_incident_async(incident_data: dict[str, Any]) -> str | None:
     try:
         queue = await get_queue()
         job_id = await queue.enqueue("record_system_incident_task", incident_data=incident_data)
-        return job_id
+        return str(job_id) if job_id is not None else None
     except Exception:
         # Fallback direto via sessão assíncrona para não perder incidentes críticos
         try:
@@ -158,7 +188,7 @@ async def record_incident_async(incident_data: dict[str, Any]) -> str | None:
                 u_id = incident_data.get("user_id")
                 await create_system_incident(
                     session=session,
-                    incident_id=incident_data["incident_id"],
+                    incident_id=str(incident_data["incident_id"]),
                     incident_type=incident_data["incident_type"],
                     status_code=incident_data["status_code"],
                     duration_ms=incident_data["duration_ms"],
@@ -175,7 +205,7 @@ async def record_incident_async(incident_data: dict[str, Any]) -> str | None:
                     ip_address=incident_data.get("ip_address"),
                     user_agent=incident_data.get("user_agent"),
                 )
-            return incident_data["incident_id"]
+            return str(incident_data["incident_id"])
         except Exception as exc:
             logger.error(f"[FlightRecorder] Falha ao persistir incidente no banco: {exc}")
             return None

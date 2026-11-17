@@ -1567,18 +1567,21 @@ async def fetch_gateway_media(
     safe_name = urllib.parse.unquote(filename).split("/")[-1].split("\\")[-1]
     encoded_name = urllib.parse.quote(safe_name)
     url = f"{settings.WHATSAPP_GATEWAY_URL}/media/{instance_id}/{encoded_name}"
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(url)
-        if resp.status_code != 200:
-            raise NotFoundException(message="Arquivo de mídia não encontrado no gateway.")
-        content_type = resp.headers.get("content-type", "application/octet-stream")
-        if content_type in ("application/octet-stream", "text/plain", ""):
-            guessed, _ = mimetypes.guess_type(safe_name)
-            if guessed:
-                content_type = guessed
-            elif safe_name.lower().endswith(".kml"):
-                content_type = "application/vnd.google-earth.kml+xml"
-        return resp.content, content_type
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=0.8)) as client:
+            resp = await client.get(url)
+    except httpx.RequestError as exc:
+        raise NotFoundException(message="Arquivo de mídia não encontrado no gateway.") from exc
+    if resp.status_code != 200:
+        raise NotFoundException(message="Arquivo de mídia não encontrado no gateway.")
+    content_type = resp.headers.get("content-type", "application/octet-stream")
+    if content_type in ("application/octet-stream", "text/plain", ""):
+        guessed, _ = mimetypes.guess_type(safe_name)
+        if guessed:
+            content_type = guessed
+        elif safe_name.lower().endswith(".kml"):
+            content_type = "application/vnd.google-earth.kml+xml"
+    return resp.content, content_type
 
 
 async def handle_webhook_event(

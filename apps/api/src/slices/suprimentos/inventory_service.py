@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -29,8 +29,34 @@ from src.slices.suprimentos.schemas import (
 )
 from src.slices.suprimentos.xlsx_exporter import build_inventory_justifications_xlsx
 
+if TYPE_CHECKING:
+    from src.slices.suprimentos.schemas import SuprimentosBootstrapResponse
+
 
 class SuprimentosInventoryMixin:
+    if TYPE_CHECKING:
+
+        async def ensure_seed(self, db: AsyncSession, workspace_id: uuid.UUID) -> None: ...
+
+        async def get_bootstrap(
+            self, db: AsyncSession, workspace_id: uuid.UUID
+        ) -> SuprimentosBootstrapResponse: ...
+
+        def _resolve_depot_requester_info(
+            self,
+            depot_id: uuid.UUID,
+            depot_map: dict[uuid.UUID, SuprimentosDepot],
+            person_map: dict[uuid.UUID, PessoasPerson],
+        ) -> tuple[uuid.UUID | None, str | None]: ...
+
+        def _resolve_material_requester_code(
+            self,
+            material: SuprimentosMaterial | None,
+            depot_id: uuid.UUID,
+            depot_map: dict[uuid.UUID, SuprimentosDepot],
+            person_map: dict[uuid.UUID, PessoasPerson],
+            strict_for_depot_requester: bool = False,
+        ) -> str: ...
     @staticmethod
     def _compute_shortage_initial_qty(requester_qty: float, counted: float) -> float:
         """Retorna a quantidade negativa inicial a justificar (ex.: -2) ou 0.0 quando não há falta."""

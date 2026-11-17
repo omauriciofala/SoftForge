@@ -108,8 +108,8 @@ def stop_flight_recorder() -> None:
 
 
 def generate_incident_id() -> str:
-    """Gera um identificador legível e único para o incidente no formato INC-YYYYMMDD-XXXX."""
+    """Gera um identificador legível e único para o incidente no formato INC-YYYYMMDD-XXXXXXXX."""
     date_part = datetime.now(UTC).strftime("%Y%m%d")
-    random_part = secrets.token_hex(2).upper()
+    random_part = secrets.token_hex(4).upper()
     return f"INC-{date_part}-{random_part}"
 

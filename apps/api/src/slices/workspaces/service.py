@@ -2,9 +2,10 @@ import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, NotFoundException
@@ -967,11 +968,14 @@ async def remove_workspace_member(
             code="CANNOT_REMOVE_OWNER",
         )
 
-    result = await session.execute(
-        delete(WorkspaceMember).where(
-            WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.user_id == target_user_id,
-        )
+    result = cast(
+        CursorResult[Any],
+        await session.execute(
+            delete(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == target_user_id,
+            )
+        ),
     )
     if result.rowcount == 0:
         raise NotFoundException(message="Membro não encontrado no workspace")

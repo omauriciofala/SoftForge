@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import Depends
@@ -12,7 +12,7 @@ from src.slices.billing.models import BillingTargetType, PlanTier
 from src.slices.billing.service import get_or_create_subscription
 
 
-def check_quota(resource: str) -> Callable[..., None]:
+def check_quota(resource: str) -> Callable[..., Awaitable[None]]:
     """Dependência declarativa do FastAPI que valida quotas antes de permitir criação de recursos.
 
     Uso:
@@ -68,7 +68,7 @@ def check_quota(resource: str) -> Callable[..., None]:
     return _quota_checker
 
 
-def require_plan_tier(min_tier: PlanTier) -> Callable[..., None]:
+def require_plan_tier(min_tier: PlanTier) -> Callable[..., Awaitable[None]]:
     """Dependência declarativa que exige um plano mínimo para acessar rotas restritas."""
 
     async def _plan_checker(

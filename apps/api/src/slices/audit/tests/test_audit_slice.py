@@ -451,3 +451,71 @@ async def test_observer_ignores_synthetic_health_slow_and_groups_distinct_routes
     assert "/spreadsheet" in slow_prio["description"]
 
 
+@pytest.mark.asyncio
+async def test_incident_id_entropy_idempotency_and_log_secret_redaction(
+    db_session: AsyncSession,
+) -> None:
+    """Garante formato INC-YYYYMMDD-XXXXXXXX (8 hex), inserção idempotente e redação de ?token=/apikey=."""
+    from src.core.flight_recorder import generate_incident_id
+    from src.core.logging import redact_url_query_secrets
+    from src.slices.audit.service import create_system_incident
+
+    inc_code = generate_incident_id()
+    parts = inc_code.split("-")
+    assert len(parts) == 3
+    assert parts[0] == "INC"
+    assert len(parts[1]) == 8
+    assert len(parts[2]) == 8
+
+    # 1ª gravação e retry idempotente com o mesmo request_id (não lança UniqueViolationError)
+    first = await create_system_incident(
+        session=db_session,
+        incident_id=inc_code,
+        incident_type="SLOW_REQUEST",
+        status_code=200,
+        duration_ms=1450.5,
+        method="GET",
+        path="/api/v1/test",
+        flight_logs=[],
+        request_id="req-same-123",
+    )
+    retry_same = await create_system_incident(
+        session=db_session,
+        incident_id=inc_code,
+        incident_type="SLOW_REQUEST",
+        status_code=200,
+        duration_ms=1450.5,
+        method="GET",
+        path="/api/v1/test",
+        flight_logs=[],
+        request_id="req-same-123",
+    )
+    assert retry_same.id == first.id
+
+    # Caso raro de colisão com request_id distinto -> regenera incident_id automaticamente sem falhar
+    collided = await create_system_incident(
+        session=db_session,
+        incident_id=inc_code,
+        incident_type="SLOW_REQUEST",
+        status_code=404,
+        duration_ms=1200.0,
+        method="GET",
+        path="/api/v1/other",
+        flight_logs=[],
+        request_id="req-different-999",
+    )
+    assert collided.id != first.id
+    assert collided.incident_id != inc_code
+
+    raw_log = (
+        '172.20.0.1:0 - "GET /api/v1/whatsapp/media/id/foto.jpg'
+        '?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.segredo&apikey=wpp_live_abc123 HTTP/1.1" 200'
+    )
+    redacted = redact_url_query_secrets(raw_log)
+    assert "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" not in redacted
+    assert "wpp_live_abc123" not in redacted
+    assert "token=[REDACTED]" in redacted
+    assert "apikey=[REDACTED]" in redacted
+
+
+

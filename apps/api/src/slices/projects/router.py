@@ -47,7 +47,7 @@ async def create(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> ProjectResponse:
     _ = membership
     project = await create_project(session, workspace_id, current_user.id, req)

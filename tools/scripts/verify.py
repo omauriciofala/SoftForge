@@ -253,14 +253,26 @@ def main() -> None:
     ):
         success = False
 
-    # 4. Linter e Verificação de Código com Ruff
+    # 4. Linter e Checagem Estrita de Tipos do Backend (Ruff + Mypy)
     if local_backend:
         if not run_step("Backend Linter (Ruff)", [py_exec, "-m", "ruff", "check", "src"], cwd=api_dir):
+            success = False
+        if not run_step(
+            "Backend Typecheck (Mypy)",
+            [py_exec, "-m", "mypy", "src", "--exclude", "/tests/"],
+            cwd=api_dir,
+        ):
             success = False
     elif api_container:
         if not run_step(
             "Backend Linter (Ruff)",
             ["docker", "exec", "-w", "/app", api_container, "ruff", "check", "src"],
+            cwd=root_dir,
+        ):
+            success = False
+        if not run_step(
+            "Backend Typecheck (Mypy)",
+            ["docker", "exec", "-w", "/app", api_container, "mypy", "src", "--exclude", "/tests/"],
             cwd=root_dir,
         ):
             success = False

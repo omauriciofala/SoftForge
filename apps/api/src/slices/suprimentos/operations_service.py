@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
@@ -26,8 +27,16 @@ from src.slices.suprimentos.schemas import (
     SuprimentosSerialUpdate,
 )
 
+if TYPE_CHECKING:
+    from src.slices.suprimentos.schemas import SuprimentosBootstrapResponse
+
 
 class SuprimentosOperationsMixin:
+    if TYPE_CHECKING:
+
+        async def get_bootstrap(
+            self, db: AsyncSession, workspace_id: uuid.UUID
+        ) -> SuprimentosBootstrapResponse: ...
     # =====================================================================
     # Helpers internos de saldo por depósito
     # =====================================================================

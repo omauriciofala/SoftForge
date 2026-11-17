@@ -71,7 +71,7 @@ async def create(
     req: WorkspaceCreate,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceResponse:
     ws = await create_workspace(session, current_user.id, req)
     await log_audit_event(
@@ -109,7 +109,7 @@ async def accept_invite(
     req: WorkspaceInviteAcceptRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceResponse:
     ws, member = await accept_workspace_invite(session, req.token, current_user)
 
@@ -181,7 +181,7 @@ async def patch_workspace_details(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceResponse:
     ws = await update_workspace(session, workspace_id, req)
     await log_audit_event(
@@ -232,7 +232,7 @@ async def add_member(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceMemberResponse:
     _ = membership
     member = await add_workspace_member(session, workspace_id, req)
@@ -275,7 +275,7 @@ async def update_member_role(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceMemberResponse:
     _ = membership
     member = await update_workspace_member_role(session, workspace_id, user_id, req, current_user)
@@ -328,7 +328,7 @@ async def reset_member_password(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceMemberResponse:
     _ = membership
     member = await reset_workspace_member_password(
@@ -364,7 +364,7 @@ async def remove_member(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> None:
     _ = membership
     await remove_workspace_member(session, workspace_id, user_id)
@@ -407,7 +407,7 @@ async def create_invite(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceInviteResponse:
     _ = membership
     invite = await create_workspace_invite(session, workspace_id, current_user, req)
@@ -469,7 +469,7 @@ async def revoke_invite(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceInviteResponse:
     _ = membership
     invite = await revoke_workspace_invite(session, workspace_id, invite_id)
@@ -518,7 +518,7 @@ async def create_role(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceRoleDefinitionResponse:
     _ = membership
     role_def = await create_workspace_role(session, workspace_id, req)
@@ -549,7 +549,7 @@ async def patch_role(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceRoleDefinitionResponse:
     _ = membership
     role_def = await update_workspace_role(session, workspace_id, role_key, req)
@@ -579,7 +579,7 @@ async def remove_role(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> None:
     _ = membership
     await delete_workspace_role(session, workspace_id, role_key)
@@ -639,7 +639,7 @@ async def put_slice_settings(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.OWNER))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    request: Request = None,
+    request: Request,
 ) -> WorkspaceSliceSettingsResponse:
     _ = membership
     updated = await update_workspace_slice_settings(session, workspace_id, slice_id, req)

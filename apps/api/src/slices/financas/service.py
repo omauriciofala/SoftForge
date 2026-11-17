@@ -332,13 +332,17 @@ async def list_accounts_overview(
     pending_in_by_acc: dict[uuid.UUID, float] = {}
     pending_out_by_acc: dict[uuid.UUID, float] = {}
 
-    for acc_id, entry_type, sum_bal in pending_rows:
-        if not acc_id:
+    for pending_acc_id, entry_type, sum_bal in pending_rows:
+        if not pending_acc_id:
             continue
         if entry_type == "receivable":
-            pending_in_by_acc[acc_id] = pending_in_by_acc.get(acc_id, 0.0) + float(sum_bal or 0.0)
+            pending_in_by_acc[pending_acc_id] = pending_in_by_acc.get(pending_acc_id, 0.0) + float(
+                sum_bal or 0.0
+            )
         elif entry_type == "payable":
-            pending_out_by_acc[acc_id] = pending_out_by_acc.get(acc_id, 0.0) + float(sum_bal or 0.0)
+            pending_out_by_acc[pending_acc_id] = pending_out_by_acc.get(pending_acc_id, 0.0) + float(
+                sum_bal or 0.0
+            )
 
     rows: list[FinancasAccountResponse] = []
     total_cash = 0.0
