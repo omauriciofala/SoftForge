@@ -377,7 +377,7 @@ class HubMediaIngestRequest(BaseModel):
     context_group: str = Field(default="instances", max_length=60)
     context_id: str = Field(default="", max_length=140)
     context_label: str | None = Field(default=None, max_length=255)
-    target_route: str | None = Field(default="/canais/whatsapp", max_length=500)
+    target_route: str | None = Field(default="/crm/wpp/whatsapp", max_length=500)
     external_ref: str | None = Field(default=None, max_length=160)
     caption: str | None = Field(default=None, max_length=500)
     contact_phone: str | None = Field(default=None, max_length=80)
@@ -1175,7 +1175,7 @@ async def hub_download_media(
                 context_group="direct",
                 context_id=str(instance.id),
                 context_label=instance.name,
-                target_route="/canais/whatsapp",
+                target_route="/crm/wpp/whatsapp",
                 sender_name="WhatsApp Hub",
             )
             if stored_f is not None:
@@ -1687,7 +1687,7 @@ async def hub_data_media_ingest(
     context_group = "instances"
     context_id = str(auth.instance.id) if auth.instance else ""
     context_label = auth.instance.name if auth.instance else "Repositório API"
-    target_route = "/canais/whatsapp"
+    target_route = "/crm/wpp/whatsapp"
     external_ref: str | None = None
     caption: str | None = None
     contact_phone: str | None = None

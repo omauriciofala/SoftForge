@@ -565,7 +565,7 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
       {
         title: "Canais & Motor WhatsApp API",
         description: "Gerenciar instâncias OmniChannel, 3 objetivos, API Hub e templates HSM.",
-        href: "/canais/whatsapp",
+        href: "/crm/wpp/whatsapp",
       },
       {
         title: "Acervo de Mídias (Arquivos)",
@@ -590,7 +590,7 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
       {
         title: "Canais & Instâncias de WhatsApp",
         description: "Sincronizar grupos (@g.us), objetivos do motor e verificar QR Code.",
-        href: "/canais/whatsapp",
+        href: "/crm/wpp/whatsapp",
       },
       {
         title: "Caixa de Entrada 1:1",

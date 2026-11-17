@@ -1,6 +1,6 @@
 # Fatia Vertical: Motor OmniChannel WhatsApp & Repositório Único de Mídias (`ADR-0009` / `ADR-0010`)
 
-O **SoftForge WhatsApp API Hub** (`/canais/whatsapp`, com redirecionamento transparente a partir de `/crm/wpp`) combina um motor nativo em **Go** ([whatsmeow](https://github.com/tulir/whatsmeow)) com persistência criptográfica em **PostgreSQL** (`schema whatsmeow`), Fan-Out **Multi-Webhook** assíncrono (`Arq`), **3 Objetivos combináveis por conexão** e o **Repositório Único de Mídias na API (`Arquivos` · `ARQ-XXXX`)** — garantindo economia de espaço em disco (deduplicação `SHA-256` zero-cópia), alta performance (`HTTP Range 206` + `ETag 304` + `?thumb=1` WebP + URL assinada HMAC) e preservação perpétua do acervo gerado pelo WhatsApp.
+O **SoftForge WhatsApp API Hub** (`/crm/wpp/whatsapp` no menu **Canais** do App `Conversa`, com redirecionamento transparente a partir de `/canais/*` e `/crm/canais/*`) combina um motor nativo em **Go** ([whatsmeow](https://github.com/tulir/whatsmeow)) com persistência criptográfica em **PostgreSQL** (`schema whatsmeow`), Fan-Out **Multi-Webhook** assíncrono (`Arq`), **3 Objetivos combináveis por conexão** e o **Repositório Único de Mídias na API (`Arquivos` · `ARQ-XXXX`)** — garantindo economia de espaço em disco (deduplicação `SHA-256` zero-cópia), alta performance (`HTTP Range 206` + `ETag 304` + `?thumb=1` WebP + URL assinada HMAC) e preservação perpétua do acervo gerado pelo WhatsApp.
 
 ---
 
@@ -9,7 +9,7 @@ O **SoftForge WhatsApp API Hub** (`/canais/whatsapp`, com redirecionamento trans
 ```mermaid
 flowchart LR
     subgraph Consumers["Sistemas Consumidores & Módulos"]
-        UI["Painel /canais/whatsapp"]
+        UI["Painel /crm/wpp"]
         Omni["Conversa / Negócios / Tickets / Agenda"]
         ExtB["RDO / Forks / Sistemas Externos"]
     end
