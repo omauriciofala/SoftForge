@@ -61,7 +61,7 @@ _redis_pool: ArqRedis | None = None
 _fake_queue: FakeQueueClient = FakeQueueClient()
 
 
-async def init_queue_pool() -> ArqRedis | FakeQueueClient:
+async def init_queue_pool() -> ArqQueueClient | FakeQueueClient:
     """Inicializa o pool de conexões Redis para o Arq com fallback offline para FakeQueue."""
     global _redis_pool
 

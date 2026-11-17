@@ -93,7 +93,8 @@ async def _bridge_rpc(payload: dict[str, Any], timeout: float = 3.0) -> dict[str
         writer.close()
         if not raw_line:
             return None
-        return json.loads(raw_line.decode("utf-8"))
+        parsed = json.loads(raw_line.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else None
     except Exception as exc:
         logger.debug("Host PTY Bridge indisponível (%s:%s): %s", host, port, exc)
         return None

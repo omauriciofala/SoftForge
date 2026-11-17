@@ -5,6 +5,7 @@ import re
 import secrets
 import urllib.parse
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -260,12 +261,12 @@ async def discover_meta_channels(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     access_token: str,
-    channel_types: list[str] | None = None,
+    channel_types: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Descobre automaticamente Páginas do Facebook e Contas Profissionais do Instagram via Meta Graph API."""
     clean_token = access_token.strip()
     if not clean_token:
-        raise AppException(status_code=400, error_code="INVALID_TOKEN", message="Informe o User Access Token da Meta.")
+        raise AppException(status_code=400, code="INVALID_TOKEN", message="Informe o User Access Token da Meta.")
 
     target_types = set(channel_types or ["instagram", "messenger"])
     url = "https://graph.facebook.com/v21.0/me/accounts"
@@ -280,19 +281,19 @@ async def discover_meta_channels(
     except Exception as exc:
         raise AppException(
             status_code=502,
-            error_code="META_GRAPH_ERROR",
+            code="META_GRAPH_ERROR",
             message=f"Falha ao consultar a Meta Graph API: {exc}",
         ) from exc
 
     if resp.status_code >= 400 or "error" in data:
         err_msg = (data.get("error") or {}).get("message") or "Token inválido ou expirado na Meta Graph API."
-        raise AppException(status_code=400, error_code="META_AUTH_FAILED", message=err_msg)
+        raise AppException(status_code=400, code="META_AUTH_FAILED", message=err_msg)
 
     pages = data.get("data") or []
     if not pages:
         raise AppException(
             status_code=404,
-            error_code="NO_META_PAGES",
+            code="NO_META_PAGES",
             message="Nenhuma Página do Facebook foi encontrada vinculada a este token.",
         )
 
@@ -992,7 +993,7 @@ async def send_thread_message(
                 code="TEMPLATE_NOT_APPROVED",
             )
 
-    contact = thread.contact
+    contact: ConversaContact | None = thread.contact
     if not contact:
         c_res = await session.execute(
             select(ConversaContact).where(ConversaContact.id == thread.contact_id)

@@ -75,4 +75,5 @@ testpaths = ["src/core", "src/slices", "src/app_slices", "tests"]
 python_files = ["test_*.py"]
 filterwarnings = [
     "ignore::DeprecationWarning",
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
 ]

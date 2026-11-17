@@ -355,7 +355,7 @@ async def execute_slice_tool(
             workspace_id=workspace_id,
             code_or_id=raw_ref,
         )
-        resp = await read_text_file_content(
+        text_resp = await read_text_file_content(
             session=session,
             workspace_id=workspace_id,
             file_id=stored.id,
@@ -364,7 +364,7 @@ async def execute_slice_tool(
         )
         return {
             "content": [
-                {"type": "text", "text": json.dumps(resp.model_dump(mode="json"), indent=2)}
+                {"type": "text", "text": json.dumps(text_resp.model_dump(mode="json"), indent=2)}
             ]
         }
 
@@ -376,7 +376,7 @@ async def execute_slice_tool(
             workspace_id=workspace_id,
             code_or_id=raw_ref,
         )
-        resp = await read_spreadsheet_preview(
+        sheet_resp = await read_spreadsheet_preview(
             session=session,
             workspace_id=workspace_id,
             file_id=stored.id,
@@ -386,7 +386,7 @@ async def execute_slice_tool(
         )
         return {
             "content": [
-                {"type": "text", "text": json.dumps(resp.model_dump(mode="json"), indent=2)}
+                {"type": "text", "text": json.dumps(sheet_resp.model_dump(mode="json"), indent=2)}
             ]
         }
 
@@ -444,7 +444,7 @@ async def execute_slice_tool(
             )
             resolved_file_id = stored.id
 
-        req = StorageShareLinkCreateRequest(
+        share_req = StorageShareLinkCreateRequest(
             file_id=resolved_file_id,
             folder_id=uuid.UUID(str(arguments["folder_id"])) if arguments.get("folder_id") else None,
             title=arguments.get("title"),
@@ -459,7 +459,7 @@ async def execute_slice_tool(
             session=session,
             workspace_id=workspace_id,
             user=user,
-            req=req,
+            req=share_req,
         )
         return {
             "content": [

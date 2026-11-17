@@ -106,4 +106,5 @@ class MercadoPagoGateway:
             headers = {"Authorization": f"Bearer {self.access_token}"}
             resp = await client.get(f"https://api.mercadopago.com/v1/payments/{payment_id}", headers=headers)
             resp.raise_for_status()
-            return resp.json()
+            data: dict[str, Any] = resp.json()
+            return data

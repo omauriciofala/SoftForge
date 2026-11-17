@@ -219,11 +219,8 @@ class ThemeService:
 
         active_slug = record.theme_slug if record else "default-react"
         tokens_override = record.tokens_override if (record and record.tokens_override) else {}
-        tenant_profile_dict = (
-            tokens_override.get("tenant_profile")
-            if isinstance(tokens_override.get("tenant_profile"), dict)
-            else {}
-        )
+        raw_tp = tokens_override.get("tenant_profile")
+        tenant_profile_dict: dict[str, Any] = raw_tp if isinstance(raw_tp, dict) else {}
         custom_logo = (
             tenant_profile_dict.get("logo_url")
             or (record.custom_logo_url if record else None)
@@ -320,11 +317,8 @@ class ThemeService:
         )
         record = theme_res.scalar_one_or_none()
         tokens_override = record.tokens_override if (record and record.tokens_override) else {}
-        raw_profile = (
-            tokens_override.get("tenant_profile")
-            if isinstance(tokens_override.get("tenant_profile"), dict)
-            else {}
-        )
+        raw_tp = tokens_override.get("tenant_profile")
+        raw_profile: dict[str, Any] = raw_tp if isinstance(raw_tp, dict) else {}
 
         trade_name = (raw_profile.get("trade_name") or ws_name or "Rede Pronta").strip()
         legal_name = (raw_profile.get("legal_name") or trade_name).strip()

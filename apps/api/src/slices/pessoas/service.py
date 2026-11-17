@@ -148,11 +148,13 @@ class PessoasService:
             if FinancasParty is not None
             else []
         )
-        existing_persons = (
-            await db.scalars(
-                select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
-            )
-        ).all()
+        existing_persons = list(
+            (
+                await db.scalars(
+                    select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
+                )
+            ).all()
+        )
 
         by_party_id = {p.financas_party_id: p for p in existing_persons if p.financas_party_id}
         by_doc = {normalize_digits(p.doc_num): p for p in existing_persons if normalize_digits(p.doc_num)}
@@ -550,7 +552,7 @@ class PessoasService:
             )
             stmt = stmt.where(PessoasPerson.id.in_(subq))
 
-        rows = (await db.scalars(stmt.order_by(PessoasPerson.name.asc()))).all()
+        rows: list[PessoasPerson] = list((await db.scalars(stmt.order_by(PessoasPerson.name.asc()))).all())
 
         if q and q.strip():
             term = q.strip().lower()

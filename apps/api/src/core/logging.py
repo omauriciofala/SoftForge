@@ -1,27 +1,44 @@
 import logging
+import re
 import sys
+from types import FrameType
 from typing import Any
 
 from loguru import logger
 
 from src.config import settings
 
+_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:token|access_token|refresh_token|apikey|api_key|secret)=)([^&\s\"']+)",
+    re.IGNORECASE,
+)
+
+
+def redact_url_query_secrets(text: str) -> str:
+    """Mascara tokens sensíveis passados em query string nos logs de acesso HTTP."""
+    if not text or ("=" not in text):
+        return text
+    return _QUERY_SECRET_RE.sub(r"\1[REDACTED]", text)
+
 
 class InterceptHandler(logging.Handler):
     """Intercepta logs da biblioteca padrão do Python e redireciona para o Loguru."""
 
     def emit(self, record: logging.LogRecord) -> None:
+        level: str | int
         try:
             level = logger.level(record.levelname).name
         except ValueError:
             level = record.levelno
 
-        frame, depth = logging.currentframe(), 2
+        frame: FrameType | None = logging.currentframe()
+        depth = 2
         while frame and frame.f_code.co_filename == logging.__file__:
             frame = frame.f_back
             depth += 1
 
-        logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
+        safe_msg = redact_url_query_secrets(record.getMessage())
+        logger.opt(depth=depth, exception=record.exc_info).log(level, safe_msg)
 
 
 def setup_logging() -> None:

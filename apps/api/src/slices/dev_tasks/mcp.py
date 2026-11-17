@@ -330,12 +330,12 @@ async def execute_slice_tool(
 
     elif tool_name == "log_dev_task_progress":
         task_ref = str(arguments["task_id"])
-        req = DevTaskNoteCreate(
+        note_req = DevTaskNoteCreate(
             author=arguments.get("author", "agent"),
             note_type=DevTaskNoteType(arguments.get("note_type", "progress")),
             content=arguments["content"],
         )
-        note = await add_dev_task_note(session, ws_id, task_ref, req)
+        note = await add_dev_task_note(session, ws_id, task_ref, note_req)
         await session.commit()
         return {
             "content": [

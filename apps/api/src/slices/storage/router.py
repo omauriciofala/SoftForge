@@ -182,6 +182,10 @@ async def _authorize_file_read(
 )
 async def upload_file(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
     file: UploadFile = File(...),
     is_public: bool = Form(default=False),
     entity_type: str | None = Form(default=None),
@@ -193,10 +197,6 @@ async def upload_file(
     folder_id: uuid.UUID | None = Form(default=None),
     scope: str | None = Form(default=None),
     person_links_json: str | None = Form(default=None),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
 ) -> StoredFileResponse:
     _ = membership
     content = await file.read()
@@ -262,6 +262,9 @@ async def upload_file(
 )
 async def get_explorer_view(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
     scope: str = Query(default="shared", description="Escopo: shared, personal, module, trash, all"),
     folder_id: uuid.UUID | None = Query(default=None, description="ID da pasta atual"),
     module_key: str | None = Query(default=None, description="Chave do módulo quando scope=module"),
@@ -270,9 +273,6 @@ async def get_explorer_view(
     search: str | None = Query(default=None, description="Busca textual em arquivos e pastas"),
     media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
     person_id: uuid.UUID | None = Query(default=None, description="Filtrar arquivos vinculados a uma Pessoa específica"),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> StorageExplorerResponse:
     return await get_storage_explorer(
         session=session,
@@ -302,9 +302,9 @@ async def get_explorer_view(
 async def get_file_by_code_endpoint(
     workspace_id: uuid.UUID,
     code: str,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> StoredFileResponse:
     _ = membership
     stored = await get_workspace_file_by_code(
@@ -326,10 +326,10 @@ async def get_file_by_code_endpoint(
 async def create_folder_endpoint(
     workspace_id: uuid.UUID,
     req: StorageFolderCreateRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StorageFolderResponse:
     folder = await create_storage_folder(
         session=session,
@@ -360,10 +360,10 @@ async def update_folder_endpoint(
     workspace_id: uuid.UUID,
     folder_id: uuid.UUID,
     req: StorageFolderUpdateRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StorageFolderResponse:
     updated = await update_storage_folder(
         session=session,
@@ -395,10 +395,10 @@ async def update_folder_endpoint(
 async def create_text_file_endpoint(
     workspace_id: uuid.UUID,
     req: StorageTextFileCreateRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StoredFileResponse:
     created = await create_text_file(
         session=session,
@@ -428,9 +428,9 @@ async def create_text_file_endpoint(
 async def read_text_file_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageTextFileContentResponse:
     return await read_text_file_content(
         session=session,
@@ -453,10 +453,10 @@ async def read_text_file_endpoint(
 async def read_spreadsheet_preview_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
     max_rows: int = Query(default=500, ge=1, le=2000, description="Limite máximo de linhas retornadas por aba"),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> StorageSpreadsheetPreviewResponse:
     return await read_spreadsheet_preview(
         session=session,
@@ -479,9 +479,9 @@ async def read_spreadsheet_preview_endpoint(
 )
 async def preview_uploaded_spreadsheet_endpoint(
     workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     file: UploadFile = File(...),
     max_rows: int = Query(default=500, ge=1, le=2000),
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
 ) -> StorageSpreadsheetPreviewResponse:
     _ = workspace_id, membership
     raw = await file.read()
@@ -508,10 +508,10 @@ async def update_text_file_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
     req: StorageTextFileUpdateRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StoredFileResponse:
     updated = await update_text_file_content(
         session=session,
@@ -543,11 +543,11 @@ async def update_text_file_endpoint(
 async def copy_file_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
     target_folder_id: uuid.UUID | None = Query(default=None),
     target_scope: str | None = Query(default=None),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> StoredFileResponse:
     _ = membership
     return await copy_workspace_file(
@@ -569,10 +569,10 @@ async def copy_file_endpoint(
 async def batch_storage_action_endpoint(
     workspace_id: uuid.UUID,
     req: StorageBatchActionRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StorageBatchActionResponse:
     res = await execute_storage_batch_action(
         session=session,
@@ -601,10 +601,10 @@ async def batch_storage_action_endpoint(
 )
 async def empty_trash_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StorageBatchActionResponse:
     res = await empty_storage_trash(
         session=session,
@@ -632,8 +632,8 @@ async def empty_trash_endpoint(
 async def download_zip_archive_endpoint(
     workspace_id: uuid.UUID,
     req: StorageZipDownloadRequest,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     _ = membership
     zip_bytes = await build_zip_archive_bytes(
@@ -661,8 +661,8 @@ async def download_zip_archive_endpoint(
 async def list_shares_endpoint(
     workspace_id: uuid.UUID,
     request: Request,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[StorageShareLinkResponse]:
     _ = membership
     base_url = str(request.base_url).rstrip("/")
@@ -680,9 +680,9 @@ async def create_share_endpoint(
     workspace_id: uuid.UUID,
     req: StorageShareLinkCreateRequest,
     request: Request,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageShareLinkResponse:
     _ = membership
     base_url = str(request.base_url).rstrip("/")
@@ -714,10 +714,10 @@ async def create_share_endpoint(
 async def revoke_share_endpoint(
     workspace_id: uuid.UUID,
     share_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> None:
     _ = membership
     await revoke_share_link(session=session, workspace_id=workspace_id, share_id=share_id)
@@ -796,14 +796,14 @@ async def download_public_share_post_endpoint(
 )
 async def list_files(
     workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
     entity_type: str | None = Query(default=None, description="Filtrar por módulo ou tipo de entidade"),
     entity_id: str | None = Query(default=None, description="Filtrar pelo ID da entidade vinculada"),
     category: str | None = Query(default=None, description="Filtrar por categoria funcional"),
     media_group: str | None = Query(default=None, description="Filtrar por grupo de mídia (image, document, audio, video)"),
     search: str | None = Query(default=None, description="Busca textual em nome, descrição ou categoria"),
     person_id: uuid.UUID | None = Query(default=None, description="Filtrar arquivos vinculados a uma Pessoa"),
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
 ) -> StoredFileListResponse:
     _ = membership
     files = await list_workspace_files(
@@ -848,10 +848,10 @@ async def set_file_persons_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
     req: StorageFilePersonsReplaceRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StoredFileResponse:
     _ = membership
     updated = await set_workspace_file_persons(
@@ -883,10 +883,10 @@ async def upsert_file_person_link_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
     req: StorageFilePersonLinkInput,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StoredFileResponse:
     _ = membership
     updated = await upsert_workspace_file_person_link(
@@ -918,10 +918,10 @@ async def remove_file_person_link_endpoint(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
     person_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StoredFileResponse:
     _ = membership
     updated = await remove_workspace_file_person_link(
@@ -954,9 +954,9 @@ async def remove_file_person_link_endpoint(
 async def list_person_files_endpoint(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[StoredFileResponse]:
     return await list_person_linked_files(
         session=session,
@@ -977,10 +977,10 @@ async def update_file(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
     req: StoredFileUpdateRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> StoredFileResponse:
     _ = membership
     updated = await update_workspace_file_metadata(session, workspace_id, file_id, req, user=current_user)
@@ -1009,11 +1009,11 @@ async def update_file(
 async def replace_file_content(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
     file: UploadFile = File(...),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
 ) -> StoredFileResponse:
     _ = membership
     content = await file.read()
@@ -1063,10 +1063,10 @@ async def replace_file_content(
 async def delete_file(
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
 ) -> None:
     _ = membership
     file = await delete_workspace_file(session, workspace_id, file_id)
@@ -1149,10 +1149,10 @@ async def download_thumbnail(
     description="Faz upload de uma imagem de perfil, persiste como arquivo público e atualiza o campo avatar_url do usuário.",
 )
 async def upload_avatar(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
     file: UploadFile = File(...),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
-    request: Request = None,
 ) -> AvatarUploadResponse:
     content = await file.read()
     stored_file, avatar_url = await upload_user_avatar(
@@ -1212,11 +1212,11 @@ async def _authorize_repo_admin(
 )
 async def get_repo_explorer_endpoint(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     path: str = Query(default="", description="Caminho relativo dentro de /var/repo/"),
     search: str | None = Query(default=None, description="Filtro de busca em pastas e arquivos"),
     media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
 ) -> StorageRepoExplorerResponse:
     _ = current_user, membership
     return get_server_repo_explorer(
@@ -1234,8 +1234,8 @@ async def get_repo_explorer_endpoint(
 )
 async def download_repo_file_endpoint(
     workspace_id: uuid.UUID,
+    session: Annotated[AsyncSession, Depends(get_db)],
     path: str = Query(..., description="Caminho relativo do arquivo dentro de /var/repo/"),
-    session: Annotated[AsyncSession, Depends(get_db)] = None,
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> Response:
     await _authorize_repo_admin(session, workspace_id, current_user)
@@ -1259,9 +1259,9 @@ async def download_repo_file_endpoint(
 )
 async def read_repo_text_endpoint(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     path: str = Query(..., description="Caminho relativo do arquivo em /var/repo/"),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
 ) -> StorageRepoTextResponse:
     _ = workspace_id, current_user, membership
     return read_server_repo_text(path=path)
@@ -1275,9 +1275,9 @@ async def read_repo_text_endpoint(
 async def save_repo_text_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoTextSaveRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    request: Request,
 ) -> StorageRepoTextResponse:
     _ = membership
     saved = save_server_repo_text(req=req)
@@ -1300,10 +1300,10 @@ async def save_repo_text_endpoint(
 )
 async def read_repo_spreadsheet_endpoint(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     path: str = Query(..., description="Caminho relativo da planilha em /var/repo/"),
     max_rows: int = Query(default=500, ge=1, le=2000),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
 ) -> StorageSpreadsheetPreviewResponse:
     _ = workspace_id, current_user, membership
     return await asyncio.to_thread(read_server_repo_spreadsheet, path, max_rows)
@@ -1318,9 +1318,9 @@ async def read_repo_spreadsheet_endpoint(
 async def create_repo_folder_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoCreateFolderRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    request: Request,
 ) -> StorageRepoFolderItem:
     _ = membership
     created = create_server_repo_folder(req=req)
@@ -1344,12 +1344,12 @@ async def create_repo_folder_endpoint(
 )
 async def upload_repo_file_endpoint(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    request: Request,
     file: UploadFile = File(...),
     path: str = Form(default=""),
     filename: str | None = Form(default=None),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
-    request: Request = None,
 ) -> StorageRepoFileItem:
     _ = membership
     data = await file.read()
@@ -1379,12 +1379,12 @@ async def upload_repo_file_endpoint(
 )
 async def replace_repo_file_content_endpoint(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    request: Request,
     file: UploadFile = File(...),
     path: str = Form(...),
     filename: str | None = Form(default=None),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
-    request: Request = None,
 ) -> StorageRepoFileItem:
     _ = membership
     data = await file.read()
@@ -1413,9 +1413,9 @@ async def replace_repo_file_content_endpoint(
 async def rename_repo_item_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoRenameItemRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
-    request: Request = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    request: Request,
 ) -> dict[str, str]:
     _ = membership
     result = rename_server_repo_item(req=req)
@@ -1437,10 +1437,10 @@ async def rename_repo_item_endpoint(
 )
 async def delete_repo_item_endpoint(
     workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    request: Request,
     path: str = Query(..., description="Caminho relativo em /var/repo/ a ser excluído"),
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
-    request: Request = None,
 ) -> dict[str, str]:
     _ = membership
     result = delete_server_repo_item(path=path)
@@ -1463,8 +1463,8 @@ async def delete_repo_item_endpoint(
 async def download_repo_zip_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoZipRequest,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))] = None,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
 ) -> Response:
     _ = workspace_id, current_user, membership
     zip_bytes, archive_name = build_server_repo_zip_bytes(req=req)

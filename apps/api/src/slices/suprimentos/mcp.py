@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.suprimentos.schemas import (
+    SuprimentosBootstrapResponse,
     SuprimentosDepotCreate,
     SuprimentosInventoryCreate,
     SuprimentosInventoryItemInput,
@@ -383,7 +384,7 @@ def _find_inventory(boot: Any, ref: str) -> Any | None:
     return None
 
 
-def _resolve_unit_id(boot: Any, unit_symbol: str | None) -> uuid.UUID | None:
+def _resolve_unit_id(boot: SuprimentosBootstrapResponse, unit_symbol: str | None) -> uuid.UUID | None:
     symbol = str(unit_symbol or "UN").strip().upper()
     for u in boot.units:
         if u.symbol.upper() == symbol:
@@ -461,13 +462,13 @@ async def execute_slice_tool(
             )
         if not items:
             return _error("Nenhum item válido informado para a contagem.")
-        payload = SuprimentosInventoryUpdateCount(
+        count_payload = SuprimentosInventoryUpdateCount(
             items=items,
             close_and_adjust=bool(arguments.get("close_and_adjust", False)),
             notes=arguments.get("notes"),
         )
         updated = await suprimentos_service.update_inventory_count(
-            session, workspace_id, inv.id, payload
+            session, workspace_id, inv.id, count_payload
         )
         await session.commit()
         return _text(updated.model_dump(mode="json"))
@@ -511,7 +512,7 @@ async def execute_slice_tool(
                         code=str(rc["code"]),
                     )
                 )
-        payload = SuprimentosMaterialCreate(
+        mat_payload = SuprimentosMaterialCreate(
             code=arguments.get("code"),
             code_own=arguments.get("code_own"),
             name=str(arguments["name"]).strip(),
@@ -525,9 +526,9 @@ async def execute_slice_tool(
             requester_codes=requester_codes,
             notes=arguments.get("notes"),
         )
-        created = await suprimentos_service.create_material(session, workspace_id, payload)
+        created_mat = await suprimentos_service.create_material(session, workspace_id, mat_payload)
         await session.commit()
-        return _text(created.model_dump(mode="json"))
+        return _text(created_mat.model_dump(mode="json"))
 
     # ------------------------------------------------------------- Saldos
     if tool_name == "list_suprimentos_balances":
@@ -582,7 +583,7 @@ async def execute_slice_tool(
         return _text(depot.model_dump(mode="json"))
 
     if tool_name == "create_suprimentos_depot":
-        payload = SuprimentosDepotCreate(
+        depot_payload = SuprimentosDepotCreate(
             code=arguments.get("code"),
             name=str(arguments["name"]).strip(),
             position_level=int(arguments.get("position_level") or 3),
@@ -604,8 +605,10 @@ async def execute_slice_tool(
             state=arguments.get("state"),
             notes=arguments.get("notes"),
         )
-        created = await suprimentos_service.create_depot(session, workspace_id, payload)
+        created_depot = await suprimentos_service.create_depot(
+            session, workspace_id, depot_payload
+        )
         await session.commit()
-        return _text(created.model_dump(mode="json"))
+        return _text(created_depot.model_dump(mode="json"))
 
     return _error(f"Tool desconhecida: {tool_name}")
