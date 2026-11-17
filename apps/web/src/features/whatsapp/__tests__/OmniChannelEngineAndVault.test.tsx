@@ -8,6 +8,7 @@ import {
   resolveFeatureBySlug,
 } from "@/features/registry";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { WhatsAppApiHubModal } from "@/features/whatsapp/components/WhatsAppApiHubModal";
 import { WhatsAppInstancesTab } from "@/features/whatsapp/components/WhatsAppInstancesTab";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
@@ -88,52 +89,65 @@ describe("ADR-0010: Motor OmniChannel WhatsApp (/crm/wpp), 3 Objetivos e Acervo 
     ]);
   });
 
-  it("exibe os 3 objetivos por instância (Acervo sempre ativo) e dispara PATCH ao alternar flags", async () => {
+  it("renderiza 1 linha enxuta na Grid por instância (ARQ Sempre + 3 switches compactos + Kebab) e divide WhatsAppApiHubModal em 3 abas técnicas", async () => {
     const user = userEvent.setup();
     const onRefresh = vi.fn();
+    const onOpenApiHub = vi.fn();
     const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({ data: {} });
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] });
+
+    const sampleInstance = {
+      id: "inst-vault-only",
+      workspace_id: "ws-omni-1",
+      name: "M&M Representações",
+      phone_number: "559990107004",
+      status: "connected" as const,
+      qr_code: null,
+      api_key: "wpp_live_abcd1234567890",
+      api_key_prefix: "wpp_live_abcd",
+      webhooks_count: 2,
+      enable_storage_vault: true,
+      enable_conversa: false,
+      enable_external_api: true,
+      enable_agentic: false,
+      is_active: true,
+      created_at: "2026-11-17T12:00:00Z",
+      updated_at: "2026-11-17T12:00:00Z",
+    };
 
     render(
-      <WhatsAppInstancesTab
-        workspaceId="ws-omni-1"
-        loading={false}
-        onRefresh={onRefresh}
-        onConnect={vi.fn()}
-        onOpenChat={vi.fn()}
-        onOpenApiHub={vi.fn()}
-        instances={[
-          {
-            id: "inst-vault-only",
-            workspace_id: "ws-omni-1",
-            name: "Coletor Campo RDO",
-            phone_number: "559990107004",
-            status: "connected",
-            qr_code: null,
-            api_key_prefix: "wpp_live_abcd",
-            webhooks_count: 2,
-            enable_storage_vault: true,
-            enable_conversa: false,
-            enable_external_api: true,
-            enable_agentic: false,
-            is_active: true,
-            created_at: "2026-11-17T12:00:00Z",
-            updated_at: "2026-11-17T12:00:00Z",
-          },
-        ]}
-      />
+      <>
+        <WhatsAppInstancesTab
+          workspaceId="ws-omni-1"
+          loading={false}
+          onRefresh={onRefresh}
+          onConnect={vi.fn()}
+          onOpenChat={vi.fn()}
+          onOpenApiHub={onOpenApiHub}
+          instances={[sampleInstance]}
+        />
+        <WhatsAppApiHubModal
+          open={true}
+          workspaceId="ws-omni-1"
+          instance={sampleInstance}
+          onClose={vi.fn()}
+          onUpdated={onRefresh}
+        />
+      </>
     );
 
-    const vaultSwitch = screen.getByRole("switch", {
-      name: /Acervo Único sempre ativo em Coletor Campo RDO/i,
-    });
-    expect(vaultSwitch).toBeDisabled();
-    expect(vaultSwitch).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("ARQ Sempre")).toBeInTheDocument();
+    // Garante que o seletor de colunas (<ColumnSelector />) pareou via tableKey com DataTableCard
+    expect(screen.getByRole("button", { name: /Colunas/i })).toBeInTheDocument();
+    // Instância conectada não exibe botão rápido 'QR Code' fora do Kebab
+    expect(screen.queryByRole("button", { name: /^QR Code$/i })).not.toBeInTheDocument();
 
-    // Como enable_conversa=false, o atalho primário leva ao Acervo de Mídias (/arq/modulos)
-    expect(screen.getByRole("button", { name: /Acervo de Mídias/i })).toBeInTheDocument();
+    // Clicar em '2 assinante(s)' abre direto na aba Webhooks
+    await user.click(screen.getByRole("button", { name: /2 assinante\(s\)/i }));
+    expect(onOpenApiHub).toHaveBeenCalledWith(sampleInstance, "webhooks");
 
     const agenticSwitch = screen.getByRole("switch", {
-      name: /Agêntico pelo WhatsApp em Coletor Campo RDO/i,
+      name: /Agêntico pelo WhatsApp em M&M Representações/i,
     });
     await user.click(agenticSwitch);
 
@@ -144,6 +158,25 @@ describe("ADR-0010: Motor OmniChannel WhatsApp (/crm/wpp), 3 Objetivos e Acervo 
       );
       expect(onRefresh).toHaveBeenCalled();
     });
+
+    // Valida as 3 abas técnicas no Modal API Hub & Webhooks
+    expect(screen.getByRole("tab", { name: /1\. Credenciais/i })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByText(/Credenciais Dedicadas da Instância/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /2\. Webhooks & Logs/i }));
+    expect(
+      screen.getByPlaceholderText(/https:\/\/sistema\.redepronta\.com/i)
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("tab", { name: /3\. Repositório de Mídias & cURL/i })
+    );
+    expect(
+      screen.getByText(/Repositório Único de Mídias na API/i)
+    ).toBeInTheDocument();
   });
 
   it("exibe Trava de Acervo Protegido para operadores comuns e permite vínculo OmniChannel Zero-Cópia", async () => {
