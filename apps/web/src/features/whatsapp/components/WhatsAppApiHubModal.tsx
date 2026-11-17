@@ -303,7 +303,7 @@ curl -s "${baseUrl}/data/messages?limit=20" \\
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">
-            Compatível com clientes REST, bots e contrato Drop-in Evolution GO.
+            SoftForge WhatsApp API — suporte nativo a clientes REST, bots e Multi-Webhook.
           </span>
           <Button variant="outline" size="sm" onClick={onClose}>
             Fechar

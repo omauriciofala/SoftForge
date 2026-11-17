@@ -90,7 +90,7 @@ func TestBuildContextInfoAndMentionNormalization(t *testing.T) {
 		"MSG_ORIG_99",
 		"",
 		"Texto anterior",
-		[]string{"evogo:5511911112222", "5511911112222@s.whatsapp.net", "12345@lid"},
+		[]string{"wpp:5511911112222", "5511911112222@s.whatsapp.net", "12345@lid"},
 		false,
 	)
 	if ci == nil {

@@ -1878,7 +1878,7 @@ func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) 
 			candidateJIDs = append(candidateJIDs, parsed)
 		}
 	} else {
-		cleaned := strings.TrimPrefix(strings.TrimPrefix(rawTarget, "evogo:"), "+")
+		cleaned := strings.TrimPrefix(stripChannelTargetPrefix(rawTarget), "+")
 		cleaned = strings.TrimSuffix(cleaned, "@s.whatsapp.net")
 		if strings.HasSuffix(cleaned, "@lid") {
 			lidUser := strings.TrimSuffix(cleaned, "@lid")

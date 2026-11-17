@@ -150,7 +150,6 @@ function renderChannelIcon(channel: string, className = "h-3.5 w-3.5") {
 function formatChannelLabel(channel: string): string {
   switch (channel) {
     case "whatsapp":
-    case "evolution":
       return "WhatsApp";
     case "whatsapp_cloud":
       return "WhatsApp Cloud";

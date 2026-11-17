@@ -132,7 +132,7 @@ async def get_channels_endpoint(
     "/workspaces/{workspace_id}/conversa/channels",
     response_model=ConversaChannelResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Cadastrar conexão de canal (WhatsApp Cloud, Evolution GO, IG, Messenger, GBP)",
+    summary="Cadastrar conexão de canal (WhatsApp Gateway, WhatsApp Cloud, IG, Messenger, GBP)",
 )
 async def create_channel_endpoint(
     workspace_id: uuid.UUID,

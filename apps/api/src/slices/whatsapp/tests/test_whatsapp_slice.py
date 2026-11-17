@@ -1146,7 +1146,7 @@ async def test_whatsapp_api_hub_dropin_and_multi_webhook_fanout(
     tmp_path: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Valida ADR-0009: contrato Drop-in /api/wa/* (Evolution GO), Multi-Webhook Fan-Out sem sobrescrita, ações de protocolo e rotação de apikey."""
+    """Valida ADR-0009: SoftForge WhatsApp API (/api/wa/*), Multi-Webhook Fan-Out sem sobrescrita, ações de protocolo e rotação de apikey."""
     from pathlib import Path
 
     from src.config import settings
@@ -1199,7 +1199,7 @@ async def test_whatsapp_api_hub_dropin_and_multi_webhook_fanout(
         headers=hub_headers,
         json={
             "name": "Conversa Prod",
-            "webhookUrl": "mock://conversa.redepronta.com/api/webhooks/evolution",
+            "webhookUrl": "mock://conversa.redepronta.com/api/webhooks/whatsapp",
             "subscribe": ["MESSAGE", "SEND_MESSAGE", "READ_RECEIPT"],
         },
     )
@@ -1599,9 +1599,9 @@ async def test_whatsapp_api_hub_data_endpoints_and_tenant_isolation(
     )
     assert matched_c["person_id"] == person_a.json()["id"]
 
-    # 9. Envelope HistorySync compatível com Evolution GO e apikey mascarada em repouso
+    # 9. Envelope HistorySync padronizado da SoftForge WhatsApp API e apikey mascarada em repouso
     from src.slices.whatsapp.models import WhatsAppInstance
-    from src.slices.whatsapp.webhook_fanout import build_evolution_compatible_envelope
+    from src.slices.whatsapp.webhook_fanout import build_whatsapp_hub_envelope
 
     dummy_inst = WhatsAppInstance(
         id=uuid.UUID(inst_a["id"]),
@@ -1609,7 +1609,7 @@ async def test_whatsapp_api_hub_data_endpoints_and_tenant_isolation(
         name="Inst A",
         webhook_secret="sec",
     )
-    _, evo_ev, env_dict = build_evolution_compatible_envelope(
+    _, hub_ev, env_dict = build_whatsapp_hub_envelope(
         instance=dummy_inst,
         raw_api_key=key_a,
         sf_event="whatsapp.history.sync",
@@ -1631,7 +1631,7 @@ async def test_whatsapp_api_hub_data_endpoints_and_tenant_isolation(
             ],
         },
     )
-    assert evo_ev == "HistorySync"
+    assert hub_ev == "HistorySync"
     assert env_dict["apikey"] == "[REDACTED]"
     assert env_dict["data"]["syncType"] == "ON_DEMAND"
     assert len(env_dict["data"]["conversations"]) == 2

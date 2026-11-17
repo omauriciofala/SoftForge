@@ -18,8 +18,27 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func stripChannelTargetPrefix(raw string) string {
+	cleaned := strings.TrimSpace(raw)
+	for {
+		idx := strings.IndexByte(cleaned, ':')
+		if idx <= 0 {
+			break
+		}
+		head := cleaned[:idx]
+		first := head[0]
+		isAlpha := (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+		if isAlpha && !strings.ContainsRune(head, '@') {
+			cleaned = strings.TrimSpace(cleaned[idx+1:])
+		} else {
+			break
+		}
+	}
+	return cleaned
+}
+
 func (s *GatewayServer) parseRecipientTarget(raw string) (types.JID, error) {
-	cleaned := strings.TrimSpace(strings.TrimPrefix(raw, "evogo:"))
+	cleaned := stripChannelTargetPrefix(raw)
 	if cleaned == "" {
 		return types.EmptyJID, fmt.Errorf("destinatário vazio")
 	}
@@ -40,7 +59,7 @@ func (s *GatewayServer) parseRecipientTarget(raw string) (types.JID, error) {
 }
 
 func normalizeMentionJIDString(raw string) string {
-	clean := strings.TrimSpace(strings.TrimPrefix(raw, "evogo:"))
+	clean := stripChannelTargetPrefix(raw)
 	if clean == "" {
 		return ""
 	}

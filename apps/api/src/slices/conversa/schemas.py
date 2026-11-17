@@ -4,8 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ChannelTypeLiteral = Literal["whatsapp_cloud", "evolution", "instagram", "messenger", "gbp"]
-ContactChannelLiteral = Literal["whatsapp", "whatsapp_cloud", "evolution", "instagram", "messenger", "gbp"]
+ChannelTypeLiteral = Literal["whatsapp", "whatsapp_cloud", "instagram", "messenger", "gbp"]
+ContactChannelLiteral = Literal["whatsapp", "whatsapp_cloud", "instagram", "messenger", "gbp"]
 NameSourceLiteral = Literal["perfil", "manual"]
 ContactSourceLiteral = Literal["anuncio", "organico", "referido", "conocido", "otro"]
 ThreadStatusLiteral = Literal["open", "resolved", "snoozed"]
