@@ -27,11 +27,25 @@ from src.core.errors import AppException, ForbiddenException, NotFoundException,
 from src.core.logging import logger
 from src.core.ratelimit import check_rate_limit, get_rate_limiter
 from src.slices.apikeys.service import authenticate_api_key
-from src.slices.storage.models import StorageFolder, StoredFile
+from src.slices.storage.models import StoredFile
 from src.slices.storage.service import (
+    build_efficient_file_response,
     format_file_code,
+    get_stored_file,
     get_workspace_file_by_code,
     read_bytes,
+)
+from src.slices.whatsapp.media_repository import (
+    DEFAULT_SIGNED_MEDIA_TTL_SECONDS,
+    assert_hub_media_readable,
+    build_hub_media_descriptor,
+    create_signed_media_token,
+    ingest_hub_media_item,
+    link_hub_media_to_entity,
+    lookup_hub_media_by_sha256,
+    query_hub_media_catalog,
+    resolve_raw_media_bytes_from_input,
+    verify_signed_media_token,
 )
 from src.slices.whatsapp.media_storage_bridge import (
     bridge_whatsapp_media_to_storage,
@@ -133,6 +147,10 @@ async def get_hub_auth(
     if raw_token.startswith(INSTANCE_KEY_PREFIX) or not raw_token.startswith("sf_"):
         inst = await authenticate_instance_api_key(session, raw_token)
         if inst is not None:
+            if not getattr(inst, "enable_external_api", True):
+                raise ForbiddenException(
+                    message="O objetivo 'API & Webhooks Externos' está desativado nesta instância do WhatsApp."
+                )
             if requested_selector:
                 if requested_selector != str(inst.id) and requested_selector.lower() != inst.name.lower():
                     raise ForbiddenException(
@@ -153,12 +171,17 @@ async def get_hub_auth(
             resolved_inst = await _resolve_workspace_instance_selector(
                 session, ws_key.workspace_id, requested_selector
             )
+            if not getattr(resolved_inst, "enable_external_api", True):
+                raise ForbiddenException(
+                    message="O objetivo 'API & Webhooks Externos' está desativado nesta instância do WhatsApp."
+                )
         else:
             stmt = (
                 select(WhatsAppInstance)
                 .where(
                     WhatsAppInstance.workspace_id == ws_key.workspace_id,
                     WhatsAppInstance.is_active.is_(True),
+                    WhatsAppInstance.enable_external_api.is_(True),
                 )
                 .order_by(
                     (WhatsAppInstance.status == "connected").desc(),
@@ -217,6 +240,10 @@ async def require_hub_instance(
             message="Informe 'instance_id' (query ou X-Instance-Id) ao autenticar com chave de workspace em múltiplas instâncias, ou utilize a 'apikey' dedicada da instância.",
             status_code=400,
         )
+    if not getattr(auth.instance, "enable_external_api", True):
+        raise ForbiddenException(
+            message="O objetivo 'API & Webhooks Externos' está desativado nesta instância do WhatsApp."
+        )
     return auth.instance
 
 
@@ -229,6 +256,10 @@ async def require_hub_write_instance(
         raise AppException(
             message="Informe 'instance_id' (query ou X-Instance-Id) ou utilize a 'apikey' dedicada da instância.",
             status_code=400,
+        )
+    if not getattr(auth.instance, "enable_external_api", True):
+        raise ForbiddenException(
+            message="O objetivo 'API & Webhooks Externos' está desativado nesta instância do WhatsApp."
         )
     return auth.instance
 
@@ -331,6 +362,55 @@ class HubMarkReadRequest(BaseModel):
 class HubAvatarRequest(BaseModel):
     number: str = Field(min_length=3, max_length=120)
     preview: bool = True
+
+
+class HubMediaIngestRequest(BaseModel):
+    media_data: str | None = Field(
+        default=None,
+        description="Binário codificado em base64/data-URI ou URL HTTP(S) de origem",
+    )
+    url: str | None = None
+    filename: str | None = Field(default=None, max_length=255)
+    mimetype: str | None = Field(default=None, max_length=120)
+    media_type: str | None = Field(default=None, description="image, video, audio, document ou sticker")
+    module_key: str = Field(default="whatsapp", max_length=60)
+    context_group: str = Field(default="instances", max_length=60)
+    context_id: str = Field(default="", max_length=140)
+    context_label: str | None = Field(default=None, max_length=255)
+    target_route: str | None = Field(default="/crm/wpp/whatsapp", max_length=500)
+    external_ref: str | None = Field(default=None, max_length=160)
+    caption: str | None = Field(default=None, max_length=500)
+    contact_phone: str | None = Field(default=None, max_length=80)
+    person_id: uuid.UUID | None = None
+
+
+class HubMediaSignRequest(BaseModel):
+    ttl_seconds: int = Field(
+        default=DEFAULT_SIGNED_MEDIA_TTL_SECONDS,
+        ge=60,
+        le=604800,
+        description="Validade em segundos da URL temporária assinada (padrão 24h, máx. 7 dias)",
+    )
+
+
+class HubMediaLinkRequest(BaseModel):
+    module_key: str = Field(
+        min_length=2,
+        max_length=60,
+        description="Módulo OmniChannel de destino (conversa, tickets, suprimentos, financas, projects, pessoas ou sistema externo)",
+    )
+    context_group: str = Field(
+        default="entity",
+        max_length=60,
+        description="Subpasta lógica (deals, bookings, chamados, tarefas, acionamentos, direct, groups, entity)",
+    )
+    context_id: str = Field(min_length=1, max_length=140, description="ID ou código da entidade vinculada")
+    context_label: str | None = Field(default=None, max_length=255)
+    target_route: str | None = Field(default=None, max_length=500)
+    external_ref: str | None = Field(default=None, max_length=160)
+    caption: str | None = Field(default=None, max_length=500)
+    contact_phone: str | None = Field(default=None, max_length=80)
+    person_id: uuid.UUID | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +580,7 @@ async def hub_send_text(
 @hub_router.post("/send/media", summary="Envia mídia (URL, base64 ou ARQ-XXXX) e unifica em Arquivos")
 async def hub_send_media(
     req: HubSendMediaRequest,
+    request: Request,
     instance: Annotated[WhatsAppInstance, Depends(require_hub_write_instance)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
@@ -549,6 +630,11 @@ async def hub_send_media(
     ext_id = msg.external_id or str(msg.id)
     st_map = await enrich_messages_with_storage_state(session, instance.workspace_id, [msg])
     st_fid, st_code, _ = st_map.get(msg.id, (None, None, False))
+    origin = _resolve_public_origin(request)
+    signed_media_url: str | None = None
+    if st_fid is not None:
+        tok, _ = create_signed_media_token(instance.workspace_id, st_fid, thumb=False)
+        signed_media_url = f"{origin}/api/wa/media/s/{tok}"
 
     return {
         "id": ext_id,
@@ -561,6 +647,7 @@ async def hub_send_media(
             "stored_file_id": str(st_fid) if st_fid else None,
             "stored_file_code": st_code,
             "hub_media_url": f"/api/wa/data/media/{st_code}" if st_code else None,
+            "signed_url": signed_media_url,
             "status": msg.status,
         },
     }
@@ -867,22 +954,7 @@ async def _assert_hub_media_access(
     session: AsyncSession,
     stored: StoredFile,
 ) -> None:
-    if stored.scope == "personal":
-        raise ForbiddenException(
-            message="Arquivos de escopo pessoal privado não podem ser acessados via WhatsApp API Hub."
-        )
-    if stored.is_trashed:
-        raise NotFoundException(message="Arquivo movido para a lixeira.")
-    if stored.folder_id is not None:
-        folder = await session.get(StorageFolder, stored.folder_id)
-        if folder is not None and isinstance(folder.acl_rules, dict):
-            roles_cfg = folder.acl_rules.get("roles")
-            if isinstance(roles_cfg, dict):
-                member_cfg = roles_cfg.get("member")
-                if isinstance(member_cfg, dict) and member_cfg.get("view") is False:
-                    raise ForbiddenException(
-                        message="Arquivo protegido por pasta com restrição administrativa de leitura."
-                    )
+    await assert_hub_media_readable(session, stored)
 
 
 def _safe_int(val: Any, default: int = 0) -> int:
@@ -1103,7 +1175,7 @@ async def hub_download_media(
                 context_group="direct",
                 context_id=str(instance.id),
                 context_label=instance.name,
-                target_route="/crm/wpp",
+                target_route="/crm/wpp/whatsapp",
                 sender_name="WhatsApp Hub",
             )
             if stored_f is not None:
@@ -1159,6 +1231,10 @@ async def hub_data_instances(
             "jid": i.jid,
             "status": i.status,
             "is_active": i.is_active,
+            "enable_storage_vault": True,
+            "enable_conversa": bool(getattr(i, "enable_conversa", True)),
+            "enable_external_api": bool(getattr(i, "enable_external_api", True)),
+            "enable_agentic": bool(getattr(i, "enable_agentic", False)),
             "api_key_prefix": i.api_key_prefix,
             "webhooks_count": wh_counts.get(i.id, 0),
             "created_at": i.created_at.isoformat() if i.created_at else None,
@@ -1414,6 +1490,7 @@ async def hub_data_contacts(
 
 @hub_router.get("/data/messages", summary="Consulta histórico paginado de mensagens com vínculos ARQ-XXXX")
 async def hub_data_messages(
+    request: Request,
     auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
     session: Annotated[AsyncSession, Depends(get_db)],
     phone: str | None = None,
@@ -1476,10 +1553,15 @@ async def hub_data_messages(
     )
 
     storage_map = await enrich_messages_with_storage_state(session, auth.workspace_id, rows)
+    origin = _resolve_public_origin(request)
 
     items: list[dict[str, Any]] = []
     for m in rows:
         st_fid, st_code, media_deleted = storage_map.get(m.id, (None, None, False))
+        signed_url: str | None = None
+        if st_fid is not None and not media_deleted:
+            tok, _ = create_signed_media_token(auth.workspace_id, st_fid, thumb=False)
+            signed_url = f"{origin}/api/wa/media/s/{tok}"
         items.append(
             {
                 "id": str(m.id),
@@ -1499,6 +1581,8 @@ async def hub_data_messages(
                 "stored_file_id": str(st_fid) if st_fid else None,
                 "stored_file_code": st_code,
                 "hub_media_url": f"/api/wa/data/media/{st_code}" if st_code and not media_deleted else None,
+                "signed_url": signed_url,
+                "media_pending_rescue": bool(m.raw_media_info) and st_fid is None,
                 "media_deleted": media_deleted,
                 "quoted_message_id": m.quoted_message_id,
                 "quoted_text": m.quoted_text,
@@ -1514,23 +1598,278 @@ async def hub_data_messages(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
-@hub_router.get("/data/media/{code_or_id}", summary="Baixa binário de mídia unificada (ARQ-XXXX ou UUID) via apikey")
-async def hub_data_media_download(
-    code_or_id: str,
+@hub_router.get(
+    "/data/media",
+    summary="Catálogo paginado do Repositório Único de Mídias (ARQ-XXXX, SHA-256 e URLs assinadas)",
+)
+async def hub_data_media_catalog(
+    request: Request,
     auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
     session: Annotated[AsyncSession, Depends(get_db)],
+    search: str | None = None,
+    media_type: str | None = None,
+    sha256: str | None = None,
+    module: str | None = None,
+    context_group: str | None = None,
+    context_id: str | None = None,
+    phone: str | None = None,
+    group_jid: str | None = None,
+    person_id: uuid.UUID | None = None,
+    since: datetime | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    origin = _resolve_public_origin(request)
+    return await query_hub_media_catalog(
+        session=session,
+        workspace_id=auth.workspace_id,
+        search=search,
+        media_type=media_type,
+        sha256=sha256,
+        module_key=module,
+        context_group=context_group,
+        context_id=context_id,
+        phone=phone,
+        group_jid=group_jid,
+        person_id=person_id,
+        since=since,
+        limit=limit,
+        offset=offset,
+        origin=origin,
+    )
+
+
+@hub_router.get(
+    "/data/media/by-sha256/{sha256}",
+    summary="Pre-flight de deduplicação por SHA-256 (evita reupload de binário já existente)",
+)
+async def hub_data_media_lookup_sha256(
+    sha256: str,
+    request: Request,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    origin = _resolve_public_origin(request)
+    item = await lookup_hub_media_by_sha256(
+        session=session,
+        workspace_id=auth.workspace_id,
+        sha256_hex=sha256,
+        origin=origin,
+    )
+    return {
+        "exists": item is not None,
+        "deduplicated": item is not None,
+        "item": item,
+    }
+
+
+@hub_router.post(
+    "/data/media",
+    summary="Ingere ou reutiliza mídia por SHA-256 no Repositório Único (multipart ou JSON)",
+)
+async def hub_data_media_ingest(
+    request: Request,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    if auth.auth_kind == "workspace_key":
+        _check_workspace_key_scope(auth.scopes, write=True)
+
+    origin = _resolve_public_origin(request)
+    ct_header = (request.headers.get("content-type") or "").lower()
+
+    raw_bytes: bytes | None = None
+    media_data_str: str | None = None
+    filename: str | None = None
+    mimetype: str | None = None
+    media_type: str | None = None
+    module_key = "whatsapp"
+    context_group = "instances"
+    context_id = str(auth.instance.id) if auth.instance else ""
+    context_label = auth.instance.name if auth.instance else "Repositório API"
+    target_route = "/crm/wpp/whatsapp"
+    external_ref: str | None = None
+    caption: str | None = None
+    contact_phone: str | None = None
+    person_id: uuid.UUID | None = None
+
+    if "multipart/form-data" in ct_header:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is not None and not isinstance(upload, str):
+            raw_bytes = await upload.read()
+            filename = upload.filename or None
+            mimetype = upload.content_type or None
+        media_data_str = str(form.get("media_data") or form.get("url") or "").strip() or None
+        if form.get("filename"):
+            filename = str(form.get("filename")).strip() or filename
+        if form.get("mimetype"):
+            mimetype = str(form.get("mimetype")).strip() or mimetype
+        if form.get("media_type"):
+            media_type = str(form.get("media_type")).strip() or None
+        if form.get("module_key"):
+            module_key = str(form.get("module_key")).strip()
+        if form.get("context_group"):
+            context_group = str(form.get("context_group")).strip()
+        if form.get("context_id"):
+            context_id = str(form.get("context_id")).strip()
+        if form.get("context_label"):
+            context_label = str(form.get("context_label")).strip()
+        if form.get("target_route"):
+            target_route = str(form.get("target_route")).strip()
+        if form.get("external_ref"):
+            external_ref = str(form.get("external_ref")).strip()
+        if form.get("caption"):
+            caption = str(form.get("caption")).strip()
+        if form.get("contact_phone"):
+            contact_phone = str(form.get("contact_phone")).strip()
+        if form.get("person_id"):
+            try:
+                person_id = uuid.UUID(str(form.get("person_id")).strip())
+            except ValueError as exc:
+                raise AppException(
+                    message="Campo 'person_id' inválido (informe um UUID válido).",
+                    status_code=400,
+                ) from exc
+    else:
+        body_json = await request.json()
+        req = HubMediaIngestRequest.model_validate(body_json)
+        media_data_str = req.media_data or req.url
+        filename = req.filename
+        mimetype = req.mimetype
+        media_type = req.media_type
+        module_key = req.module_key or module_key
+        context_group = req.context_group or context_group
+        context_id = req.context_id or context_id
+        context_label = req.context_label or context_label
+        target_route = req.target_route or target_route
+        external_ref = req.external_ref
+        caption = req.caption
+        contact_phone = req.contact_phone
+        person_id = req.person_id
+
+    resolved_bytes, detected_mime = await resolve_raw_media_bytes_from_input(
+        raw_bytes=raw_bytes,
+        media_data=media_data_str,
+    )
+    res = await ingest_hub_media_item(
+        session=session,
+        workspace_id=auth.workspace_id,
+        data=resolved_bytes,
+        filename=filename,
+        mimetype=mimetype or detected_mime,
+        media_type=media_type,
+        module_key=module_key,
+        context_group=context_group,
+        context_id=context_id,
+        context_label=context_label,
+        target_route=target_route,
+        external_ref=external_ref,
+        sender_name=auth.instance.name if auth.instance else "SoftForge WhatsApp API",
+        caption=caption,
+        contact_phone=contact_phone,
+        person_id=person_id,
+        origin=origin,
+    )
+    await session.commit()
+    return {"ok": True, **res}
+
+
+@hub_router.post(
+    "/data/media/{code_or_id}/sign",
+    summary="Emite URL temporária assinada (HMAC) para streaming direto sem expor apikey",
+)
+async def hub_data_media_sign(
+    code_or_id: str,
+    request: Request,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: HubMediaSignRequest | None = None,
+) -> dict[str, Any]:
+    stored = await get_workspace_file_by_code(session, auth.workspace_id, code_or_id)
+    await assert_hub_media_readable(session, stored)
+    ttl = req.ttl_seconds if req is not None else DEFAULT_SIGNED_MEDIA_TTL_SECONDS
+    origin = _resolve_public_origin(request)
+    desc = build_hub_media_descriptor(stored, origin=origin, ttl_seconds=ttl)
+    return {
+        "ok": True,
+        "signed_url": desc["signed_url"],
+        "signed_thumb_url": desc["signed_thumb_url"],
+        "signed_expires_at": desc["signed_expires_at"],
+        "item": desc,
+    }
+
+
+@hub_router.post(
+    "/data/media/{code_or_id}/links",
+    summary="Vincula mídia (ARQ-XXXX) de forma Zero-Cópia a Negócio, Ticket, Agendamento ou entidade externa",
+)
+async def hub_data_media_add_link(
+    code_or_id: str,
+    req: HubMediaLinkRequest,
+    request: Request,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    if auth.auth_kind == "workspace_key":
+        _check_workspace_key_scope(auth.scopes, write=True)
+
+    origin = _resolve_public_origin(request)
+    item = await link_hub_media_to_entity(
+        session=session,
+        workspace_id=auth.workspace_id,
+        code_or_id=code_or_id,
+        module_key=req.module_key,
+        context_group=req.context_group,
+        context_id=req.context_id,
+        context_label=req.context_label,
+        target_route=req.target_route,
+        external_ref=req.external_ref,
+        sender_name=auth.instance.name if auth.instance else "SoftForge WhatsApp API",
+        caption=req.caption,
+        person_id=req.person_id,
+        contact_phone=req.contact_phone,
+        origin=origin,
+    )
+    await session.commit()
+    return {"ok": True, "item": item}
+
+
+@hub_router.get(
+    "/data/media/{code_or_id}",
+    summary="Streaming de alta performance (HTTP Range 206, ETag SHA-256 e ?thumb=1 WebP) via apikey",
+)
+async def hub_data_media_download(
+    code_or_id: str,
+    request: Request,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    thumb: bool = Query(default=False, description="Se True (ou 1), serve a miniatura WebP quando disponível"),
 ) -> Response:
     stored = await get_workspace_file_by_code(session, auth.workspace_id, code_or_id)
-    await _assert_hub_media_access(session, stored)
+    await assert_hub_media_readable(session, stored)
+    return build_efficient_file_response(request, stored, thumb=thumb)
 
-    raw_bytes = read_bytes(stored.storage_path)
-    safe_disp = urllib.parse.quote(stored.filename)
-    return Response(
-        content=raw_bytes,
-        media_type=stored.content_type or "application/octet-stream",
-        headers={
-            "Content-Disposition": f"inline; filename*=UTF-8''{safe_disp}",
-            "X-Stored-File-Code": format_file_code(stored),
-            "Cache-Control": "private, max-age=3600",
-        },
+
+@hub_router.get(
+    "/media/s/{signed_token}",
+    summary="Streaming direto autenticado por token temporário HMAC (HTTP Range 206, ETag e miniatura)",
+)
+async def hub_signed_media_stream(
+    signed_token: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    thumb: bool | None = Query(default=None, description="Permite solicitar miniatura WebP (?thumb=1)"),
+) -> Response:
+    ws_id, file_id, token_is_thumb = verify_signed_media_token(signed_token)
+    stored = await get_stored_file(session, file_id)
+    if stored.workspace_id != ws_id:
+        raise ForbiddenException(message="Token de mídia não pertence a este workspace.")
+    await assert_hub_media_readable(session, stored)
+    want_thumb = True if token_is_thumb else bool(thumb)
+    return build_efficient_file_response(
+        request,
+        stored,
+        thumb=want_thumb,
+        cache_control="private, max-age=86400",
     )

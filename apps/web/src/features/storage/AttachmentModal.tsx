@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconArrowUpRight,
   IconBoxMultiple,
@@ -17,9 +18,12 @@ import {
   IconDownload,
   IconFileSpreadsheet,
   IconFileText,
+  IconLink,
+  IconLock,
   IconMaximize,
   IconMinimize,
   IconPhoto,
+  IconPlus,
   IconRotate2,
   IconRotateClockwise,
   IconSearch,
@@ -39,12 +43,57 @@ import {
   isSpreadsheetFile,
   isoDateToBr,
   PERSON_DOCUMENT_ROLE_OPTIONS,
+  type StorageFileModuleLinkItem,
   type StorageFilePersonLinkInput,
   type StorageSpreadsheetPreviewResponse,
   type StoredFileItem,
   toExcelColumnLabel,
   withAuthMediaUrl,
 } from "./types";
+
+const OMNICHANNEL_MODULE_PRESETS: Array<{
+  value: string;
+  label: string;
+  moduleKey: string;
+  contextGroup: string;
+  defaultRoutePrefix: string;
+}> = [
+  {
+    value: "conversa:deals",
+    label: "Negócio / Oportunidade (Pipeline)",
+    moduleKey: "conversa",
+    contextGroup: "deals",
+    defaultRoutePrefix: "/crm/funil",
+  },
+  {
+    value: "tickets:chamados",
+    label: "Ticket / Chamado",
+    moduleKey: "tickets",
+    contextGroup: "chamados",
+    defaultRoutePrefix: "/tkt/chamados",
+  },
+  {
+    value: "conversa:bookings",
+    label: "Agendamento / Reunião",
+    moduleKey: "conversa",
+    contextGroup: "bookings",
+    defaultRoutePrefix: "/crm/agenda",
+  },
+  {
+    value: "projects:entity",
+    label: "Projeto",
+    moduleKey: "projects",
+    contextGroup: "entity",
+    defaultRoutePrefix: "/proj",
+  },
+  {
+    value: "whatsapp:instances",
+    label: "Motor WhatsApp / Sistema Externo",
+    moduleKey: "whatsapp",
+    contextGroup: "instances",
+    defaultRoutePrefix: "/crm/wpp/whatsapp",
+  },
+];
 
 interface SimplePersonOption {
   id: string;
@@ -111,6 +160,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   onDeleted,
 }) => {
   const { navigate } = useRouter();
+  const { activeWorkspace } = useWorkspaces();
+  const isOwnerRole = activeWorkspace?.role === "owner";
   const isEditExisting = Boolean(initialFile);
   const isRepoMode = Boolean(repoFilePath) || repoUploadFolderPath !== null;
 
@@ -137,10 +188,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [tagsInput, setTagsInput] = useState<string>("");
   const [isPublic, setIsPublic] = useState<boolean>(false);
 
-  // Vínculos N:N com Pessoas
+  // Vínculos N:N com Pessoas e Módulos OmniChannel (Zero-Cópia)
   const [availablePersons, setAvailablePersons] = useState<SimplePersonOption[]>([]);
   const [personLinks, setPersonLinks] = useState<EditablePersonLinkRow[]>([]);
   const [selectedPersonToAdd, setSelectedPersonToAdd] = useState<string>("");
+  const [localModuleLinks, setLocalModuleLinks] = useState<StorageFileModuleLinkItem[]>([]);
+  const [localProtectedVault, setLocalProtectedVault] = useState<boolean>(false);
+  const [omniPreset, setOmniPreset] = useState<string>("conversa:deals");
+  const [omniContextId, setOmniContextId] = useState<string>("");
+  const [omniContextLabel, setOmniContextLabel] = useState<string>("");
+  const [linkingModule, setLinkingModule] = useState<boolean>(false);
 
   const [saving, setSaving] = useState<boolean>(false);
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
@@ -258,6 +315,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setDescription(initialFile.description || "");
       setTagsInput(Array.isArray(initialFile.tags) ? initialFile.tags.join(", ") : "");
       setIsPublic(Boolean(initialFile.is_public));
+      setLocalModuleLinks(initialFile.module_links || []);
+      setLocalProtectedVault(Boolean(initialFile.is_protected_vault));
+      setOmniContextId("");
+      setOmniContextLabel("");
       setPersonLinks(
         (initialFile.linked_persons || []).map((lp) => ({
           person_id: lp.person_id,
@@ -276,6 +337,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setDescription("");
       setTagsInput("");
       setIsPublic(false);
+      setLocalModuleLinks([]);
+      setLocalProtectedVault(false);
+      setOmniContextId("");
+      setOmniContextLabel("");
       setPersonLinks(
         (defaultPersonLinks || []).map((pl) => ({
           person_id: pl.person_id,
@@ -943,6 +1008,40 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setCopiedCode(true);
     setStatusMessage(`Código ${code} + Link + Caminho no Servidor copiados! Cole direto para o Agente.`);
     setTimeout(() => setCopiedCode(false), 2000);
+  };
+
+  const handleAddOmniChannelLink = async () => {
+    if (!initialFile || !workspaceId || !omniContextId.trim()) return;
+    const preset =
+      OMNICHANNEL_MODULE_PRESETS.find((p) => p.value === omniPreset) ||
+      OMNICHANNEL_MODULE_PRESETS[0];
+    setLinkingModule(true);
+    try {
+      const res = await AXIOS_INSTANCE.post<StoredFileItem>(
+        `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/module-links`,
+        {
+          module_key: preset.moduleKey,
+          context_group: preset.contextGroup,
+          context_id: omniContextId.trim(),
+          context_label: omniContextLabel.trim() || omniContextId.trim(),
+          target_route: preset.defaultRoutePrefix,
+        }
+      );
+      setLocalModuleLinks(res.data.module_links || []);
+      setLocalProtectedVault(Boolean(res.data.is_protected_vault));
+      setOmniContextId("");
+      setOmniContextLabel("");
+      setStatusMessage("Vínculo OmniChannel criado sem cópia física de bytes.");
+      onSaved?.(res.data);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      setStatusMessage(
+        apiErr.response?.data?.message ||
+          "Não foi possível registrar o vínculo OmniChannel."
+      );
+    } finally {
+      setLinkingModule(false);
+    }
   };
 
   const handleDeleteCurrent = async () => {
@@ -1685,54 +1784,109 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             ) : (
               <>
                 {isEditExisting &&
-                  initialFile?.module_links &&
-                  initialFile.module_links.length > 0 && (
-                    <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                  initialFile &&
+                  initialFile.scope !== "personal" && (
+                    <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <IconBoxMultiple className="h-3.5 w-3.5 text-primary" />
                           <span>
-                            Origens nos Módulos ({initialFile.module_links.length})
+                            Origens & Vínculos OmniChannel ({localModuleLinks.length})
                           </span>
                         </div>
                         <span className="text-[10px] text-muted-foreground">
-                          Deduplicado SHA-256
+                          Zero-cópia · SHA-256
                         </span>
                       </div>
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
-                        {initialFile.module_links.map((mlk) => (
-                          <div
-                            key={mlk.id}
-                            className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs font-semibold text-foreground truncate">
-                                {mlk.module_label} · {mlk.context_group_label}
+
+                      {localProtectedVault && (
+                        <div className="flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-800 dark:text-emerald-300">
+                          <IconLock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-emerald-600" />
+                          <span>
+                            <strong>Acervo Protegido OmniChannel:</strong> mídia preservada contra perda acidental. Expurgo físico restrito ao Owner.
+                          </span>
+                        </div>
+                      )}
+
+                      {localModuleLinks.length > 0 && (
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                          {localModuleLinks.map((mlk) => (
+                            <div
+                              key={mlk.id}
+                              className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-2.5 py-1.5"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-foreground truncate">
+                                  {mlk.module_label} · {mlk.context_group_label}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground truncate">
+                                  {mlk.context_label || mlk.context_id || "Geral"}
+                                  {mlk.sender_name ? ` · por ${mlk.sender_name}` : ""}
+                                </div>
                               </div>
-                              <div className="text-[11px] text-muted-foreground truncate">
-                                {mlk.context_label || mlk.context_id || "Geral"}
-                                {mlk.sender_name ? ` · por ${mlk.sender_name}` : ""}
-                              </div>
+                              {mlk.target_route && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 px-2 text-[11px] gap-1 shrink-0"
+                                  onClick={() => {
+                                    onClose();
+                                    navigate(mlk.target_route!);
+                                  }}
+                                >
+                                  <IconArrowUpRight className="h-3.5 w-3.5" />
+                                  {mlk.module_key === "conversa"
+                                    ? "Abrir na Conversa"
+                                    : "Abrir"}
+                                </Button>
+                              )}
                             </div>
-                            {mlk.target_route && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="h-7 px-2 text-[11px] gap-1 shrink-0"
-                                onClick={() => {
-                                  onClose();
-                                  navigate(mlk.target_route!);
-                                }}
-                              >
-                                <IconArrowUpRight className="h-3.5 w-3.5" />
-                                {mlk.module_key === "conversa"
-                                  ? "Abrir na Conversa"
-                                  : "Abrir"}
-                              </Button>
-                            )}
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="pt-2 border-t border-border/60 space-y-1.5">
+                        <div className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                          <IconLink className="h-3 w-3 text-primary" />
+                          <span>Vincular este ARQ sem copiar bytes</span>
+                        </div>
+                        <SearchableSelect
+                          value={omniPreset}
+                          onChange={(v) => setOmniPreset(v || "conversa:deals")}
+                          options={OMNICHANNEL_MODULE_PRESETS.map((p) => ({
+                            value: p.value,
+                            label: p.label,
+                          }))}
+                          placeholder="Módulo de destino..."
+                        />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <Input
+                            value={omniContextId}
+                            onChange={(e) => setOmniContextId(e.target.value)}
+                            placeholder="Código/ID (ex: NEG-42, TKT-104)"
+                            className="h-7 text-[11px]"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <Input
+                              value={omniContextLabel}
+                              onChange={(e) => setOmniContextLabel(e.target.value)}
+                              placeholder="Rótulo opcional"
+                              className="h-7 text-[11px] flex-1"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={linkingModule || !omniContextId.trim()}
+                              onClick={handleAddOmniChannelLink}
+                              className="h-7 px-2.5 text-[11px] shrink-0 gap-1"
+                            >
+                              <IconPlus className="h-3 w-3" />
+                              Vincular
+                            </Button>
                           </div>
-                        ))}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -1909,11 +2063,21 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  disabled={localProtectedVault && !isOwnerRole}
                   onClick={handleDeleteCurrent}
-                  className="h-8 text-xs text-destructive hover:bg-destructive/10 gap-1.5"
+                  title={
+                    localProtectedVault && !isOwnerRole
+                      ? "Arquivo protegido pelo Acervo OmniChannel — somente o Owner pode expurgar fisicamente"
+                      : "Excluir arquivo"
+                  }
+                  className="h-8 text-xs text-destructive hover:bg-destructive/10 gap-1.5 disabled:opacity-50"
                 >
-                  <IconTrash className="h-3.5 w-3.5" />
-                  Excluir
+                  {localProtectedVault && !isOwnerRole ? (
+                    <IconLock className="h-3.5 w-3.5" />
+                  ) : (
+                    <IconTrash className="h-3.5 w-3.5" />
+                  )}
+                  {localProtectedVault && !isOwnerRole ? "Protegido" : "Excluir"}
                 </Button>
               </div>
             )}

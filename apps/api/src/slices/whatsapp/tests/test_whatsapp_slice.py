@@ -2082,6 +2082,411 @@ async def test_get_whatsapp_avatar_full_query_forwarding(
     ]
 
 
+@pytest.mark.asyncio
+async def test_adr0010_three_objectives_media_repository_rescue_and_protected_vault(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida ADR-0010:
+    1. 3 Objetivos por instância (Acervo sempre ativo mesmo com enable_conversa=False; controle enable_external_api e enable_agentic).
+    2. Repositório Único de Mídias na API (/api/wa/data/media): pre-flight SHA-256, upload deduplicado, Range 206, ETag 304, ?thumb=1 e URL assinada HMAC.
+    3. Vínculo OmniChannel Zero-Cópia (Negócios, Tickets e entidades externas sem copiar bytes).
+    4. Resgate assíncrono de vídeo > 15 MB (raw_media_info -> ARQ-XXXX) e Trava de Acervo Protegido contra operadores comuns.
+    """
+    import base64
+    import hashlib
+    import struct
+    import zlib
+
+    from src.config import settings
+    from src.core.database import get_db
+    from src.main import app
+    from src.slices.whatsapp.service import rescue_pending_whatsapp_media_by_id
+
+    isolated_uploads = tmp_path / "isolated_uploads_adr10"
+    isolated_wa_media = tmp_path / "isolated_wa_media_adr10"
+    isolated_uploads.mkdir(parents=True, exist_ok=True)
+    isolated_wa_media.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated_uploads))
+    monkeypatch.setenv("WHATSAPP_MEDIA_LOCAL_DIR", str(isolated_wa_media))
+
+    def _make_png(rgb: tuple[int, int, int] = (20, 140, 90)) -> bytes:
+        w, h = 16, 16
+        raw_rows = b"".join(bytes([0] + list(rgb) * w) for _ in range(h))
+
+        def _chunk(ctype: bytes, cdata: bytes) -> bytes:
+            crc = zlib.crc32(ctype + cdata) & 0xFFFFFFFF
+            return struct.pack(">I", len(cdata)) + ctype + cdata + struct.pack(">I", crc)
+
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw_rows)) + _chunk(b"IEND", b"")
+
+    owner_email = f"adr10_owner_{uuid.uuid4().hex[:6]}@softforge.com"
+    member_email = f"adr10_member_{uuid.uuid4().hex[:6]}@softforge.com"
+    for em, fn in ((owner_email, "Owner ADR10"), (member_email, "Member ADR10")):
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": em, "password": "Password123!", "full_name": fn},
+        )
+
+    owner_tok = (
+        await client.post("/api/v1/auth/login", json={"email": owner_email, "password": "Password123!"})
+    ).json()["access_token"]
+    member_tok = (
+        await client.post("/api/v1/auth/login", json={"email": member_email, "password": "Password123!"})
+    ).json()["access_token"]
+    owner_headers = {"Authorization": f"Bearer {owner_tok}"}
+    member_headers = {"Authorization": f"Bearer {member_tok}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "OmniChannel Org", "slug": f"omnichannel-{uuid.uuid4().hex[:6]}"},
+        headers=owner_headers,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    # Convida e aceita membro comum (MEMBER) para validar Trava de Acervo Protegido
+    inv_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/invites",
+        json={"email": member_email, "role": "member"},
+        headers=owner_headers,
+    )
+    assert inv_resp.status_code == 201
+    acc_resp = await client.post(
+        "/api/v1/workspaces/invites/accept",
+        json={"token": inv_resp.json()["token"]},
+        headers=member_headers,
+    )
+    assert acc_resp.status_code == 200
+
+    # 1. Cria instância dedicada a Acervo & API (enable_conversa=False, enable_external_api=False inicialmente)
+    inst_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={
+            "name": "Coletor Campo RDO",
+            "phone_number": "559985383744",
+            "enable_conversa": False,
+            "enable_external_api": False,
+            "enable_agentic": True,
+        },
+        headers=owner_headers,
+    )
+    assert inst_create.status_code == 201
+    inst_data = inst_create.json()
+    inst_id = inst_data["id"]
+    inst_apikey = inst_data["api_key"]
+    assert inst_data["enable_storage_vault"] is True
+    assert inst_data["enable_conversa"] is False
+    assert inst_data["enable_external_api"] is False
+    assert inst_data["enable_agentic"] is True
+
+    # Enquanto enable_external_api=False, consumo externo com apikey da instância é bloqueado (403)
+    blocked_hub = await client.get("/api/wa/instance/status", headers={"apikey": inst_apikey})
+    assert blocked_hub.status_code == 403
+
+    # Mensagem de foto chega na instância com enable_conversa=False -> salva no Motor + Arquivos (ARQ-XXXX),
+    # mas NÃO abre thread na Caixa de Entrada do Conversa!
+    png_bytes = _make_png((30, 160, 210))
+    inst_media_dir = isolated_wa_media / inst_id
+    inst_media_dir.mkdir(parents=True, exist_ok=True)
+    (inst_media_dir / "CAMPO_01.png").write_bytes(png_bytes)
+
+    wh_in = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "MSG_VAULT_ONLY_1",
+                "from_phone": "559991112233",
+                "contact_name": "Fiscal de Campo",
+                "is_from_me": False,
+                "content": "Foto do poste instalado",
+                "caption": "Foto do poste instalado",
+                "media_type": "image",
+                "media_url": f"http://localhost:8085/media/{inst_id}/CAMPO_01.png",
+                "media_filename": "poste_instalado.png",
+                "media_mimetype": "image/png",
+            },
+        },
+    )
+    assert wh_in.status_code == 200
+
+    threads_check = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads",
+        headers=owner_headers,
+    )
+    assert threads_check.status_code == 200
+    assert threads_check.json() == []
+
+    # Habilita API Externa via PATCH
+    patch_inst = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{inst_id}",
+        json={"enable_external_api": True},
+        headers=owner_headers,
+    )
+    assert patch_inst.status_code == 200
+    assert patch_inst.json()["enable_external_api"] is True
+
+    # 2. Repositório Único de Mídias na API (/api/wa/data/media)
+    hub_headers = {"apikey": inst_apikey}
+    png_sha = hashlib.sha256(png_bytes).hexdigest()
+
+    sha_lookup = await client.get(f"/api/wa/data/media/by-sha256/{png_sha}", headers=hub_headers)
+    assert sha_lookup.status_code == 200
+    assert sha_lookup.json()["exists"] is True
+    arq_code = sha_lookup.json()["item"]["stored_file_code"]
+    arq_id = sha_lookup.json()["item"]["stored_file_id"]
+    signed_url = sha_lookup.json()["item"]["signed_url"]
+    assert arq_code.startswith("ARQ-")
+    assert "/api/wa/media/s/" in signed_url
+
+    # Re-upload do mesmo binário via POST /api/wa/data/media reutiliza o mesmo ARQ-XXXX (deduplicated=True)
+    reingest = await client.post(
+        "/api/wa/data/media",
+        json={
+            "media_data": base64.b64encode(png_bytes).decode("ascii"),
+            "filename": "copia_poste.png",
+            "mimetype": "image/png",
+        },
+        headers=hub_headers,
+    )
+    assert reingest.status_code == 200
+    assert reingest.json()["deduplicated"] is True
+    assert reingest.json()["item"]["stored_file_code"] == arq_code
+
+    # Streaming HTTP Range (206 Partial Content), ETag (304 Not Modified) e Miniatura WebP (?thumb=1)
+    range_resp = await client.get(
+        f"/api/wa/data/media/{arq_code}",
+        headers={**hub_headers, "Range": "bytes=0-7"},
+    )
+    assert range_resp.status_code == 206
+    assert range_resp.content == png_bytes[:8]
+    assert range_resp.headers["content-range"] == f"bytes 0-7/{len(png_bytes)}"
+
+    etag_val = range_resp.headers["etag"]
+    not_mod_resp = await client.get(
+        f"/api/wa/data/media/{arq_code}",
+        headers={**hub_headers, "If-None-Match": etag_val},
+    )
+    assert not_mod_resp.status_code == 304
+
+    thumb_resp = await client.get(
+        f"/api/wa/data/media/{arq_code}?thumb=1",
+        headers=hub_headers,
+    )
+    assert thumb_resp.status_code == 200
+    assert "image/webp" in thumb_resp.headers["content-type"]
+
+    # Streaming público via URL temporária assinada HMAC (sem enviar header apikey!)
+    signed_path = "/" + signed_url.split("://", 1)[-1].split("/", 1)[-1]
+    signed_stream = await client.get(signed_path, headers={"Range": "bytes=0-15"})
+    assert signed_stream.status_code == 206
+    assert signed_stream.content == png_bytes[:16]
+
+    bad_signed = await client.get(f"{signed_path}adulterado")
+    assert bad_signed.status_code == 401
+
+    # 3. Vínculo OmniChannel Zero-Cópia (Tickets + Negócios) via API e via UI
+    link_api = await client.post(
+        f"/api/wa/data/media/{arq_code}/links",
+        json={
+            "module_key": "tickets",
+            "context_group": "chamados",
+            "context_id": "TKT-901",
+            "context_label": "Chamado Rompimento Fibra #901",
+            "target_route": "/tkt/chamados",
+        },
+        headers=hub_headers,
+    )
+    assert link_api.status_code == 200
+
+    link_ui = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{arq_id}/module-links",
+        json={
+            "module_key": "conversa",
+            "context_group": "deals",
+            "context_id": "NEG-55",
+            "context_label": "Expansão Rede Sul",
+            "target_route": "/crm/negocios",
+        },
+        headers=owner_headers,
+    )
+    assert link_ui.status_code == 201
+    assert link_ui.json()["is_protected_vault"] is True
+    linked_groups = {lk["context_group"] for lk in link_ui.json()["module_links"]}
+    assert {"direct", "chamados", "deals"} <= linked_groups
+
+    cat_tickets = await client.get(
+        "/api/wa/data/media?module=tickets&context_id=TKT-901",
+        headers=hub_headers,
+    )
+    assert cat_tickets.status_code == 200
+    assert cat_tickets.json()["total"] == 1
+    assert cat_tickets.json()["items"][0]["stored_file_code"] == arq_code
+
+    # 4. Trava de Acervo Protegido: operador MEMBER recebe 403 ao tentar apagar fisicamente
+    member_del = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{arq_id}",
+        headers=member_headers,
+    )
+    assert member_del.status_code == 403
+
+    # Esvaziar Lixeira sem force_purge_vault preserva e restaura arquivos do Acervo Protegido
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/batch",
+        json={"action": "trash", "file_ids": [arq_id], "folder_ids": []},
+        headers=owner_headers,
+    )
+    empty_safe = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/trash/empty",
+        headers=owner_headers,
+    )
+    assert empty_safe.status_code == 200
+    assert empty_safe.json()["affected_files"] == 0
+    still_alive = await client.get(f"/api/wa/data/media/{arq_code}", headers=hub_headers)
+    assert still_alive.status_code == 200
+
+    # 5. Resgate assíncrono em segundo plano de vídeo grande (> 15 MB) com raw_media_info no HistorySync
+    hist_big_vid = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": inst_id,
+                "sync_type": "FULL",
+                "conversations": [
+                    {
+                        "phone": "559998887766",
+                        "contact_name": "Cliente Vídeo Pesado",
+                        "messages": [
+                            {
+                                "message_id": "BIG_VID_HIST_01",
+                                "is_from_me": False,
+                                "content": "Vídeo vistoria completa",
+                                "media_type": "video",
+                                "media_filename": "vistoria_obra.mp4",
+                                "media_mimetype": "video/mp4",
+                                "media_size_bytes": 20971520,
+                                "timestamp": "2026-11-10T14:00:00Z",
+                                "raw_media_info": {
+                                    "direct_path": "/v/t62.7161-24/vistoria.enc",
+                                    "media_key": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+                                    "file_length": 20971520,
+                                    "mimetype": "video/mp4",
+                                    "filename": "vistoria_obra.mp4",
+                                },
+                            }
+                        ],
+                    }
+                ],
+                "groups": [],
+            },
+        },
+    )
+    assert hist_big_vid.status_code == 200
+    assert hist_big_vid.json()["queued_media_rescues"] == 1
+
+    msgs_before = await client.get(
+        "/api/wa/data/messages?phone=559998887766",
+        headers=hub_headers,
+    )
+    assert msgs_before.status_code == 200
+    pending_msg = msgs_before.json()["items"][0]
+    assert pending_msg["media_pending_rescue"] is True
+    assert pending_msg["stored_file_code"] is None
+
+    fake_mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"V" * 256
+
+    class _FakeGatewayResp:
+        status_code = 200
+
+        def json(self) -> dict[str, str]:
+            return {
+                "data_base64": base64.b64encode(fake_mp4_bytes).decode("ascii"),
+                "mimetype": "video/mp4",
+            }
+
+    async def _fake_gw_post(self: object, url: str, **kwargs: object) -> _FakeGatewayResp:
+        assert "/download-media" in url
+        return _FakeGatewayResp()
+
+    import httpx
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_gw_post)
+
+    override_db = app.dependency_overrides[get_db]
+    agen = override_db()
+    db_sess = await agen.__anext__()
+    try:
+        rescue_res = await rescue_pending_whatsapp_media_by_id(
+            db_sess, uuid.UUID(pending_msg["id"])
+        )
+    finally:
+        try:
+            await agen.__anext__()
+        except StopAsyncIteration:
+            pass
+
+    assert rescue_res["status"] == "rescued"
+    assert rescue_res["stored_file_code"].startswith("ARQ-")
+
+    msgs_after = await client.get(
+        "/api/wa/data/messages?phone=559998887766",
+        headers=hub_headers,
+    )
+    rescued_item = msgs_after.json()["items"][0]
+    assert rescued_item["media_pending_rescue"] is False
+    assert rescued_item["stored_file_code"] == rescue_res["stored_file_code"]
+    assert rescued_item["signed_url"] is not None
+
+    # 8. Hardening pós-revisão: SQL NULL real no sweep, bloqueio non-ASCII / thumb-escalation e PUT /content
+    from src.slices.whatsapp.service import sweep_pending_whatsapp_media
+
+    agen2 = override_db()
+    db_sess2 = await agen2.__anext__()
+    try:
+        sweep_res = await sweep_pending_whatsapp_media(db_sess2)
+        assert sweep_res["scanned"] == 0
+    finally:
+        try:
+            await agen2.__anext__()
+        except StopAsyncIteration:
+            pass
+
+    non_ascii_tok = await client.get("/api/wa/media/s/abcç.defä")
+    assert non_ascii_tok.status_code == 401
+
+    sign_thumb_resp = await client.post(
+        f"/api/wa/data/media/{arq_code}/sign",
+        json={"ttl_seconds": 600, "thumb": True},
+        headers=hub_headers,
+    )
+    assert sign_thumb_resp.status_code == 200
+    thumb_only_path = (
+        sign_thumb_resp.json().get("signed_thumb_url")
+        or sign_thumb_resp.json()["signed_url"]
+    )
+    if thumb_only_path.startswith("http"):
+        from urllib.parse import urlparse
+
+        thumb_only_path = urlparse(thumb_only_path).path
+    escalate_attempt = await client.get(f"{thumb_only_path}?thumb=0")
+    assert escalate_attempt.status_code == 200
+    assert escalate_attempt.headers["content-type"].startswith("image/webp")
+
+    # Operador comum (MEMBER) também é bloqueado de sobrescrever bytes via PUT /content em arquivo protegido
+    overwrite_attempt = await client.put(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{arq_id}/content",
+        files={"file": ("hacked.png", _make_png((255, 0, 0)), "image/png")},
+        headers=member_headers,
+    )
+    assert overwrite_attempt.status_code == 403
+
+
+
 
 
 

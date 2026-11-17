@@ -1,6 +1,6 @@
-# Vertical Slice: Native WhatsApp API Hub (`whatsmeow` Gateway — `ADR-0009`)
+# Vertical Slice: OmniChannel WhatsApp Engine & Single Media Repository (`ADR-0009` / `ADR-0010`)
 
-SoftForge's **WhatsApp API Hub** pairs a static **Go** engine ([whatsmeow](https://github.com/tulir/whatsmeow)) backed by **PostgreSQL** (`whatsmeow` schema) with an asynchronous **Multi-Webhook Fan-Out** dispatcher (`Arq`) and a Dual HTTP surface (`/api/wa/*` and `/api/v1/wa/*`). External systems, forks, and automations connect to a single central WhatsApp hub using per-instance `apikey` credentials without running duplicate WhatsApp gateways.
+SoftForge's **WhatsApp API Hub** (`/crm/wpp/whatsapp` under **Canais** in the `Conversa` App, transparently redirecting `/canais/*` and `/crm/canais/*`) pairs a static **Go** engine ([whatsmeow](https://github.com/tulir/whatsmeow)) backed by **PostgreSQL** (`whatsmeow` schema) with **3 combinable objectives per instance**, an asynchronous **Multi-Webhook Fan-Out** dispatcher (`Arq`), and **`Arquivos` (`ARQ-XXXX`) as the Single Media Repository on the API** (`SHA-256` zero-copy deduplication, `HTTP Range 206`, `ETag 304`, `?thumb=1` WebP, HMAC signed URLs, `> 15 MB` worker rescue, and Protected Vault Lock).
 
 ---
 
@@ -10,7 +10,7 @@ SoftForge's **WhatsApp API Hub** pairs a static **Go** engine ([whatsmeow](https
 flowchart LR
     subgraph Consumers["Connected Systems"]
         UI["/crm/wpp Dashboard"]
-        ExtA["Conversa / Drop-in Client"]
+        ExtA["Conversa / OmniChannel Modules"]
         ExtB["RDO / Derived Apps / Bots"]
     end
 
@@ -82,4 +82,10 @@ flowchart LR
 | `POST` | `/api/wa/message/downloadmedia` | Drop-in | Decrypts E2E media to base64 and archives as `ARQ-XXXX` |
 | `GET` | `/api/wa/data/chats` | Data REST | Paginated 1:1 & group conversations |
 | `GET` | `/api/wa/data/messages` | Data REST | Paginated messages enriched with `stored_file_code` (`ARQ-XXXX`) |
-| `GET` | `/api/wa/data/media/{code_or_id}` | Data REST | Streams `ARQ-XXXX` binary media via `apikey` |
+| `GET` | `/api/wa/data/media` | Media Vault | Paginated catalog of the Single Media Repository |
+| `GET` | `/api/wa/data/media/by-sha256/{sha256}` | Media Vault | `O(1)` pre-flight deduplication lookup |
+| `POST` | `/api/wa/data/media` | Media Vault | Deduplicated multipart/JSON upload returning `ARQ-XXXX` |
+| `GET` | `/api/wa/data/media/{code_or_id}` | Media Vault | High-performance streaming (`HTTP Range 206`, `ETag 304`, `?thumb=1` WebP) |
+| `POST` | `/api/wa/data/media/{code_or_id}/sign` | Media Vault | Generates short-lived `HMAC-SHA256` signed media URLs |
+| `GET` | `/api/wa/media/s/{signed_token}` | Media Vault | Public temporary streaming verified by HMAC signature |
+| `POST` | `/api/wa/data/media/{code_or_id}/links` | Media Vault | Zero-copy OmniChannel link to Deals, Tickets, Bookings, or external records |

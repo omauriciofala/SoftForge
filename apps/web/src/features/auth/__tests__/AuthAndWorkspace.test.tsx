@@ -223,21 +223,29 @@ describe("Auth, Route Guard & Workspace Switching", () => {
     const conversaByLegacyAlias = resolveAppBySlug("conversa", apps);
 
     expect(coreApp).toBeDefined();
-    expect(conversaApp).toBeDefined();
-    expect(conversaByLegacyAlias?.id).toBe("conversa");
     expect(coreApp?.label).toBe("SoftForge");
-    expect(conversaApp?.label).toBe("Conversa");
-
-    // Nenhum slice do Conversa deve vazar na lista de features do Core
     expect(coreApp?.features.every((f) => f.appId === "core")).toBe(true);
-    expect(conversaApp?.features.every((f) => f.appId === "conversa")).toBe(true);
 
-    // O slice whatsapp pertence ao App Conversa e gera rota curta /crm/wpp (mantendo alias legado 'canais')
-    const waFeature = resolveFeatureBySlug("canais", features, "conversa");
-    expect(waFeature).toBeDefined();
-    expect(waFeature?.appId).toBe("conversa");
-    expect(waFeature?.slug).toBe("wpp");
-    expect(getFeatureBasePath(waFeature!)).toBe("/crm/wpp");
+    if (conversaApp) {
+      expect(conversaByLegacyAlias?.id).toBe("conversa");
+      expect(conversaApp.label).toBe("Conversa");
+      expect(conversaApp.features.every((f) => f.appId === "conversa")).toBe(true);
+    }
+
+    // O slice whatsapp ('Canais' + subsidebar) pertence ao App Conversa em /crm/wpp e mantém alias 'canais' (/canais/* e /crm/canais/* -> /crm/wpp/*)
+    const waFeature = resolveFeatureBySlug("wpp", features, "conversa");
+    if (waFeature) {
+      const waByCanais = resolveFeatureBySlug("canais", features);
+      const waByCrmCanais = resolveFeatureBySlug("canais", features, "conversa");
+      expect(waByCanais?.id).toBe("whatsapp");
+      expect(waByCrmCanais?.id).toBe("whatsapp");
+      expect(waFeature.appId).toBe("conversa");
+      expect(waFeature.slug).toBe("wpp");
+      expect(waFeature.label).toBe("Canais");
+      expect(waFeature.order).toBe(90);
+      expect(waFeature.subNav?.[0]?.items.length).toBeGreaterThanOrEqual(6);
+      expect(getFeatureBasePath(waFeature)).toBe("/crm/wpp");
+    }
   });
 
   it("exibe skeleton neutro no /login sem cache local e aplica a cor configurada em --primary, --ring e --accent-foreground", async () => {

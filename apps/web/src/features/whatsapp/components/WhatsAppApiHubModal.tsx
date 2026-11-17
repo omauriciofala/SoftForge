@@ -3,6 +3,7 @@ import {
   IconCheck,
   IconCode,
   IconCopy,
+  IconDatabase,
   IconEye,
   IconEyeOff,
   IconHistory,
@@ -76,12 +77,13 @@ export const WhatsAppApiHubModal: React.FC<WhatsAppApiHubModalProps> = ({
   const baseUrl =
     typeof window !== "undefined" ? `${window.location.origin}/api/wa` : "/api/wa";
 
+  const instanceId = instance?.id;
   const loadWebhooks = useCallback(async () => {
-    if (!instance) return;
+    if (!instanceId) return;
     setLoadingWebhooks(true);
     try {
       const res = await AXIOS_INSTANCE.get<WhatsAppInstanceWebhook[]>(
-        `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instance.id}/webhooks`
+        `/api/v1/workspaces/${workspaceId}/whatsapp/instances/${instanceId}/webhooks`
       );
       setWebhooks(res.data);
     } catch (err) {
@@ -89,12 +91,15 @@ export const WhatsAppApiHubModal: React.FC<WhatsAppApiHubModalProps> = ({
     } finally {
       setLoadingWebhooks(false);
     }
-  }, [workspaceId, instance]);
+  }, [workspaceId, instanceId]);
+
+  const instanceApiKey = instance?.api_key || "";
+  const instanceApiKeyPrefix = instance?.api_key_prefix || "";
 
   useEffect(() => {
-    if (open && instance) {
-      setCurrentKey(instance.api_key || "");
-      setCurrentPrefix(instance.api_key_prefix || "");
+    if (open && instanceId) {
+      setCurrentKey(instanceApiKey);
+      setCurrentPrefix(instanceApiKeyPrefix);
       setRevealKey(false);
       setFeedback(null);
       setErrorMsg(null);
@@ -102,7 +107,7 @@ export const WhatsAppApiHubModal: React.FC<WhatsAppApiHubModalProps> = ({
       setDeliveries([]);
       loadWebhooks();
     }
-  }, [open, instance, loadWebhooks]);
+  }, [open, instanceId, instanceApiKey, instanceApiKeyPrefix, loadWebhooks]);
 
   if (!instance) return null;
 
@@ -287,8 +292,14 @@ curl -s -X POST "${baseUrl}/send/text" \\
   -H "Content-Type: application/json" \\
   -d '{"number":"5511999998888","text":"Olá via SoftForge WhatsApp Hub!"}'
 
-curl -s "${baseUrl}/data/messages?limit=20" \\
-  -H "apikey: ${keyToken}"`;
+# Repositório Único de Mídias (deduplicação SHA-256 + streaming Range + vínculo Zero-Cópia)
+curl -s "${baseUrl}/data/media?limit=20&media_type=image" \\
+  -H "apikey: ${keyToken}"
+
+curl -s -X POST "${baseUrl}/data/media/ARQ-0001/links" \\
+  -H "apikey: ${keyToken}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"module_key":"tickets","context_group":"chamados","context_id":"TKT-104","context_label":"Chamado #104"}'`;
   const curlSnippet = buildCurlSnippet(snippetDisplayKey);
   const copyableCurlSnippet = buildCurlSnippet(currentKey || "<SUA_APIKEY>");
 
@@ -627,7 +638,34 @@ curl -s "${baseUrl}/data/messages?limit=20" \\
           )}
         </section>
 
-        {/* 3. Snippets Rápidos */}
+        {/* 3. Repositório Único de Mídias na API (ADR-0010) */}
+        <section className="rounded-lg border border-border bg-muted/20 p-4 space-y-2.5">
+          <div>
+            <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+              <IconDatabase size={16} className="text-emerald-600" />
+              Repositório Único de Mídias na API (Arquivos · ARQ-XXXX)
+            </h4>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Toda mídia desta instância é deduplicada por SHA-256 em Arquivos, servida com HTTP Range (206), ETag (304), miniatura WebP (?thumb=1) e URL assinada temporária nos webhooks (softforge.media.signed_url) para economia de disco nos clientes externos.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] font-mono">
+            <div className="rounded border border-border bg-background px-2.5 py-1.5 text-foreground">
+              GET /api/wa/data/media/by-sha256/&#123;sha256&#125;
+            </div>
+            <div className="rounded border border-border bg-background px-2.5 py-1.5 text-foreground">
+              POST /api/wa/data/media (multipart | base64)
+            </div>
+            <div className="rounded border border-border bg-background px-2.5 py-1.5 text-foreground">
+              GET /api/wa/data/media/&#123;ARQ-XXXX&#125;?thumb=1
+            </div>
+            <div className="rounded border border-border bg-background px-2.5 py-1.5 text-foreground">
+              POST /api/wa/data/media/&#123;ARQ-XXXX&#125;/links
+            </div>
+          </div>
+        </section>
+
+        {/* 4. Snippets Rápidos */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
