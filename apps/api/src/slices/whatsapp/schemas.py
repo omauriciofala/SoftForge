@@ -1,8 +1,26 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+DEFAULT_REJECT_CALLS_MESSAGE = (
+    "Olá! Este canal não recebe chamadas de voz ou vídeo. Por favor, envie uma mensagem de texto ou áudio."
+)
+
+
+class WhatsAppInstanceSettings(BaseModel):
+    """Preferências de comportamento da conexão WhatsApp (leitura, celular, chamadas, status e presença)."""
+
+    read_receipt_mode: Literal["on_view", "auto_delay", "on_reply_or_close", "never_on_phone"] = "on_view"
+    view_read_delay_seconds: int = Field(default=3, ge=0, le=120)
+    auto_read_delay_seconds: int = Field(default=5, ge=0, le=3600)
+    reject_calls: bool = False
+    reject_calls_message: str = Field(default=DEFAULT_REJECT_CALLS_MESSAGE, max_length=500)
+    auto_view_status: bool = False
+    always_online: bool = False
+    sync_phone_read: bool = True
+    ignore_groups: bool = False
 
 
 class WhatsAppInstanceCreate(BaseModel):
@@ -20,6 +38,7 @@ class WhatsAppInstanceCreate(BaseModel):
         default=False,
         description="Objetivo 3 (reservado para o futuro): habilitar Canal Agêntico via WhatsApp",
     )
+    settings: WhatsAppInstanceSettings | None = None
 
 
 class WhatsAppInstanceUpdate(BaseModel):
@@ -28,6 +47,7 @@ class WhatsAppInstanceUpdate(BaseModel):
     enable_conversa: bool | None = None
     enable_external_api: bool | None = None
     enable_agentic: bool | None = None
+    settings: WhatsAppInstanceSettings | None = None
 
 
 class WhatsAppInstanceResponse(BaseModel):
@@ -50,6 +70,7 @@ class WhatsAppInstanceResponse(BaseModel):
     enable_conversa: bool = True
     enable_external_api: bool = True
     enable_agentic: bool = False
+    settings: WhatsAppInstanceSettings = Field(default_factory=WhatsAppInstanceSettings)
     is_active: bool
     created_at: datetime
     updated_at: datetime

@@ -23,6 +23,10 @@ import {
   ActionMenuSeparator,
 } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
+import {
+  ChatMediaLightbox,
+  type GalleryMediaItem,
+} from "@/components/ui/chat-gallery-modal";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters } from "@/components/ui/listing-filters";
@@ -36,6 +40,7 @@ import {
   type ApiHubModalTab,
   WhatsAppApiHubModal,
 } from "./components/WhatsAppApiHubModal";
+import { WhatsAppInstanceSettingsModal } from "./components/WhatsAppInstanceSettingsModal";
 import {
   WhatsAppCreateInstanceModal,
   WhatsAppInstanceRow,
@@ -113,6 +118,9 @@ export const WhatsAppView: React.FC = () => {
   const [overviewFilter, setOverviewFilter] = useState<string>("all");
 
   const [connectingInstance, setConnectingInstance] = useState<WhatsAppInstance | null>(null);
+  const [settingsInstance, setSettingsInstance] = useState<WhatsAppInstance | null>(null);
+  const [avatarLightboxItems, setAvatarLightboxItems] = useState<GalleryMediaItem[]>([]);
+  const [avatarLightboxIndex, setAvatarLightboxIndex] = useState<number | null>(null);
   const [apiHubInstanceId, setApiHubInstanceId] = useState<string | null>(null);
   const [apiHubInitialTab, setApiHubInitialTab] = useState<ApiHubModalTab>("credentials");
 
@@ -249,6 +257,25 @@ export const WhatsAppView: React.FC = () => {
     setApiHubInitialTab(tab);
     setApiHubInstanceId(inst.id);
   };
+
+  const handlePreviewAvatar = useCallback(
+    (inst: WhatsAppInstance, src: string, _fallbackSrc?: string | null) => {
+      setAvatarLightboxItems([
+        {
+          index: 0,
+          messageId: `wa-overview-avatar-${inst.id}`,
+          kind: "image",
+          url: src,
+          fileName: `avatar-${inst.phone_number || inst.name}.jpg`,
+          caption: inst.name,
+          senderName: inst.phone_number ? `+${inst.phone_number}` : "WhatsApp QR",
+          createdAt: inst.updated_at || inst.created_at || new Date().toISOString(),
+        },
+      ]);
+      setAvatarLightboxIndex(0);
+    },
+    []
+  );
 
   const handleCopyWebhookUrl = () => {
     const url = `${window.location.origin}/api/v1/webhooks/meta`;
@@ -892,6 +919,8 @@ export const WhatsAppView: React.FC = () => {
                         updatingObjKey={updatingObjKey}
                         onToggleObjective={handleToggleWaObjective}
                         onOpenApiHub={handleOpenApiHub}
+                        onOpenSettings={(target) => setSettingsInstance(target)}
+                        onPreviewAvatar={handlePreviewAvatar}
                         onConnect={(target) => setConnectingInstance(target)}
                         onOpenChat={handleOpenChat}
                         onNavigateArq={() => navigate("/arq/modulos")}
@@ -1835,6 +1864,26 @@ export const WhatsAppView: React.FC = () => {
         onClose={() => setApiHubInstanceId(null)}
         onUpdated={fetchInstances}
       />
+
+      <WhatsAppInstanceSettingsModal
+        open={Boolean(settingsInstance)}
+        workspaceId={activeWorkspace.id}
+        instance={settingsInstance}
+        onClose={() => setSettingsInstance(null)}
+        onSaved={() => fetchInstances()}
+      />
+
+      {avatarLightboxIndex !== null && avatarLightboxItems.length > 0 ? (
+        <ChatMediaLightbox
+          items={avatarLightboxItems}
+          activeIndex={avatarLightboxIndex}
+          onChangeIndex={(next) => setAvatarLightboxIndex(next)}
+          onClose={() => {
+            setAvatarLightboxIndex(null);
+            setAvatarLightboxItems([]);
+          }}
+        />
+      ) : null}
     </div>
   );
 };

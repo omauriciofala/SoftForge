@@ -1326,3 +1326,205 @@ async def test_encerrar_conversa_marca_todas_mensagens_e_threads_do_contato_como
         ).scalars().all()
         assert all(m.status == "delivered" for m in beta_msgs)
 
+
+@pytest.mark.asyncio
+async def test_lightbox_legenda_metadados_sincronizam_stored_file_e_api_wa_para_rdo(
+    client: AsyncClient,
+) -> None:
+    """
+    Valida Tarefa #148:
+    - Edição de legenda e `metadata_json` via `PATCH .../conversa/threads/{tid}/messages/{mid}`
+      e `PATCH .../conversa/groups/{gid}/messages/{mid}` atualiza:
+      1) `ConversaThreadMessage.body` / `ConversaWhatsAppGroupMessage.body`;
+      2) `StoredFile.description`, `StoredFile.metadata_json` e `StorageFileModuleLink.caption`;
+      3) `WhatsAppMessage.caption`, `WhatsAppMessage.content` e `WhatsAppMessage.updated_at`;
+    - `GET /api/wa/data/messages?since=...` retorna registros atualizados recentemente com
+      `caption` canônica resolvida (inclusive quando originalmente estava apenas em `content`);
+    - `GET /api/wa/data/media` expõe `caption`, `description` e `metadata` no topo de `ARQ-XXXX`.
+    """
+    import base64
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select, update
+
+    import src.core.database as core_db
+    from src.slices.conversa.models import ConversaWhatsAppGroupMessage
+    from src.slices.whatsapp.models import WhatsAppMessage
+
+    workspace_id, headers = await _setup_workspace(client, "lightbox-cap")
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        json={"name": "Instancia Obra", "phone_number": "559985383744"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    inst_data = inst_resp.json()
+    instance_id = inst_data["id"]
+
+    # Criar API Key de Workspace (`sf_live_...`) com escopo de leitura/escrita WhatsApp para `/api/wa/*`
+    ak_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/api-keys",
+        json={"name": "RDO Sync Key", "scopes": ["whatsapp:read", "whatsapp:write"]},
+        headers=headers,
+    )
+    assert ak_resp.status_code == 201
+    hub_headers = {"Authorization": f"Bearer {ak_resp.json()['raw_key']}"}
+
+    # 1. Mensagem 1:1 com foto enviada pelo Chat (/crm/inbox)
+    tiny_png_b64 = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    in_c = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5599944445555",
+            "phone": "5599944445555",
+            "profile_name": "Tecnico Obra",
+            "body": "Foto caixa inicial",
+            "external_id": "IN_PIC_SETUP",
+        },
+        headers=headers,
+    )
+    assert in_c.status_code == 201
+    thread_id = in_c.json()["thread_id"]
+
+    sent_img = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "image",
+            "body": "Legenda Original",
+            "media_data": tiny_png_b64,
+            "media_filename": "cto_inicial.png",
+        },
+        headers=headers,
+    )
+    assert sent_img.status_code == 201
+    thread_msg_id = sent_img.json()["id"]
+    thread_arq_code = sent_img.json()["stored_file_code"]
+    assert thread_arq_code
+
+    # Editar legenda + metadata_json na conversa 1:1 via endpoint do Lightbox
+    patch_thread_msg = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages/{thread_msg_id}",
+        json={
+            "caption": "CTO-01 · Lote B2B Ajustado",
+            "metadata_json": {"caixa": "CTO-01", "fusoes": "12"},
+        },
+        headers=headers,
+    )
+    assert patch_thread_msg.status_code == 200
+    assert patch_thread_msg.json()["body"] == "CTO-01 · Lote B2B Ajustado"
+    assert patch_thread_msg.json()["metadata_json"] == {"caixa": "CTO-01", "fusoes": "12"}
+
+    # Confirmar exposição em `/api/wa/data/media` (topo do descritor ARQ-XXXX)
+    media_cat = await client.get(
+        f"/api/wa/data/media?search={thread_arq_code}",
+        headers=hub_headers,
+    )
+    assert media_cat.status_code == 200
+    arq_item = next(it for it in media_cat.json()["items"] if it["stored_file_code"] == thread_arq_code)
+    assert arq_item["caption"] == "CTO-01 · Lote B2B Ajustado"
+    assert arq_item["description"] == "CTO-01 · Lote B2B Ajustado"
+    assert arq_item["metadata"] == {"caixa": "CTO-01", "fusoes": "12"}
+
+    # 2. Mensagem de grupo via webhook `/api/v1/whatsapp/webhook` (simulando foto antiga vinda sem caption ou editada depois)
+    raw_png_bytes = base64.b64decode(tiny_png_b64.split(",", 1)[1])
+    wh_in = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": instance_id,
+                "message_id": "WA_GRP_IMG_LEG_1",
+                "group_jid": "120363888777@g.us",
+                "group_name": "DOM ELISEU RDO",
+                "participant_count": 12,
+                "sender_jid": "5599966667777@s.whatsapp.net",
+                "sender_phone": "5599966667777",
+                "sender_name": "Ederson Campo",
+                "is_from_me": False,
+                "media_type": "image",
+                "content": "POP01-FH01-LEGACY-CONTENT",
+                "media_data": base64.b64encode(raw_png_bytes).decode("ascii"),
+                "media_mimetype": "image/png",
+                "media_filename": "poste.png",
+            },
+        },
+    )
+    assert wh_in.status_code == 200
+
+    # Antes de editar no Lightbox, `/api/wa/data/messages` já resolve caption mesmo se `WhatsAppMessage.caption` estiver vazio
+    async with core_db.AsyncSessionLocal() as db:
+        old_ts = datetime.now(UTC) - timedelta(days=2)
+        await db.execute(
+            update(WhatsAppMessage)
+            .where(WhatsAppMessage.external_id == "WA_GRP_IMG_LEG_1")
+            .values(
+                caption=None,
+                content="POP01-FH01-LEGACY-CONTENT",
+                created_at=old_ts,
+                updated_at=old_ts,
+            )
+        )
+        await db.commit()
+
+    since_recent = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    wa_legacy = await client.get(
+        "/api/wa/data/messages?chat_jid=120363888777@g.us",
+        headers=hub_headers,
+    )
+    assert wa_legacy.status_code == 200
+    assert wa_legacy.json()["items"][0]["caption"] == "POP01-FH01-LEGACY-CONTENT"
+
+    # Antes da edição no Lightbox, `?since=<5min atrás>` não retorna a foto antiga de 2 dias atrás
+    wa_since_before = await client.get(
+        "/api/wa/data/messages",
+        params={"chat_jid": "120363888777@g.us", "since": since_recent},
+        headers=hub_headers,
+    )
+    assert wa_since_before.status_code == 200
+    assert wa_since_before.json()["total"] == 0
+
+    # Agora o operador edita a legenda dessa foto do grupo na sidebar do Lightbox!
+    groups_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        headers=headers,
+    )
+    group_id = next(g["id"] for g in groups_resp.json() if g["group_jid"] == "120363888777@g.us")
+    async with core_db.AsyncSessionLocal() as db:
+        g_msg = (
+            await db.execute(
+                select(ConversaWhatsAppGroupMessage).where(
+                    ConversaWhatsAppGroupMessage.group_id == uuid.UUID(group_id)
+                )
+            )
+        ).scalar_one()
+        group_msg_id = str(g_msg.id)
+
+    patch_grp_msg = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages/{group_msg_id}",
+        json={
+            "caption": "POP01-FH01-P50-L5.1-R02-C09",
+            "metadata_json": {"trecho": "R02-C09"},
+        },
+        headers=headers,
+    )
+    assert patch_grp_msg.status_code == 200
+    assert patch_grp_msg.json()["body"] == "POP01-FH01-P50-L5.1-R02-C09"
+    assert patch_grp_msg.json()["metadata_json"] == {"trecho": "R02-C09"}
+
+    # Com a edição, `/api/wa/data/messages?since=<5min atrás>` PASSA A RETORNAR a foto com a nova legenda!
+    wa_since_after = await client.get(
+        "/api/wa/data/messages",
+        params={"chat_jid": "120363888777@g.us", "since": since_recent},
+        headers=hub_headers,
+    )
+    assert wa_since_after.status_code == 200
+    assert wa_since_after.json()["total"] == 1
+    assert wa_since_after.json()["items"][0]["caption"] == "POP01-FH01-P50-L5.1-R02-C09"
+    assert wa_since_after.json()["items"][0]["content"] == "POP01-FH01-P50-L5.1-R02-C09"
+    assert wa_since_after.json()["items"][0]["updated_at"] is not None
+

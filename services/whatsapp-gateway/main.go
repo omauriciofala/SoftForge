@@ -46,6 +46,15 @@ type Config struct {
 	WebhookSecret     string
 }
 
+// SessionBehaviorConfig guarda preferências em tempo real de presença, chamadas, status e grupos da conexão.
+type SessionBehaviorConfig struct {
+	AlwaysOnline       bool   `json:"always_online"`
+	RejectCalls        bool   `json:"reject_calls"`
+	RejectCallsMessage string `json:"reject_calls_message"`
+	AutoViewStatus     bool   `json:"auto_view_status"`
+	IgnoreGroups       bool   `json:"ignore_groups"`
+}
+
 // InstanceSession gerencia o cliente whatsmeow de uma instância específica
 type InstanceSession struct {
 	InstanceID string
@@ -54,7 +63,26 @@ type InstanceSession struct {
 	QRBase64   string
 	Status     string // "disconnected", "qr_ready", "connected", "error"
 	Phone      string
+	Behavior   SessionBehaviorConfig
 	mu         sync.RWMutex
+}
+
+func (s *InstanceSession) getBehavior() SessionBehaviorConfig {
+	if s == nil {
+		return SessionBehaviorConfig{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.Behavior
+}
+
+func (s *InstanceSession) setBehavior(cfg SessionBehaviorConfig) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.Behavior = cfg
+	s.mu.Unlock()
 }
 
 // GatewayServer é o servidor central do WhatsApp Gateway
@@ -222,6 +250,7 @@ func (s *GatewayServer) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/sessions/{id}/reactions", s.handleSendReaction)
 	mux.HandleFunc("POST /api/sessions/{id}/presence", s.handleSendPresence)
 	mux.HandleFunc("POST /api/sessions/{id}/read", s.handleMarkRead)
+	mux.HandleFunc("POST /api/sessions/{id}/config", s.handleUpdateSessionConfig)
 	mux.HandleFunc("GET /api/sessions/{id}/groups", s.handleListGroups)
 	mux.HandleFunc("POST /api/sessions/{id}/sync", s.handleSyncSession)
 	mux.HandleFunc("POST /api/sessions/{id}/history-sync", s.handleHistorySyncOnDemand)
@@ -309,7 +338,26 @@ func (s *GatewayServer) handleListSessions(w http.ResponseWriter, r *http.Reques
 }
 
 type StartSessionRequest struct {
-	InstanceID string `json:"instance_id"`
+	InstanceID string                 `json:"instance_id"`
+	Config     *SessionBehaviorConfig `json:"config,omitempty"`
+}
+
+func (s *GatewayServer) applyIdlePresence(sess *InstanceSession) {
+	if sess == nil {
+		return
+	}
+	sess.mu.RLock()
+	client := sess.Client
+	alwaysOnline := sess.Behavior.AlwaysOnline
+	sess.mu.RUnlock()
+	if client == nil || !client.IsConnected() {
+		return
+	}
+	presence := types.PresenceUnavailable
+	if alwaysOnline {
+		presence = types.PresenceAvailable
+	}
+	_ = client.SendPresence(context.Background(), presence)
 }
 
 func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Request) {
@@ -320,6 +368,9 @@ func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Reques
 	}
 
 	session := s.getOrCreateSession(req.InstanceID)
+	if req.Config != nil {
+		session.setBehavior(*req.Config)
+	}
 	session.mu.Lock()
 
 	if session.Client != nil && session.Client.IsLoggedIn() {
@@ -429,7 +480,7 @@ func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Reques
 					s.upsertInstanceSession(session.InstanceID, jidStr)
 				}
 				if cRef != nil {
-					_ = cRef.SendPresence(context.Background(), types.PresenceAvailable)
+					s.applyIdlePresence(session)
 				}
 
 				s.sendWebhook("whatsapp.instance.connected", map[string]any{
@@ -1154,7 +1205,7 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 
 		s.upsertInstanceSession(sess.InstanceID, evt.ID.String())
 		if sess.Client != nil {
-			_ = sess.Client.SendPresence(context.Background(), types.PresenceAvailable)
+			s.applyIdlePresence(sess)
 		}
 
 		s.sendWebhook("whatsapp.instance.connected", map[string]any{
@@ -1175,7 +1226,7 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			sess.mu.Unlock()
 
 			s.upsertInstanceSession(sess.InstanceID, jidStr)
-			_ = sess.Client.SendPresence(context.Background(), types.PresenceAvailable)
+			s.applyIdlePresence(sess)
 
 			s.sendWebhook("whatsapp.instance.connected", map[string]any{
 				"instance_id": sess.InstanceID,
@@ -1228,14 +1279,15 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			ids = append(ids, string(mid))
 		}
 		s.sendWebhook("whatsapp.message.receipt", map[string]any{
-			"instance_id": sess.InstanceID,
-			"chat_jid":    evt.Chat.String(),
-			"sender_jid":  evt.Sender.String(),
-			"phone":       s.resolvePhoneFromJID(evt.Chat),
-			"is_group":    evt.IsGroup,
-			"message_ids": ids,
-			"status":      receiptStatus,
-			"timestamp":   evt.Timestamp.Format(time.RFC3339),
+			"instance_id":  sess.InstanceID,
+			"chat_jid":     evt.Chat.String(),
+			"sender_jid":   evt.Sender.String(),
+			"phone":        s.resolvePhoneFromJID(evt.Chat),
+			"is_group":     evt.IsGroup,
+			"message_ids":  ids,
+			"status":       receiptStatus,
+			"receipt_type": string(evt.Type),
+			"timestamp":    evt.Timestamp.Format(time.RFC3339),
 		})
 
 	case *events.ChatPresence:
@@ -1273,8 +1325,84 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 		}
 		go s.processHistorySyncEvent(sess, evt.Data)
 
+	case *events.CallOffer:
+		callerJID := evt.CallCreator
+		if callerJID.IsEmpty() {
+			callerJID = evt.From
+		}
+		phoneJID := callerJID
+		if phoneJID.Server == types.HiddenUserServer && !evt.CallCreatorAlt.IsEmpty() {
+			phoneJID = evt.CallCreatorAlt
+		}
+		mediaType := "audio"
+		if evt.Data != nil {
+			if _, ok := evt.Data.GetOptionalChildByTag("video"); ok {
+				mediaType = "video"
+			}
+		}
+		beh := sess.getBehavior()
+		autoReplySent := ""
+		sess.mu.RLock()
+		cRef := sess.Client
+		sess.mu.RUnlock()
+		if beh.RejectCalls && cRef != nil {
+			if err := cRef.RejectCall(context.Background(), evt.From, evt.CallID); err != nil {
+				s.logger.Warnf("Falha ao recusar chamada %s: %v", evt.CallID, err)
+			}
+			if msgTxt := strings.TrimSpace(beh.RejectCallsMessage); msgTxt != "" && evt.GroupJID.IsEmpty() {
+				replyJID := phoneJID.ToNonAD()
+				if replyJID.IsEmpty() {
+					replyJID = callerJID.ToNonAD()
+				}
+				if !replyJID.IsEmpty() {
+					sendCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+					_, sendErr := cRef.SendMessage(sendCtx, replyJID, &waE2E.Message{
+						Conversation: proto.String(msgTxt),
+					})
+					cancel()
+					if sendErr == nil {
+						autoReplySent = msgTxt
+					}
+				}
+			}
+		}
+		s.sendWebhook("whatsapp.call.received", map[string]any{
+			"instance_id":        sess.InstanceID,
+			"call_id":            evt.CallID,
+			"from_jid":           callerJID.ToNonAD().String(),
+			"from_phone":         s.resolvePhoneFromJID(phoneJID),
+			"group_jid":          evt.GroupJID.String(),
+			"is_group":           !evt.GroupJID.IsEmpty(),
+			"media":              mediaType,
+			"rejected":           beh.RejectCalls,
+			"auto_reply_message": autoReplySent,
+			"timestamp":          evt.Timestamp.Format(time.RFC3339),
+		})
+
 	case *events.Message:
-		if evt.Info.Chat.Server == types.BroadcastServer || evt.Info.Chat.User == "status" || strings.Contains(evt.Info.Chat.String(), "@newsletter") {
+		if strings.Contains(evt.Info.Chat.String(), "@newsletter") {
+			return
+		}
+		if evt.Info.Chat.Server == types.BroadcastServer || evt.Info.Chat.User == "status" {
+			if !evt.Info.IsFromMe && sess.getBehavior().AutoViewStatus {
+				sess.mu.RLock()
+				cRef := sess.Client
+				sess.mu.RUnlock()
+				if cRef != nil {
+					msgID := evt.Info.ID
+					chatJID := evt.Info.Chat
+					senderJID := evt.Info.Sender
+					go func() {
+						time.Sleep(2 * time.Second)
+						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = cRef.MarkRead(ctx, []types.MessageID{msgID}, time.Now(), chatJID, senderJID)
+					}()
+				}
+			}
+			return
+		}
+		if evt.Info.IsGroup && sess.getBehavior().IgnoreGroups {
 			return
 		}
 
@@ -2173,14 +2301,14 @@ func (s *GatewayServer) restoreSessions() {
 				s.handleWhatsAppEvent(sess, rawEv)
 			})
 
-			go func(c *whatsmeow.Client, iID string, user string) {
+			go func(c *whatsmeow.Client, sRef *InstanceSession, iID string, user string) {
 				if err := c.Connect(); err != nil {
 					s.logger.Errorf("Erro ao reconectar sessão restaurada %s: %v", iID, err)
 				} else {
-					_ = c.SendPresence(context.Background(), types.PresenceAvailable)
+					s.applyIdlePresence(sRef)
 					s.logger.Infof("Sessão %s (+%s) restaurada e conectada ao WhatsApp com sucesso!", iID, user)
 				}
-			}(client, instanceID, d.ID.User)
+			}(client, sess, instanceID, d.ID.User)
 
 			s.sessions.Store(instanceID, sess)
 			s.upsertInstanceSession(instanceID, d.ID.String())
@@ -2296,6 +2424,11 @@ func safeAvatarSegment(val string) string {
 }
 
 func (s *GatewayServer) resolveAvatarCandidates(rawTarget string) (fullCandidateFiles, candidateFiles []string, candidateJIDs []types.JID) {
+	if strings.Contains(rawTarget, "@") {
+		if parsed, err := types.ParseJID(strings.TrimSpace(rawTarget)); err == nil && parsed.User != "" {
+			rawTarget = parsed.ToNonAD().String()
+		}
+	}
 	if strings.HasSuffix(rawTarget, "@g.us") {
 		fullCandidateFiles = append(fullCandidateFiles, safeAvatarSegment(rawTarget)+".full.jpg", sanitizeFilename(rawTarget)+".full.jpg")
 		candidateFiles = append(candidateFiles, safeAvatarSegment(rawTarget)+".jpg", sanitizeFilename(rawTarget)+".jpg")
@@ -2434,7 +2567,7 @@ func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) 
 				defer cancel()
 
 				for _, targetJID := range candidateJIDs {
-					picInfo, err := client.GetProfilePictureInfo(ctx, targetJID, &whatsmeow.GetProfilePictureParams{
+					picInfo, err := client.GetProfilePictureInfo(ctx, targetJID.ToNonAD(), &whatsmeow.GetProfilePictureParams{
 						Preview: !wantFull,
 					})
 					if err != nil || picInfo == nil || picInfo.URL == "" {

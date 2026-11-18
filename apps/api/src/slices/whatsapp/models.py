@@ -48,6 +48,11 @@ class WhatsAppInstance(Base):
         default=False,
         nullable=False,
     )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,

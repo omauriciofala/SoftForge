@@ -1,3 +1,21 @@
+export type WhatsAppReadReceiptMode =
+  | "on_view"
+  | "auto_delay"
+  | "on_reply_or_close"
+  | "never_on_phone";
+
+export interface WhatsAppInstanceSettings {
+  read_receipt_mode: WhatsAppReadReceiptMode;
+  view_read_delay_seconds: number;
+  auto_read_delay_seconds: number;
+  reject_calls: boolean;
+  reject_calls_message: string;
+  auto_view_status: boolean;
+  always_online: boolean;
+  sync_phone_read: boolean;
+  ignore_groups: boolean;
+}
+
 export interface WhatsAppInstance {
   id: string;
   workspace_id: string;
@@ -13,6 +31,7 @@ export interface WhatsAppInstance {
   enable_conversa?: boolean;
   enable_external_api?: boolean;
   enable_agentic?: boolean;
+  settings?: WhatsAppInstanceSettings;
   is_active: boolean;
   created_at: string;
   updated_at: string;
