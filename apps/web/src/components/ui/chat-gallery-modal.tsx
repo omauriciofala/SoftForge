@@ -83,8 +83,11 @@ export interface ChatGallerySourceMessage {
   sender_type?: string | null;
   message_type: string;
   body: string;
+  caption?: string | null;
+  album_id?: string | null;
   media_url?: string | null;
   media_mime_type?: string | null;
+  media_filename?: string | null;
   media_deleted?: boolean;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
@@ -93,7 +96,7 @@ export interface ChatGallerySourceMessage {
   created_at: string;
 }
 
-function authenticateStorageUrlIfNeeded(url?: string | null): string | null {
+export function authenticateStorageUrlIfNeeded(url?: string | null): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
@@ -154,10 +157,36 @@ export function formatMonthYearGroupPtBr(isoStr: string): string {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
+const CHAT_MEDIA_PLACEHOLDERS = new Set([
+  "[document]",
+  "[audio]",
+  "[image]",
+  "[video]",
+  "[sticker]",
+  "[media]",
+]);
+
+const MIME_EXTENSION_MAP: Record<string, string> = {
+  "application/pdf": "PDF",
+  "application/msword": "DOC",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "DOCX",
+  "application/vnd.ms-excel": "XLS",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "XLSX",
+  "application/vnd.ms-powerpoint": "PPT",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PPTX",
+  "application/zip": "ZIP",
+  "application/x-rar-compressed": "RAR",
+  "text/csv": "CSV",
+  "text/plain": "TXT",
+};
+
 export function extractFilenameFromMediaUrl(mediaUrl?: string | null): string | null {
   if (!mediaUrl) return null;
+  if (/\/api\/v1\/storage\/files\/[^/]+\/download(?:[?#]|$)/i.test(mediaUrl)) {
+    return null;
+  }
   const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
-  if (!raw) return null;
+  if (!raw || raw.toLowerCase() === "download") return null;
   try {
     return decodeURIComponent(raw).trim() || null;
   } catch {
@@ -168,23 +197,34 @@ export function extractFilenameFromMediaUrl(mediaUrl?: string | null): string | 
 export function resolveChatDocumentMeta(
   body: string,
   mediaUrl?: string | null,
-  mimeType?: string | null
+  mimeType?: string | null,
+  mediaFilename?: string | null,
+  explicitCaption?: string | null
 ) {
-  const urlName = extractFilenameFromMediaUrl(mediaUrl);
+  const realFileName =
+    (mediaFilename || "").trim() || extractFilenameFromMediaUrl(mediaUrl);
   const cleanBody = (body || "").trim();
-  const isPlaceholder = !cleanBody || cleanBody === "[document]";
-  const fileName = !isPlaceholder ? cleanBody : urlName || "Documento anexo";
-  const displayTitle =
-    urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
-      ? urlName
-      : fileName;
-  const caption = !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
+  const isPlaceholder =
+    !cleanBody || CHAT_MEDIA_PLACEHOLDERS.has(cleanBody.toLowerCase());
+  const displayTitle = realFileName || (!isPlaceholder ? cleanBody : "Documento anexo");
+
+  let caption: string | null = null;
+  if (explicitCaption !== undefined) {
+    const cleanCap = (explicitCaption || "").trim();
+    caption =
+      cleanCap && !CHAT_MEDIA_PLACEHOLDERS.has(cleanCap.toLowerCase()) ? cleanCap : null;
+  } else if (!isPlaceholder && cleanBody !== displayTitle) {
+    caption = cleanBody;
+  }
 
   const dotIdx = displayTitle.lastIndexOf(".");
+  const normalizedMime = (mimeType || "").split(";")[0].trim().toLowerCase();
   const ext =
     dotIdx > 0 && dotIdx < displayTitle.length - 1
       ? displayTitle.slice(dotIdx + 1).toUpperCase().slice(0, 8)
-      : mimeType?.split("/").pop()?.toUpperCase().slice(0, 8) || "DOC";
+      : MIME_EXTENSION_MAP[normalizedMime] ||
+        normalizedMime.split("/").pop()?.toUpperCase().slice(0, 8) ||
+        "DOC";
 
   return { displayTitle, caption, ext };
 }
@@ -282,25 +322,32 @@ export function buildConversationGallery(
         : m.sender_name?.trim() || defaultIncomingName;
 
     const cleanBody = (m.body || "").trim();
-    const isPlaceholder = ["[document]", "[audio]", "[image]", "[video]"].includes(
-      cleanBody
-    );
+    const isPlaceholder = CHAT_MEDIA_PLACEHOLDERS.has(cleanBody.toLowerCase());
 
     const authUrl = m.media_deleted ? null : authenticateStorageUrlIfNeeded(m.media_url);
+    const preferredFileName =
+      (m.media_filename || "").trim() || extractFilenameFromMediaUrl(m.media_url);
+    const resolvedCaption =
+      m.caption !== undefined
+        ? m.caption?.trim() && !CHAT_MEDIA_PLACEHOLDERS.has(m.caption.trim().toLowerCase())
+          ? m.caption.trim()
+          : null
+        : !isPlaceholder && cleanBody
+          ? cleanBody
+          : null;
 
     if (authUrl && (m.message_type === "image" || m.message_type === "video")) {
-      const urlFile = extractFilenameFromMediaUrl(m.media_url);
       mediaItems.push({
         index: mediaItems.length,
         messageId: m.id,
         kind: m.message_type === "video" ? "video" : "image",
         url: authUrl,
         fileName:
-          urlFile ||
+          preferredFileName ||
           `${m.message_type === "video" ? "video" : "foto"}-${m.id.slice(0, 8)}.${
             m.message_type === "video" ? "mp4" : "jpg"
           }`,
-        caption: !isPlaceholder && cleanBody ? cleanBody : null,
+        caption: resolvedCaption,
         senderName,
         createdAt: m.created_at,
         storedFileId: m.stored_file_id ?? null,
@@ -312,11 +359,10 @@ export function buildConversationGallery(
             : {},
       });
     } else if (authUrl && m.message_type === "audio") {
-      const urlFile = extractFilenameFromMediaUrl(m.media_url);
       audioItems.push({
         messageId: m.id,
         url: authUrl,
-        fileName: urlFile || `audio-${m.id.slice(0, 8)}.ogg`,
+        fileName: preferredFileName || `audio-${m.id.slice(0, 8)}.ogg`,
         mimeType: m.media_mime_type || "audio/ogg",
         senderName,
         createdAt: m.created_at,
@@ -325,7 +371,9 @@ export function buildConversationGallery(
       const docMeta = resolveChatDocumentMeta(
         m.body,
         m.media_url,
-        m.media_mime_type
+        m.media_mime_type,
+        m.media_filename,
+        m.caption
       );
       docItems.push({
         messageId: m.id,
@@ -338,8 +386,19 @@ export function buildConversationGallery(
       });
     }
 
-    if (cleanBody && !isPlaceholder) {
-      const links = extractLinksFromMessageText(cleanBody);
+    const linkSourceText =
+      m.message_type === "document"
+        ? resolveChatDocumentMeta(
+            m.body,
+            m.media_url,
+            m.media_mime_type,
+            m.media_filename,
+            m.caption
+          ).caption || ""
+        : resolvedCaption || "";
+
+    if (linkSourceText) {
+      const links = extractLinksFromMessageText(linkSourceText);
       for (const lnk of links) {
         linkItems.push({
           messageId: m.id,
@@ -347,7 +406,7 @@ export function buildConversationGallery(
           href: lnk.href,
           domain: lnk.domain,
           title: lnk.title,
-          text: cleanBody,
+          text: linkSourceText,
           senderName,
           createdAt: m.created_at,
         });
@@ -1003,11 +1062,13 @@ export const ChatMediaLightbox: React.FC<{
     const activeThumb = container.querySelector<HTMLElement>(
       `[data-lb-idx="${activeIndex}"]`
     );
-    activeThumb?.scrollIntoView({
-      behavior: "smooth",
-      inline: "center",
-      block: "nearest",
-    });
+    if (typeof activeThumb?.scrollIntoView === "function") {
+      activeThumb.scrollIntoView({
+        behavior: "smooth",
+        inline: "center",
+        block: "nearest",
+      });
+    }
   }, [isOpen, activeIndex]);
 
   useEffect(() => {

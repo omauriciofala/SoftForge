@@ -1,18 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  IconAlertTriangle,
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
   IconChevronUp,
   IconDownload,
   IconExternalLink,
-  IconFileCode,
-  IconFileDescription,
-  IconFileSpreadsheet,
-  IconFileText,
-  IconFileTypePdf,
-  IconFileZip,
+  IconFilter,
   IconFolders,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
@@ -31,31 +25,32 @@ import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
+  renderChatDocumentIcon,
+  resolveChatDocumentMeta,
   type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
+import {
+  ChatImageMosaic,
+  groupTimelineMessages,
+  resolveChatMediaCaption,
+} from "@/components/ui/chat-media-mosaic";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
+import { useOptionalAuth } from "@/features/auth/AuthContext";
 import {
-  ChatAttachmentPreviewStage,
-  type QueuedChatAttachment,
-  readFilesToAttachments,
-  storedFileToAttachment,
-} from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
+  ChatConversationComposer,
+  type ChatConversationComposerHandle,
+} from "@/features/conversa_inbox/components/ChatConversationComposer";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
-import {
-  ChatMessageComposer,
-  consumeComposerDraft,
-  restoreComposerDraft,
-} from "@/features/conversa_inbox/components/ChatMessageComposer";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
-import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
@@ -88,7 +83,11 @@ interface ConversaGroupMessageItem {
   direction: "inbound" | "outbound";
   message_type: string;
   body: string;
+  caption?: string | null;
+  album_id?: string | null;
   media_url?: string | null;
+  media_mime_type?: string | null;
+  media_filename?: string | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -97,60 +96,7 @@ interface ConversaGroupMessageItem {
   created_at: string;
 }
 
-function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
-  if (!mediaUrl) return null;
-  const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
-  if (!raw || raw.toLowerCase() === "download") return null;
-  try {
-    return decodeURIComponent(raw).trim() || null;
-  } catch {
-    return raw.trim() || null;
-  }
-}
-
-function resolveDocumentMeta(body: string, mediaUrl?: string | null) {
-  const urlName = extractFilenameFromUrl(mediaUrl);
-  const cleanBody = (body || "").trim();
-  const isPlaceholder = !cleanBody || cleanBody === "[document]";
-  const fileName = !isPlaceholder ? cleanBody : urlName || "Documento anexo";
-  const displayTitle =
-    urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
-      ? urlName
-      : fileName;
-  const caption = !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
-
-  const dotIdx = displayTitle.lastIndexOf(".");
-  const ext =
-    dotIdx > 0 && dotIdx < displayTitle.length - 1
-      ? displayTitle.slice(dotIdx + 1).toUpperCase().slice(0, 8)
-      : "DOC";
-
-  return { displayTitle, caption, ext };
-}
-
-function renderDocumentIcon(ext: string, isOutbound: boolean) {
-  const upper = ext.toUpperCase();
-  const iconClass = cn(
-    "h-5 w-5 shrink-0",
-    isOutbound ? "text-primary-foreground" : "text-primary"
-  );
-  if (upper === "PDF") return <IconFileTypePdf className={iconClass} />;
-  if (["XLS", "XLSX", "CSV", "ODS"].includes(upper)) {
-    return <IconFileSpreadsheet className={iconClass} />;
-  }
-  if (["XML", "JSON", "KML", "KMZ", "HTML"].includes(upper)) {
-    return <IconFileCode className={iconClass} />;
-  }
-  if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(upper)) {
-    return <IconFileZip className={iconClass} />;
-  }
-  if (["DOC", "DOCX", "TXT", "RTF", "ODT"].includes(upper)) {
-    return <IconFileText className={iconClass} />;
-  }
-  return <IconFileDescription className={iconClass} />;
-}
-
-type GroupStatusTabFilter = "open" | "unread" | "archived" | "all";
+type GroupStatusTabFilter = "open" | "unread";
 
 function formatShortTime(iso?: string | null): string {
   if (!iso) return "";
@@ -372,28 +318,133 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
           </div>
         )}
 
-        {visibleMessages.map((m, msgIdx) => {
+        {groupTimelineMessages(visibleMessages, getMessageLocalDayKey).map((entry) => {
+          if (entry.kind === "image_album") {
+            const primary = entry.primaryMessage;
+            const isOutbound = primary.direction === "outbound";
+            const isAlbumHighlighted = entry.messages.some(
+              (child) => child.id === highlightedMsgId
+            );
+            const studioChildren = entry.messages.filter(
+              (child) => child.stored_file_id && !child.media_deleted
+            );
+
+            return (
+              <React.Fragment key={primary.id}>
+                {entry.showDateDivider && <ChatDateDivider isoDate={primary.created_at} />}
+                <div
+                  id={`chat-msg-${primary.id}`}
+                  className={cn(
+                    "flex rounded-2xl transition-all duration-300",
+                    isOutbound ? "justify-end" : "justify-start",
+                    isAlbumHighlighted && "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                  )}
+                >
+                  {entry.messages.slice(1).map((child) => (
+                    <span key={child.id} id={`chat-msg-${child.id}`} className="sr-only" aria-hidden="true" />
+                  ))}
+                  <div
+                    className={cn(
+                      "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                      isOutbound
+                        ? "bg-primary text-primary-foreground rounded-tr-xs"
+                        : "bg-card border border-border text-foreground rounded-tl-xs"
+                    )}
+                  >
+                    <div className="font-semibold text-[11px] opacity-85">
+                      {primary.sender_name}
+                    </div>
+                    <ChatImageMosaic
+                      items={entry.messages.map((child, childIdx) => ({
+                        id: child.id,
+                        mediaUrl: child.media_url!,
+                        alt:
+                          entry.sharedCaption ||
+                          child.media_filename ||
+                          `Imagem ${childIdx + 1} do álbum`,
+                        storedFileCode: child.stored_file_code,
+                      }))}
+                      isOutbound={isOutbound}
+                      onSelectMessage={(clickedMsgId) => {
+                        const targetMsg = entry.messages.find((x) => x.id === clickedMsgId);
+                        const lbIdx = mediaIndexByMessageId.get(clickedMsgId);
+                        if (typeof lbIdx === "number") {
+                          onOpenLightbox(lbIdx);
+                        } else if (targetMsg?.media_url) {
+                          window.open(
+                            withAuthMediaUrl(targetMsg.media_url),
+                            "_blank",
+                            "noopener,noreferrer"
+                          );
+                        }
+                      }}
+                    />
+                    {studioChildren.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-1 pt-0.5">
+                        {studioChildren.map((child) => (
+                          <button
+                            key={child.id}
+                            type="button"
+                            onClick={() =>
+                              onOpenStoredFileStudio(
+                                child.stored_file_code || child.stored_file_id!
+                              )
+                            }
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                              isOutbound
+                                ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                                : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                            )}
+                            title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
+                          >
+                            <IconFolders size={11} />
+                            <span>{child.stored_file_code || "Arquivos"}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {entry.sharedCaption && (
+                      <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                        {entry.sharedCaption}
+                      </p>
+                    )}
+                    <div className="text-[10px] opacity-75 text-right font-mono">
+                      {new Date(entry.lastMessage.created_at).toLocaleTimeString("pt-BR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </React.Fragment>
+            );
+          }
+
+          const m = entry.message;
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
-          const docMeta = isDoc ? resolveDocumentMeta(m.body, m.media_url) : null;
-          const cleanBody = (m.body || "").trim();
-          const isGenericMediaPlaceholder = [
-            "[document]",
-            "[audio]",
-            "[image]",
-            "[video]",
-          ].includes(cleanBody);
+          const docMeta = isDoc
+            ? resolveChatDocumentMeta(
+                m.body,
+                m.media_url,
+                m.media_mime_type,
+                m.media_filename,
+                m.caption
+              )
+            : null;
+          const singleMediaCaption = !isDoc
+            ? m.message_type === "text" || m.message_type === "template"
+              ? (m.body || "").trim()
+              : resolveChatMediaCaption(m)
+            : null;
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
-            : !isGenericMediaPlaceholder && Boolean(cleanBody);
-          const dayKey = getMessageLocalDayKey(m.created_at);
-          const prevDayKey =
-            msgIdx > 0 ? getMessageLocalDayKey(visibleMessages[msgIdx - 1].created_at) : "";
-          const showDateDivider = Boolean(dayKey) && (msgIdx === 0 || dayKey !== prevDayKey);
+            : Boolean(singleMediaCaption);
 
           return (
             <React.Fragment key={m.id}>
-              {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+              {entry.showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
               <div
                 id={`chat-msg-${m.id}`}
                 className={cn(
@@ -448,7 +499,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       >
                         <img
                           src={withAuthMediaUrl(m.media_url)}
-                          alt={m.body}
+                          alt={singleMediaCaption || m.media_filename || "Imagem"}
                           loading="lazy"
                           className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
                         />
@@ -481,7 +532,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                             : "bg-background border-border"
                         )}
                       >
-                        {renderDocumentIcon(docMeta.ext, isOutbound)}
+                        {renderChatDocumentIcon(docMeta.ext, isOutbound)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div
@@ -558,7 +609,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 )}
                 {shouldRenderBodyText && (
                   <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                    {isDoc ? docMeta?.caption : m.body}
+                    {isDoc ? docMeta?.caption : singleMediaCaption}
                   </p>
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
@@ -580,6 +631,8 @@ GroupMessageTimeline.displayName = "GroupMessageTimeline";
 
 export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
+  const auth = useOptionalAuth();
+  const operatorName = auth?.user?.full_name?.trim() || undefined;
   const { search } = useRouter();
 
   const [groups, setGroups] = useState<ConversaGroupItem[]>([]);
@@ -588,7 +641,6 @@ export const ConversaGroupsView: React.FC = () => {
     const rawParam = new URLSearchParams(search || "").get("group") || "";
     return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawParam) ? rawParam : null;
   });
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
 
@@ -608,12 +660,15 @@ export const ConversaGroupsView: React.FC = () => {
       pendingQueryGroupRef.current = null;
       return;
     }
-    setStatusFilter("all");
+    setStatusFilter("open");
     const matched = groupsRef.current.find(
       (g) => g.id === gParam || g.group_jid === gParam
     );
     if (matched) {
       pendingQueryGroupRef.current = null;
+      if (!matched.is_monitored) {
+        setIncludeArchived(true);
+      }
       setSelectedGroupId(matched.id);
     } else {
       pendingQueryGroupRef.current = gParam;
@@ -646,6 +701,23 @@ export const ConversaGroupsView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<GroupStatusTabFilter>("open");
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const includeArchivedRef = useRef<boolean>(false);
+  includeArchivedRef.current = includeArchived;
+  const [instanceFilter, setInstanceFilter] = useState<string>("all");
+  const [instancesList, setInstancesList] = useState<
+    Array<{
+      id: string;
+      name: string;
+      status?: string;
+      is_active?: boolean;
+      settings?: {
+        read_receipt_mode?: string;
+        view_read_delay_seconds?: number;
+      };
+    }>
+  >([]);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
 
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
@@ -655,23 +727,15 @@ export const ConversaGroupsView: React.FC = () => {
     setIsFichaOpen((prev) => !prev);
   }, []);
 
-  // Create group form
+  // Create group form + drag overlay + composer ref
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [newGroupJid, setNewGroupJid] = useState("");
   const [newInstanceName, setNewInstanceName] = useState("principal");
   const [newSubject, setNewSubject] = useState("");
   const [newParticipantsCount, setNewParticipantsCount] = useState("12");
-
-  // Send message form + Attachment Preview Stage
-  const [senderName, setSenderName] = useState("Operador");
-  const [isFromMe, setIsFromMe] = useState(true);
   const [sending, setSending] = useState(false);
-  const [composerError, setComposerError] = useState<string | null>(null);
-  const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
-  const queuedAttachmentsRef = useRef<QueuedChatAttachment[]>([]);
-  queuedAttachmentsRef.current = queuedAttachments;
-  const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
+  const composerRef = useRef<ChatConversationComposerHandle>(null);
 
   // Group Gallery Modal + Media Lightbox + Jump-to-Message highlight
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
@@ -679,7 +743,6 @@ export const ConversaGroupsView: React.FC = () => {
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const isPrependingHistoryRef = useRef<boolean>(false);
@@ -709,15 +772,27 @@ export const ConversaGroupsView: React.FC = () => {
             (g) => g.id === pendingParam || g.group_jid === pendingParam
           );
           if (matchedFromQuery) {
+            if (!matchedFromQuery.is_monitored) {
+              setIncludeArchived(true);
+            }
+            setStatusFilter("open");
             setSelectedGroupId(matchedFromQuery.id);
             return;
           }
         }
         setSelectedGroupId((curr) => {
-          if (curr && res.data.some((g) => g.id === curr)) return curr;
+          const allowArchived = includeArchivedRef.current;
+          if (
+            curr &&
+            res.data.some((g) => g.id === curr && (allowArchived || g.is_monitored))
+          ) {
+            return curr;
+          }
           if (res.data.length === 0) return null;
-          const firstOpen = res.data.find((g) => g.is_monitored);
-          return firstOpen ? firstOpen.id : res.data[0].id;
+          const firstVisible = allowArchived
+            ? res.data[0]
+            : res.data.find((g) => g.is_monitored);
+          return firstVisible ? firstVisible.id : null;
         });
       } catch (err) {
         console.error("Erro ao carregar grupos de WhatsApp:", err);
@@ -732,6 +807,44 @@ export const ConversaGroupsView: React.FC = () => {
     groupsSigRef.current = "";
     void fetchGroups({ force: true });
   }, [fetchGroups]);
+
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    let cancelled = false;
+    AXIOS_INSTANCE.get<
+      Array<{
+        id: string;
+        name: string;
+        status?: string;
+        is_active?: boolean;
+        settings?: {
+          read_receipt_mode?: string;
+          view_read_delay_seconds?: number;
+        };
+      }>
+    >(`/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances`)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setInstancesList(res.data);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    if (!includeArchived && selectedGroupId) {
+      const current = groupsRef.current.find((g) => g.id === selectedGroupId);
+      if (current && !current.is_monitored) {
+        const firstOpen = groupsRef.current.find((g) => g.is_monitored);
+        setSelectedGroupId(firstOpen ? firstOpen.id : null);
+      }
+    }
+  }, [includeArchived, selectedGroupId]);
 
   const fetchGroupMessages = useCallback(
     async (groupId: string, opts?: { silent?: boolean; force?: boolean }) => {
@@ -763,29 +876,15 @@ export const ConversaGroupsView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
-    setQueuedAttachments([]);
-    setActiveAttachmentIdx(0);
     setIsDraggingOverChat(false);
-    setComposerError(null);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
     setMessages([]);
     if (selectedGroupId) {
       void fetchGroupMessages(selectedGroupId, { force: true });
-      if (activeWorkspace) {
-        const current = groupsRef.current.find((g) => g.id === selectedGroupId);
-        if (current && current.unread_count > 0) {
-          AXIOS_INSTANCE.patch(
-            `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${selectedGroupId}`,
-            { mark_as_read: true }
-          )
-            .then(() => fetchGroups({ silent: true, force: true }))
-            .catch(() => undefined);
-        }
-      }
     }
-  }, [selectedGroupId, fetchGroupMessages, activeWorkspace, fetchGroups]);
+  }, [selectedGroupId, fetchGroupMessages]);
 
   const hiddenMessagesCount = Math.max(0, messages.length - visibleMessageCount);
   const visibleMessages = useMemo(
@@ -844,24 +943,43 @@ export const ConversaGroupsView: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [fetchGroups, fetchGroupMessages, selectedGroupId]);
 
-  const counts = useMemo(() => {
-    const open = groups.filter((g) => g.is_monitored).length;
-    const unread = groups.filter((g) => g.is_monitored && g.unread_count > 0).length;
-    const archived = groups.filter((g) => !g.is_monitored).length;
-    return {
-      open,
-      unread,
-      archived,
-      all: groups.length,
-    };
+  const instanceFilterOptions = useMemo(() => {
+    const names = Array.from(
+      new Set(
+        groups
+          .map((g) => g.instance_name?.trim())
+          .filter((name): name is string => Boolean(name))
+      )
+    ).sort((a, b) => a.localeCompare(b, "pt-BR"));
+    return [
+      { value: "all", label: "Todas as instâncias" },
+      ...names.map((name) => ({ value: name, label: name })),
+    ];
   }, [groups]);
+
+  const counts = useMemo(() => {
+    const byInstance =
+      instanceFilter === "all"
+        ? groups
+        : groups.filter((g) => g.instance_name === instanceFilter);
+    const activeBase = includeArchived
+      ? byInstance
+      : byInstance.filter((g) => g.is_monitored);
+    return {
+      open: activeBase.length,
+      unread: activeBase.filter((g) => g.unread_count > 0).length,
+      archived: byInstance.filter((g) => !g.is_monitored).length,
+    };
+  }, [groups, includeArchived, instanceFilter]);
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return groups.filter((g) => {
-      if (statusFilter === "open" && !g.is_monitored) return false;
-      if (statusFilter === "unread" && (!g.is_monitored || g.unread_count <= 0)) return false;
-      if (statusFilter === "archived" && g.is_monitored) return false;
+      if (!includeArchived && !g.is_monitored) return false;
+      if (statusFilter === "unread" && g.unread_count <= 0) return false;
+      if (instanceFilter !== "all" && g.instance_name !== instanceFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         g.subject.toLowerCase().includes(q) ||
@@ -870,12 +988,76 @@ export const ConversaGroupsView: React.FC = () => {
         (g.last_message_preview || "").toLowerCase().includes(q)
       );
     });
-  }, [groups, searchQuery, statusFilter]);
+  }, [groups, searchQuery, statusFilter, includeArchived, instanceFilter]);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  const groupReadConfig = useMemo(() => {
+    const preferred =
+      (activeGroup?.instance_name
+        ? instancesList.find(
+            (i) =>
+              i.name?.trim().toLowerCase() ===
+              activeGroup.instance_name.trim().toLowerCase()
+          )
+        : undefined) ||
+      instancesList.find(
+        (i) => i.is_active !== false && i.status === "connected"
+      ) ||
+      instancesList.find((i) => i.is_active !== false) ||
+      instancesList[0];
+    return {
+      mode: preferred?.settings?.read_receipt_mode || "on_view",
+      viewDelaySeconds:
+        typeof preferred?.settings?.view_read_delay_seconds === "number"
+          ? preferred.settings.view_read_delay_seconds
+          : 3,
+    };
+  }, [instancesList, activeGroup?.instance_name]);
+
+  // Marca grupo como lido (e limpa balão verde no celular) após o tempo configurado de visualização
+  useEffect(() => {
+    if (
+      !activeWorkspace ||
+      !activeGroup ||
+      activeGroup.unread_count <= 0 ||
+      groupReadConfig.mode === "on_reply_or_close"
+    ) {
+      return;
+    }
+    const targetGroupId = activeGroup.id;
+    const workspaceId = activeWorkspace.id;
+    const delayMs = Math.max(0, groupReadConfig.viewDelaySeconds) * 1000;
+    const timer = window.setTimeout(() => {
+      void AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/conversa/groups/${targetGroupId}`,
+        { mark_as_read: true }
+      )
+        .then(() => {
+          setGroups((prev) => {
+            const next = prev.map((g) =>
+              g.id === targetGroupId ? { ...g, unread_count: 0 } : g
+            );
+            groupsSigRef.current = buildGroupsSignature(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // non-blocking read sync
+        });
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeWorkspace,
+    activeGroup,
+    groupReadConfig.mode,
+    groupReadConfig.viewDelaySeconds,
+  ]);
 
   const gallery = useMemo(
     () =>
@@ -955,222 +1137,59 @@ export const ConversaGroupsView: React.FC = () => {
     }
   };
 
-  const handleToggleArchived = async (group: ConversaGroupItem) => {
+  const handleCloseGroup = async (group: ConversaGroupItem) => {
+    if (!activeWorkspace) return;
+    const closingId = group.id;
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${closingId}`,
+        { is_monitored: false, mark_as_read: true }
+      );
+      const updatedAll = groups.map((g) =>
+        g.id === closingId ? { ...g, is_monitored: false, unread_count: 0 } : g
+      );
+      setGroups(updatedAll);
+      groupsSigRef.current = buildGroupsSignature(updatedAll);
+      if (!includeArchived) {
+        const remainingOpen = filteredGroups.filter(
+          (g) => g.id !== closingId && g.is_monitored
+        );
+        setSelectedGroupId(remainingOpen[0]?.id || null);
+        if (remainingOpen.length === 0) {
+          setMessages([]);
+        }
+      }
+      await fetchGroups({ silent: true, force: true });
+    } catch (err) {
+      console.error("Erro ao encerrar conversa do grupo:", err);
+    }
+  };
+
+  const handleReopenGroup = async (group: ConversaGroupItem) => {
     if (!activeWorkspace) return;
     try {
       await AXIOS_INSTANCE.patch(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${group.id}`,
-        { is_monitored: !group.is_monitored, mark_as_read: true }
+        { is_monitored: true, mark_as_read: true }
       );
+      const updatedAll = groups.map((g) =>
+        g.id === group.id ? { ...g, is_monitored: true, unread_count: 0 } : g
+      );
+      setGroups(updatedAll);
+      groupsSigRef.current = buildGroupsSignature(updatedAll);
       await fetchGroups({ silent: true, force: true });
     } catch (err) {
-      console.error("Erro ao arquivar/reabrir grupo:", err);
+      console.error("Erro ao reabrir grupo:", err);
     }
   };
 
-  const handleOpenLocalFilePicker = useCallback(() => {
-    fileInputRef.current?.click();
-  }, []);
-
-  const handleOpenStoragePicker = useCallback(() => {
-    setPickerOpen(true);
-  }, []);
-
-  const enqueueLocalGroupFiles = useCallback(
-    async (files: File[], explicitInitialCaption?: string) => {
-      if (!files.length) return;
-      const targetGroupId = selectedGroupIdRef.current;
-      const currentQueueLen = queuedAttachmentsRef.current.length;
-      const migratedDraft =
-        explicitInitialCaption !== undefined
-          ? explicitInitialCaption
-          : currentQueueLen === 0 && targetGroupId
-            ? consumeComposerDraft(targetGroupId)
-            : "";
-
-      const { items, rejected } = await readFilesToAttachments(files, migratedDraft);
-      if (selectedGroupIdRef.current !== targetGroupId) {
-        if (migratedDraft && targetGroupId) {
-          restoreComposerDraft(targetGroupId, migratedDraft);
-        }
-        return;
-      }
-
-      if (rejected.length > 0) {
-        setComposerError(
-          `Arquivo(s) acima do limite de 25 MB ignorado(s): ${rejected.join(", ")}.`
-        );
-      } else {
-        setComposerError(null);
-      }
-      if (items.length === 0) {
-        if (migratedDraft && targetGroupId) {
-          restoreComposerDraft(targetGroupId, migratedDraft);
-        }
-        return;
-      }
-
-      const startIdx = queuedAttachmentsRef.current.length;
-      setQueuedAttachments((prev) => [...prev, ...items]);
-      setActiveAttachmentIdx(startIdx);
-    },
-    []
-  );
-
-  const handleGroupFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (!selected.length) return;
-    void enqueueLocalGroupFiles(selected);
-  };
-
-  const handlePasteComposerFiles = useCallback(
-    (files: File[], currentDraft: string) => {
-      void enqueueLocalGroupFiles(files, currentDraft);
-    },
-    [enqueueLocalGroupFiles]
-  );
-
-  const handlePasteStageFiles = useCallback(
-    (files: File[]) => {
-      void enqueueLocalGroupFiles(files, "");
-    },
-    [enqueueLocalGroupFiles]
-  );
-
-  const handleUpdateAttachmentCaption = useCallback((id: string, caption: string) => {
-    setQueuedAttachments((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, caption } : item))
-    );
-  }, []);
-
-  const handleRemoveQueuedAttachment = useCallback(
-    (id: string) => {
-      const current = queuedAttachmentsRef.current;
-      const removed = current.find((item) => item.id === id);
-      const next = current.filter((item) => item.id !== id);
-      if (next.length === 0 && removed?.caption.trim() && selectedGroupId) {
-        restoreComposerDraft(selectedGroupId, removed.caption);
-      }
-      setQueuedAttachments(next);
-      setActiveAttachmentIdx((currIdx) =>
-        Math.min(currIdx, Math.max(next.length - 1, 0))
-      );
-    },
-    [selectedGroupId]
-  );
-
-  const handleCancelAllAttachments = useCallback(() => {
-    const firstCaption = queuedAttachmentsRef.current[0]?.caption || "";
-    if (firstCaption.trim() && selectedGroupId) {
-      restoreComposerDraft(selectedGroupId, firstCaption);
+  const handleAfterGroupMessageSent = useCallback(async () => {
+    const gid = selectedGroupIdRef.current;
+    if (gid) {
+      await fetchGroupMessages(gid, { silent: true, force: true });
     }
-    setQueuedAttachments([]);
-    setActiveAttachmentIdx(0);
-  }, [selectedGroupId]);
-
-  const handleSendGroupMessage = useCallback(
-    async (text: string): Promise<boolean> => {
-      if (!activeWorkspace || !activeGroup || !text.trim()) return false;
-      setSending(true);
-      setComposerError(null);
-      try {
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`,
-          {
-            sender_name: senderName.trim() || "Operador",
-            body: text.trim(),
-            direction: isFromMe ? "outbound" : "inbound",
-            message_type: "text",
-          }
-        );
-        await fetchGroupMessages(activeGroup.id, { silent: true, force: true });
-        await fetchGroups({ silent: true, force: true });
-        return true;
-      } catch (err: any) {
-        setComposerError(
-          err?.response?.data?.message ||
-            err?.response?.data?.error?.message ||
-            "Não foi possível enviar a mensagem no grupo."
-        );
-        return false;
-      } finally {
-        setSending(false);
-      }
-    },
-    [activeWorkspace, activeGroup, senderName, isFromMe, fetchGroupMessages, fetchGroups]
-  );
-
-  const handleSendQueuedGroupAttachments = useCallback(async () => {
-    if (!activeWorkspace || !activeGroup || queuedAttachments.length === 0) return;
-    const originGroupId = activeGroup.id;
-    setSending(true);
-    setComposerError(null);
-    const totalInitial = queuedAttachments.length;
-    const remaining = [...queuedAttachments];
-    try {
-      while (remaining.length > 0) {
-        const att = remaining[0];
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${originGroupId}/messages`,
-          {
-            sender_name: senderName.trim() || "Operador",
-            body: att.caption.trim(),
-            direction: isFromMe ? "outbound" : "inbound",
-            message_type: att.mediaType,
-            media_data: att.base64,
-            stored_file_id: att.storedFileId,
-            media_filename: att.name,
-          }
-        );
-        remaining.shift();
-      }
-      await fetchGroupMessages(originGroupId, { silent: true, force: true });
-      await fetchGroups({ silent: true, force: true });
-      if (selectedGroupIdRef.current === originGroupId) {
-        setQueuedAttachments([]);
-        setActiveAttachmentIdx(0);
-      }
-    } catch (err: any) {
-      if (remaining.length < totalInitial) {
-        void fetchGroupMessages(originGroupId, { silent: true, force: true });
-        void fetchGroups({ silent: true, force: true });
-      }
-      if (selectedGroupIdRef.current === originGroupId) {
-        setQueuedAttachments(remaining);
-        setActiveAttachmentIdx(0);
-        setComposerError(
-          err?.response?.data?.message ||
-            err?.response?.data?.error?.message ||
-            "Não foi possível enviar o(s) anexo(s) no grupo."
-        );
-      }
-    } finally {
-      setSending(false);
-    }
-  }, [
-    activeWorkspace,
-    activeGroup,
-    queuedAttachments,
-    senderName,
-    isFromMe,
-    fetchGroupMessages,
-    fetchGroups,
-  ]);
-
-  const groupTeamSwitch = useMemo(
-    () => (
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 px-1 h-9">
-        <Switch
-          checked={isFromMe}
-          onCheckedChange={setIsFromMe}
-          aria-label="Enviado pela equipe"
-        />
-        <span>Equipe</span>
-      </div>
-    ),
-    [isFromMe]
-  );
+    await fetchGroups({ silent: true, force: true });
+  }, [fetchGroupMessages, fetchGroups]);
 
   const handleSaveGroupMediaDetails = useCallback(
     async (
@@ -1237,6 +1256,17 @@ export const ConversaGroupsView: React.FC = () => {
               </Button>
               <Button
                 type="button"
+                variant={showAdvancedFilters ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                title="Filtrar por instância ou grupos arquivados"
+                aria-label="Filtros avançados"
+                className="h-7 w-7 p-0"
+              >
+                <IconFilter size={13} />
+              </Button>
+              <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => void fetchGroups({ force: true })}
@@ -1258,14 +1288,12 @@ export const ConversaGroupsView: React.FC = () => {
             className="h-8 text-xs"
           />
 
-          {/* Abas Rápidas de Status (padrão Caixa de Entrada) */}
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
+          {/* Abas Rápidas de Grupos Ativos (paridade total com Caixa de Entrada) */}
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
             {(
               [
-                { id: "open", label: `Abertos (${counts.open})` },
+                { id: "open", label: `Ativos (${counts.open})` },
                 { id: "unread", label: `Não lidos (${counts.unread})` },
-                { id: "archived", label: `Arquiv. (${counts.archived})` },
-                { id: "all", label: `Todos (${counts.all})` },
               ] as Array<{ id: GroupStatusTabFilter; label: string }>
             ).map((tab) => (
               <button
@@ -1283,6 +1311,28 @@ export const ConversaGroupsView: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {/* Filtros Avançados Retráteis (Instância + Arquivados) */}
+          {showAdvancedFilters && (
+            <div className="pt-1.5 border-t border-border/60 space-y-2">
+              {instanceFilterOptions.length > 2 && (
+                <SearchableSelect
+                  options={instanceFilterOptions}
+                  value={instanceFilter}
+                  onChange={setInstanceFilter}
+                  placeholder="Filtrar instância"
+                />
+              )}
+              <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5">
+                <span>Incluir grupos arquivados ({counts.archived})</span>
+                <Switch
+                  checked={includeArchived}
+                  onCheckedChange={setIncludeArchived}
+                  aria-label="Incluir grupos arquivados"
+                />
+              </div>
+            </div>
+          )}
 
           {showCreateGroup && (
             <form
@@ -1374,7 +1424,7 @@ export const ConversaGroupsView: React.FC = () => {
           if (e.dataTransfer?.files?.length) {
             e.preventDefault();
             setIsDraggingOverChat(false);
-            void enqueueLocalGroupFiles(Array.from(e.dataTransfer.files));
+            composerRef.current?.enqueueDroppedFiles(Array.from(e.dataTransfer.files));
           } else {
             setIsDraggingOverChat(false);
           }
@@ -1477,11 +1527,20 @@ export const ConversaGroupsView: React.FC = () => {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => handleToggleArchived(activeGroup)}
+                  onClick={() =>
+                    activeGroup.is_monitored
+                      ? void handleCloseGroup(activeGroup)
+                      : void handleReopenGroup(activeGroup)
+                  }
+                  title={
+                    activeGroup.is_monitored
+                      ? "Encerrar conversa do grupo, marcar mensagens como lidas e arquivar até nova interação"
+                      : "Reabrir conversa do grupo para a lista Ativos"
+                  }
                   className="h-8 text-xs"
                 >
                   <IconCheck className="mr-1 h-3.5 w-3.5" />
-                  {!activeGroup.is_monitored ? "Reabrir" : "Arquivar"}
+                  {activeGroup.is_monitored ? "Encerrar" : "Reabrir"}
                 </Button>
 
                 <Button
@@ -1519,15 +1578,6 @@ export const ConversaGroupsView: React.FC = () => {
               </div>
             </header>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              onChange={handleGroupFileSelect}
-              className="hidden"
-              aria-label="Selecionar arquivo para envio no grupo"
-            />
-
             {isDraggingOverChat && (
               <div className="pointer-events-none absolute inset-x-3 top-16 bottom-3 z-30 rounded-2xl border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center shadow-lg">
                 <IconPhoto className="h-9 w-9 text-primary mb-2" />
@@ -1559,83 +1609,14 @@ export const ConversaGroupsView: React.FC = () => {
                 <div ref={messagesEndRef} />
               </div>
 
-              {queuedAttachments.length === 0 && (
-                <div className="p-3 border-t border-border bg-card/60 space-y-2 shrink-0">
-                  {composerError && (
-                    <div
-                      role="alert"
-                      className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                    >
-                      <div className="flex items-center gap-2">
-                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
-                        <span>{composerError}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setComposerError(null)}
-                        aria-label="Fechar alerta de erro"
-                        className="text-destructive hover:opacity-80"
-                      >
-                        <IconX size={14} />
-                      </button>
-                    </div>
-                  )}
-
-                  <ChatMessageComposer
-                    entityKey={activeGroup.id}
-                    sending={sending}
-                    placeholder="Digite uma mensagem no grupo (Enter envia · Shift+Enter quebra linha)..."
-                    onSend={handleSendGroupMessage}
-                    onOpenLocalFilePicker={handleOpenLocalFilePicker}
-                    onOpenStoragePicker={handleOpenStoragePicker}
-                    onPasteFiles={handlePasteComposerFiles}
-                    senderName={senderName}
-                    onSenderNameChange={setSenderName}
-                    extraControls={groupTeamSwitch}
-                  />
-                </div>
-              )}
-
-              {queuedAttachments.length > 0 && (
-                <div className="absolute inset-0 z-20 flex flex-col bg-background">
-                  {composerError && (
-                    <div
-                      role="alert"
-                      className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shrink-0"
-                    >
-                      <div className="flex items-center gap-2">
-                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
-                        <span>{composerError}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setComposerError(null)}
-                        aria-label="Fechar alerta de erro"
-                        className="text-destructive hover:opacity-80"
-                      >
-                        <IconX size={14} />
-                      </button>
-                    </div>
-                  )}
-
-                  <ChatAttachmentPreviewStage
-                    items={queuedAttachments}
-                    activeIndex={activeAttachmentIdx}
-                    sending={sending}
-                    onSelectIndex={setActiveAttachmentIdx}
-                    onUpdateCaption={handleUpdateAttachmentCaption}
-                    onRemoveItem={handleRemoveQueuedAttachment}
-                    onCancelAll={handleCancelAllAttachments}
-                    onAddLocalFiles={handleOpenLocalFilePicker}
-                    onAddStorageFile={handleOpenStoragePicker}
-                    onPasteMoreFiles={handlePasteStageFiles}
-                    onSendAll={handleSendQueuedGroupAttachments}
-                    senderName={senderName}
-                    onSenderNameChange={setSenderName}
-                    extraControls={groupTeamSwitch}
-                  />
-                </div>
-              )}
+              <ChatConversationComposer
+                ref={composerRef}
+                workspaceId={activeWorkspace.id}
+                entityKey={activeGroup.id}
+                postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
+                senderName={operatorName}
+                onMessageSent={handleAfterGroupMessageSent}
+              />
             </div>
 
             <ChatGalleryModal
@@ -1764,14 +1745,20 @@ export const ConversaGroupsView: React.FC = () => {
               </div>
               <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
                 <div>
-                  <div className="font-semibold text-foreground">Grupo monitorado</div>
+                  <div className="font-semibold text-foreground">
+                    Conversa ativa na sub-sidebar
+                  </div>
                   <div className="text-[11px] text-muted-foreground">
-                    Exibir na aba Abertos da sub-sidebar
+                    Exibir na aba Ativos (desligar encerra e arquiva o grupo)
                   </div>
                 </div>
                 <Switch
                   checked={activeGroup.is_monitored}
-                  onCheckedChange={() => handleToggleArchived(activeGroup)}
+                  onCheckedChange={() =>
+                    activeGroup.is_monitored
+                      ? void handleCloseGroup(activeGroup)
+                      : void handleReopenGroup(activeGroup)
+                  }
                   aria-label="Monitorar grupo na sub-sidebar ativa"
                 />
               </div>
@@ -1779,22 +1766,6 @@ export const ConversaGroupsView: React.FC = () => {
           </div>
         </aside>
       )}
-
-      <StorageFilePickerModal
-        open={pickerOpen}
-        workspaceId={activeWorkspace.id}
-        onClose={() => setPickerOpen(false)}
-        onSelectFile={(f) => {
-          const currentLen = queuedAttachmentsRef.current.length;
-          const initialCaption =
-            currentLen === 0 && selectedGroupId
-              ? consumeComposerDraft(selectedGroupId)
-              : "";
-          const att = storedFileToAttachment(f, initialCaption);
-          setQueuedAttachments((prev) => [...prev, att]);
-          setActiveAttachmentIdx(currentLen);
-        }}
-      />
 
       <AttachmentModal
         open={studioOpen}

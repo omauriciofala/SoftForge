@@ -1408,8 +1408,15 @@ def _normalize_and_extract_media_filename(media_url: str | None) -> tuple[str | 
         if "/" in tail:
             normalized = f"/api/v1/whatsapp/media/{tail}"
     last_segment = normalized.rstrip("/").split("/")[-1] if normalized else ""
-    decoded_name = urllib.parse.unquote(last_segment).strip() if last_segment else None
-    return normalized, (decoded_name or None)
+    if (
+        not last_segment
+        or last_segment.lower() == "download"
+        or "/api/v1/storage/files/" in normalized
+    ):
+        decoded_name = None
+    else:
+        decoded_name = urllib.parse.unquote(last_segment).strip() or None
+    return normalized, decoded_name
 
 
 async def list_thread_messages(
@@ -1543,6 +1550,66 @@ async def _dispatch_via_whatsapp_gateway(
     return None, "sent", None
 
 
+async def _finalize_message_storage_enrichment(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    msg: Any,
+    fallback_filename: str | None = None,
+    fallback_album_id: str | None = None,
+) -> None:
+    if fallback_filename and not getattr(msg, "media_filename", None):
+        msg.media_filename = fallback_filename
+    if fallback_album_id and not getattr(msg, "album_id", None):
+        msg.album_id = fallback_album_id
+    try:
+        from src.slices.whatsapp.media_storage_bridge import enrich_messages_with_storage_state
+
+        storage_map = await enrich_messages_with_storage_state(session, workspace_id, [msg])
+        if msg.id in storage_map:
+            fid, fcode, deleted = storage_map[msg.id]
+            msg.stored_file_id = fid
+            msg.stored_file_code = fcode
+            msg.media_deleted = deleted
+    except Exception:
+        pass
+
+
+async def _sync_outbound_ext_ref_and_album_on_storage(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    stored_file_obj: Any,
+    initial_ext_id: str,
+    final_ext_id: str,
+    clean_album_id: str | None,
+) -> None:
+    if stored_file_obj is None:
+        return
+    if final_ext_id and final_ext_id != initial_ext_id:
+        from src.slices.storage.models import StorageFileModuleLink
+
+        await session.execute(
+            update(StorageFileModuleLink)
+            .where(
+                StorageFileModuleLink.workspace_id == workspace_id,
+                StorageFileModuleLink.file_id == stored_file_obj.id,
+                StorageFileModuleLink.module_key == "conversa",
+                StorageFileModuleLink.external_ref == initial_ext_id,
+            )
+            .values(external_ref=final_ext_id)
+            .execution_options(synchronize_session=False)
+        )
+        if clean_album_id:
+            meta = dict(stored_file_obj.metadata_json or {})
+            by_ref = dict(meta.get("album_by_ref") or {})
+            by_ref.pop(initial_ext_id, None)
+            by_ref[final_ext_id] = clean_album_id
+            meta["album_by_ref"] = by_ref
+            if not meta.get("album_id"):
+                meta["album_id"] = clean_album_id
+            stored_file_obj.metadata_json = meta
+            session.add(stored_file_obj)
+
+
 async def send_thread_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1606,7 +1673,9 @@ async def send_thread_message(
         )
         contact = c_res.scalar_one_or_none()
 
-    ext_id = f"out_{uuid.uuid4().hex[:12]}"
+    initial_ext_id = f"out_{uuid.uuid4().hex[:12]}"
+    ext_id = initial_ext_id
+    clean_album_id = (req.album_id or "").strip()[:120] or None
     msg_status = "sent"
     resolved_media_url = req.media_url
     effective_b64 = req.media_data
@@ -1633,11 +1702,13 @@ async def send_thread_message(
                 context_id=str(thread.id),
                 context_label=contact.name if contact else str(thread.id),
                 target_route=f"/crm/inbox?thread={thread.id}",
+                external_ref=initial_ext_id,
                 sender_name=req.sender_name or "Operador",
                 caption=clean_body or None,
                 whatsapp_contact_id=contact.id if contact else None,
                 contact_phone=(contact.phone or contact.wa_identity) if contact else None,
                 sender_user_id=sender_user_id,
+                album_id=clean_album_id,
                 load_raw_bytes=not bool(effective_b64),
             )
             if storage_dl_url:
@@ -1699,6 +1770,14 @@ async def send_thread_message(
 
     session.add(msg)
     session.add(thread)
+    await _sync_outbound_ext_ref_and_album_on_storage(
+        session,
+        workspace_id,
+        stored_file_obj,
+        initial_ext_id,
+        ext_id,
+        clean_album_id,
+    )
     await session.execute(
         update(ConversaThreadMessage)
         .where(
@@ -1726,16 +1805,13 @@ async def send_thread_message(
 
     await session.commit()
     await session.refresh(msg)
-    if stored_file_obj is not None:
-        from src.slices.storage.service import format_file_code
-
-        msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
-        msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
-        msg.media_deleted = False  # type: ignore[attr-defined]
-        raw_meta = stored_file_obj.metadata_json if isinstance(stored_file_obj.metadata_json, dict) else {}
-        msg.metadata_json = {  # type: ignore[attr-defined]
-            k: v for k, v in raw_meta.items() if k not in ("gateway_filenames", "gateway_filename")
-        }
+    await _finalize_message_storage_enrichment(
+        session,
+        workspace_id,
+        msg,
+        fallback_filename=clean_filename or None,
+        fallback_album_id=clean_album_id,
+    )
     return msg
 
 
@@ -1860,16 +1936,7 @@ async def ingest_inbound_message(
     session.add(msg)
     await session.commit()
     await session.refresh(msg)
-    if stored_file_obj is not None:
-        from src.slices.storage.service import format_file_code
-
-        msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
-        msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
-        msg.media_deleted = False  # type: ignore[attr-defined]
-        raw_meta = stored_file_obj.metadata_json if isinstance(stored_file_obj.metadata_json, dict) else {}
-        msg.metadata_json = {  # type: ignore[attr-defined]
-            k: v for k, v in raw_meta.items() if k not in ("gateway_filenames", "gateway_filename")
-        }
+    await _finalize_message_storage_enrichment(session, workspace_id, msg)
     return msg
 
 
@@ -1954,8 +2021,19 @@ async def update_group(
         item.participant_count = req.participant_count
     if req.is_monitored is not None:
         item.is_monitored = req.is_monitored
-    if req.mark_as_read:
+    if req.mark_as_read or req.is_monitored is False:
         item.unread_count = 0
+        try:
+            from src.slices.whatsapp.service import sync_group_read_to_whatsapp_gateway
+
+            await sync_group_read_to_whatsapp_gateway(
+                session,
+                workspace_id,
+                item.group_jid,
+                preferred_instance_name=item.instance_name,
+            )
+        except ImportError:
+            pass
 
     session.add(item)
     await session.commit()
@@ -2042,7 +2120,19 @@ async def create_group_message(
             code="EMPTY_MESSAGE",
         )
 
-    ext_id = f"grp_{uuid.uuid4().hex[:12]}"
+    effective_sender_name = (req.sender_name or "").strip()
+    if not effective_sender_name and sender_user_id is not None:
+        from src.slices.auth.models import User
+
+        auth_user = await session.get(User, sender_user_id)
+        if auth_user and (auth_user.full_name or "").strip():
+            effective_sender_name = auth_user.full_name.strip()[:160]
+    if not effective_sender_name:
+        effective_sender_name = "Operador"
+
+    initial_ext_id = f"grp_{uuid.uuid4().hex[:12]}"
+    ext_id = initial_ext_id
+    clean_album_id = (req.album_id or "").strip()[:120] or None
     resolved_media_url = req.media_url
     effective_b64 = req.media_data
     stored_file_obj = None
@@ -2062,14 +2152,17 @@ async def create_group_message(
                 media_data_b64=req.media_data,
                 stored_file_id=req.stored_file_id,
                 media_filename=clean_filename or None,
+                media_mimetype=req.media_mime_type,
                 context_group="groups",
                 context_id=group.group_jid,
                 context_label=group.subject,
                 target_route=f"/crm/grupos?group={group.id}",
-                sender_name=req.sender_name,
+                external_ref=initial_ext_id,
+                sender_name=effective_sender_name,
                 caption=clean_body or None,
                 contact_phone=req.sender_phone,
                 sender_user_id=sender_user_id,
+                album_id=clean_album_id,
                 load_raw_bytes=not bool(effective_b64),
             )
             if storage_dl_url:
@@ -2110,7 +2203,7 @@ async def create_group_message(
         workspace_id=workspace_id,
         group_id=group.id,
         sender_jid=req.sender_jid,
-        sender_name=req.sender_name,
+        sender_name=effective_sender_name,
         sender_phone=req.sender_phone,
         direction=req.direction,
         message_type=req.message_type,
@@ -2118,30 +2211,50 @@ async def create_group_message(
         media_url=resolved_media_url,
         external_id=ext_id,
     )
-    group.last_message_preview = f"{req.sender_name}: {effective_body}"[:480]
+    group.last_message_preview = f"{effective_sender_name}: {effective_body}"[:480]
     group.last_message_at = now
+    group.is_monitored = True
     if req.direction == "inbound":
-        group.is_monitored = True
         group.unread_count = (group.unread_count or 0) + 1
+    else:
+        group.unread_count = 0
+        try:
+            from src.slices.whatsapp.service import sync_group_read_to_whatsapp_gateway
+
+            await sync_group_read_to_whatsapp_gateway(
+                session,
+                workspace_id,
+                group.group_jid,
+                preferred_instance_name=group.instance_name,
+            )
+        except ImportError:
+            pass
 
     session.add(msg)
     session.add(group)
+    await _sync_outbound_ext_ref_and_album_on_storage(
+        session,
+        workspace_id,
+        stored_file_obj,
+        initial_ext_id,
+        ext_id,
+        clean_album_id,
+    )
     await session.commit()
     await session.refresh(msg)
-    if stored_file_obj is not None:
-        from src.slices.storage.service import format_file_code
-
-        msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
-        msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
-        msg.media_deleted = False  # type: ignore[attr-defined]
-        raw_meta = stored_file_obj.metadata_json if isinstance(stored_file_obj.metadata_json, dict) else {}
-        msg.metadata_json = {  # type: ignore[attr-defined]
-            k: v for k, v in raw_meta.items() if k not in ("gateway_filenames", "gateway_filename")
-        }
+    await _finalize_message_storage_enrichment(
+        session,
+        workspace_id,
+        msg,
+        fallback_filename=clean_filename or None,
+        fallback_album_id=clean_album_id,
+    )
     return msg
 
 
-_INTERNAL_STORAGE_META_KEYS = {"gateway_filenames", "gateway_filename"}
+_INTERNAL_STORAGE_META_KEYS = frozenset(
+    {"gateway_filenames", "gateway_filename", "album_id", "album_by_ref"}
+)
 
 
 def _sanitize_custom_metadata_json(raw: dict[str, Any]) -> dict[str, Any]:
@@ -2286,7 +2399,7 @@ async def update_thread_message_details(
 
     if req.caption is not None:
         clean_cap = req.caption.strip()
-        if msg.message_type in ("image", "video", "audio", "sticker"):
+        if msg.message_type in ("image", "video", "audio", "sticker", "document"):
             msg.body = clean_cap if clean_cap else f"[{msg.message_type}]"
         else:
             msg.body = clean_cap
@@ -2363,7 +2476,7 @@ async def update_group_message_details(
 
     if req.caption is not None:
         clean_cap = req.caption.strip()
-        if msg.message_type in ("image", "video", "audio", "sticker"):
+        if msg.message_type in ("image", "video", "audio", "sticker", "document"):
             msg.body = clean_cap if clean_cap else f"[{msg.message_type}]"
         else:
             msg.body = clean_cap

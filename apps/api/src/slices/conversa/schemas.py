@@ -236,6 +236,7 @@ class ConversaThreadMessageCreate(BaseModel):
         default=None,
         description="ID de arquivo já existente no App Arquivos para envio direto sem re-upload",
     )
+    album_id: str | None = Field(default=None, max_length=120)
     is_voice_note: bool = False
     sender_type: MessageSenderLiteral = "operator"
     sender_name: str | None = Field(default=None, max_length=140)
@@ -268,6 +269,9 @@ class ConversaThreadMessageResponse(BaseModel):
     template_name: str | None = None
     media_url: str | None = None
     media_mime_type: str | None = None
+    media_filename: str | None = None
+    caption: str | None = None
+    album_id: str | None = None
     stored_file_id: uuid.UUID | None = None
     stored_file_code: str | None = None
     media_deleted: bool = False
@@ -326,18 +330,20 @@ class ConversaGroupResponse(BaseModel):
 
 class ConversaGroupMessageCreate(BaseModel):
     sender_jid: str = Field(default="operator@softforge", max_length=140)
-    sender_name: str = Field(default="Operador", max_length=160)
+    sender_name: str | None = Field(default=None, max_length=160)
     sender_phone: str | None = Field(default=None, max_length=40)
     direction: MessageDirectionLiteral = "outbound"
     message_type: MessageTypeLiteral = "text"
     body: str = Field(default="", max_length=4000)
     media_url: str | None = Field(default=None, max_length=500)
+    media_mime_type: str | None = Field(default=None, max_length=100)
     media_data: str | None = None
     media_filename: str | None = Field(default=None, max_length=255)
     stored_file_id: uuid.UUID | None = Field(
         default=None,
         description="ID de arquivo já existente no App Arquivos para envio direto no grupo",
     )
+    album_id: str | None = Field(default=None, max_length=120)
     is_voice_note: bool = False
 
 
@@ -354,6 +360,10 @@ class ConversaGroupMessageResponse(BaseModel):
     message_type: str
     body: str
     media_url: str | None = None
+    media_mime_type: str | None = None
+    media_filename: str | None = None
+    caption: str | None = None
+    album_id: str | None = None
     stored_file_id: uuid.UUID | None = None
     stored_file_code: str | None = None
     media_deleted: bool = False

@@ -1,0 +1,598 @@
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import {
+  IconAlertTriangle,
+  IconPlayerStopFilled,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { Button } from "@/components/ui/button";
+import {
+  ChatAttachmentPreviewStage,
+  type QueuedChatAttachment,
+  readFilesToAttachments,
+  storedFileToAttachment,
+} from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
+import {
+  ChatMessageComposer,
+  consumeComposerDraft,
+  restoreComposerDraft,
+} from "@/features/conversa_inbox/components/ChatMessageComposer";
+import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
+
+export interface ChatConversationComposerHandle {
+  enqueueDroppedFiles: (files: File[]) => void;
+}
+
+export interface ChatConversationComposerProps {
+  workspaceId: string;
+  /** ID da thread (/crm/inbox) ou do grupo (/crm/grupos) para isolar rascunho e fila */
+  entityKey: string;
+  /** Endpoint POST de destino (ex.: .../conversa/threads/{id}/messages ou .../conversa/groups/{id}/messages) */
+  postMessagesUrl: string;
+  /** Nome opcional do remetente autenticado (enviado quando preenchido, ex.: /crm/grupos) */
+  senderName?: string;
+  placeholder?: string;
+  /** Slot opcional para substituir a caixa de digitação em estados bloqueados (ex.: janela 24h HSM no Inbox) */
+  blockedSlot?: React.ReactNode;
+  externalError?: string | null;
+  onClearExternalError?: () => void;
+  /** Callback executado após envio bem-sucedido (ou envio parcial em lotes de anexos) */
+  onMessageSent?: () => Promise<void> | void;
+}
+
+function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === "object" && err !== null) {
+    const resp = (
+      err as {
+        response?: {
+          data?: {
+            message?: unknown;
+            error?: { message?: unknown };
+          };
+        };
+      }
+    ).response;
+    const msg = resp?.data?.message ?? resp?.data?.error?.message;
+    if (typeof msg === "string" && msg.trim()) {
+      return msg.trim();
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Componente único completo de composição e envio de mensagens para /crm/inbox e /crm/grupos:
+ * - Digitação isolada 60fps com rascunhos por conversa/grupo (<ChatMessageComposer />)
+ * - Gravação de nota de voz (PTT) via MediaRecorder
+ * - Fila e palco de pré-visualização de múltiplos anexos (<ChatAttachmentPreviewStage />)
+ * - Ctrl+V, Drag & Drop, seleção de arquivo local e seleção do App Arquivos
+ */
+export const ChatConversationComposer = forwardRef<
+  ChatConversationComposerHandle,
+  ChatConversationComposerProps
+>(
+  (
+    {
+      workspaceId,
+      entityKey,
+      postMessagesUrl,
+      senderName,
+      placeholder = "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)...",
+      blockedSlot,
+      externalError,
+      onClearExternalError,
+      onMessageSent,
+    },
+    ref
+  ) => {
+    const [sending, setSending] = useState(false);
+    const [composerError, setComposerError] = useState<string | null>(null);
+    const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
+    const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
+    const [pickerOpen, setPickerOpen] = useState(false);
+    const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+    const [recordingSeconds, setRecordingSeconds] = useState(0);
+
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+    const recordedChunksRef = useRef<Blob[]>([]);
+    const recordingTimerRef = useRef<number | null>(null);
+
+    const entityKeyRef = useRef<string>(entityKey);
+    entityKeyRef.current = entityKey;
+    const postMessagesUrlRef = useRef<string>(postMessagesUrl);
+    postMessagesUrlRef.current = postMessagesUrl;
+    const senderNameRef = useRef<string | undefined>(senderName);
+    senderNameRef.current = senderName;
+    const queuedAttachmentsRef = useRef<QueuedChatAttachment[]>([]);
+    queuedAttachmentsRef.current = queuedAttachments;
+    const onMessageSentRef = useRef(onMessageSent);
+    onMessageSentRef.current = onMessageSent;
+
+    const releaseVoiceHardware = useCallback(() => {
+      if (recordingTimerRef.current) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      const rec = mediaRecorderRef.current;
+      if (rec) {
+        if (rec.state !== "inactive") {
+          rec.onstop = null;
+          rec.stop();
+        }
+        if (rec.stream) {
+          rec.stream.getTracks().forEach((t) => t.stop());
+        }
+      }
+      mediaRecorderRef.current = null;
+      recordedChunksRef.current = [];
+    }, []);
+
+    const stopRecordingCleanup = useCallback(() => {
+      releaseVoiceHardware();
+      setIsRecordingVoice(false);
+      setRecordingSeconds(0);
+    }, [releaseVoiceHardware]);
+
+    // Reseta anexos, erros, seletores e eventual gravação em curso ao trocar conversa/grupo
+    useEffect(() => {
+      stopRecordingCleanup();
+      setQueuedAttachments([]);
+      setActiveAttachmentIdx(0);
+      setComposerError(null);
+      setPickerOpen(false);
+    }, [entityKey, stopRecordingCleanup]);
+
+    useEffect(() => {
+      return () => {
+        releaseVoiceHardware();
+      };
+    }, [releaseVoiceHardware]);
+
+    const handleOpenLocalFilePicker = useCallback(() => {
+      fileInputRef.current?.click();
+    }, []);
+
+    const handleOpenStoragePicker = useCallback(() => {
+      setPickerOpen(true);
+    }, []);
+
+    const enqueueLocalFiles = useCallback(
+      async (files: File[], explicitInitialCaption?: string) => {
+        if (!files.length) return;
+        const targetKey = entityKeyRef.current;
+        const wasEmpty = queuedAttachmentsRef.current.length === 0;
+        const migratedDraft =
+          explicitInitialCaption !== undefined
+            ? explicitInitialCaption
+            : wasEmpty && targetKey
+              ? consumeComposerDraft(targetKey)
+              : "";
+
+        const { items, rejected } = await readFilesToAttachments(files, migratedDraft);
+        if (entityKeyRef.current !== targetKey) {
+          if (migratedDraft && targetKey) {
+            restoreComposerDraft(targetKey, migratedDraft);
+          }
+          return;
+        }
+
+        if (rejected.length > 0) {
+          setComposerError(
+            `Arquivo(s) acima do limite de 25 MB ignorado(s): ${rejected.join(", ")}.`
+          );
+        } else {
+          setComposerError(null);
+        }
+
+        if (items.length === 0) {
+          if (migratedDraft && targetKey) {
+            restoreComposerDraft(targetKey, migratedDraft);
+          }
+          return;
+        }
+
+        const startIdx = queuedAttachmentsRef.current.length;
+        setQueuedAttachments((prev) => [...prev, ...items]);
+        setActiveAttachmentIdx(startIdx);
+      },
+      []
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        enqueueDroppedFiles: (files: File[]) => {
+          void enqueueLocalFiles(files);
+        },
+      }),
+      [enqueueLocalFiles]
+    );
+
+    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const selected = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (!selected.length) return;
+      void enqueueLocalFiles(selected);
+    };
+
+    const handlePasteComposerFiles = useCallback(
+      (files: File[], currentDraft: string) => {
+        void enqueueLocalFiles(files, currentDraft);
+      },
+      [enqueueLocalFiles]
+    );
+
+    const handlePasteStageFiles = useCallback(
+      (files: File[]) => {
+        void enqueueLocalFiles(files, "");
+      },
+      [enqueueLocalFiles]
+    );
+
+    const handleUpdateAttachmentCaption = useCallback((id: string, caption: string) => {
+      setQueuedAttachments((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, caption } : item))
+      );
+    }, []);
+
+    const handleRemoveQueuedAttachment = useCallback((id: string) => {
+      const current = queuedAttachmentsRef.current;
+      const removed = current.find((item) => item.id === id);
+      const next = current.filter((item) => item.id !== id);
+      const key = entityKeyRef.current;
+      if (next.length === 0 && removed?.caption.trim() && key) {
+        restoreComposerDraft(key, removed.caption);
+      }
+      setQueuedAttachments(next);
+      setActiveAttachmentIdx((currIdx) =>
+        Math.min(currIdx, Math.max(next.length - 1, 0))
+      );
+    }, []);
+
+    const handleCancelAllAttachments = useCallback(() => {
+      const firstCaption = queuedAttachmentsRef.current[0]?.caption || "";
+      const key = entityKeyRef.current;
+      if (key && firstCaption.trim()) {
+        restoreComposerDraft(key, firstCaption);
+      }
+      setQueuedAttachments([]);
+      setActiveAttachmentIdx(0);
+    }, []);
+
+    const handleStartVoiceRecording = useCallback(async () => {
+      setComposerError(null);
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setComposerError("Gravação de áudio não suportada neste navegador.");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const recorder = new MediaRecorder(stream);
+        recordedChunksRef.current = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            recordedChunksRef.current.push(ev.data);
+          }
+        };
+        recorder.start();
+        mediaRecorderRef.current = recorder;
+        setIsRecordingVoice(true);
+        setRecordingSeconds(0);
+        recordingTimerRef.current = window.setInterval(() => {
+          setRecordingSeconds((prev) => prev + 1);
+        }, 1000);
+      } catch {
+        setComposerError("Permissão de microfone negada ou dispositivo indisponível.");
+      }
+    }, []);
+
+    const handleCancelVoiceRecording = useCallback(() => {
+      stopRecordingCleanup();
+    }, [stopRecordingCleanup]);
+
+    const handleFinishAndSendVoice = useCallback(async () => {
+      const recorder = mediaRecorderRef.current;
+      const targetKey = entityKeyRef.current;
+      const targetUrl = postMessagesUrlRef.current;
+      const activeSender = senderNameRef.current?.trim();
+      if (!recorder || !targetKey || !targetUrl) {
+        stopRecordingCleanup();
+        return;
+      }
+      const chunksSnapshot = [...recordedChunksRef.current];
+      const mime = recorder.mimeType || "audio/ogg; codecs=opus";
+      setSending(true);
+      recorder.onstop = async () => {
+        const blob = new Blob(
+          recordedChunksRef.current.length ? recordedChunksRef.current : chunksSnapshot,
+          { type: mime }
+        );
+        stopRecordingCleanup();
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const base64 = typeof reader.result === "string" ? reader.result : "";
+          if (!base64) {
+            setSending(false);
+            return;
+          }
+          try {
+            const payload: Record<string, unknown> = {
+              body: "[audio]",
+              message_type: "audio",
+              media_data: base64,
+              media_filename: `nota-de-voz-${Date.now()}.ogg`,
+              media_mime_type: blob.type || "audio/ogg",
+              is_voice_note: true,
+            };
+            if (activeSender) {
+              payload.sender_name = activeSender;
+            }
+            await AXIOS_INSTANCE.post(targetUrl, payload);
+            await onMessageSentRef.current?.();
+          } catch (err: unknown) {
+            setComposerError(extractApiErrorMessage(err, "Falha ao enviar nota de voz."));
+          } finally {
+            setSending(false);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      if (recorder.state !== "inactive") {
+        recorder.stop();
+      }
+    }, [stopRecordingCleanup]);
+
+    const handleSendTextMessage = useCallback(async (text: string): Promise<boolean> => {
+      const targetUrl = postMessagesUrlRef.current;
+      const activeSender = senderNameRef.current?.trim();
+      if (!targetUrl || !text.trim()) return false;
+      setSending(true);
+      setComposerError(null);
+      try {
+        const payload: Record<string, unknown> = {
+          body: text.trim(),
+          message_type: "text",
+        };
+        if (activeSender) {
+          payload.sender_name = activeSender;
+        }
+        await AXIOS_INSTANCE.post(targetUrl, payload);
+        await onMessageSentRef.current?.();
+        return true;
+      } catch (err: unknown) {
+        setComposerError(
+          extractApiErrorMessage(err, "Não foi possível enviar a mensagem.")
+        );
+        return false;
+      } finally {
+        setSending(false);
+      }
+    }, []);
+
+    const handleSendQueuedAttachments = useCallback(async () => {
+      const targetKey = entityKeyRef.current;
+      const targetUrl = postMessagesUrlRef.current;
+      const activeSender = senderNameRef.current?.trim();
+      const queue = queuedAttachmentsRef.current;
+      if (!targetKey || !targetUrl || queue.length === 0) return;
+
+      setSending(true);
+      setComposerError(null);
+      const totalInitial = queue.length;
+      const remaining = [...queue];
+      try {
+        const imageQueue = remaining.filter((item) => item.mediaType === "image");
+        let batchAlbumId: string | undefined;
+        let sharedImageCaption = "";
+        if (imageQueue.length >= 2) {
+          batchAlbumId = `alb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+          const nonEmptyCaptions = Array.from(
+            new Set(imageQueue.map((item) => item.caption.trim()).filter(Boolean))
+          );
+          if (nonEmptyCaptions.length === 1) {
+            sharedImageCaption = nonEmptyCaptions[0];
+          }
+        }
+
+        while (remaining.length > 0) {
+          const att = remaining[0];
+          const isBatchImage = Boolean(batchAlbumId) && att.mediaType === "image";
+          const effectiveBody =
+            att.caption.trim() || (isBatchImage ? sharedImageCaption : "");
+          const payload: Record<string, unknown> = {
+            body: effectiveBody,
+            message_type: att.mediaType,
+            media_data: att.base64,
+            stored_file_id: att.storedFileId,
+            media_filename: att.name,
+            media_mime_type: att.mimeType,
+          };
+          if (isBatchImage && batchAlbumId) {
+            payload.album_id = batchAlbumId;
+          }
+          if (activeSender) {
+            payload.sender_name = activeSender;
+          }
+          await AXIOS_INSTANCE.post(targetUrl, payload);
+          remaining.shift();
+        }
+        await onMessageSentRef.current?.();
+        if (entityKeyRef.current === targetKey) {
+          setQueuedAttachments([]);
+          setActiveAttachmentIdx(0);
+        }
+      } catch (err: unknown) {
+        if (remaining.length < totalInitial) {
+          await onMessageSentRef.current?.();
+        }
+        if (entityKeyRef.current === targetKey) {
+          setQueuedAttachments(remaining);
+          setActiveAttachmentIdx(0);
+          setComposerError(
+            extractApiErrorMessage(err, "Não foi possível enviar o(s) anexo(s).")
+          );
+        }
+      } finally {
+        setSending(false);
+      }
+    }, []);
+
+    const activeError = composerError || externalError || null;
+    const clearActiveError = () => {
+      if (composerError) setComposerError(null);
+      if (externalError) onClearExternalError?.();
+    };
+
+    return (
+      <>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          onChange={handleFileSelect}
+          className="hidden"
+          aria-label="Selecionar arquivo para envio"
+        />
+
+        {queuedAttachments.length === 0 && (
+          <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
+            {activeError && (
+              <div
+                role="alert"
+                className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                <div className="flex items-center gap-2">
+                  <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{activeError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearActiveError}
+                  aria-label="Fechar alerta de erro"
+                  className="text-destructive hover:opacity-80"
+                >
+                  <IconX size={14} />
+                </button>
+              </div>
+            )}
+
+            {blockedSlot ? (
+              blockedSlot
+            ) : isRecordingVoice ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-destructive">
+                  <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+                  <span>
+                    Gravando nota de voz (PTT)...{" "}
+                    <span className="font-mono">
+                      {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
+                      {String(recordingSeconds % 60).padStart(2, "0")}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCancelVoiceRecording}
+                    disabled={sending}
+                    className="h-8 px-2.5 text-xs gap-1"
+                  >
+                    <IconTrash size={14} />
+                    <span>Cancelar</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => void handleFinishAndSendVoice()}
+                    disabled={sending}
+                    className="h-8 px-3 text-xs gap-1.5"
+                  >
+                    <IconPlayerStopFilled size={13} />
+                    <span>Enviar Áudio</span>
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <ChatMessageComposer
+                entityKey={entityKey}
+                sending={sending}
+                placeholder={placeholder}
+                onSend={handleSendTextMessage}
+                onOpenLocalFilePicker={handleOpenLocalFilePicker}
+                onOpenStoragePicker={handleOpenStoragePicker}
+                onStartVoiceRecording={handleStartVoiceRecording}
+                onPasteFiles={handlePasteComposerFiles}
+              />
+            )}
+          </div>
+        )}
+
+        {queuedAttachments.length > 0 && (
+          <div className="absolute inset-0 z-20 flex flex-col bg-background">
+            {activeError && (
+              <div
+                role="alert"
+                className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shrink-0"
+              >
+                <div className="flex items-center gap-2">
+                  <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{activeError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearActiveError}
+                  aria-label="Fechar alerta de erro"
+                  className="text-destructive hover:opacity-80"
+                >
+                  <IconX size={14} />
+                </button>
+              </div>
+            )}
+
+            <ChatAttachmentPreviewStage
+              items={queuedAttachments}
+              activeIndex={activeAttachmentIdx}
+              sending={sending}
+              onSelectIndex={setActiveAttachmentIdx}
+              onUpdateCaption={handleUpdateAttachmentCaption}
+              onRemoveItem={handleRemoveQueuedAttachment}
+              onCancelAll={handleCancelAllAttachments}
+              onAddLocalFiles={handleOpenLocalFilePicker}
+              onAddStorageFile={handleOpenStoragePicker}
+              onPasteMoreFiles={handlePasteStageFiles}
+              onSendAll={handleSendQueuedAttachments}
+            />
+          </div>
+        )}
+
+        <StorageFilePickerModal
+          open={pickerOpen}
+          workspaceId={workspaceId}
+          onClose={() => setPickerOpen(false)}
+          onSelectFile={(f) => {
+            const currentLen = queuedAttachmentsRef.current.length;
+            const initialCaption =
+              currentLen === 0 && entityKeyRef.current
+                ? consumeComposerDraft(entityKeyRef.current)
+                : "";
+            const att = storedFileToAttachment(f, initialCaption);
+            setQueuedAttachments((prev) => [...prev, att]);
+            setActiveAttachmentIdx(currentLen);
+          }}
+        />
+      </>
+    );
+  }
+);
+ChatConversationComposer.displayName = "ChatConversationComposer";
