@@ -1833,4 +1833,23 @@ async def test_grupo_encerrar_arquiva_limpa_leitura_e_reabre_em_nova_interacao(
     assert after_crm_out[0]["is_monitored"] is True
     assert after_crm_out[0]["unread_count"] == 0
 
+    # 9. Envio no grupo SEM sender_name explícito resolve o nome do usuário logado e aceita PTT/media_mime_type (#151)
+    auto_sender_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={
+            "body": "[audio]",
+            "message_type": "audio",
+            "media_mime_type": "audio/ogg; codecs=opus",
+            "media_filename": "nota-de-voz.ogg",
+            "media_data": "data:audio/ogg;base64,T2dnUwACAAAAAAAAAAA=",
+            "is_voice_note": True,
+        },
+        headers=headers,
+    )
+    assert auto_sender_resp.status_code == 201
+    assert auto_sender_resp.json()["sender_name"] == "Conversa Tester"
+    assert auto_sender_resp.json()["direction"] == "outbound"
+    assert auto_sender_resp.json()["message_type"] == "audio"
+
+
 

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  IconAlertTriangle,
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
@@ -27,7 +26,6 @@ import {
   IconLink,
   IconMessagePlus,
   IconPhoto,
-  IconPlayerStopFilled,
   IconPlugConnected,
   IconRefresh,
   IconRobot,
@@ -35,7 +33,6 @@ import {
   IconSend,
   IconSettings,
   IconTemplate,
-  IconTrash,
   IconUser,
   IconX,
 } from "@tabler/icons-react";
@@ -56,26 +53,18 @@ import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import {
-  ChatAttachmentPreviewStage,
-  type QueuedChatAttachment,
-  readFilesToAttachments,
-  storedFileToAttachment,
-} from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
+  ChatConversationComposer,
+  type ChatConversationComposerHandle,
+} from "@/features/conversa_inbox/components/ChatConversationComposer";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import {
-  ChatMessageComposer,
-  consumeComposerDraft,
-  restoreComposerDraft,
-} from "@/features/conversa_inbox/components/ChatMessageComposer";
-import {
   ConversaContactEditModal,
   type ConversaContactItem,
 } from "@/features/conversa_contacts/components/ConversaContactEditModal";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
-import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
@@ -700,7 +689,6 @@ export const ConversaInboxView: React.FC = () => {
     if (typeof window === "undefined") return null;
     return new URLSearchParams(search || "").get("thread") || null;
   });
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
 
@@ -750,20 +738,12 @@ export const ConversaInboxView: React.FC = () => {
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
   const [isEditContactOpen, setIsEditContactOpen] = useState<boolean>(false);
 
-  // Message composer + Attachment Preview Stage + Voice Recorder (PTT)
+  // Message composer + HSM 24h template state
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
-  const [composerError, setComposerError] = useState<string | null>(null);
-  const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
-  const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
+  const [templateError, setTemplateError] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
-  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
-  const recordingTimerRef = useRef<number | null>(null);
+  const composerRef = useRef<ChatConversationComposerHandle>(null);
 
   // Simulate inbound modal (apenas em ambiente de desenvolvimento dev-*/localhost)
   const isDevEnvironment =
@@ -943,10 +923,8 @@ export const ConversaInboxView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
-    setQueuedAttachments([]);
-    setActiveAttachmentIdx(0);
     setIsDraggingOverChat(false);
-    setComposerError(null);
+    setTemplateError(null);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
@@ -1169,293 +1147,20 @@ export const ConversaInboxView: React.FC = () => {
     [templates]
   );
 
-  const handleOpenLocalFilePicker = useCallback(() => {
-    fileInputRef.current?.click();
-  }, []);
-
-  const handleOpenStoragePicker = useCallback(() => {
-    setPickerOpen(true);
-  }, []);
-
-  const queuedAttachmentsRef = useRef<QueuedChatAttachment[]>([]);
-  queuedAttachmentsRef.current = queuedAttachments;
-
-  const enqueueLocalFiles = useCallback(
-    async (files: File[], explicitInitialCaption?: string) => {
-      if (!files.length) return;
-      const targetThreadId = selectedThreadIdRef.current;
-      const wasEmpty = queuedAttachmentsRef.current.length === 0;
-      const migratedDraft =
-        explicitInitialCaption !== undefined
-          ? explicitInitialCaption
-          : wasEmpty && targetThreadId
-            ? consumeComposerDraft(targetThreadId)
-            : "";
-
-      const { items, rejected } = await readFilesToAttachments(files, migratedDraft);
-      if (selectedThreadIdRef.current !== targetThreadId) {
-        if (migratedDraft && targetThreadId) {
-          restoreComposerDraft(targetThreadId, migratedDraft);
-        }
-        return;
-      }
-
-      if (rejected.length > 0) {
-        setComposerError(
-          `Arquivo(s) acima do limite de 25 MB ignorado(s): ${rejected.join(", ")}.`
-        );
-      } else {
-        setComposerError(null);
-      }
-
-      if (items.length === 0) {
-        if (migratedDraft && targetThreadId) {
-          restoreComposerDraft(targetThreadId, migratedDraft);
-        }
-        return;
-      }
-
-      const startIdx = queuedAttachmentsRef.current.length;
-      setQueuedAttachments((prev) => [...prev, ...items]);
-      setActiveAttachmentIdx(startIdx);
-    },
-    []
-  );
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (!selected.length) return;
-    void enqueueLocalFiles(selected);
-  };
-
-  const handlePasteComposerFiles = useCallback(
-    (files: File[], currentDraft: string) => {
-      void enqueueLocalFiles(files, currentDraft);
-    },
-    [enqueueLocalFiles]
-  );
-
-  const handlePasteStageFiles = useCallback(
-    (files: File[]) => {
-      void enqueueLocalFiles(files, "");
-    },
-    [enqueueLocalFiles]
-  );
-
-  const handleUpdateAttachmentCaption = useCallback((id: string, caption: string) => {
-    setQueuedAttachments((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, caption } : item))
-    );
-  }, []);
-
-  const handleRemoveQueuedAttachment = useCallback((id: string) => {
-    const current = queuedAttachmentsRef.current;
-    const removed = current.find((item) => item.id === id);
-    const next = current.filter((item) => item.id !== id);
+  const handleAfterThreadMessageSent = useCallback(async () => {
     const tid = selectedThreadIdRef.current;
-    if (next.length === 0 && removed?.caption.trim() && tid) {
-      restoreComposerDraft(tid, removed.caption);
+    if (tid) {
+      await fetchThreadMessages(tid, { silent: true, force: true });
     }
-    setQueuedAttachments(next);
-    setActiveAttachmentIdx((currIdx) =>
-      Math.min(currIdx, Math.max(next.length - 1, 0))
-    );
-  }, []);
-
-  const handleCancelAllAttachments = useCallback(() => {
-    const firstCaption = queuedAttachmentsRef.current[0]?.caption || "";
-    const tid = selectedThreadIdRef.current;
-    if (tid && firstCaption.trim()) {
-      restoreComposerDraft(tid, firstCaption);
-    }
-    setQueuedAttachments([]);
-    setActiveAttachmentIdx(0);
-  }, []);
-
-  const stopRecordingCleanup = () => {
-    if (recordingTimerRef.current) {
-      window.clearInterval(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    if (mediaRecorderRef.current?.stream) {
-      mediaRecorderRef.current.stream.getTracks().forEach((t) => t.stop());
-    }
-    mediaRecorderRef.current = null;
-    setIsRecordingVoice(false);
-    setRecordingSeconds(0);
-  };
-
-  const handleStartVoiceRecording = useCallback(async () => {
-    setComposerError(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setComposerError("Gravação de áudio não suportada neste navegador.");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      recordedChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          recordedChunksRef.current.push(ev.data);
-        }
-      };
-      recorder.start();
-      mediaRecorderRef.current = recorder;
-      setIsRecordingVoice(true);
-      setRecordingSeconds(0);
-      recordingTimerRef.current = window.setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
-      }, 1000);
-    } catch {
-      setComposerError("Permissão de microfone negada ou dispositivo indisponível.");
-    }
-  }, []);
-
-  const handleCancelVoiceRecording = () => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.onstop = null;
-      mediaRecorderRef.current.stop();
-    }
-    recordedChunksRef.current = [];
-    stopRecordingCleanup();
-  };
-
-  const handleFinishAndSendVoice = async () => {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder || !activeWorkspace || !activeThread) {
-      stopRecordingCleanup();
-      return;
-    }
-    setSendingMsg(true);
-    recorder.onstop = async () => {
-      const blob = new Blob(recordedChunksRef.current, {
-        type: recorder.mimeType || "audio/ogg; codecs=opus",
-      });
-      stopRecordingCleanup();
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64 = typeof reader.result === "string" ? reader.result : "";
-        if (!base64) {
-          setSendingMsg(false);
-          return;
-        }
-        try {
-          await AXIOS_INSTANCE.post(
-            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
-            {
-              body: "[audio]",
-              message_type: "audio",
-              media_data: base64,
-              media_filename: `nota-de-voz-${Date.now()}.ogg`,
-              media_mime_type: blob.type || "audio/ogg",
-              is_voice_note: true,
-            }
-          );
-          await fetchThreadMessages(activeThread.id, { silent: true, force: true });
-          await fetchThreads({ silent: true, force: true });
-        } catch (err: any) {
-          setComposerError(
-            err?.response?.data?.message ||
-              err?.response?.data?.error?.message ||
-              "Falha ao enviar nota de voz."
-          );
-        } finally {
-          setSendingMsg(false);
-        }
-      };
-      reader.readAsDataURL(blob);
-    };
-    if (recorder.state !== "inactive") {
-      recorder.stop();
-    }
-  };
-
-  const handleSendTextMessage = useCallback(
-    async (text: string): Promise<boolean> => {
-      if (!activeWorkspace || !activeThread || !text.trim()) return false;
-      setSendingMsg(true);
-      setComposerError(null);
-      try {
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
-          {
-            body: text.trim(),
-            message_type: "text",
-          }
-        );
-        await fetchThreadMessages(activeThread.id, { silent: true, force: true });
-        await fetchThreads({ silent: true, force: true });
-        return true;
-      } catch (err: any) {
-        const apiMsg =
-          err?.response?.data?.message ||
-          err?.response?.data?.error?.message ||
-          "Não foi possível enviar a mensagem.";
-        setComposerError(apiMsg);
-        return false;
-      } finally {
-        setSendingMsg(false);
-      }
-    },
-    [activeWorkspace, activeThread, fetchThreadMessages, fetchThreads]
-  );
-
-  const handleSendQueuedAttachments = useCallback(async () => {
-    if (!activeWorkspace || !activeThread || queuedAttachments.length === 0) return;
-    const originThreadId = activeThread.id;
-    setSendingMsg(true);
-    setComposerError(null);
-    const totalInitial = queuedAttachments.length;
-    const remaining = [...queuedAttachments];
-    try {
-      while (remaining.length > 0) {
-        const att = remaining[0];
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${originThreadId}/messages`,
-          {
-            body: att.caption.trim(),
-            message_type: att.mediaType,
-            media_data: att.base64,
-            stored_file_id: att.storedFileId,
-            media_filename: att.name,
-            media_mime_type: att.mimeType,
-          }
-        );
-        remaining.shift();
-      }
-      await fetchThreadMessages(originThreadId, { silent: true, force: true });
-      await fetchThreads({ silent: true, force: true });
-      if (selectedThreadIdRef.current === originThreadId) {
-        setQueuedAttachments([]);
-        setActiveAttachmentIdx(0);
-      }
-    } catch (err: any) {
-      if (remaining.length < totalInitial) {
-        await fetchThreadMessages(originThreadId, { silent: true, force: true });
-        await fetchThreads({ silent: true, force: true });
-      }
-      if (selectedThreadIdRef.current === originThreadId) {
-        setQueuedAttachments(remaining);
-        setActiveAttachmentIdx(0);
-        const apiMsg =
-          err?.response?.data?.message ||
-          err?.response?.data?.error?.message ||
-          "Não foi possível enviar o(s) anexo(s).";
-        setComposerError(apiMsg);
-      }
-    } finally {
-      setSendingMsg(false);
-    }
-  }, [activeWorkspace, activeThread, queuedAttachments, fetchThreadMessages, fetchThreads]);
+    await fetchThreads({ silent: true, force: true });
+  }, [fetchThreadMessages, fetchThreads]);
 
   const handleSendTemplateMessage = async () => {
     if (!activeWorkspace || !activeThread || !selectedTemplateId) return;
     const tpl = templates.find((t) => t.id === selectedTemplateId);
     if (!tpl) return;
     setSendingMsg(true);
-    setComposerError(null);
+    setTemplateError(null);
     try {
       await AXIOS_INSTANCE.post(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
@@ -1469,7 +1174,7 @@ export const ConversaInboxView: React.FC = () => {
       await fetchThreadMessages(activeThread.id, { silent: true, force: true });
       await fetchThreads({ silent: true, force: true });
     } catch (err: any) {
-      setComposerError(
+      setTemplateError(
         err?.response?.data?.error?.message || "Falha ao disparar modelo HSM."
       );
     } finally {
@@ -1806,7 +1511,7 @@ export const ConversaInboxView: React.FC = () => {
           if (e.dataTransfer?.files?.length) {
             e.preventDefault();
             setIsDraggingOverChat(false);
-            void enqueueLocalFiles(Array.from(e.dataTransfer.files));
+            composerRef.current?.enqueueDroppedFiles(Array.from(e.dataTransfer.files));
           } else {
             setIsDraggingOverChat(false);
           }
@@ -2016,16 +1721,6 @@ export const ConversaInboxView: React.FC = () => {
               </div>
             </header>
 
-            {/* Input oculto de arquivos (suporta múltiplos anexos estilo WhatsApp Web) */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              onChange={handleFileSelect}
-              className="hidden"
-              aria-label="Selecionar arquivo para envio"
-            />
-
             {isDraggingOverChat && (
               <div className="pointer-events-none absolute inset-x-3 top-16 bottom-3 z-30 rounded-2xl border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center shadow-lg">
                 <IconPhoto className="h-9 w-9 text-primary mb-2" />
@@ -2038,7 +1733,7 @@ export const ConversaInboxView: React.FC = () => {
               </div>
             )}
 
-            {/* Área abaixo do Header: Timeline montada + Composer (desmonta no palco) + Palco absoluto */}
+            {/* Área abaixo do Header: Timeline montada + Composer unificado compartilhado */}
             <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
               <div
                 ref={messagesContainerRef}
@@ -2058,29 +1753,16 @@ export const ConversaInboxView: React.FC = () => {
                 <div ref={messagesEndRef} />
               </div>
 
-              {queuedAttachments.length === 0 && (
-                <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
-                  {composerError && (
-                    <div
-                      role="alert"
-                      className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                    >
-                      <div className="flex items-center gap-2">
-                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
-                        <span>{composerError}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setComposerError(null)}
-                        aria-label="Fechar alerta de erro"
-                        className="text-destructive hover:opacity-80"
-                      >
-                        <IconX size={14} />
-                      </button>
-                    </div>
-                  )}
-
-                  {hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open ? (
+              <ChatConversationComposer
+                ref={composerRef}
+                workspaceId={activeWorkspace.id}
+                entityKey={activeThread.id}
+                postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`}
+                onMessageSent={handleAfterThreadMessageSent}
+                externalError={templateError}
+                onClearExternalError={() => setTemplateError(null)}
+                blockedSlot={
+                  hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open ? (
                     <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
                       <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
                         <IconClock className="h-4 w-4 shrink-0" />
@@ -2107,98 +1789,9 @@ export const ConversaInboxView: React.FC = () => {
                         </Button>
                       </div>
                     </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {isRecordingVoice ? (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
-                          <div className="flex items-center gap-2 text-xs font-medium text-destructive">
-                            <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
-                            <span>
-                              Gravando nota de voz (PTT)...{" "}
-                              <span className="font-mono">
-                                {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
-                                {String(recordingSeconds % 60).padStart(2, "0")}
-                              </span>
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={handleCancelVoiceRecording}
-                              disabled={sendingMsg}
-                              className="h-8 px-2.5 text-xs gap-1"
-                            >
-                              <IconTrash size={14} />
-                              <span>Cancelar</span>
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={handleFinishAndSendVoice}
-                              disabled={sendingMsg}
-                              className="h-8 px-3 text-xs gap-1.5"
-                            >
-                              <IconPlayerStopFilled size={13} />
-                              <span>Enviar Áudio</span>
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <ChatMessageComposer
-                          entityKey={activeThread.id}
-                          sending={sendingMsg}
-                          placeholder="Digite sua mensagem (Enter envia · Shift+Enter quebra linha)..."
-                          onSend={handleSendTextMessage}
-                          onOpenLocalFilePicker={handleOpenLocalFilePicker}
-                          onOpenStoragePicker={handleOpenStoragePicker}
-                          onStartVoiceRecording={handleStartVoiceRecording}
-                          onPasteFiles={handlePasteComposerFiles}
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {queuedAttachments.length > 0 && (
-                <div className="absolute inset-0 z-20 flex flex-col bg-background">
-                  {composerError && (
-                    <div
-                      role="alert"
-                      className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shrink-0"
-                    >
-                      <div className="flex items-center gap-2">
-                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
-                        <span>{composerError}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setComposerError(null)}
-                        aria-label="Fechar alerta de erro"
-                        className="text-destructive hover:opacity-80"
-                      >
-                        <IconX size={14} />
-                      </button>
-                    </div>
-                  )}
-
-                  <ChatAttachmentPreviewStage
-                    items={queuedAttachments}
-                    activeIndex={activeAttachmentIdx}
-                    sending={sendingMsg}
-                    onSelectIndex={setActiveAttachmentIdx}
-                    onUpdateCaption={handleUpdateAttachmentCaption}
-                    onRemoveItem={handleRemoveQueuedAttachment}
-                    onCancelAll={handleCancelAllAttachments}
-                    onAddLocalFiles={handleOpenLocalFilePicker}
-                    onAddStorageFile={handleOpenStoragePicker}
-                    onPasteMoreFiles={handlePasteStageFiles}
-                    onSendAll={handleSendQueuedAttachments}
-                  />
-                </div>
-              )}
+                  ) : undefined
+                }
+              />
             </div>
 
             <ChatGalleryModal
@@ -2448,22 +2041,6 @@ export const ConversaInboxView: React.FC = () => {
           </div>
         </aside>
       )}
-
-      <StorageFilePickerModal
-        open={pickerOpen}
-        workspaceId={activeWorkspace.id}
-        onClose={() => setPickerOpen(false)}
-        onSelectFile={(f) => {
-          const currentLen = queuedAttachmentsRef.current.length;
-          const initialCaption =
-            currentLen === 0 && selectedThreadId
-              ? consumeComposerDraft(selectedThreadId)
-              : "";
-          const att = storedFileToAttachment(f, initialCaption);
-          setQueuedAttachments((prev) => [...prev, att]);
-          setActiveAttachmentIdx(currentLen);
-        }}
-      />
 
       <AttachmentModal
         open={studioOpen}
