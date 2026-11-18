@@ -45,6 +45,10 @@ import {
   storedFileToAttachment,
 } from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
 import {
+  ChatDateDivider,
+  getMessageLocalDayKey,
+} from "@/features/conversa_inbox/components/ChatDateDivider";
+import {
   ChatMessageComposer,
   consumeComposerDraft,
   restoreComposerDraft,
@@ -365,7 +369,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
           </div>
         )}
 
-        {visibleMessages.map((m) => {
+        {visibleMessages.map((m, msgIdx) => {
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
           const docMeta = isDoc ? resolveDocumentMeta(m.body, m.media_url) : null;
@@ -379,18 +383,23 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
             : !isGenericMediaPlaceholder && Boolean(cleanBody);
+          const dayKey = getMessageLocalDayKey(m.created_at);
+          const prevDayKey =
+            msgIdx > 0 ? getMessageLocalDayKey(visibleMessages[msgIdx - 1].created_at) : "";
+          const showDateDivider = Boolean(dayKey) && (msgIdx === 0 || dayKey !== prevDayKey);
 
           return (
-            <div
-              key={m.id}
-              id={`chat-msg-${m.id}`}
-              className={cn(
-                "flex rounded-2xl transition-all duration-300",
-                isOutbound ? "justify-end" : "justify-start",
-                highlightedMsgId === m.id &&
-                  "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
-              )}
-            >
+            <React.Fragment key={m.id}>
+              {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+              <div
+                id={`chat-msg-${m.id}`}
+                className={cn(
+                  "flex rounded-2xl transition-all duration-300",
+                  isOutbound ? "justify-end" : "justify-start",
+                  highlightedMsgId === m.id &&
+                    "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                )}
+              >
               <div
                 className={cn(
                   "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
@@ -556,7 +565,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   })}
                 </div>
               </div>
-            </div>
+              </div>
+            </React.Fragment>
           );
         })}
       </>

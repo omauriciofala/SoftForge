@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
@@ -1168,4 +1169,160 @@ async def test_conversa_thread_reference_code_and_by_ref_audit_lookup(
     )
     assert grp_img.status_code == 201
     assert grp_img.json()["body"] == "[image]"
+
+
+@pytest.mark.asyncio
+async def test_encerrar_conversa_marca_todas_mensagens_e_threads_do_contato_como_lidas_sem_whatsapp_mark_read(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Valida Tarefa #146:
+    - Ao encerrar uma conversa (`PATCH .../threads/{id}` com `status="resolved"`),
+      todas as threads do contato no workspace recebem `unread_count == 0`.
+    - Todas as mensagens `inbound` desse contato em `conversa_thread_messages` e
+      `whatsapp_messages` são marcadas internamente com `status="read"`.
+    - Nenhuma chamada externa `/api/sessions/.../read` é enviada ao whatsapp-gateway.
+    - Outro contato distinto do mesmo workspace permanece intocado (`unread_count > 0` e `status="delivered"`).
+    """
+    from sqlalchemy import select
+
+    import src.core.database as core_db
+    from src.slices.conversa.models import ConversaThread, ConversaThreadMessage
+
+    workspace_id, headers = await _setup_workspace(client, "close-read")
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        json={"name": "Instancia Leitura", "phone_number": "559985383744"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    instance_id = inst_resp.json()["id"]
+
+    # Mensagens inbound de dois contatos distintos via webhook do WhatsApp
+    for ext_id, phone, name, body in (
+        ("EXT_CLOSE_A1", "5599911112222", "Contato Alfa", "Primeira msg do Alfa"),
+        ("EXT_CLOSE_A2", "5599911112222", "Contato Alfa", "Segunda msg do Alfa"),
+        ("EXT_CLOSE_B1", "5599933334444", "Contato Beta", "Msg do Beta nao pode ser lida"),
+    ):
+        wh_resp = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.message.received",
+                "payload": {
+                    "instance_id": instance_id,
+                    "message_id": ext_id,
+                    "from_phone": phone,
+                    "contact_name": name,
+                    "is_from_me": False,
+                    "content": body,
+                },
+            },
+        )
+        assert wh_resp.status_code == 200
+
+    threads_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=open",
+        headers=headers,
+    )
+    assert threads_resp.status_code == 200
+    all_threads = threads_resp.json()
+    alfa_thread = next(t for t in all_threads if t["contact_name"] == "Contato Alfa")
+    beta_thread = next(t for t in all_threads if t["contact_name"] == "Contato Beta")
+    assert alfa_thread["unread_count"] == 2
+    assert beta_thread["unread_count"] == 1
+
+    # Cria uma segunda thread em aberto do mesmo Contato Alfa com unread_count > 0 e msg delivered
+    async with core_db.AsyncSessionLocal() as db:
+        extra_thread = ConversaThread(
+            workspace_id=uuid.UUID(workspace_id),
+            contact_id=uuid.UUID(alfa_thread["contact_id"]),
+            channel="whatsapp",
+            status="open",
+            unread_count=3,
+        )
+        db.add(extra_thread)
+        await db.flush()
+        db.add(
+            ConversaThreadMessage(
+                workspace_id=uuid.UUID(workspace_id),
+                thread_id=extra_thread.id,
+                direction="inbound",
+                sender_type="contact",
+                sender_name="Contato Alfa",
+                message_type="text",
+                body="Mensagem antiga em outra sessao do Alfa",
+                status="delivered",
+            )
+        )
+        await db.commit()
+        extra_thread_id = str(extra_thread.id)
+
+    # Garante que nenhuma requisicao HTTP saia para o gateway /read ao encerrar
+    gateway_calls: list[str] = []
+
+    async def _forbid_gateway_read(self: Any, url: str, *args: Any, **kwargs: Any) -> Any:
+        gateway_calls.append(str(url))
+        raise AssertionError(f"Nao deveria chamar HTTP externo ao encerrar: {url}")
+
+    import httpx
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _forbid_gateway_read)
+
+    # Operador clica em "Encerrar" na thread principal do Contato Alfa
+    close_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{alfa_thread['id']}",
+        json={"status": "resolved", "mark_as_read": True},
+        headers=headers,
+    )
+    assert close_resp.status_code == 200
+    assert close_resp.json()["unread_count"] == 0
+    assert gateway_calls == []
+
+    # Todas as threads do Contato Alfa ficam com unread_count == 0 e msgs "read"
+    hist_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{alfa_thread['contact_id']}/threads",
+        headers=headers,
+    )
+    assert hist_resp.status_code == 200
+    assert all(item["unread_count"] == 0 for item in hist_resp.json())
+
+    for tid in (alfa_thread["id"], extra_thread_id):
+        t_msgs = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/threads/{tid}/messages",
+            headers=headers,
+        )
+        assert t_msgs.status_code == 200
+        inbound_msgs = [m for m in t_msgs.json() if m["direction"] == "inbound"]
+        assert len(inbound_msgs) >= 1
+        assert all(m["status"] == "read" for m in inbound_msgs)
+
+    # Tambem verifica whatsapp_messages para Alfa ("read") vs Beta ("delivered")
+    from src.slices.whatsapp.models import WhatsAppMessage
+
+    async with core_db.AsyncSessionLocal() as db:
+        wa_rows = (
+            await db.execute(
+                select(WhatsAppMessage).where(
+                    WhatsAppMessage.workspace_id == uuid.UUID(workspace_id)
+                )
+            )
+        ).scalars().all()
+        by_ext = {m.external_id: m.status for m in wa_rows}
+        assert by_ext["EXT_CLOSE_A1"] == "read"
+        assert by_ext["EXT_CLOSE_A2"] == "read"
+        assert by_ext["EXT_CLOSE_B1"] == "delivered"
+
+        # Beta tambem continua nao lido em conversa_threads e conversa_thread_messages
+        beta_row = await db.get(ConversaThread, uuid.UUID(beta_thread["id"]))
+        assert beta_row is not None and beta_row.unread_count == 1
+        beta_msgs = (
+            await db.execute(
+                select(ConversaThreadMessage).where(
+                    ConversaThreadMessage.thread_id == uuid.UUID(beta_thread["id"])
+                )
+            )
+        ).scalars().all()
+        assert all(m.status == "delivered" for m in beta_msgs)
 

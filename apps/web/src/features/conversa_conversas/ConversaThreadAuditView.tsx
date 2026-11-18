@@ -37,6 +37,10 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
+import {
+  ChatDateDivider,
+  getMessageLocalDayKey,
+} from "@/features/conversa_inbox/components/ChatDateDivider";
 import { parseAppRouteSegments } from "@/features/registry";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -755,7 +759,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                     />
                   </div>
                 ) : (
-                  filteredMessages.map((m) => {
+                  filteredMessages.map((m, msgIdx) => {
                     const isOutbound = m.direction === "outbound";
                     const isDoc = m.message_type === "document";
                     const docMeta = isDoc
@@ -771,18 +775,26 @@ export const ConversaThreadAuditView: React.FC = () => {
                     const shouldRenderBody = isDoc
                       ? Boolean(docMeta?.caption)
                       : !isGenericPlaceholder && Boolean(cleanBody);
+                    const dayKey = getMessageLocalDayKey(m.created_at);
+                    const prevDayKey =
+                      msgIdx > 0
+                        ? getMessageLocalDayKey(filteredMessages[msgIdx - 1].created_at)
+                        : "";
+                    const showDateDivider =
+                      Boolean(dayKey) && (msgIdx === 0 || dayKey !== prevDayKey);
 
                     return (
-                      <div
-                        key={m.id}
-                        id={`audit-msg-${m.id}`}
-                        className={cn(
-                          "flex rounded-2xl transition-all duration-300",
-                          isOutbound ? "justify-end" : "justify-start",
-                          highlightedMsgId === m.id &&
-                            "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
-                        )}
-                      >
+                      <React.Fragment key={m.id}>
+                        {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+                        <div
+                          id={`audit-msg-${m.id}`}
+                          className={cn(
+                            "flex rounded-2xl transition-all duration-300",
+                            isOutbound ? "justify-end" : "justify-start",
+                            highlightedMsgId === m.id &&
+                              "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                          )}
+                        >
                         <div
                           className={cn(
                             "max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
@@ -952,7 +964,8 @@ export const ConversaThreadAuditView: React.FC = () => {
                             Status: {m.status}
                           </div>
                         </div>
-                      </div>
+                        </div>
+                      </React.Fragment>
                     );
                   })
                 )}

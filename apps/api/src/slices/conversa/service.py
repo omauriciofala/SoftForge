@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -1213,6 +1213,121 @@ async def get_thread_by_ref(
     return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
 
 
+def _collect_contact_identity_candidates(contact: ConversaContact | None) -> set[str]:
+    """Extrai variantes de JID, telefone e LID para associar mensagens internas ao contato."""
+    candidates: set[str] = set()
+    if contact is None:
+        return candidates
+    for raw_val in (contact.wa_identity, contact.phone, contact.wa_user_id):
+        clean = str(raw_val or "").strip()
+        if not clean:
+            continue
+        candidates.add(clean)
+        candidates.add(clean.lower())
+        no_prefix = clean.split(":", 1)[-1].strip() if ":" in clean else clean
+        if no_prefix:
+            candidates.add(no_prefix)
+            candidates.add(no_prefix.lower())
+        local_part = no_prefix.split("@", 1)[0].strip() if "@" in no_prefix else no_prefix
+        if local_part:
+            candidates.add(local_part)
+        digits = re.sub(r"\D", "", local_part)
+        if len(digits) >= 8:
+            candidates.add(digits)
+    return candidates
+
+
+async def _mark_all_contact_messages_as_read_internal(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread: ConversaThread,
+) -> None:
+    """
+    Ao encerrar uma conversa no SoftForge, zera `unread_count` de todas as threads
+    do contato no workspace e marca todas as suas mensagens `inbound` como `read`
+    internamente no banco (sem disparar recibo externo MarkRead para o WhatsApp).
+    """
+    contact_id = thread.contact_id
+    await session.execute(
+        update(ConversaThread)
+        .where(
+            ConversaThread.workspace_id == workspace_id,
+            ConversaThread.contact_id == contact_id,
+            ConversaThread.unread_count > 0,
+        )
+        .values(unread_count=0)
+        .execution_options(synchronize_session=False)
+    )
+
+    contact_thread_ids_subq = select(ConversaThread.id).where(
+        ConversaThread.workspace_id == workspace_id,
+        ConversaThread.contact_id == contact_id,
+    )
+    await session.execute(
+        update(ConversaThreadMessage)
+        .where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id.in_(contact_thread_ids_subq),
+            ConversaThreadMessage.direction == "inbound",
+            ConversaThreadMessage.status.notin_(("read", "failed")),
+        )
+        .values(status="read")
+        .execution_options(synchronize_session=False)
+    )
+
+    contact = thread.contact
+    if contact is None:
+        contact = await session.get(ConversaContact, contact_id)
+    identity_candidates = _collect_contact_identity_candidates(contact)
+
+    raw_ext_rows = (
+        await session.execute(
+            select(ConversaThreadMessage.external_id).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.thread_id.in_(contact_thread_ids_subq),
+                ConversaThreadMessage.direction == "inbound",
+                ConversaThreadMessage.external_id.is_not(None),
+            )
+        )
+    ).scalars().all()
+    ext_ids: set[str] = set()
+    for raw_ext in raw_ext_rows:
+        clean_ext = str(raw_ext or "").strip()
+        if not clean_ext:
+            continue
+        ext_ids.add(clean_ext)
+        if ":" in clean_ext:
+            bare_ext = clean_ext.split(":", 1)[-1].strip()
+            if bare_ext:
+                ext_ids.add(bare_ext)
+
+    from src.slices.whatsapp.models import WhatsAppConversation, WhatsAppMessage
+
+    wa_match_clauses: list[Any] = []
+    if identity_candidates:
+        wa_match_clauses.append(WhatsAppMessage.from_phone.in_(identity_candidates))
+        wa_conv_ids_subq = select(WhatsAppConversation.id).where(
+            WhatsAppConversation.workspace_id == workspace_id,
+            WhatsAppConversation.contact_phone.in_(identity_candidates),
+        )
+        wa_match_clauses.append(WhatsAppMessage.conversation_id.in_(wa_conv_ids_subq))
+    if ext_ids:
+        wa_match_clauses.append(WhatsAppMessage.external_id.in_(ext_ids))
+
+    if wa_match_clauses:
+        await session.execute(
+            update(WhatsAppMessage)
+            .where(
+                WhatsAppMessage.workspace_id == workspace_id,
+                WhatsAppMessage.direction == "inbound",
+                WhatsAppMessage.status.notin_(("read", "played", "revoked", "failed")),
+                or_(*wa_match_clauses),
+            )
+            .values(status="read")
+            .execution_options(synchronize_session=False)
+        )
+
+
 async def update_thread(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1234,6 +1349,7 @@ async def update_thread(
             if thread.closed_at is None:
                 thread.closed_at = datetime.now(UTC)
             thread.unread_count = 0
+            await _mark_all_contact_messages_as_read_internal(session, workspace_id, thread)
         elif req.status == "open":
             thread.status = "open"
             thread.closed_at = None
