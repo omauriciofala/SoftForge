@@ -13,6 +13,7 @@ import {
   IconFileText,
   IconFileTypePdf,
   IconFileZip,
+  IconFilter,
   IconFolders,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
@@ -36,6 +37,7 @@ import {
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
@@ -150,7 +152,7 @@ function renderDocumentIcon(ext: string, isOutbound: boolean) {
   return <IconFileDescription className={iconClass} />;
 }
 
-type GroupStatusTabFilter = "open" | "unread" | "archived" | "all";
+type GroupStatusTabFilter = "open" | "unread";
 
 function formatShortTime(iso?: string | null): string {
   if (!iso) return "";
@@ -608,12 +610,15 @@ export const ConversaGroupsView: React.FC = () => {
       pendingQueryGroupRef.current = null;
       return;
     }
-    setStatusFilter("all");
+    setStatusFilter("open");
     const matched = groupsRef.current.find(
       (g) => g.id === gParam || g.group_jid === gParam
     );
     if (matched) {
       pendingQueryGroupRef.current = null;
+      if (!matched.is_monitored) {
+        setIncludeArchived(true);
+      }
       setSelectedGroupId(matched.id);
     } else {
       pendingQueryGroupRef.current = gParam;
@@ -646,6 +651,23 @@ export const ConversaGroupsView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<GroupStatusTabFilter>("open");
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const includeArchivedRef = useRef<boolean>(false);
+  includeArchivedRef.current = includeArchived;
+  const [instanceFilter, setInstanceFilter] = useState<string>("all");
+  const [instancesList, setInstancesList] = useState<
+    Array<{
+      id: string;
+      name: string;
+      status?: string;
+      is_active?: boolean;
+      settings?: {
+        read_receipt_mode?: string;
+        view_read_delay_seconds?: number;
+      };
+    }>
+  >([]);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
 
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
@@ -709,15 +731,27 @@ export const ConversaGroupsView: React.FC = () => {
             (g) => g.id === pendingParam || g.group_jid === pendingParam
           );
           if (matchedFromQuery) {
+            if (!matchedFromQuery.is_monitored) {
+              setIncludeArchived(true);
+            }
+            setStatusFilter("open");
             setSelectedGroupId(matchedFromQuery.id);
             return;
           }
         }
         setSelectedGroupId((curr) => {
-          if (curr && res.data.some((g) => g.id === curr)) return curr;
+          const allowArchived = includeArchivedRef.current;
+          if (
+            curr &&
+            res.data.some((g) => g.id === curr && (allowArchived || g.is_monitored))
+          ) {
+            return curr;
+          }
           if (res.data.length === 0) return null;
-          const firstOpen = res.data.find((g) => g.is_monitored);
-          return firstOpen ? firstOpen.id : res.data[0].id;
+          const firstVisible = allowArchived
+            ? res.data[0]
+            : res.data.find((g) => g.is_monitored);
+          return firstVisible ? firstVisible.id : null;
         });
       } catch (err) {
         console.error("Erro ao carregar grupos de WhatsApp:", err);
@@ -732,6 +766,44 @@ export const ConversaGroupsView: React.FC = () => {
     groupsSigRef.current = "";
     void fetchGroups({ force: true });
   }, [fetchGroups]);
+
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    let cancelled = false;
+    AXIOS_INSTANCE.get<
+      Array<{
+        id: string;
+        name: string;
+        status?: string;
+        is_active?: boolean;
+        settings?: {
+          read_receipt_mode?: string;
+          view_read_delay_seconds?: number;
+        };
+      }>
+    >(`/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances`)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data)) {
+          setInstancesList(res.data);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    if (!includeArchived && selectedGroupId) {
+      const current = groupsRef.current.find((g) => g.id === selectedGroupId);
+      if (current && !current.is_monitored) {
+        const firstOpen = groupsRef.current.find((g) => g.is_monitored);
+        setSelectedGroupId(firstOpen ? firstOpen.id : null);
+      }
+    }
+  }, [includeArchived, selectedGroupId]);
 
   const fetchGroupMessages = useCallback(
     async (groupId: string, opts?: { silent?: boolean; force?: boolean }) => {
@@ -773,19 +845,8 @@ export const ConversaGroupsView: React.FC = () => {
     setMessages([]);
     if (selectedGroupId) {
       void fetchGroupMessages(selectedGroupId, { force: true });
-      if (activeWorkspace) {
-        const current = groupsRef.current.find((g) => g.id === selectedGroupId);
-        if (current && current.unread_count > 0) {
-          AXIOS_INSTANCE.patch(
-            `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${selectedGroupId}`,
-            { mark_as_read: true }
-          )
-            .then(() => fetchGroups({ silent: true, force: true }))
-            .catch(() => undefined);
-        }
-      }
     }
-  }, [selectedGroupId, fetchGroupMessages, activeWorkspace, fetchGroups]);
+  }, [selectedGroupId, fetchGroupMessages]);
 
   const hiddenMessagesCount = Math.max(0, messages.length - visibleMessageCount);
   const visibleMessages = useMemo(
@@ -844,24 +905,43 @@ export const ConversaGroupsView: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [fetchGroups, fetchGroupMessages, selectedGroupId]);
 
-  const counts = useMemo(() => {
-    const open = groups.filter((g) => g.is_monitored).length;
-    const unread = groups.filter((g) => g.is_monitored && g.unread_count > 0).length;
-    const archived = groups.filter((g) => !g.is_monitored).length;
-    return {
-      open,
-      unread,
-      archived,
-      all: groups.length,
-    };
+  const instanceFilterOptions = useMemo(() => {
+    const names = Array.from(
+      new Set(
+        groups
+          .map((g) => g.instance_name?.trim())
+          .filter((name): name is string => Boolean(name))
+      )
+    ).sort((a, b) => a.localeCompare(b, "pt-BR"));
+    return [
+      { value: "all", label: "Todas as instâncias" },
+      ...names.map((name) => ({ value: name, label: name })),
+    ];
   }, [groups]);
+
+  const counts = useMemo(() => {
+    const byInstance =
+      instanceFilter === "all"
+        ? groups
+        : groups.filter((g) => g.instance_name === instanceFilter);
+    const activeBase = includeArchived
+      ? byInstance
+      : byInstance.filter((g) => g.is_monitored);
+    return {
+      open: activeBase.length,
+      unread: activeBase.filter((g) => g.unread_count > 0).length,
+      archived: byInstance.filter((g) => !g.is_monitored).length,
+    };
+  }, [groups, includeArchived, instanceFilter]);
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return groups.filter((g) => {
-      if (statusFilter === "open" && !g.is_monitored) return false;
-      if (statusFilter === "unread" && (!g.is_monitored || g.unread_count <= 0)) return false;
-      if (statusFilter === "archived" && g.is_monitored) return false;
+      if (!includeArchived && !g.is_monitored) return false;
+      if (statusFilter === "unread" && g.unread_count <= 0) return false;
+      if (instanceFilter !== "all" && g.instance_name !== instanceFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         g.subject.toLowerCase().includes(q) ||
@@ -870,12 +950,76 @@ export const ConversaGroupsView: React.FC = () => {
         (g.last_message_preview || "").toLowerCase().includes(q)
       );
     });
-  }, [groups, searchQuery, statusFilter]);
+  }, [groups, searchQuery, statusFilter, includeArchived, instanceFilter]);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  const groupReadConfig = useMemo(() => {
+    const preferred =
+      (activeGroup?.instance_name
+        ? instancesList.find(
+            (i) =>
+              i.name?.trim().toLowerCase() ===
+              activeGroup.instance_name.trim().toLowerCase()
+          )
+        : undefined) ||
+      instancesList.find(
+        (i) => i.is_active !== false && i.status === "connected"
+      ) ||
+      instancesList.find((i) => i.is_active !== false) ||
+      instancesList[0];
+    return {
+      mode: preferred?.settings?.read_receipt_mode || "on_view",
+      viewDelaySeconds:
+        typeof preferred?.settings?.view_read_delay_seconds === "number"
+          ? preferred.settings.view_read_delay_seconds
+          : 3,
+    };
+  }, [instancesList, activeGroup?.instance_name]);
+
+  // Marca grupo como lido (e limpa balão verde no celular) após o tempo configurado de visualização
+  useEffect(() => {
+    if (
+      !activeWorkspace ||
+      !activeGroup ||
+      activeGroup.unread_count <= 0 ||
+      groupReadConfig.mode === "on_reply_or_close"
+    ) {
+      return;
+    }
+    const targetGroupId = activeGroup.id;
+    const workspaceId = activeWorkspace.id;
+    const delayMs = Math.max(0, groupReadConfig.viewDelaySeconds) * 1000;
+    const timer = window.setTimeout(() => {
+      void AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/conversa/groups/${targetGroupId}`,
+        { mark_as_read: true }
+      )
+        .then(() => {
+          setGroups((prev) => {
+            const next = prev.map((g) =>
+              g.id === targetGroupId ? { ...g, unread_count: 0 } : g
+            );
+            groupsSigRef.current = buildGroupsSignature(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // non-blocking read sync
+        });
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeWorkspace,
+    activeGroup,
+    groupReadConfig.mode,
+    groupReadConfig.viewDelaySeconds,
+  ]);
 
   const gallery = useMemo(
     () =>
@@ -955,16 +1099,49 @@ export const ConversaGroupsView: React.FC = () => {
     }
   };
 
-  const handleToggleArchived = async (group: ConversaGroupItem) => {
+  const handleCloseGroup = async (group: ConversaGroupItem) => {
+    if (!activeWorkspace) return;
+    const closingId = group.id;
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${closingId}`,
+        { is_monitored: false, mark_as_read: true }
+      );
+      const updatedAll = groups.map((g) =>
+        g.id === closingId ? { ...g, is_monitored: false, unread_count: 0 } : g
+      );
+      setGroups(updatedAll);
+      groupsSigRef.current = buildGroupsSignature(updatedAll);
+      if (!includeArchived) {
+        const remainingOpen = filteredGroups.filter(
+          (g) => g.id !== closingId && g.is_monitored
+        );
+        setSelectedGroupId(remainingOpen[0]?.id || null);
+        if (remainingOpen.length === 0) {
+          setMessages([]);
+        }
+      }
+      await fetchGroups({ silent: true, force: true });
+    } catch (err) {
+      console.error("Erro ao encerrar conversa do grupo:", err);
+    }
+  };
+
+  const handleReopenGroup = async (group: ConversaGroupItem) => {
     if (!activeWorkspace) return;
     try {
       await AXIOS_INSTANCE.patch(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${group.id}`,
-        { is_monitored: !group.is_monitored, mark_as_read: true }
+        { is_monitored: true, mark_as_read: true }
       );
+      const updatedAll = groups.map((g) =>
+        g.id === group.id ? { ...g, is_monitored: true, unread_count: 0 } : g
+      );
+      setGroups(updatedAll);
+      groupsSigRef.current = buildGroupsSignature(updatedAll);
       await fetchGroups({ silent: true, force: true });
     } catch (err) {
-      console.error("Erro ao arquivar/reabrir grupo:", err);
+      console.error("Erro ao reabrir grupo:", err);
     }
   };
 
@@ -1237,6 +1414,17 @@ export const ConversaGroupsView: React.FC = () => {
               </Button>
               <Button
                 type="button"
+                variant={showAdvancedFilters ? "default" : "outline"}
+                size="sm"
+                onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                title="Filtrar por instância ou grupos arquivados"
+                aria-label="Filtros avançados"
+                className="h-7 w-7 p-0"
+              >
+                <IconFilter size={13} />
+              </Button>
+              <Button
+                type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => void fetchGroups({ force: true })}
@@ -1258,14 +1446,12 @@ export const ConversaGroupsView: React.FC = () => {
             className="h-8 text-xs"
           />
 
-          {/* Abas Rápidas de Status (padrão Caixa de Entrada) */}
-          <div className="grid grid-cols-4 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
+          {/* Abas Rápidas de Grupos Ativos (paridade total com Caixa de Entrada) */}
+          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
             {(
               [
-                { id: "open", label: `Abertos (${counts.open})` },
+                { id: "open", label: `Ativos (${counts.open})` },
                 { id: "unread", label: `Não lidos (${counts.unread})` },
-                { id: "archived", label: `Arquiv. (${counts.archived})` },
-                { id: "all", label: `Todos (${counts.all})` },
               ] as Array<{ id: GroupStatusTabFilter; label: string }>
             ).map((tab) => (
               <button
@@ -1283,6 +1469,28 @@ export const ConversaGroupsView: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {/* Filtros Avançados Retráteis (Instância + Arquivados) */}
+          {showAdvancedFilters && (
+            <div className="pt-1.5 border-t border-border/60 space-y-2">
+              {instanceFilterOptions.length > 2 && (
+                <SearchableSelect
+                  options={instanceFilterOptions}
+                  value={instanceFilter}
+                  onChange={setInstanceFilter}
+                  placeholder="Filtrar instância"
+                />
+              )}
+              <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5">
+                <span>Incluir grupos arquivados ({counts.archived})</span>
+                <Switch
+                  checked={includeArchived}
+                  onCheckedChange={setIncludeArchived}
+                  aria-label="Incluir grupos arquivados"
+                />
+              </div>
+            </div>
+          )}
 
           {showCreateGroup && (
             <form
@@ -1477,11 +1685,20 @@ export const ConversaGroupsView: React.FC = () => {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => handleToggleArchived(activeGroup)}
+                  onClick={() =>
+                    activeGroup.is_monitored
+                      ? void handleCloseGroup(activeGroup)
+                      : void handleReopenGroup(activeGroup)
+                  }
+                  title={
+                    activeGroup.is_monitored
+                      ? "Encerrar conversa do grupo, marcar mensagens como lidas e arquivar até nova interação"
+                      : "Reabrir conversa do grupo para a lista Ativos"
+                  }
                   className="h-8 text-xs"
                 >
                   <IconCheck className="mr-1 h-3.5 w-3.5" />
-                  {!activeGroup.is_monitored ? "Reabrir" : "Arquivar"}
+                  {activeGroup.is_monitored ? "Encerrar" : "Reabrir"}
                 </Button>
 
                 <Button
@@ -1764,14 +1981,20 @@ export const ConversaGroupsView: React.FC = () => {
               </div>
               <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
                 <div>
-                  <div className="font-semibold text-foreground">Grupo monitorado</div>
+                  <div className="font-semibold text-foreground">
+                    Conversa ativa na sub-sidebar
+                  </div>
                   <div className="text-[11px] text-muted-foreground">
-                    Exibir na aba Abertos da sub-sidebar
+                    Exibir na aba Ativos (desligar encerra e arquiva o grupo)
                   </div>
                 </div>
                 <Switch
                   checked={activeGroup.is_monitored}
-                  onCheckedChange={() => handleToggleArchived(activeGroup)}
+                  onCheckedChange={() =>
+                    activeGroup.is_monitored
+                      ? void handleCloseGroup(activeGroup)
+                      : void handleReopenGroup(activeGroup)
+                  }
                   aria-label="Monitorar grupo na sub-sidebar ativa"
                 />
               </div>

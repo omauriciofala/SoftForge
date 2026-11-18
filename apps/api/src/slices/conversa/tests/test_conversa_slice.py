@@ -1528,3 +1528,309 @@ async def test_lightbox_legenda_metadados_sincronizam_stored_file_e_api_wa_para_
     assert wa_since_after.json()["items"][0]["content"] == "POP01-FH01-P50-L5.1-R02-C09"
     assert wa_since_after.json()["items"][0]["updated_at"] is not None
 
+
+@pytest.mark.asyncio
+async def test_grupo_encerrar_arquiva_limpa_leitura_e_reabre_em_nova_interacao(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida Tarefa #150:
+    1. Encerrar grupo (`is_monitored=False`) arquiva no CRM (`monitored_only=true` omite),
+       zera `unread_count`, marca `WhatsAppMessage` inbound do grupo como `"read"` e limpa
+       o balão verde no celular (`POST /api/sessions/{id}/read` com `mark_chat_read=True` e `sender_jid`).
+    2. Em modo `never_on_phone`, Encerrar limpa internamente sem chamar `/read` no gateway.
+    3. `whatsapp.history.sync` antigo NÃO reabre grupo arquivado.
+    4. Nova mensagem em tempo real (`whatsapp.group_message.received` de participante ou `is_from_me=True`
+       do celular, ou envio outbound via `/conversa/groups/{id}/messages`) reabre automaticamente o grupo.
+    5. Receipt `read-self` no aparelho para grupo zera `unread_count` no CRM.
+    """
+    import httpx
+    from sqlalchemy import select
+
+    import src.core.database as core_db
+    from src.slices.whatsapp.models import WhatsAppMessage
+
+    gw_calls: list[tuple[str, str, dict[str, Any]]] = []
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        body: dict[str, Any] = {}
+        if request.content:
+            import json as _json
+
+            try:
+                body = _json.loads(request.content.decode("utf-8"))
+            except Exception:
+                body = {}
+        gw_calls.append((request.method, url_str, body))
+        if url_str.endswith("/messages"):
+            return httpx.Response(200, json={"ok": True, "message_id": "WA_GW_GRP_OUT_1"})
+        return httpx.Response(200, json={"ok": True, "app_state_synced": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", _PatchedClient)
+
+    workspace_id, headers = await _setup_workspace(client, "grp-close")
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        json={"name": "Conexao Grupos", "phone_number": "5594911112222"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    inst_id = inst_resp.json()["id"]
+
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5594911112222",
+                "jid": "5594911112222:2@s.whatsapp.net",
+            },
+        },
+    )
+
+    group_jid = "120363998877@g.us"
+
+    # 1. Mensagem inbound em tempo real cria grupo aberto com unread_count = 1
+    wh1 = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "GRP_MSG_IN_1",
+                "group_jid": group_jid,
+                "group_name": "Obra Dom Eliseu",
+                "participant_count": 15,
+                "sender_jid": "5594977776666@s.whatsapp.net",
+                "sender_phone": "5594977776666",
+                "sender_name": "Engenheiro",
+                "is_from_me": False,
+                "media_type": "text",
+                "content": "Pendente verificação no grupo",
+            },
+        },
+    )
+    assert wh1.status_code == 200
+
+    groups_open = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups?monitored_only=true",
+            headers=headers,
+        )
+    ).json()
+    assert len(groups_open) == 1
+    group_id = groups_open[0]["id"]
+    assert groups_open[0]["is_monitored"] is True
+    assert groups_open[0]["unread_count"] == 1
+
+    # 2. Encerrar grupo -> arquiva no CRM, zera unread, marca WhatsAppMessage read e chama /read no gateway
+    gw_calls.clear()
+    close_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}",
+        json={"is_monitored": False, "mark_as_read": True},
+        headers=headers,
+    )
+    assert close_resp.status_code == 200
+    assert close_resp.json()["is_monitored"] is False
+    assert close_resp.json()["unread_count"] == 0
+
+    read_hits = [b for _, u, b in gw_calls if f"/api/sessions/{inst_id}/read" in u]
+    assert len(read_hits) == 1
+    assert read_hits[0]["to"] == group_jid
+    assert read_hits[0]["mark_chat_read"] is True
+    assert read_hits[0]["sender_jid"] == "5594977776666@s.whatsapp.net"
+    assert "GRP_MSG_IN_1" in read_hits[0]["message_ids"]
+
+    async with core_db.AsyncSessionLocal() as db:
+        wa_row = (
+            await db.execute(
+                select(WhatsAppMessage).where(WhatsAppMessage.external_id == "GRP_MSG_IN_1")
+            )
+        ).scalar_one()
+        assert wa_row.status == "read"
+
+    # Lista ativa (monitored_only=true) não mostra mais o grupo encerrado
+    assert (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups?monitored_only=true",
+            headers=headers,
+        )
+    ).json() == []
+
+    # 3. HistorySync antigo NÃO deve reabrir o grupo arquivado nem incrementar unread
+    hist_wh = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": inst_id,
+                "conversations": [],
+                "groups": [
+                    {
+                        "group_jid": group_jid,
+                        "subject": "Obra Dom Eliseu",
+                        "participant_count": 15,
+                        "messages": [
+                            {
+                                "message_id": "GRP_HIST_OLD_1",
+                                "content": "Mensagem antiga de ontem",
+                                "media_type": "text",
+                                "is_from_me": False,
+                                "sender_jid": "5594977776666@s.whatsapp.net",
+                                "sender_phone": "5594977776666",
+                                "sender_name": "Engenheiro",
+                                "timestamp": "2026-10-01T10:00:00Z",
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert hist_wh.status_code == 200
+
+    groups_all_after_hist = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+            headers=headers,
+        )
+    ).json()
+    assert groups_all_after_hist[0]["is_monitored"] is False
+    assert groups_all_after_hist[0]["unread_count"] == 0
+
+    # 4. Nova mensagem inbound de participante reabre automaticamente o grupo e incrementa unread
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "GRP_MSG_IN_2",
+                "group_jid": group_jid,
+                "group_name": "Obra Dom Eliseu",
+                "sender_jid": "5594977776666@s.whatsapp.net",
+                "sender_phone": "5594977776666",
+                "sender_name": "Engenheiro",
+                "is_from_me": False,
+                "media_type": "text",
+                "content": "Nova demanda hoje",
+            },
+        },
+    )
+    reopened_by_peer = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups?monitored_only=true",
+            headers=headers,
+        )
+    ).json()
+    assert len(reopened_by_peer) == 1
+    assert reopened_by_peer[0]["unread_count"] == 1
+
+    # 5. Receipt read-self do aparelho zera unread_count do grupo
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": group_jid,
+                "phone": "120363998877",
+                "is_group": True,
+                "message_ids": ["GRP_MSG_IN_2"],
+                "status": "read",
+                "receipt_type": "read-self",
+            },
+        },
+    )
+    after_self_grp = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+            headers=headers,
+        )
+    ).json()
+    assert after_self_grp[0]["unread_count"] == 0
+
+    # 6. Em modo never_on_phone, encerrar NÃO chama /read no gateway, mas arquiva no CRM
+    await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances/{inst_id}",
+        json={"settings": {"read_receipt_mode": "never_on_phone"}},
+        headers=headers,
+    )
+    gw_calls.clear()
+    close_never = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}",
+        json={"is_monitored": False, "mark_as_read": True},
+        headers=headers,
+    )
+    assert close_never.status_code == 200
+    assert close_never.json()["is_monitored"] is False
+    assert not any(f"/api/sessions/{inst_id}/read" in u for _, u, _ in gw_calls)
+
+    # 7. Nova mensagem da própria equipe pelo celular (`is_from_me=True`) REABRE o grupo automaticamente!
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "GRP_MSG_ME_PHONE_1",
+                "group_jid": group_jid,
+                "group_name": "Obra Dom Eliseu",
+                "sender_jid": "5594911112222@s.whatsapp.net",
+                "sender_phone": "5594911112222",
+                "sender_name": "Equipe Celular",
+                "is_from_me": True,
+                "media_type": "text",
+                "content": "Respondido direto pelo aparelho",
+            },
+        },
+    )
+    after_phone_me = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups?monitored_only=true",
+            headers=headers,
+        )
+    ).json()
+    assert len(after_phone_me) == 1
+    assert after_phone_me[0]["unread_count"] == 0
+
+    # 8. Arquivar novamente e enviar mensagem outbound via /conversa/groups/{id}/messages -> também REABRE
+    await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}",
+        json={"is_monitored": False, "mark_as_read": True},
+        headers=headers,
+    )
+    out_grp_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={
+            "sender_name": "Operador CRM",
+            "body": "Retomando atendimento do grupo pelo CRM",
+            "direction": "outbound",
+            "message_type": "text",
+        },
+        headers=headers,
+    )
+    assert out_grp_resp.status_code == 201
+    after_crm_out = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups?monitored_only=true",
+            headers=headers,
+        )
+    ).json()
+    assert len(after_crm_out) == 1
+    assert after_crm_out[0]["is_monitored"] is True
+    assert after_crm_out[0]["unread_count"] == 0
+
+

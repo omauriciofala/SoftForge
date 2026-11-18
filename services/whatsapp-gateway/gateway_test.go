@@ -396,4 +396,17 @@ func TestHandleGetAvatarFullAndFallback(t *testing.T) {
 	if !beh.AlwaysOnline || !beh.RejectCalls || !beh.AutoViewStatus || !beh.IgnoreGroups || beh.RejectCallsMessage != "Recusada" {
 		t.Fatalf("comportamento não foi persistido corretamente na sessão: %+v", beh)
 	}
+
+	// 7. buildMarkReadLastKey preenche Participant quando é grupo e há senderJID, mas não em DM
+	grpJID := types.NewJID("12036304958", types.GroupServer)
+	senderJID := types.NewJID("5594988887777", types.DefaultUserServer)
+	senderJID.Device = 3
+	grpKey := buildMarkReadLastKey(grpJID, senderJID, []types.MessageID{"MSG_G1", "MSG_G2"})
+	if grpKey == nil || grpKey.GetID() != "MSG_G2" || grpKey.GetRemoteJID() != "12036304958@g.us" || grpKey.GetParticipant() != "5594988887777@s.whatsapp.net" {
+		t.Fatalf("buildMarkReadLastKey de grupo incorreta: %+v", grpKey)
+	}
+	dmKey := buildMarkReadLastKey(types.NewJID("5594988887777", types.DefaultUserServer), senderJID, []types.MessageID{"MSG_DM1"})
+	if dmKey == nil || dmKey.Participant != nil {
+		t.Fatalf("buildMarkReadLastKey de DM não deve preencher Participant: %+v", dmKey)
+	}
 }

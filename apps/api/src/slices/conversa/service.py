@@ -1954,8 +1954,19 @@ async def update_group(
         item.participant_count = req.participant_count
     if req.is_monitored is not None:
         item.is_monitored = req.is_monitored
-    if req.mark_as_read:
+    if req.mark_as_read or req.is_monitored is False:
         item.unread_count = 0
+        try:
+            from src.slices.whatsapp.service import sync_group_read_to_whatsapp_gateway
+
+            await sync_group_read_to_whatsapp_gateway(
+                session,
+                workspace_id,
+                item.group_jid,
+                preferred_instance_name=item.instance_name,
+            )
+        except ImportError:
+            pass
 
     session.add(item)
     await session.commit()
@@ -2120,9 +2131,22 @@ async def create_group_message(
     )
     group.last_message_preview = f"{req.sender_name}: {effective_body}"[:480]
     group.last_message_at = now
+    group.is_monitored = True
     if req.direction == "inbound":
-        group.is_monitored = True
         group.unread_count = (group.unread_count or 0) + 1
+    else:
+        group.unread_count = 0
+        try:
+            from src.slices.whatsapp.service import sync_group_read_to_whatsapp_gateway
+
+            await sync_group_read_to_whatsapp_gateway(
+                session,
+                workspace_id,
+                group.group_jid,
+                preferred_instance_name=group.instance_name,
+            )
+        except ImportError:
+            pass
 
     session.add(msg)
     session.add(group)

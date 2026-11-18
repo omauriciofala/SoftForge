@@ -188,6 +188,126 @@ async def sync_contact_read_to_whatsapp_gateway(
     return dispatched
 
 
+async def sync_group_read_to_whatsapp_gateway(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_jid: str,
+    preferred_instance_name: str | None = None,
+    preferred_instance_id: uuid.UUID | None = None,
+) -> int:
+    """Marca mensagens inbound do grupo como lidas e limpa o balão verde no aparelho celular."""
+    clean_jid = _strip_whatsapp_target_prefixes(group_jid)
+    if not clean_jid:
+        return 0
+    if "@" not in clean_jid:
+        clean_jid = f"{clean_jid}@g.us"
+    _, norm_jid, _ = normalize_whatsapp_target(clean_jid)
+    target_jid = norm_jid or clean_jid
+
+    conv_ids = list(
+        (
+            await session.execute(
+                select(WhatsAppConversation.id).where(
+                    WhatsAppConversation.workspace_id == workspace_id,
+                    WhatsAppConversation.contact_phone == target_jid,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    msg_filter: Any = WhatsAppMessage.to_phone == target_jid
+    if conv_ids:
+        msg_filter = or_(msg_filter, WhatsAppMessage.conversation_id.in_(conv_ids))
+
+    unread_stmt = (
+        select(WhatsAppMessage)
+        .where(
+            WhatsAppMessage.workspace_id == workspace_id,
+            WhatsAppMessage.direction == "inbound",
+            WhatsAppMessage.status.notin_(("read", "played", "revoked", "failed")),
+            msg_filter,
+        )
+        .order_by(WhatsAppMessage.created_at.asc())
+    )
+    if preferred_instance_id is not None:
+        unread_stmt = unread_stmt.where(WhatsAppMessage.instance_id == preferred_instance_id)
+
+    unread_msgs = list((await session.execute(unread_stmt)).scalars().all())
+    ext_by_instance: dict[uuid.UUID, list[tuple[str, str]]] = {}
+    unread_ids: list[uuid.UUID] = []
+    for m_row in unread_msgs:
+        unread_ids.append(m_row.id)
+        ext = str(m_row.external_id or "").strip()
+        if ext and not ext.startswith(("wamsg_", "wa_", "grp_", "call:", "call_reply:")):
+            sender_raw = _strip_whatsapp_target_prefixes(str(m_row.from_phone or ""))
+            if sender_raw and "@" not in sender_raw:
+                digits = "".join(c for c in sender_raw if c.isdigit())
+                if digits:
+                    sender_raw = f"{digits}@s.whatsapp.net"
+            ext_by_instance.setdefault(m_row.instance_id, []).append((ext, sender_raw))
+
+    if unread_ids:
+        await session.execute(
+            update(WhatsAppMessage)
+            .where(WhatsAppMessage.id.in_(unread_ids))
+            .values(status="read")
+            .execution_options(synchronize_session=False)
+        )
+        await session.flush()
+
+    inst_stmt = select(WhatsAppInstance).where(
+        WhatsAppInstance.workspace_id == workspace_id,
+        WhatsAppInstance.is_active.is_(True),
+    )
+    if preferred_instance_id is not None:
+        inst_stmt = inst_stmt.where(WhatsAppInstance.id == preferred_instance_id)
+    instances = list((await session.execute(inst_stmt)).scalars().all())
+
+    if preferred_instance_name:
+        pref_lower = preferred_instance_name.strip().lower()
+        matching = [inst for inst in instances if inst.name.strip().lower() == pref_lower]
+        if matching:
+            instances = matching
+
+    dispatched = 0
+    for inst in instances:
+        cfg = get_instance_settings(inst)
+        if cfg.read_receipt_mode == "never_on_phone":
+            continue
+        inst_entries = ext_by_instance.get(inst.id, [])
+        if inst.status != "connected" and not inst_entries:
+            continue
+        last_sender = ""
+        same_sender_ext_ids: list[str] = []
+        if inst_entries:
+            last_sender = inst_entries[-1][1]
+            for ext_id, sender_val in reversed(inst_entries):
+                if sender_val == last_sender:
+                    same_sender_ext_ids.append(ext_id)
+                else:
+                    break
+            same_sender_ext_ids.reverse()
+        payload_read: dict[str, Any] = {
+            "to": target_jid,
+            "message_ids": same_sender_ext_ids[-25:],
+            "mark_chat_read": True,
+        }
+        if last_sender and "@" in last_sender:
+            payload_read["sender_jid"] = last_sender
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.post(
+                    f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{inst.id}/read",
+                    json=payload_read,
+                )
+                if resp.status_code < 500:
+                    dispatched += 1
+        except Exception as exc:
+            logger.debug(f"[WhatsApp] Aviso não-bloqueante em /read de grupo para {inst.id}: {exc}")
+    return dispatched
+
+
 async def _delayed_auto_mark_read(
     workspace_id: uuid.UUID,
     instance_id: uuid.UUID,
@@ -943,6 +1063,29 @@ async def send_message(
     await session.flush()
 
     if msg_status == "sent":
+        if is_group and getattr(instance, "enable_conversa", True):
+            await _bridge_group_to_conversa(
+                session=session,
+                workspace_id=workspace_id,
+                instance_name=instance.name,
+                group_jid=gateway_to,
+                subject=conv.contact_name or gateway_to,
+                messages=[
+                    {
+                        "message_id": ext_msg_id,
+                        "content": req.content,
+                        "media_type": "text",
+                        "is_from_me": True,
+                        "sender_jid": instance.jid or (f"{instance.phone_number}@s.whatsapp.net" if instance.phone_number else None),
+                        "sender_phone": instance.phone_number,
+                        "sender_name": instance.name or "Operador",
+                        "timestamp": msg.created_at.isoformat() if msg.created_at else datetime.now(UTC).isoformat(),
+                    }
+                ],
+                increment_unread=False,
+                reopen_on_activity=True,
+                instance_id=instance.id,
+            )
         await fanout_instance_event(
             session=session,
             instance=instance,
@@ -1148,6 +1291,33 @@ async def send_media_message(
     await session.flush()
 
     if msg_status == "sent":
+        if is_group and getattr(instance, "enable_conversa", True):
+            await _bridge_group_to_conversa(
+                session=session,
+                workspace_id=workspace_id,
+                instance_name=instance.name,
+                group_jid=gateway_to,
+                subject=conv.contact_name or gateway_to,
+                messages=[
+                    {
+                        "message_id": ext_msg_id,
+                        "content": req.caption or eff_filename or "",
+                        "caption": req.caption,
+                        "media_type": req.media_type,
+                        "media_url": media_url,
+                        "media_filename": eff_filename,
+                        "media_mimetype": eff_mimetype,
+                        "is_from_me": True,
+                        "sender_jid": instance.jid or (f"{instance.phone_number}@s.whatsapp.net" if instance.phone_number else None),
+                        "sender_phone": instance.phone_number,
+                        "sender_name": instance.name or "Operador",
+                        "timestamp": msg.created_at.isoformat() if msg.created_at else datetime.now(UTC).isoformat(),
+                    }
+                ],
+                increment_unread=False,
+                reopen_on_activity=True,
+                instance_id=instance.id,
+            )
         extra_sf: dict[str, Any] = {
             "message_uuid": str(msg.id),
             "external_id": ext_msg_id,
@@ -1579,6 +1749,7 @@ async def _bridge_group_to_conversa(
     messages: list[dict[str, Any]] | None = None,
     increment_unread: bool = True,
     instance_id: uuid.UUID | None = None,
+    reopen_on_activity: bool = False,
 ) -> Any:
     """Sincroniza um grupo (@g.us) e suas mensagens na aba Grupos do App Conversa."""
     try:
@@ -1731,6 +1902,10 @@ async def _bridge_group_to_conversa(
         if prev_grp_at is None or ts >= prev_grp_at:
             group.last_message_preview = f"{sender_name}: {body_val}"[:480]
             group.last_message_at = ts
+        if reopen_on_activity:
+            group.is_monitored = True
+            if is_from_me:
+                group.unread_count = 0
         if not is_from_me and increment_unread:
             group.is_monitored = True
             group.unread_count = (group.unread_count or 0) + 1
@@ -2395,6 +2570,7 @@ async def handle_webhook_event(
                 messages=[msg_item],
                 increment_unread=not is_from_me,
                 instance_id=instance.id,
+                reopen_on_activity=True,
             )
 
         resolved_grp_url = str(msg_item.get("resolved_media_url") or "").strip() or media_url
@@ -2490,6 +2666,8 @@ async def handle_webhook_event(
         receipt_type = str(data.get("receipt_type") or "").strip().lower()
         inst_cfg = get_instance_settings(instance)
         is_read_self = receipt_type == "read-self"
+        chat_jid_raw = str(data.get("chat_jid") or "").strip()
+        is_group_receipt = bool(data.get("is_group")) or chat_jid_raw.lower().endswith("@g.us")
         if raw_ids:
             m_stmt = select(WhatsAppMessage).where(
                 WhatsAppMessage.workspace_id == instance.workspace_id,
@@ -2505,6 +2683,8 @@ async def handle_webhook_event(
                     ConversaContact,
                     ConversaThread,
                     ConversaThreadMessage,
+                    ConversaWhatsAppGroup,
+                    ConversaWhatsAppGroupMessage,
                 )
 
                 touched_inbound_threads: set[uuid.UUID] = set()
@@ -2520,6 +2700,47 @@ async def handle_webhook_event(
                 await session.flush()
 
                 if inst_cfg.sync_phone_read and (is_read_self or next_status in ("read", "played")):
+                    touched_group_ids: set[uuid.UUID] = set()
+                    if raw_ids:
+                        gm_gids = list(
+                            (
+                                await session.execute(
+                                    select(ConversaWhatsAppGroupMessage.group_id).where(
+                                        ConversaWhatsAppGroupMessage.workspace_id == instance.workspace_id,
+                                        ConversaWhatsAppGroupMessage.external_id.in_(raw_ids),
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        touched_group_ids.update(gm_gids)
+                    if is_read_self and (is_group_receipt or chat_jid_raw.lower().endswith("@g.us")):
+                        grp_target = chat_jid_raw or str(data.get("phone") or "").strip()
+                        if grp_target and "@" not in grp_target:
+                            grp_target = f"{grp_target}@g.us"
+                        if grp_target:
+                            g_rows = list(
+                                (
+                                    await session.execute(
+                                        select(ConversaWhatsAppGroup.id).where(
+                                            ConversaWhatsAppGroup.workspace_id == instance.workspace_id,
+                                            ConversaWhatsAppGroup.group_jid == grp_target,
+                                        )
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            touched_group_ids.update(g_rows)
+                    if is_read_self and touched_group_ids:
+                        await session.execute(
+                            update(ConversaWhatsAppGroup)
+                            .where(ConversaWhatsAppGroup.id.in_(touched_group_ids))
+                            .values(unread_count=0)
+                            .execution_options(synchronize_session=False)
+                        )
+
                     if touched_inbound_threads:
                         for tid in touched_inbound_threads:
                             if is_read_self:
@@ -2553,7 +2774,7 @@ async def handle_webhook_event(
                     elif is_read_self:
                         peer_raw = str(data.get("phone") or data.get("chat_jid") or "").strip()
                         _, peer_clean, _ = normalize_whatsapp_target(peer_raw)
-                        if peer_clean:
+                        if peer_clean and not peer_clean.lower().endswith("@g.us"):
                             c_ids = list(
                                 (
                                     await session.execute(
@@ -2601,6 +2822,26 @@ async def handle_webhook_event(
             except ImportError:
                 pass
             await session.flush()
+        elif is_read_self and inst_cfg.sync_phone_read and (is_group_receipt or chat_jid_raw.lower().endswith("@g.us")):
+            try:
+                from src.slices.conversa.models import ConversaWhatsAppGroup
+
+                grp_target = chat_jid_raw or str(data.get("phone") or "").strip()
+                if grp_target and "@" not in grp_target:
+                    grp_target = f"{grp_target}@g.us"
+                if grp_target:
+                    await session.execute(
+                        update(ConversaWhatsAppGroup)
+                        .where(
+                            ConversaWhatsAppGroup.workspace_id == instance.workspace_id,
+                            ConversaWhatsAppGroup.group_jid == grp_target,
+                        )
+                        .values(unread_count=0)
+                        .execution_options(synchronize_session=False)
+                    )
+                    await session.flush()
+            except ImportError:
+                pass
 
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type, "updated_ids": len(raw_ids)}
