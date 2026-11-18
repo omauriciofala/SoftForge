@@ -215,6 +215,21 @@ def build_hub_media_descriptor(
     links_out = [
         lk.model_dump(mode="json") for lk in serialize_module_links(stored)
     ]
+    first_link_caption = next(
+        (
+            str(lk.get("caption")).strip()
+            for lk in links_out
+            if lk.get("caption") and str(lk.get("caption")).strip()
+        ),
+        None,
+    )
+    resolved_caption = (stored.description or "").strip() or first_link_caption
+    raw_meta = stored.metadata_json if isinstance(stored.metadata_json, dict) else {}
+    public_meta = {
+        k: v
+        for k, v in raw_meta.items()
+        if k not in ("gateway_filenames", "gateway_filename")
+    }
     return {
         "stored_file_id": str(stored.id),
         "stored_file_code": code,
@@ -224,6 +239,9 @@ def build_hub_media_descriptor(
         "sha256": stored.checksum_sha256,
         "width": stored.width,
         "height": stored.height,
+        "caption": resolved_caption,
+        "description": stored.description,
+        "metadata": public_meta,
         "is_protected_vault": is_protected_vault_file(stored),
         "hub_media_url": f"{prefix}/api/wa/data/media/{code}",
         "hub_thumb_url": (
@@ -236,6 +254,7 @@ def build_hub_media_descriptor(
         "signed_expires_at": expires_iso,
         "module_links": links_out,
         "created_at": stored.created_at.isoformat() if stored.created_at else None,
+        "updated_at": stored.updated_at.isoformat() if stored.updated_at else None,
     }
 
 

@@ -271,9 +271,17 @@ class ConversaThreadMessageResponse(BaseModel):
     stored_file_id: uuid.UUID | None = None
     stored_file_code: str | None = None
     media_deleted: bool = False
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
     external_id: str | None = None
     status: str
     created_at: datetime
+
+
+class ConversaMessageDetailsUpdate(BaseModel):
+    """Atualização de legenda e atributos personalizados (`metadata_json`) de uma mensagem/mídia."""
+
+    caption: str | None = Field(default=None, max_length=2000)
+    metadata_json: dict[str, Any] | None = None
 
 
 # =========================================================================
@@ -349,6 +357,7 @@ class ConversaGroupMessageResponse(BaseModel):
     stored_file_id: uuid.UUID | None = None
     stored_file_code: str | None = None
     media_deleted: bool = False
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
     external_id: str | None = None
     created_at: datetime
 

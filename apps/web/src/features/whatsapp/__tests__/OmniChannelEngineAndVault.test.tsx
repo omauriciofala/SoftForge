@@ -257,4 +257,90 @@ describe("ADR-0010: Motor OmniChannel WhatsApp (/crm/wpp), 3 Objetivos e Acervo 
       expect(screen.getByText(/Vazamento Hidráulico/i)).toBeInTheDocument();
     });
   });
+
+  it("exibe o avatar da conexão na grid e salva ajustes de leitura, chamadas, status e presença no modal Configurar Conexão", async () => {
+    const user = userEvent.setup();
+    const onRefresh = vi.fn();
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({ data: {} });
+
+    const { container } = render(
+      <WhatsAppInstancesTab
+        workspaceId="ws-omni-1"
+        loading={false}
+        onRefresh={onRefresh}
+        onConnect={vi.fn()}
+        onOpenChat={vi.fn()}
+        onOpenApiHub={vi.fn()}
+        instances={[
+          {
+            id: "inst-cfg-1",
+            workspace_id: "ws-omni-1",
+            name: "M&M Principal",
+            phone_number: "559491234567",
+            jid: "559491234567:14@s.whatsapp.net",
+            status: "connected",
+            qr_code: null,
+            webhooks_count: 1,
+            enable_conversa: true,
+            enable_external_api: true,
+            enable_agentic: false,
+            settings: {
+              read_receipt_mode: "on_view",
+              view_read_delay_seconds: 3,
+              auto_read_delay_seconds: 5,
+              reject_calls: false,
+              reject_calls_message: "Não atendemos chamadas aqui.",
+              auto_view_status: false,
+              always_online: false,
+              sync_phone_read: true,
+              ignore_groups: false,
+            },
+            is_active: true,
+            created_at: "2026-11-18T12:00:00Z",
+            updated_at: "2026-11-18T12:00:00Z",
+          },
+        ]}
+      />
+    );
+
+    const avatarImg = container.querySelector('img[alt="M&M Principal"]');
+    expect(avatarImg).not.toBeNull();
+    expect(avatarImg?.getAttribute("src")).toContain(
+      "/api/v1/whatsapp/avatars/ws-omni-1?target=559491234567&instance_id=inst-cfg-1"
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Configurar conexão M&M Principal/i })
+    );
+
+    expect(await screen.findByText("Configurar Conexão WhatsApp")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("switch", { name: /Recusar chamadas de voz e vídeo automaticamente/i })
+    );
+    await user.click(
+      screen.getByRole("switch", { name: /Visualizar Status dos contatos automaticamente/i })
+    );
+    await user.click(screen.getByRole("switch", { name: /Sempre Online 24h/i }));
+
+    await user.click(screen.getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-omni-1/whatsapp/instances/inst-cfg-1",
+        expect.objectContaining({
+          name: "M&M Principal",
+          settings: expect.objectContaining({
+            read_receipt_mode: "on_view",
+            view_read_delay_seconds: 3,
+            reject_calls: true,
+            auto_view_status: true,
+            always_online: true,
+            sync_phone_read: true,
+          }),
+        })
+      );
+      expect(onRefresh).toHaveBeenCalled();
+    });
+  });
 });

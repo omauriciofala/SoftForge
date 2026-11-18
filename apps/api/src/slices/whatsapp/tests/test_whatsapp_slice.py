@@ -70,6 +70,7 @@ def mock_whatsapp_gateway_calls(monkeypatch: pytest.MonkeyPatch) -> None:
                 or "/revoke" in url_str
                 or "/presence" in url_str
                 or "/read" in url_str
+                or "/config" in url_str
                 or "/history-sync" in url_str
             ):
                 return httpx.Response(200, json={"ok": True, "message_id": "proto_ack_1"})
@@ -2484,6 +2485,260 @@ async def test_adr0010_three_objectives_media_repository_rescue_and_protected_va
         headers=member_headers,
     )
     assert overwrite_attempt.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_connection_settings_read_phone_clear_and_call_log(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Valida Tarefa #149:
+    1) PATCH /whatsapp/instances/{id} persiste `settings` e envia POST /config ao gateway;
+    2) Marcar conversa como lida (`mark_as_read=True` ou `status='resolved'`) limpa `unread_count`
+       e dispara `/read` (`mark_chat_read=True`) para remover o balão verde no celular
+       (respeitando `read_receipt_mode='never_on_phone'`);
+    3) Webhook `whatsapp.message.receipt` com `receipt_type='read-self'` zera `unread_count` no Inbox;
+    4) Webhook `whatsapp.call.received` registra tentativa/recusa de chamada e auto-resposta no Inbox.
+    """
+    import json as _json
+
+    gw_calls: list[tuple[str, str, dict]] = []
+    real_async_client = httpx.AsyncClient
+
+    def _custom_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        body: dict = {}
+        if request.content:
+            try:
+                body = _json.loads(request.content.decode("utf-8"))
+            except Exception:
+                body = {}
+        gw_calls.append((request.method, url_str, body))
+        return httpx.Response(200, json={"ok": True, "app_state_synced": True})
+
+    transport = httpx.MockTransport(_custom_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", _PatchedClient)
+
+    email = f"wa_cfg_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "WA Config Tester"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "WA Settings Org", "slug": f"wa-cfg-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "Conexão Config"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    inst_id = inst_resp.json()["id"]
+    assert inst_resp.json()["settings"]["read_receipt_mode"] == "on_view"
+    assert inst_resp.json()["settings"]["view_read_delay_seconds"] == 3
+    assert inst_resp.json()["settings"]["sync_phone_read"] is True
+
+    # Marcar instância como conectada via webhook -> sincroniza /config no gateway
+    gw_calls.clear()
+    conn_wh = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {"instance_id": inst_id, "phone": "5594911112222", "jid": "5594911112222:5@s.whatsapp.net"},
+        },
+    )
+    assert conn_wh.status_code == 200
+    assert any(f"/api/sessions/{inst_id}/config" in u for _, u, _ in gw_calls)
+
+    # 1) Atualizar configurações de comportamento
+    gw_calls.clear()
+    patch_cfg = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{inst_id}",
+        json={
+            "settings": {
+                "read_receipt_mode": "on_view",
+                "view_read_delay_seconds": 5,
+                "auto_read_delay_seconds": 15,
+                "reject_calls": True,
+                "reject_calls_message": "Envie mensagem de texto por favor.",
+                "auto_view_status": True,
+                "always_online": True,
+                "sync_phone_read": True,
+                "ignore_groups": False,
+            }
+        },
+        headers=headers,
+    )
+    assert patch_cfg.status_code == 200
+    assert patch_cfg.json()["settings"]["reject_calls"] is True
+    assert patch_cfg.json()["settings"]["auto_view_status"] is True
+    assert patch_cfg.json()["settings"]["always_online"] is True
+    assert any(
+        f"/api/sessions/{inst_id}/config" in u
+        and b.get("reject_calls") is True
+        and b.get("always_online") is True
+        for _, u, b in gw_calls
+    )
+
+    # 2) Mensagem inbound + mark_as_read dispara /read com mark_chat_read=True
+    in1 = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "MSG_CFG_READ_1",
+                "from_phone": "5594988887777",
+                "contact_name": "Cliente Balao",
+                "is_from_me": False,
+                "media_type": "text",
+                "content": "Olá, aguardando leitura",
+            },
+        },
+    )
+    assert in1.status_code == 200
+
+    th_resp = await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)
+    thread_id = th_resp.json()[0]["id"]
+    assert th_resp.json()[0]["unread_count"] == 1
+
+    gw_calls.clear()
+    mark_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}",
+        json={"mark_as_read": True},
+        headers=headers,
+    )
+    assert mark_resp.status_code == 200
+    assert mark_resp.json()["unread_count"] == 0
+    read_hits = [b for _, u, b in gw_calls if f"/api/sessions/{inst_id}/read" in u]
+    assert len(read_hits) == 1
+    assert read_hits[0]["mark_chat_read"] is True
+    assert "MSG_CFG_READ_1" in read_hits[0]["message_ids"]
+
+    # 3) Modo never_on_phone NÃO deve chamar /read no gateway
+    await client.patch(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{inst_id}",
+        json={
+            "settings": {
+                "read_receipt_mode": "never_on_phone",
+                "view_read_delay_seconds": 0,
+                "auto_read_delay_seconds": 5,
+                "reject_calls": False,
+                "reject_calls_message": "",
+                "auto_view_status": False,
+                "always_online": False,
+                "sync_phone_read": True,
+                "ignore_groups": False,
+            }
+        },
+        headers=headers,
+    )
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "MSG_CFG_READ_2",
+                "from_phone": "5594988887777",
+                "contact_name": "Cliente Balao",
+                "is_from_me": False,
+                "media_type": "text",
+                "content": "Segunda msg",
+            },
+        },
+    )
+    gw_calls.clear()
+    mark_never = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}",
+        json={"mark_as_read": True},
+        headers=headers,
+    )
+    assert mark_never.status_code == 200
+    assert mark_never.json()["unread_count"] == 0
+    assert not any(f"/api/sessions/{inst_id}/read" in u for _, u, _ in gw_calls)
+
+    # 4) Receipt `read-self` feito no celular zera unread_count no /crm/inbox
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "MSG_CFG_READ_3",
+                "from_phone": "5594988887777",
+                "contact_name": "Cliente Balao",
+                "is_from_me": False,
+                "media_type": "text",
+                "content": "Lida direto no celular",
+            },
+        },
+    )
+    th_before_self = await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)
+    assert th_before_self.json()[0]["unread_count"] == 1
+
+    self_rcpt = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "5594988887777@s.whatsapp.net",
+                "phone": "5594988887777",
+                "is_group": False,
+                "message_ids": ["MSG_CFG_READ_3"],
+                "status": "read",
+                "receipt_type": "read-self",
+            },
+        },
+    )
+    assert self_rcpt.status_code == 200
+    th_after_self = await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)
+    assert th_after_self.json()[0]["unread_count"] == 0
+
+    # 5) Evento whatsapp.call.received registra chamada recusada + auto-resposta na timeline
+    call_wh = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.call.received",
+            "payload": {
+                "instance_id": inst_id,
+                "call_id": "CALL_TEST_999",
+                "from_jid": "5594988887777@s.whatsapp.net",
+                "from_phone": "5594988887777",
+                "is_group": False,
+                "media": "audio",
+                "rejected": True,
+                "auto_reply_message": "Envie mensagem de texto por favor.",
+            },
+        },
+    )
+    assert call_wh.status_code == 200
+    msgs_after_call = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        headers=headers,
+    )
+    bodies = [m["body"] for m in msgs_after_call.json()]
+    assert any("Chamada de voz recusada automaticamente" in b for b in bodies), (
+        f"wh={call_wh.json()} bodies={bodies}"
+    )
+    assert any("Envie mensagem de texto por favor." in b for b in bodies)
 
 
 

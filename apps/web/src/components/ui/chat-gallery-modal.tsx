@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  IconCheck,
   IconChevronLeft,
   IconChevronRight,
   IconCornerUpLeft,
@@ -11,15 +12,21 @@ import {
   IconFileText,
   IconFileTypePdf,
   IconFileZip,
+  IconFolders,
   IconHeadphones,
   IconLayoutGrid,
+  IconLayoutSidebarRightCollapse,
+  IconLayoutSidebarRightExpand,
   IconLink,
   IconPhoto,
   IconPlayerPlayFilled,
+  IconPlus,
   IconX,
   IconZoomIn,
   IconZoomOut,
 } from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import { ClearableInput } from "@/components/ui/clearable-input";
 import { cn } from "@/lib/utils";
 
 export type GalleryTab = "media" | "audios" | "docs" | "links";
@@ -33,6 +40,10 @@ export interface GalleryMediaItem {
   caption: string | null;
   senderName: string;
   createdAt: string;
+  storedFileId?: string | null;
+  storedFileCode?: string | null;
+  externalId?: string | null;
+  metadataJson?: Record<string, unknown>;
 }
 
 export interface GalleryAudioItem {
@@ -75,6 +86,10 @@ export interface ChatGallerySourceMessage {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_deleted?: boolean;
+  stored_file_id?: string | null;
+  stored_file_code?: string | null;
+  external_id?: string | null;
+  metadata_json?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -288,6 +303,13 @@ export function buildConversationGallery(
         caption: !isPlaceholder && cleanBody ? cleanBody : null,
         senderName,
         createdAt: m.created_at,
+        storedFileId: m.stored_file_id ?? null,
+        storedFileCode: m.stored_file_code ?? null,
+        externalId: m.external_id ?? null,
+        metadataJson:
+          m.metadata_json && typeof m.metadata_json === "object"
+            ? { ...m.metadata_json }
+            : {},
       });
     } else if (authUrl && m.message_type === "audio") {
       const urlFile = extractFilenameFromMediaUrl(m.media_url);
@@ -826,6 +848,22 @@ export const ChatGalleryModal: React.FC<{
   );
 };
 
+function normalizeEditableMetadata(
+  raw?: Record<string, unknown> | null
+): Record<string, string> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const cleanKey = k.trim();
+    if (!cleanKey || cleanKey === "gateway_filenames" || cleanKey === "gateway_filename") {
+      continue;
+    }
+    if (v === null || v === undefined) continue;
+    out[cleanKey] = typeof v === "string" ? v : String(v);
+  }
+  return out;
+}
+
 export const ChatMediaLightbox: React.FC<{
   items: GalleryMediaItem[];
   activeIndex: number | null;
@@ -833,6 +871,11 @@ export const ChatMediaLightbox: React.FC<{
   onChangeIndex: (nextIndex: number) => void;
   onJumpToMessage?: (messageId: string) => void;
   onOpenGalleryGrid?: () => void;
+  onSaveMediaDetails?: (
+    item: GalleryMediaItem,
+    payload: { caption: string; metadata_json: Record<string, unknown> }
+  ) => Promise<void>;
+  onOpenStoredFileStudio?: (fileCodeOrId: string) => void;
 }> = ({
   items,
   activeIndex,
@@ -840,13 +883,94 @@ export const ChatMediaLightbox: React.FC<{
   onChangeIndex,
   onJumpToMessage,
   onOpenGalleryGrid,
+  onSaveMediaDetails,
+  onOpenStoredFileStudio,
 }) => {
   const [zoom, setZoom] = useState(1);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [draftCaption, setDraftCaption] = useState("");
+  const [draftMetadata, setDraftMetadata] = useState<Record<string, string>>({});
+  const [newAttrKey, setNewAttrKey] = useState("");
+  const [newAttrValue, setNewAttrValue] = useState("");
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  const captionTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isOpen =
     activeIndex !== null && activeIndex >= 0 && activeIndex < items.length;
   const current = isOpen ? items[activeIndex] ?? null : null;
+
+  const initialMetadata = useMemo(
+    () => normalizeEditableMetadata(current?.metadataJson),
+    [current?.metadataJson]
+  );
+
+  useEffect(() => {
+    if (!current) return;
+    setDraftCaption(current.caption || "");
+    setDraftMetadata(normalizeEditableMetadata(current.metadataJson));
+    setNewAttrKey("");
+    setNewAttrValue("");
+    setSaveError(null);
+    setSaveFeedback(null);
+  }, [current?.messageId, current?.caption, current?.metadataJson, current]);
+
+  useEffect(() => {
+    const el = captionTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(76, Math.min(240, el.scrollHeight))}px`;
+  }, [draftCaption, isSidebarOpen, current?.messageId]);
+
+  const isDirty = useMemo(() => {
+    if (!current) return false;
+    if (draftCaption.trim() !== (current.caption || "").trim()) return true;
+    if (newAttrKey.trim() || newAttrValue.trim()) return true;
+    return JSON.stringify(draftMetadata) !== JSON.stringify(initialMetadata);
+  }, [current, draftCaption, draftMetadata, initialMetadata, newAttrKey, newAttrValue]);
+
+  const handleAddAttribute = () => {
+    const cleanKey = newAttrKey.trim();
+    if (!cleanKey) return;
+    setDraftMetadata((prev) => ({
+      ...prev,
+      [cleanKey]: newAttrValue.trim(),
+    }));
+    setNewAttrKey("");
+    setNewAttrValue("");
+  };
+
+  const handleSaveDetails = async () => {
+    if (!current || !onSaveMediaDetails || savingDetails) return;
+    const mergedMeta: Record<string, string> = { ...draftMetadata };
+    if (newAttrKey.trim()) {
+      mergedMeta[newAttrKey.trim()] = newAttrValue.trim();
+    }
+    setSavingDetails(true);
+    setSaveError(null);
+    setSaveFeedback(null);
+    try {
+      await onSaveMediaDetails(current, {
+        caption: draftCaption.trim(),
+        metadata_json: mergedMeta,
+      });
+      setDraftMetadata(mergedMeta);
+      setNewAttrKey("");
+      setNewAttrValue("");
+      setSaveFeedback("Salvo");
+      window.setTimeout(() => setSaveFeedback(null), 2500);
+    } catch (err: any) {
+      setSaveError(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Erro ao salvar legenda e metadados."
+      );
+    } finally {
+      setSavingDetails(false);
+    }
+  };
 
   const adjustZoom = useCallback((delta: number, reset = false) => {
     setZoom((prev) => {
@@ -892,7 +1016,20 @@ export const ChatMediaLightbox: React.FC<{
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
-      } else if (e.key === "ArrowLeft") {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isEditingField = Boolean(
+        target &&
+          (target.tagName === "TEXTAREA" ||
+            target.tagName === "INPUT" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+      );
+      if (isEditingField) {
+        return;
+      }
+      if (e.key === "ArrowLeft") {
         e.preventDefault();
         stepPrev();
       } else if (e.key === "ArrowRight") {
@@ -915,6 +1052,9 @@ export const ChatMediaLightbox: React.FC<{
 
   if (!isOpen || !current || activeIndex === null) return null;
 
+  const canEdit = Boolean(onSaveMediaDetails);
+  const metadataEntries = Object.entries(draftMetadata);
+
   return (
     <div
       role="dialog"
@@ -933,6 +1073,11 @@ export const ChatMediaLightbox: React.FC<{
               <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground border border-border">
                 {activeIndex + 1} / {items.length}
               </span>
+              {current.storedFileCode && (
+                <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-primary border border-primary/20">
+                  {current.storedFileCode}
+                </span>
+              )}
             </div>
             <p className="truncate font-mono text-[11px] text-muted-foreground">
               {formatFullDateTimePtBr(current.createdAt)}
@@ -1015,6 +1160,26 @@ export const ChatMediaLightbox: React.FC<{
 
           <button
             type="button"
+            onClick={() => setIsSidebarOpen((prev) => !prev)}
+            title={isSidebarOpen ? "Ocultar detalhes e legenda" : "Mostrar detalhes e legenda"}
+            aria-label="Alternar painel lateral de detalhes"
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
+              isSidebarOpen
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border bg-background text-foreground hover:bg-muted"
+            )}
+          >
+            {isSidebarOpen ? (
+              <IconLayoutSidebarRightCollapse className="h-3.5 w-3.5" />
+            ) : (
+              <IconLayoutSidebarRightExpand className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden md:inline">Detalhes</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onClose}
             title="Fechar (Esc)"
             aria-label="Fechar visualizador"
@@ -1025,87 +1190,324 @@ export const ChatMediaLightbox: React.FC<{
         </div>
       </header>
 
-      {/* Palco central */}
-      <div
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            onClose();
-          }
-        }}
-        onWheel={(e) => {
-          if (current.kind !== "image") return;
-          e.preventDefault();
-          adjustZoom(e.deltaY < 0 ? 0.2 : -0.2);
-        }}
-      >
-        {items.length > 1 && (
-          <button
-            type="button"
+      {/* Corpo principal: Palco à esquerda + Sidebar de Legenda/Metadados à direita */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4 sm:p-8"
             onClick={(e) => {
-              e.stopPropagation();
-              stepPrev();
+              if (e.target === e.currentTarget) {
+                onClose();
+              }
             }}
-            title="Anterior (←)"
-            aria-label="Mídia anterior"
-            className="absolute left-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg transition-transform hover:scale-105 hover:bg-muted sm:left-5"
+            onWheel={(e) => {
+              if (current.kind !== "image") return;
+              e.preventDefault();
+              adjustZoom(e.deltaY < 0 ? 0.2 : -0.2);
+            }}
           >
-            <IconChevronLeft className="h-5 w-5" />
-          </button>
-        )}
+            {items.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepPrev();
+                }}
+                title="Anterior (←)"
+                aria-label="Mídia anterior"
+                className="absolute left-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg transition-transform hover:scale-105 hover:bg-muted sm:left-5"
+              >
+                <IconChevronLeft className="h-5 w-5" />
+              </button>
+            )}
 
-        <div className="flex max-h-full max-w-full items-center justify-center overflow-auto">
-          {current.kind === "video" ? (
-            <video
-              key={current.url}
-              src={current.url}
-              controls
-              autoPlay
-              playsInline
-              className="max-h-[72dvh] max-w-[88vw] rounded-lg border border-border bg-card shadow-xl"
-            />
-          ) : (
-            <img
-              key={current.url}
-              src={current.url}
-              alt={current.caption || current.fileName}
-              onDoubleClick={() => setZoom((prev) => (prev > 1 ? 1 : 2))}
-              style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: "center center",
-              }}
-              className={cn(
-                "max-h-[72dvh] max-w-[88vw] rounded-md object-contain shadow-xl transition-transform duration-150",
-                zoom > 1 ? "cursor-zoom-out" : "cursor-zoom-in"
+            <div className="flex max-h-full max-w-full items-center justify-center overflow-auto">
+              {current.kind === "video" ? (
+                <video
+                  key={current.url}
+                  src={current.url}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-h-[72dvh] max-w-full rounded-lg border border-border bg-card shadow-xl"
+                />
+              ) : (
+                <img
+                  key={current.url}
+                  src={current.url}
+                  alt={current.caption || current.fileName}
+                  onDoubleClick={() => setZoom((prev) => (prev > 1 ? 1 : 2))}
+                  style={{
+                    transform: `scale(${zoom})`,
+                    transformOrigin: "center center",
+                  }}
+                  className={cn(
+                    "max-h-[72dvh] max-w-full rounded-md object-contain shadow-xl transition-transform duration-150",
+                    zoom > 1 ? "cursor-zoom-out" : "cursor-zoom-in"
+                  )}
+                />
               )}
-            />
+            </div>
+
+            {items.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  stepNext();
+                }}
+                title="Próxima (→)"
+                aria-label="Próxima mídia"
+                className="absolute right-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg transition-transform hover:scale-105 hover:bg-muted sm:right-5"
+              >
+                <IconChevronRight className="h-5 w-5" />
+              </button>
+            )}
+          </div>
+
+          {/* Legenda inferior exibida apenas quando a sidebar lateral estiver fechada */}
+          {!isSidebarOpen && current.caption && (
+            <div className="mx-auto max-h-28 w-full max-w-3xl overflow-y-auto px-4 pb-2 text-center text-xs leading-relaxed text-foreground select-text">
+              <div className="inline-block rounded-md border border-border bg-card px-3.5 py-2 text-left shadow-2xs">
+                {current.caption}
+              </div>
+            </div>
           )}
         </div>
 
-        {items.length > 1 && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              stepNext();
-            }}
-            title="Próxima (→)"
-            aria-label="Próxima mídia"
-            className="absolute right-3 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-lg transition-transform hover:scale-105 hover:bg-muted sm:right-5"
+        {/* Sidebar direita retrátil: Legenda herdada + Atributos & Metadados */}
+        {isSidebarOpen && (
+          <aside
+            data-testid="lightbox-details-sidebar"
+            aria-label="Atributos e legenda da mídia"
+            className="w-80 shrink-0 border-l border-border bg-card flex flex-col overflow-y-auto p-4 space-y-4 select-text max-md:fixed max-md:right-0 max-md:top-14 max-md:bottom-0 max-md:z-20 max-md:shadow-2xl"
           >
-            <IconChevronRight className="h-5 w-5" />
-          </button>
+            <div className="flex items-center justify-between border-b border-border pb-2.5">
+              <div>
+                <h3 className="text-xs font-bold text-foreground">
+                  Detalhes &amp; Legenda
+                </h3>
+                <p className="text-[11px] text-muted-foreground">
+                  Herdada da mensagem e servida na API (/api/wa)
+                </p>
+              </div>
+              {saveFeedback && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                  <IconCheck className="h-3.5 w-3.5" />
+                  <span>{saveFeedback}</span>
+                </span>
+              )}
+            </div>
+
+            {saveError && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive"
+              >
+                {saveError}
+              </div>
+            )}
+
+            {/* Campo Legenda (editável quando onSaveMediaDetails fornecido) */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="lightbox-caption-input"
+                className="block text-xs font-semibold text-foreground"
+              >
+                Legenda
+              </label>
+              <textarea
+                ref={captionTextareaRef}
+                id="lightbox-caption-input"
+                data-testid="lightbox-caption-input"
+                value={draftCaption}
+                onChange={(e) => setDraftCaption(e.target.value)}
+                readOnly={!canEdit}
+                rows={3}
+                placeholder="Digite a legenda da imagem (ex.: identificador da caixa/ponto na obra)..."
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring resize-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              />
+            </div>
+
+            {/* Seção expansível de Atributos / Metadados (metadata_json) */}
+            <div className="space-y-2 pt-2 border-t border-border/60">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">
+                  Atributos &amp; Metadados
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  ({metadataEntries.length})
+                </span>
+              </div>
+
+              {metadataEntries.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Nenhum atributo extra registrado nesta imagem.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {metadataEntries.map(([k, val]) => (
+                    <div
+                      key={k}
+                      className="flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/30 px-2 py-1.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
+                          {k}
+                        </div>
+                        {canEdit ? (
+                          <input
+                            type="text"
+                            aria-label={`Valor do atributo ${k}`}
+                            value={val}
+                            onChange={(e) =>
+                              setDraftMetadata((prev) => ({
+                                ...prev,
+                                [k]: e.target.value,
+                              }))
+                            }
+                            className="w-full bg-transparent text-xs text-foreground focus:outline-none"
+                          />
+                        ) : (
+                          <div className="text-xs text-foreground break-words">
+                            {val}
+                          </div>
+                        )}
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftMetadata((prev) => {
+                              const next = { ...prev };
+                              delete next[k];
+                              return next;
+                            })
+                          }
+                          title={`Remover atributo ${k}`}
+                          aria-label={`Remover atributo ${k}`}
+                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-muted shrink-0"
+                        >
+                          <IconX className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {canEdit && (
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 pt-1">
+                  <ClearableInput
+                    placeholder="Atributo"
+                    aria-label="Nome do novo atributo"
+                    value={newAttrKey}
+                    onChange={(e) => setNewAttrKey(e.target.value)}
+                    onClear={() => setNewAttrKey("")}
+                    className="h-8 text-xs"
+                  />
+                  <ClearableInput
+                    placeholder="Valor"
+                    aria-label="Valor do novo atributo"
+                    value={newAttrValue}
+                    onChange={(e) => setNewAttrValue(e.target.value)}
+                    onClear={() => setNewAttrValue("")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddAttribute();
+                      }
+                    }}
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddAttribute}
+                    disabled={!newAttrKey.trim()}
+                    title="Adicionar atributo"
+                    aria-label="Adicionar atributo"
+                    className="h-8 w-8 p-0 shrink-0"
+                  >
+                    <IconPlus className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {canEdit && (
+              <div className="pt-1 flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleSaveDetails()}
+                  disabled={savingDetails || !isDirty}
+                  className="w-full h-8 text-xs"
+                >
+                  {savingDetails ? "Salvando..." : "Salvar"}
+                </Button>
+              </div>
+            )}
+
+            {/* Metadados Técnicos do Arquivo */}
+            <div className="space-y-2 pt-3 border-t border-border/60 text-xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Informações da Mídia
+              </div>
+              <div className="space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Autor:</span>
+                  <span className="font-medium text-foreground truncate">
+                    {current.senderName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Enviada em:</span>
+                  <span className="font-mono text-foreground">
+                    {formatFullDateTimePtBr(current.createdAt)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Arquivo:</span>
+                  <span
+                    className="font-mono text-foreground truncate max-w-[165px]"
+                    title={current.fileName}
+                  >
+                    {current.fileName}
+                  </span>
+                </div>
+                {current.storedFileCode && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">Código Acervo:</span>
+                    <span className="font-mono font-semibold text-primary">
+                      {current.storedFileCode}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {(current.storedFileCode || current.storedFileId) &&
+                onOpenStoredFileStudio && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      onOpenStoredFileStudio(
+                        current.storedFileCode || current.storedFileId!
+                      )
+                    }
+                    className="w-full h-8 text-xs gap-1.5 mt-1"
+                  >
+                    <IconFolders className="h-3.5 w-3.5" />
+                    <span>Abrir no Estúdio de Arquivos</span>
+                  </Button>
+                )}
+            </div>
+          </aside>
         )}
       </div>
-
-      {/* Legenda da mídia */}
-      {current.caption && (
-        <div className="mx-auto max-h-28 w-full max-w-3xl overflow-y-auto px-4 pb-2 text-center text-xs leading-relaxed text-foreground select-text">
-          <div className="inline-block rounded-md border border-border bg-card px-3.5 py-2 text-left shadow-2xs">
-            {current.caption}
-          </div>
-        </div>
-      )}
 
       {/* Tira de miniaturas (filmstrip) */}
       {items.length > 1 && (

@@ -34,6 +34,7 @@ from src.slices.conversa.schemas import (
     ConversaLeadResponse,
     ConversaLeadStageMoveRequest,
     ConversaLeadUpdate,
+    ConversaMessageDetailsUpdate,
     ConversaMetaDiscoverRequest,
     ConversaResultsSummaryResponse,
     ConversaSocialInteractionCreate,
@@ -99,10 +100,12 @@ from src.slices.conversa.service import (
     update_channel,
     update_contact,
     update_group,
+    update_group_message_details,
     update_lead,
     update_social_interaction_status,
     update_template,
     update_thread,
+    update_thread_message_details,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
@@ -521,6 +524,24 @@ async def send_thread_message_endpoint(
     return ConversaThreadMessageResponse.model_validate(msg)
 
 
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages/{message_id}",
+    response_model=ConversaThreadMessageResponse,
+    summary="Atualizar legenda e metadados de uma mensagem/mídia na conversa",
+)
+async def update_thread_message_details_endpoint(
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    message_id: uuid.UUID,
+    req: ConversaMessageDetailsUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadMessageResponse:
+    _ = membership
+    msg = await update_thread_message_details(session, workspace_id, thread_id, message_id, req)
+    return ConversaThreadMessageResponse.model_validate(msg)
+
+
 @router.post(
     "/workspaces/{workspace_id}/conversa/inbound",
     response_model=ConversaThreadMessageResponse,
@@ -630,6 +651,24 @@ async def create_group_message_endpoint(
         req,
         sender_user_id=membership.user_id if membership else None,
     )
+    return ConversaGroupMessageResponse.model_validate(msg)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/messages/{message_id}",
+    response_model=ConversaGroupMessageResponse,
+    summary="Atualizar legenda e metadados de uma mensagem/mídia no grupo",
+)
+async def update_group_message_details_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    message_id: uuid.UUID,
+    req: ConversaMessageDetailsUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaGroupMessageResponse:
+    _ = membership
+    msg = await update_group_message_details(session, workspace_id, group_id, message_id, req)
     return ConversaGroupMessageResponse.model_validate(msg)
 
 

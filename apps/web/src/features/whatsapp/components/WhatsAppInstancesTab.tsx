@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   IconBrandWhatsapp,
   IconDatabase,
@@ -7,6 +7,7 @@ import {
   IconPlus,
   IconQrcode,
   IconRefresh,
+  IconSettings,
   IconTrash,
   IconUnlink,
   IconWebhook,
@@ -18,7 +19,12 @@ import {
   ActionMenuSeparator,
 } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
+import {
+  ChatMediaLightbox,
+  type GalleryMediaItem,
+} from "@/components/ui/chat-gallery-modal";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters } from "@/components/ui/listing-filters";
 import { Modal } from "@/components/ui/modal";
@@ -26,6 +32,7 @@ import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import type { WhatsAppInstance } from "../types";
 import type { ApiHubModalTab } from "./WhatsAppApiHubModal";
+import { WhatsAppInstanceSettingsModal } from "./WhatsAppInstanceSettingsModal";
 
 export interface ExtraWhatsAppCloudChannel {
   id: string;
@@ -61,6 +68,25 @@ export function renderConnectionStatusDot(status: string): React.ReactNode {
   );
 }
 
+function summarizeInstanceSettings(inst: WhatsAppInstance): string {
+  const cfg = inst.settings;
+  if (!cfg) return "Leitura: 3s ao visualizar";
+  let readLabel = `Leitura: ${cfg.view_read_delay_seconds ?? 3}s no Inbox`;
+  if (cfg.read_receipt_mode === "auto_delay") {
+    readLabel = `Auto-leitura: ${cfg.auto_read_delay_seconds ?? 5}s`;
+  } else if (cfg.read_receipt_mode === "on_reply_or_close") {
+    readLabel = "Leitura ao responder/encerrar";
+  } else if (cfg.read_receipt_mode === "never_on_phone") {
+    readLabel = "Balão verde mantido no celular";
+  }
+  const extras: string[] = [readLabel];
+  if (cfg.reject_calls) extras.push("Recusa chamadas");
+  if (cfg.auto_view_status) extras.push("Vê Status");
+  if (cfg.always_online) extras.push("Sempre online");
+  if (cfg.ignore_groups) extras.push("Ignora grupos");
+  return extras.join(" · ");
+}
+
 interface WhatsAppInstanceRowProps {
   instance: WhatsAppInstance;
   syncing: boolean;
@@ -71,6 +97,12 @@ interface WhatsAppInstanceRowProps {
     value: boolean
   ) => void;
   onOpenApiHub: (instance: WhatsAppInstance, initialTab?: ApiHubModalTab) => void;
+  onOpenSettings: (instance: WhatsAppInstance) => void;
+  onPreviewAvatar?: (
+    instance: WhatsAppInstance,
+    src: string,
+    fallbackSrc?: string | null
+  ) => void;
   onConnect: (instance: WhatsAppInstance) => void;
   onOpenChat: (instanceId: string) => void;
   onNavigateArq: () => void;
@@ -85,6 +117,8 @@ export const WhatsAppInstanceRow: React.FC<WhatsAppInstanceRowProps> = ({
   updatingObjKey,
   onToggleObjective,
   onOpenApiHub,
+  onOpenSettings,
+  onPreviewAvatar,
   onConnect,
   onOpenChat,
   onNavigateArq,
@@ -93,12 +127,65 @@ export const WhatsAppInstanceRow: React.FC<WhatsAppInstanceRowProps> = ({
   onDelete,
 }) => {
   const isConnected = inst.status === "connected";
+  const [avatarState, setAvatarState] = useState<{
+    hasImage: boolean;
+    src: string | null;
+    fallbackSrc: string | null;
+  }>({ hasImage: false, src: null, fallbackSrc: null });
+
+  const handleAvatarStatusChange = useCallback(
+    (hasImage: boolean, resolvedSrc: string | null, fallbackSrc: string | null) => {
+      setAvatarState((prev) =>
+        prev.hasImage === hasImage &&
+        prev.src === resolvedSrc &&
+        prev.fallbackSrc === fallbackSrc
+          ? prev
+          : { hasImage, src: resolvedSrc, fallbackSrc }
+      );
+    },
+    []
+  );
+
+  const avatarTarget = inst.phone_number || inst.jid || null;
+  const avatarNode = (
+    <ContactAvatar
+      workspaceId={inst.workspace_id}
+      instanceId={inst.id}
+      name={inst.name}
+      seed={avatarTarget || inst.id}
+      avatarTarget={avatarTarget}
+      size="md"
+      preferFullRes
+      onImageStatusChange={handleAvatarStatusChange}
+    />
+  );
 
   return (
     <tr className="hover:bg-muted/30 transition-colors">
       <td className="px-4 py-3">
-        <div className="font-semibold text-foreground">{inst.name}</div>
-        <div className="text-[11px] text-muted-foreground">WhatsApp QR (Whatsmeow)</div>
+        <div className="flex items-center gap-3">
+          {avatarState.hasImage && avatarState.src && onPreviewAvatar ? (
+            <button
+              type="button"
+              onClick={() =>
+                onPreviewAvatar(inst, avatarState.src!, avatarState.fallbackSrc)
+              }
+              title={`Ampliar avatar de ${inst.name}`}
+              aria-label={`Ampliar avatar de ${inst.name}`}
+              className="rounded-full shrink-0 cursor-pointer transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-primary/40"
+            >
+              {avatarNode}
+            </button>
+          ) : (
+            <div className="shrink-0">{avatarNode}</div>
+          )}
+          <div className="min-w-0">
+            <div className="font-semibold text-foreground truncate">{inst.name}</div>
+            <div className="text-[11px] text-muted-foreground truncate">
+              WhatsApp QR (Whatsmeow) · {summarizeInstanceSettings(inst)}
+            </div>
+          </div>
+        </div>
       </td>
 
       <td className="px-4 py-3 font-mono">
@@ -180,7 +267,23 @@ export const WhatsAppInstanceRow: React.FC<WhatsAppInstanceRowProps> = ({
             </Button>
           ) : null}
 
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => onOpenSettings(inst)}
+            className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+            title="Configurar Conexão"
+            aria-label={`Configurar conexão ${inst.name}`}
+          >
+            <IconSettings size={15} />
+          </Button>
+
           <ActionMenu align="right" title={`Ações de ${inst.name}`}>
+            <ActionMenuItem
+              icon={<IconSettings size={14} />}
+              label="Configurar Conexão"
+              onClick={() => onOpenSettings(inst)}
+            />
             <ActionMenuItem
               icon={<IconWebhook size={14} />}
               label={`API Hub & Webhooks (${inst.webhooks_count || 0})`}
@@ -438,6 +541,32 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
   const [updatingObjKey, setUpdatingObjKey] = useState<string | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [settingsInstance, setSettingsInstance] = useState<WhatsAppInstance | null>(null);
+  const [avatarLightboxItems, setAvatarLightboxItems] = useState<GalleryMediaItem[]>([]);
+  const [avatarLightboxIndex, setAvatarLightboxIndex] = useState<number | null>(null);
+
+  const handleOpenSettings = useCallback((inst: WhatsAppInstance) => {
+    setSettingsInstance(inst);
+  }, []);
+
+  const handlePreviewAvatar = useCallback(
+    (inst: WhatsAppInstance, src: string, _fallbackSrc?: string | null) => {
+      setAvatarLightboxItems([
+        {
+          index: 0,
+          messageId: `wa-inst-avatar-${inst.id}`,
+          kind: "image",
+          url: src,
+          fileName: `avatar-${inst.phone_number || inst.name}.jpg`,
+          caption: inst.name,
+          senderName: inst.phone_number ? `+${inst.phone_number}` : "WhatsApp QR",
+          createdAt: inst.updated_at || inst.created_at || new Date().toISOString(),
+        },
+      ]);
+      setAvatarLightboxIndex(0);
+    },
+    []
+  );
 
   const filteredInstances = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -635,6 +764,8 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
                     updatingObjKey={updatingObjKey}
                     onToggleObjective={handleToggleObjective}
                     onOpenApiHub={onOpenApiHub}
+                    onOpenSettings={handleOpenSettings}
+                    onPreviewAvatar={handlePreviewAvatar}
                     onConnect={onConnect}
                     onOpenChat={onOpenChat}
                     onNavigateArq={() => navigate("/arq/modulos")}
@@ -710,6 +841,26 @@ export const WhatsAppInstancesTab: React.FC<WhatsAppInstancesTabProps> = ({
         onClose={() => setIsCreating(false)}
         onCreated={onRefresh}
       />
+
+      <WhatsAppInstanceSettingsModal
+        open={Boolean(settingsInstance)}
+        workspaceId={workspaceId}
+        instance={settingsInstance}
+        onClose={() => setSettingsInstance(null)}
+        onSaved={() => onRefresh()}
+      />
+
+      {avatarLightboxIndex !== null && avatarLightboxItems.length > 0 ? (
+        <ChatMediaLightbox
+          items={avatarLightboxItems}
+          activeIndex={avatarLightboxIndex}
+          onChangeIndex={(next) => setAvatarLightboxIndex(next)}
+          onClose={() => {
+            setAvatarLightboxIndex(null);
+            setAvatarLightboxItems([]);
+          }}
+        />
+      ) : null}
     </div>
   );
 };

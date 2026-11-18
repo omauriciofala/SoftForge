@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
+	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
@@ -177,7 +179,7 @@ func (s *GatewayServer) handleReconnectSession(w http.ResponseWriter, r *http.Re
 		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Falha ao reconectar sessão: %v", err))
 		return
 	}
-	_ = client.SendPresence(context.Background(), types.PresenceAvailable)
+	s.applyIdlePresence(sess)
 
 	respondJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
@@ -433,10 +435,20 @@ func (s *GatewayServer) handleSendPresence(w http.ResponseWriter, r *http.Reques
 		state = types.ChatPresencePaused
 	}
 
-	_ = client.SendPresence(r.Context(), types.PresenceAvailable)
-	if err := client.SendChatPresence(r.Context(), chatJID, state, media); err != nil {
-		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar presença: %v", err))
-		return
+	if state == types.ChatPresencePaused {
+		if err := client.SendChatPresence(r.Context(), chatJID, state, media); err != nil {
+			respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar presença: %v", err))
+			return
+		}
+		if val, ok := s.sessions.Load(instanceID); ok {
+			s.applyIdlePresence(val.(*InstanceSession))
+		}
+	} else {
+		_ = client.SendPresence(r.Context(), types.PresenceAvailable)
+		if err := client.SendChatPresence(r.Context(), chatJID, state, media); err != nil {
+			respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar presença: %v", err))
+			return
+		}
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{
@@ -446,18 +458,19 @@ func (s *GatewayServer) handleSendPresence(w http.ResponseWriter, r *http.Reques
 }
 
 type MarkReadRequest struct {
-	To         string   `json:"to"`
-	SenderJID  string   `json:"sender_jid,omitempty"`
-	MessageIDs []string `json:"message_ids"`
-	Played     bool     `json:"played,omitempty"`
+	To           string   `json:"to"`
+	SenderJID    string   `json:"sender_jid,omitempty"`
+	MessageIDs   []string `json:"message_ids"`
+	Played       bool     `json:"played,omitempty"`
+	MarkChatRead bool     `json:"mark_chat_read,omitempty"`
 }
 
-// POST /api/sessions/{id}/read — Confirma leitura / reprodução de mensagens
+// POST /api/sessions/{id}/read — Confirma leitura / reprodução de mensagens e limpa balão de não lida no aparelho
 func (s *GatewayServer) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.PathValue("id")
 	var req MarkReadRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" || len(req.MessageIDs) == 0 {
-		respondError(w, http.StatusBadRequest, "Parâmetros 'to' e 'message_ids' são obrigatórios")
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.To == "" || (len(req.MessageIDs) == 0 && !req.MarkChatRead) {
+		respondError(w, http.StatusBadRequest, "Parâmetros 'to' e ('message_ids' ou 'mark_chat_read') são obrigatórios")
 		return
 	}
 
@@ -485,20 +498,70 @@ func (s *GatewayServer) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var errMark error
-	if req.Played {
-		errMark = client.MarkRead(r.Context(), ids, time.Now(), chatJID, senderJID, types.ReceiptTypePlayed)
-	} else {
-		errMark = client.MarkRead(r.Context(), ids, time.Now(), chatJID, senderJID)
+	now := time.Now()
+	if len(ids) > 0 {
+		var errMark error
+		if req.Played {
+			errMark = client.MarkRead(r.Context(), ids, now, chatJID, senderJID, types.ReceiptTypePlayed)
+		} else {
+			errMark = client.MarkRead(r.Context(), ids, now, chatJID, senderJID)
+		}
+		if errMark != nil {
+			respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao marcar leitura: %v", errMark))
+			return
+		}
 	}
-	if errMark != nil {
-		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao marcar leitura: %v", errMark))
-		return
+
+	appStateSynced := false
+	if !req.Played && (req.MarkChatRead || len(ids) > 0) {
+		targetNonAD := chatJID.ToNonAD()
+		var lastKey *waCommon.MessageKey
+		if len(ids) > 0 {
+			lastKey = &waCommon.MessageKey{
+				RemoteJID: proto.String(targetNonAD.String()),
+				FromMe:    proto.Bool(false),
+				ID:        proto.String(string(ids[len(ids)-1])),
+			}
+		}
+		if errApp := client.SendAppState(r.Context(), appstate.BuildMarkChatAsRead(targetNonAD, true, now, lastKey)); errApp != nil {
+			s.logger.Warnf("[MarkRead] Aviso não-bloqueante ao sincronizar AppState MarkChatAsRead para %s: %v", targetNonAD.String(), errApp)
+		} else {
+			appStateSynced = true
+		}
 	}
 
 	respondJSON(w, http.StatusOK, map[string]any{
-		"ok":    true,
-		"count": len(ids),
+		"ok":               true,
+		"count":            len(ids),
+		"app_state_synced": appStateSynced,
+	})
+}
+
+// POST /api/sessions/{id}/config — Atualiza preferências em tempo real de presença, chamadas, status e grupos
+func (s *GatewayServer) handleUpdateSessionConfig(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	if strings.TrimSpace(instanceID) == "" {
+		respondError(w, http.StatusBadRequest, "ID da instância ausente")
+		return
+	}
+	var cfg SessionBehaviorConfig
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		respondError(w, http.StatusBadRequest, "Payload JSON inválido")
+		return
+	}
+
+	var sess *InstanceSession
+	if val, ok := s.sessions.Load(instanceID); ok {
+		sess = val.(*InstanceSession)
+	} else {
+		sess = s.getOrCreateSession(instanceID)
+	}
+	sess.setBehavior(cfg)
+	s.applyIdlePresence(sess)
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"config": cfg,
 	})
 }
 

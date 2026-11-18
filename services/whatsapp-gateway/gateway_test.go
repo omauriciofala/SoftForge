@@ -377,4 +377,23 @@ func TestHandleGetAvatarFullAndFallback(t *testing.T) {
 	if safeAvatarSegment("..") != "unknown" || safeAvatarSegment(".") != "unknown" {
 		t.Fatal("safeAvatarSegment deve bloquear '.' e '..'")
 	}
+
+	// 5. JID com sufixo de dispositivo (:14@s.whatsapp.net) deve normalizar para @s.whatsapp.net sem concatenar :14 no telefone
+	_, adFiles, adJIDs := gw.resolveAvatarCandidates("559491234567:14@s.whatsapp.net")
+	if len(adJIDs) == 0 || adJIDs[0].User != "559491234567" || adJIDs[0].Device != 0 {
+		t.Fatalf("esperado normalização de AD JID para usuário 559491234567, obteve %+v (files=%v)", adJIDs, adFiles)
+	}
+
+	// 6. POST /api/sessions/{id}/config deve atualizar comportamento em memória sem exigir sessão conectada
+	cfgBody := strings.NewReader(`{"always_online":true,"reject_calls":true,"reject_calls_message":"Recusada","auto_view_status":true,"ignore_groups":true}`)
+	reqCfg := httptest.NewRequest(http.MethodPost, "/api/sessions/inst-av/config", cfgBody)
+	recCfg := httptest.NewRecorder()
+	mux.ServeHTTP(recCfg, reqCfg)
+	if recCfg.Code != http.StatusOK {
+		t.Fatalf("esperado 200 ao configurar comportamento da sessão, obteve %d (%s)", recCfg.Code, recCfg.Body.String())
+	}
+	beh := gw.getOrCreateSession("inst-av").getBehavior()
+	if !beh.AlwaysOnline || !beh.RejectCalls || !beh.AutoViewStatus || !beh.IgnoreGroups || beh.RejectCallsMessage != "Recusada" {
+		t.Fatalf("comportamento não foi persistido corretamente na sessão: %+v", beh)
+	}
 }
