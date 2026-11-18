@@ -1121,6 +1121,95 @@ func extractContextMetadata(msg *waE2E.Message) (quotedID string, quotedParticip
 	return quotedID, quotedParticipant, quotedText, mentioned
 }
 
+func extractMediaCaption(msg *waE2E.Message) string {
+	msg = unwrapMessage(msg)
+	if msg == nil {
+		return ""
+	}
+	if img := msg.GetImageMessage(); img != nil {
+		return strings.TrimSpace(img.GetCaption())
+	}
+	if vid := msg.GetVideoMessage(); vid != nil {
+		return strings.TrimSpace(vid.GetCaption())
+	}
+	if doc := msg.GetDocumentMessage(); doc != nil {
+		return strings.TrimSpace(doc.GetCaption())
+	}
+	return ""
+}
+
+func extractAlbumID(rawMsg *waE2E.Message, unwrapped *waE2E.Message) string {
+	candidates := make([]*waE2E.Message, 0, 8)
+	cur := rawMsg
+	for depth := 0; cur != nil && depth < 10; depth++ {
+		candidates = append(candidates, cur)
+		if dsm := cur.GetDeviceSentMessage(); dsm != nil && dsm.GetMessage() != nil {
+			cur = dsm.GetMessage()
+			continue
+		}
+		if eph := cur.GetEphemeralMessage(); eph != nil && eph.GetMessage() != nil {
+			cur = eph.GetMessage()
+			continue
+		}
+		if vo := cur.GetViewOnceMessage(); vo != nil && vo.GetMessage() != nil {
+			cur = vo.GetMessage()
+			continue
+		}
+		if vo2 := cur.GetViewOnceMessageV2(); vo2 != nil && vo2.GetMessage() != nil {
+			cur = vo2.GetMessage()
+			continue
+		}
+		if vo2e := cur.GetViewOnceMessageV2Extension(); vo2e != nil && vo2e.GetMessage() != nil {
+			cur = vo2e.GetMessage()
+			continue
+		}
+		if docCap := cur.GetDocumentWithCaptionMessage(); docCap != nil && docCap.GetMessage() != nil {
+			cur = docCap.GetMessage()
+			continue
+		}
+		if edited := cur.GetEditedMessage(); edited != nil && edited.GetMessage() != nil {
+			cur = edited.GetMessage()
+			continue
+		}
+		if acm := cur.GetAssociatedChildMessage(); acm != nil && acm.GetMessage() != nil {
+			candidates = append(candidates, acm.GetMessage())
+			cur = acm.GetMessage()
+			continue
+		}
+		if gmm := cur.GetGroupMentionedMessage(); gmm != nil && gmm.GetMessage() != nil {
+			cur = gmm.GetMessage()
+			continue
+		}
+		if bim := cur.GetBotInvokeMessage(); bim != nil && bim.GetMessage() != nil {
+			cur = bim.GetMessage()
+			continue
+		}
+		break
+	}
+	if unwrapped != nil {
+		candidates = append(candidates, unwrapped)
+	}
+	for _, cand := range candidates {
+		if cand == nil {
+			continue
+		}
+		mci := cand.GetMessageContextInfo()
+		if mci == nil {
+			continue
+		}
+		assoc := mci.GetMessageAssociation()
+		if assoc == nil || assoc.GetAssociationType() != waE2E.MessageAssociation_MEDIA_ALBUM {
+			continue
+		}
+		if pk := assoc.GetParentMessageKey(); pk != nil {
+			if pid := strings.TrimSpace(pk.GetID()); pid != "" {
+				return pid
+			}
+		}
+	}
+	return ""
+}
+
 func extractPlainText(msg *waE2E.Message) (string, string) {
 	msg = unwrapMessage(msg)
 	if msg == nil {
@@ -1473,6 +1562,8 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 		}
 
 		quotedID, quotedParticipant, quotedText, mentionedJIDs := extractContextMetadata(msg)
+		explicitCaption := extractMediaCaption(msg)
+		albumID := extractAlbumID(evt.Message, msg)
 
 		var text string
 		var mediaType string
@@ -1686,6 +1777,10 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 				grpPayload["media_filename"] = filename
 				grpPayload["media_mimetype"] = mimetype
 				grpPayload["raw_media_info"] = rawMediaInfo
+				grpPayload["caption"] = explicitCaption
+				if albumID != "" {
+					grpPayload["album_id"] = albumID
+				}
 			}
 			s.sendWebhook("whatsapp.group_message.received", grpPayload)
 			return
@@ -1731,6 +1826,10 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			payload["media_mimetype"] = mimetype
 			payload["media_size_bytes"] = len(mediaBytes)
 			payload["raw_media_info"] = rawMediaInfo
+			payload["caption"] = explicitCaption
+			if albumID != "" {
+				payload["album_id"] = albumID
+			}
 		}
 
 		s.sendWebhook("whatsapp.message.received", payload)
@@ -1988,6 +2087,8 @@ func (s *GatewayServer) buildHistorySyncPayloads(
 			}
 
 			quotedID, quotedParticipant, quotedText, mentionedJIDs := extractContextMetadata(unwrappedHist)
+			explicitCaption := extractMediaCaption(unwrappedHist)
+			albumID := extractAlbumID(webMsg.GetMessage(), unwrappedHist)
 			mediaSpec := extractHistoryMediaSpec(unwrappedHist, msgID)
 
 			msgEntry := map[string]any{
@@ -1998,6 +2099,12 @@ func (s *GatewayServer) buildHistorySyncPayloads(
 				"sender_jid":  senderParticipant,
 				"sender_name": webMsg.GetPushName(),
 				"timestamp":   ts.Format(time.RFC3339),
+			}
+			if mType != "" || mediaSpec != nil {
+				msgEntry["caption"] = explicitCaption
+			}
+			if albumID != "" {
+				msgEntry["album_id"] = albumID
 			}
 			if quotedID != "" {
 				msgEntry["quoted_message_id"] = quotedID

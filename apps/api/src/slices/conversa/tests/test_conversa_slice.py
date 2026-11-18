@@ -1,4 +1,6 @@
+import base64
 import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1850,6 +1852,356 @@ async def test_grupo_encerrar_arquiva_limpa_leitura_e_reabre_em_nova_interacao(
     assert auto_sender_resp.json()["sender_name"] == "Conversa Tester"
     assert auto_sender_resp.json()["direction"] == "outbound"
     assert auto_sender_resp.json()["message_type"] == "audio"
+
+
+@pytest.mark.asyncio
+async def test_conversa_attachment_filename_vs_caption_separation(client: AsyncClient) -> None:
+    """Separa estritamente nome real do arquivo (`media_filename`) e legenda (`caption`) em Inbox e Grupos."""
+    workspace_id, headers = await _setup_workspace(client, "attachsep")
+
+    # 1. Contato + Conversa 1:1
+    c_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={"channel": "whatsapp", "wa_identity": "5594911110000", "name": "Eng. Marcos"},
+        headers=headers,
+    )
+    assert c_resp.status_code == 201
+    contact_id = c_resp.json()["id"]
+
+    th_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        json={"contact_id": contact_id, "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert th_resp.status_code == 201
+    thread_id = th_resp.json()["id"]
+
+    # Envia documento PDF COM legenda -> legenda NÃO vira nome do arquivo!
+    pdf_b64 = base64.b64encode(b"%PDF-1.4\n%fake-orcamento\n").decode("ascii")
+    doc_with_cap = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "Segue orçamento assinado",
+            "media_filename": "orcamento_obra.pdf",
+            "media_mime_type": "application/pdf",
+            "media_data": f"data:application/pdf;base64,{pdf_b64}",
+        },
+        headers=headers,
+    )
+    assert doc_with_cap.status_code == 201
+    d1 = doc_with_cap.json()
+    assert d1["media_filename"] == "orcamento_obra.pdf"
+    assert d1["caption"] == "Segue orçamento assinado"
+    assert d1["stored_file_id"] is not None
+
+    # Listagem preserva media_filename e caption separados
+    listed = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    assert listed[0]["media_filename"] == "orcamento_obra.pdf"
+    assert listed[0]["caption"] == "Segue orçamento assinado"
+
+    # Envia lote de 2 imagens com album_id compartilhado e mesma legenda
+    for idx in (1, 2):
+        img_b64 = base64.b64encode(f"PNG_OUT_{idx}_".encode() + b"A" * 64).decode("ascii")
+        img_res = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+            json={
+                "message_type": "image",
+                "body": "Fachada Norte",
+                "media_filename": f"fachada_{idx}.png",
+                "media_mime_type": "image/png",
+                "media_data": f"data:image/png;base64,{img_b64}",
+                "album_id": "alb_out_1",
+            },
+            headers=headers,
+        )
+        assert img_res.status_code == 201
+        assert img_res.json()["album_id"] == "alb_out_1"
+        assert img_res.json()["caption"] == "Fachada Norte"
+        assert img_res.json()["media_filename"] == f"fachada_{idx}.png"
+
+    # Limpar legenda do documento preservando nome real orcamento_obra.pdf
+    cleared = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages/{d1['id']}",
+        json={"caption": ""},
+        headers=headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["media_filename"] == "orcamento_obra.pdf"
+    assert cleared.json()["caption"] is None
+
+    # 2. Grupo: documento SEM legenda NÃO inventa legenda a partir do filename
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        json={
+            "group_jid": "120363099887766@g.us",
+            "instance_name": "Principal",
+            "subject": "Obra Industrial",
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201
+    group_id = grp_resp.json()["id"]
+
+    xlsx_b64 = base64.b64encode(b"PK\x03\x04fake-xlsx-content").decode("ascii")
+    grp_doc = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "",
+            "media_filename": "cronograma.xlsx",
+            "media_mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "media_data": f"data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{xlsx_b64}",
+        },
+        headers=headers,
+    )
+    assert grp_doc.status_code == 201
+    gd = grp_doc.json()
+    assert gd["media_filename"] == "cronograma.xlsx"
+    assert gd["caption"] is None
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_album_caption_inheritance_and_doc_separation(
+    client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida herança bidirecional de legenda entre fotos do álbum (Inbox, Grupos e API /wa/data/messages para RDO), sem absorver textos avulsos."""
+    from src.core import database as core_db
+    from src.slices.whatsapp.service import ensure_instance_api_key
+
+    workspace_id, headers = await _setup_workspace(client, "waalbum")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+        json={"name": "Obra Conexão"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    inst_id = inst_resp.json()["id"]
+
+    async with core_db.AsyncSessionLocal() as db:
+        from sqlalchemy import select
+
+        from src.slices.whatsapp.models import WhatsAppInstance
+
+        inst_obj = (
+            await db.execute(select(WhatsAppInstance).where(WhatsAppInstance.id == uuid.UUID(inst_id)))
+        ).scalar_one()
+        hub_api_key = await ensure_instance_api_key(db, inst_obj)
+        await db.commit()
+
+    hub_headers = {"apikey": hub_api_key}
+    media_root = tmp_path / "wa-media"
+    inst_media_dir = media_root / inst_id
+    inst_media_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        "src.slices.whatsapp.media_storage_bridge.get_candidate_whatsapp_media_roots",
+        lambda: [media_root],
+    )
+
+    # Prepara arquivos binários únicos no diretório do gateway
+    (inst_media_dir / "medicao_04.pdf").write_bytes(b"%PDF-1.4\nmedicao-04\n")
+    (inst_media_dir / "dm_img1.jpg").write_bytes(b"\xff\xd8\xff\xe0DM_IMG_1_" + b"X" * 80)
+    (inst_media_dir / "dm_img2.jpg").write_bytes(b"\xff\xd8\xff\xe0DM_IMG_2_" + b"Y" * 80)
+    (inst_media_dir / "dm_img3.jpg").write_bytes(b"\xff\xd8\xff\xe0DM_IMG_3_" + b"Z" * 80)
+    (inst_media_dir / "dm_loose.jpg").write_bytes(b"\xff\xd8\xff\xe0DM_LOOSE_" + b"L" * 80)
+    (inst_media_dir / "grp_img1.jpg").write_bytes(b"\xff\xd8\xff\xe0GRP_IMG_1_" + b"G" * 80)
+    (inst_media_dir / "grp_img2.jpg").write_bytes(b"\xff\xd8\xff\xe0GRP_IMG_2_" + b"H" * 80)
+
+    # 1. Documento recebido pelo WhatsApp SEM legenda: caption NÃO confunde com medicao_04.pdf
+    wh_doc = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "WA_DOC_NOCAP_1",
+                "from_phone": "5594933334444",
+                "contact_name": "Cliente Obra",
+                "is_from_me": False,
+                "media_type": "document",
+                "content": "medicao_04.pdf",
+                "caption": "",
+                "media_filename": "medicao_04.pdf",
+                "media_mimetype": "application/pdf",
+                "media_url": f"http://localhost:8085/media/{inst_id}/medicao_04.pdf",
+            },
+        },
+    )
+    assert wh_doc.status_code == 200
+
+    # 2. Álbum 1:1 com 3 fotos (`album_id=ALB_DM_1`) onde só a 1ª veio com legenda
+    album_dm_specs = [
+        ("WA_ALB_DM_1", "dm_img1.jpg", "Terraplenagem bloco A"),
+        ("WA_ALB_DM_2", "dm_img2.jpg", ""),
+        ("WA_ALB_DM_3", "dm_img3.jpg", ""),
+    ]
+    for mid, fname, cap_txt in album_dm_specs:
+        r = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.message.received",
+                "payload": {
+                    "instance_id": inst_id,
+                    "message_id": mid,
+                    "from_phone": "5594933334444",
+                    "contact_name": "Cliente Obra",
+                    "is_from_me": False,
+                    "media_type": "image",
+                    "content": cap_txt,
+                    "caption": cap_txt,
+                    "album_id": "ALB_DM_1",
+                    "media_filename": fname,
+                    "media_mimetype": "image/jpeg",
+                    "media_url": f"http://localhost:8085/media/{inst_id}/{fname}",
+                },
+            },
+        )
+        assert r.status_code == 200
+
+    # 3. Foto avulsa sem legenda seguida de texto avulso NÃO absorve texto como legenda
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "WA_LOOSE_IMG_1",
+                "from_phone": "5594933334444",
+                "contact_name": "Cliente Obra",
+                "is_from_me": False,
+                "media_type": "image",
+                "content": "",
+                "caption": "",
+                "media_filename": "dm_loose.jpg",
+                "media_mimetype": "image/jpeg",
+                "media_url": f"http://localhost:8085/media/{inst_id}/dm_loose.jpg",
+            },
+        },
+    )
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "WA_LOOSE_TXT_1",
+                "from_phone": "5594933334444",
+                "contact_name": "Cliente Obra",
+                "is_from_me": False,
+                "media_type": "text",
+                "content": "Boa tarde, mensagem avulsa!",
+            },
+        },
+    )
+
+    threads = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/threads", headers=headers)
+    ).json()
+    dm_thread_id = threads[0]["id"]
+    dm_msgs = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/threads/{dm_thread_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    by_ext_dm = {m["external_id"]: m for m in dm_msgs}
+
+    assert by_ext_dm["WA_DOC_NOCAP_1"]["media_filename"] == "medicao_04.pdf"
+    assert by_ext_dm["WA_DOC_NOCAP_1"]["caption"] is None
+
+    for mid in ("WA_ALB_DM_1", "WA_ALB_DM_2", "WA_ALB_DM_3"):
+        assert by_ext_dm[mid]["album_id"] == "ALB_DM_1"
+        assert by_ext_dm[mid]["caption"] == "Terraplenagem bloco A"
+
+    assert by_ext_dm["WA_LOOSE_IMG_1"]["caption"] is None
+
+    # API consumida pelo RDO (/api/wa/data/messages) reflete exatamente o mesmo contrato!
+    rdo_msgs = (
+        await client.get(
+            "/api/wa/data/messages?phone=5594933334444&limit=20",
+            headers=hub_headers,
+        )
+    ).json()["items"]
+    by_ext_rdo = {m["external_id"]: m for m in rdo_msgs}
+    assert by_ext_rdo["WA_DOC_NOCAP_1"]["media_filename"] == "medicao_04.pdf"
+    assert by_ext_rdo["WA_DOC_NOCAP_1"]["caption"] is None
+    for mid in ("WA_ALB_DM_1", "WA_ALB_DM_2", "WA_ALB_DM_3"):
+        assert by_ext_rdo[mid]["caption"] == "Terraplenagem bloco A"
+    assert by_ext_rdo["WA_LOOSE_IMG_1"]["caption"] is None
+
+    # 4. Álbum em grupo chegando fora de ordem (foto sem legenda primeiro, foto com legenda depois)
+    grp_jid = "120363044556677@g.us"
+    for gmid, gfname, gcap in (
+        ("WA_ALB_GRP_1", "grp_img1.jpg", ""),
+        ("WA_ALB_GRP_2", "grp_img2.jpg", "Laudo fundação"),
+    ):
+        rg = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.group_message.received",
+                "payload": {
+                    "instance_id": inst_id,
+                    "message_id": gmid,
+                    "group_jid": grp_jid,
+                    "group_name": "Obra Alfa",
+                    "sender_jid": "5594955556666@s.whatsapp.net",
+                    "sender_phone": "5594955556666",
+                    "sender_name": "Engenheiro Campo",
+                    "is_from_me": False,
+                    "media_type": "image",
+                    "content": gcap,
+                    "caption": gcap,
+                    "album_id": "ALB_GRP_1",
+                    "media_filename": gfname,
+                    "media_mimetype": "image/jpeg",
+                    "media_url": f"http://localhost:8085/media/{inst_id}/{gfname}",
+                },
+            },
+        )
+        assert rg.status_code == 200
+
+    groups_list = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/groups", headers=headers)
+    ).json()
+    grp_id = groups_list[0]["id"]
+    grp_msgs = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups/{grp_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    by_ext_grp = {m["external_id"]: m for m in grp_msgs}
+    assert by_ext_grp["WA_ALB_GRP_1"]["caption"] == "Laudo fundação"
+    assert by_ext_grp["WA_ALB_GRP_2"]["caption"] == "Laudo fundação"
+    assert by_ext_grp["WA_ALB_GRP_1"]["album_id"] == "ALB_GRP_1"
+    assert by_ext_grp["WA_ALB_GRP_2"]["album_id"] == "ALB_GRP_1"
+
+    # Editar legenda individualmente da foto #2 via Lightbox não sobrescreve a legenda da foto #1
+    patch_p2 = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{grp_id}/messages/{by_ext_grp['WA_ALB_GRP_2']['id']}",
+        json={"caption": "Detalhe pilar P4"},
+        headers=headers,
+    )
+    assert patch_p2.status_code == 200
+    assert patch_p2.json()["caption"] == "Detalhe pilar P4"
+
+    grp_msgs_after = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups/{grp_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    by_ext_grp_after = {m["external_id"]: m for m in grp_msgs_after}
+    assert by_ext_grp_after["WA_ALB_GRP_1"]["caption"] == "Laudo fundação"
+    assert by_ext_grp_after["WA_ALB_GRP_2"]["caption"] == "Detalhe pilar P4"
+
 
 
 

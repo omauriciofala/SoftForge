@@ -40,6 +40,56 @@ _STORAGE_DOWNLOAD_UUID_RE = re.compile(
     r"/api/v1/storage/files/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/download"
 )
 
+INTERNAL_STORAGE_META_KEYS = frozenset(
+    {"gateway_filenames", "gateway_filename", "album_id", "album_by_ref"}
+)
+
+_MEDIA_PLACEHOLDERS = frozenset(
+    {
+        "[document]",
+        "[audio]",
+        "[image]",
+        "[video]",
+        "[sticker]",
+        "[media]",
+        "[imagem]",
+        "[foto]",
+        "[áudio]",
+        "[figurinha]",
+    }
+)
+
+
+def _extract_legacy_url_filename(media_url: str | None) -> str | None:
+    if not media_url:
+        return None
+    if _STORAGE_DOWNLOAD_UUID_RE.search(media_url):
+        return None
+    raw = media_url.split("?", 1)[0].rstrip("/").split("/")[-1]
+    if not raw or raw.lower() == "download":
+        return None
+    decoded = urllib.parse.unquote(raw).strip()
+    return decoded or None
+
+
+def _resolve_album_metadata_patch(
+    existing_meta: dict[str, Any] | None,
+    album_id: str | None,
+    external_ref: str | None,
+) -> dict[str, Any] | None:
+    clean_album = (album_id or "").strip()[:120]
+    if not clean_album:
+        return None
+    next_meta = dict(existing_meta or {})
+    if not next_meta.get("album_id"):
+        next_meta["album_id"] = clean_album
+    clean_ref = (external_ref or "").strip()
+    if clean_ref:
+        by_ref = dict(next_meta.get("album_by_ref") or {})
+        by_ref[clean_ref] = clean_album
+        next_meta["album_by_ref"] = by_ref
+    return next_meta
+
 
 def extract_stored_file_id_from_url(media_url: str | None) -> uuid.UUID | None:
     """Extrai o `UUID` de `StoredFile` quando `media_url` aponta para `/api/v1/storage/files/{id}/download`."""
@@ -227,10 +277,14 @@ async def bridge_whatsapp_media_to_storage(
     whatsapp_contact_id: uuid.UUID | None = None,
     contact_phone: str | None = None,
     sender_user_id: uuid.UUID | None = None,
+    album_id: str | None = None,
     load_raw_bytes: bool = False,
     cleanup_gateway_disk_copy: bool = True,
 ) -> tuple[StoredFile | None, str | None, bytes | None]:
     """Garante que a mídia do WhatsApp/Conversa resida em `stored_files` (`Arquivos`) e retorna `(StoredFile, download_url, raw_bytes)`."""
+    clean_album_id = (album_id or "").strip()[:120] or None
+    clean_caption = (caption or "").strip()[:500] or None
+
     # Caso 1: Arquivo já existente em `Arquivos` informado por ID ou URL `/api/v1/storage/files/{id}/download`
     existing_fid = stored_file_id or extract_stored_file_id_from_url(raw_media_url)
     if existing_fid is not None:
@@ -244,6 +298,14 @@ async def bridge_whatsapp_media_to_storage(
             # Se o próprio dono enviou um arquivo de Meus Arquivos na conversa, cria cópia de escopo `module`
             # para preservar a privacidade do original e permitir que os demais operadores vejam a mídia no chat.
             personal_bytes = read_bytes(stored.storage_path)
+            copy_meta: dict[str, Any] = {
+                "origin_kind": "group" if context_group == "groups" else "thread",
+                "media_type": media_type,
+            }
+            if clean_album_id:
+                copy_meta["album_id"] = clean_album_id
+                if external_ref and external_ref.strip():
+                    copy_meta["album_by_ref"] = {external_ref.strip(): clean_album_id}
             module_copy = await ingest_or_link_module_file(
                 session=session,
                 workspace_id=workspace_id,
@@ -257,16 +319,13 @@ async def bridge_whatsapp_media_to_storage(
                 target_route=target_route,
                 external_ref=external_ref,
                 sender_name=sender_name,
-                caption=caption,
+                caption=clean_caption,
                 occurred_at=occurred_at,
                 user_id=sender_user_id,
                 whatsapp_contact_id=whatsapp_contact_id,
                 contact_phone=contact_phone,
                 tags=["whatsapp", "conversa"],
-                metadata_json={
-                    "origin_kind": "group" if context_group == "groups" else "thread",
-                    "media_type": media_type,
-                },
+                metadata_json=copy_meta,
                 commit=False,
             )
             return (
@@ -285,6 +344,21 @@ async def bridge_whatsapp_media_to_storage(
             if not can_read_folder:
                 raise ForbiddenException(message="Você não possui permissão de leitura na pasta deste arquivo.")
 
+        stored_mutated = False
+        if clean_caption and not stored.description:
+            stored.description = clean_caption
+            stored_mutated = True
+        patched_meta = _resolve_album_metadata_patch(
+            stored.metadata_json if isinstance(stored.metadata_json, dict) else None,
+            clean_album_id,
+            external_ref,
+        )
+        if patched_meta is not None:
+            stored.metadata_json = patched_meta
+            stored_mutated = True
+        if stored_mutated:
+            session.add(stored)
+
         await ensure_file_module_link(
             session=session,
             workspace_id=workspace_id,
@@ -296,7 +370,7 @@ async def bridge_whatsapp_media_to_storage(
             target_route=target_route,
             external_ref=external_ref,
             sender_name=sender_name,
-            caption=caption,
+            caption=clean_caption,
             occurred_at=occurred_at,
         )
         matched_pids = await resolve_matching_person_ids(
@@ -404,6 +478,10 @@ async def bridge_whatsapp_media_to_storage(
         meta_extra["gateway_filenames"] = [gw_fname]
     if eff_inst_id:
         meta_extra["whatsapp_instance_id"] = str(eff_inst_id)
+    if clean_album_id:
+        meta_extra["album_id"] = clean_album_id
+        if external_ref and external_ref.strip():
+            meta_extra["album_by_ref"] = {external_ref.strip(): clean_album_id}
 
     stored = await ingest_or_link_module_file(
         session=session,
@@ -418,7 +496,7 @@ async def bridge_whatsapp_media_to_storage(
         target_route=target_route,
         external_ref=external_ref,
         sender_name=sender_name,
-        caption=caption,
+        caption=clean_caption,
         occurred_at=occurred_at,
         user_id=sender_user_id,
         whatsapp_contact_id=whatsapp_contact_id,
@@ -534,52 +612,178 @@ async def resolve_legacy_whatsapp_media_from_storage(
     return None
 
 
+def _match_module_link_by_ext(
+    links: list[StorageFileModuleLink],
+    ext_id: str | None,
+) -> StorageFileModuleLink | None:
+    if not links:
+        return None
+    clean_ext = (ext_id or "").strip()
+    if clean_ext:
+        bare = clean_ext.split(":", 1)[-1].strip()
+        for lk in links:
+            lk_ref = (lk.external_ref or "").strip()
+            if not lk_ref:
+                continue
+            if lk_ref == clean_ext or (bare and lk_ref.split(":", 1)[-1].strip() == bare):
+                return lk
+    return None
+
+
+def _resolve_album_id_from_meta(
+    raw_meta: dict[str, Any],
+    ext_id: str | None,
+) -> str | None:
+    by_ref = raw_meta.get("album_by_ref")
+    if isinstance(by_ref, dict) and ext_id:
+        clean_ext = ext_id.strip()
+        if clean_ext in by_ref and str(by_ref[clean_ext] or "").strip():
+            return str(by_ref[clean_ext]).strip()
+        if ":" in clean_ext:
+            bare = clean_ext.split(":", 1)[-1].strip()
+            if bare in by_ref and str(by_ref[bare] or "").strip():
+                return str(by_ref[bare]).strip()
+    top = str(raw_meta.get("album_id") or "").strip()
+    return top or None
+
+
+def _resolve_conversa_message_caption(
+    msg: Any,
+    media_filename: str | None,
+    st_file: StoredFile | None,
+    matched_link: StorageFileModuleLink | None,
+    links_count: int = 0,
+) -> str | None:
+    mtype = (getattr(msg, "message_type", None) or "").strip().lower()
+    if mtype in ("", "text", "template"):
+        return None
+
+    clean_body = (getattr(msg, "body", None) or "").strip()
+    fname = (media_filename or "").strip()
+    norm_fname = sanitize_filename(fname) if fname else ""
+
+    if mtype == "document":
+        if clean_body and clean_body.lower() not in _MEDIA_PLACEHOLDERS:
+            if not fname or (
+                clean_body != fname
+                and clean_body != norm_fname
+                and sanitize_filename(clean_body) != fname
+            ):
+                return clean_body
+        if matched_link and matched_link.caption:
+            cand = matched_link.caption.strip()
+            if (
+                cand
+                and cand.lower() not in _MEDIA_PLACEHOLDERS
+                and (not fname or (cand != fname and cand != norm_fname and sanitize_filename(cand) != fname))
+            ):
+                return cand
+        return None
+
+    if clean_body and clean_body.lower() not in _MEDIA_PLACEHOLDERS:
+        return clean_body
+    if matched_link and matched_link.caption:
+        cand = matched_link.caption.strip()
+        if cand and cand.lower() not in _MEDIA_PLACEHOLDERS:
+            return cand
+    if (
+        matched_link is None
+        and links_count <= 1
+        and st_file is not None
+        and not st_file.is_trashed
+        and st_file.description
+    ):
+        cand = st_file.description.strip()
+        if cand and cand.lower() not in _MEDIA_PLACEHOLDERS:
+            return cand
+    return None
+
+
 async def enrich_messages_with_storage_state(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     messages: list[Any],
 ) -> dict[uuid.UUID, tuple[uuid.UUID | None, str | None, bool]]:
-    """Resolve em lote `(stored_file_id, stored_file_code, media_deleted)` para mensagens com mídias em `stored_files`."""
+    """Resolve em lote `(stored_file_id, stored_file_code, media_deleted)`, `media_filename`, `caption` e `album_id` para mensagens."""
     msg_to_fid: dict[uuid.UUID, uuid.UUID] = {}
     for m in messages:
         fid = extract_stored_file_id_from_url(getattr(m, "media_url", None))
         if fid is not None:
             msg_to_fid[m.id] = fid
 
-    if not msg_to_fid:
-        return {}
-
-    target_fids = list(set(msg_to_fid.values()))
-    rows_res = await session.execute(
-        select(StoredFile).where(
-            StoredFile.workspace_id == workspace_id,
-            StoredFile.id.in_(target_fids),
+    files_by_id: dict[uuid.UUID, StoredFile] = {}
+    links_by_fid: dict[uuid.UUID, list[StorageFileModuleLink]] = {}
+    if msg_to_fid:
+        target_fids = list(set(msg_to_fid.values()))
+        rows_res = await session.execute(
+            select(StoredFile).where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.id.in_(target_fids),
+            )
         )
-    )
-    files_by_id = {f.id: f for f in rows_res.scalars().all()}
+        files_by_id = {f.id: f for f in rows_res.scalars().all()}
+
+        links_res = await session.execute(
+            select(StorageFileModuleLink).where(
+                StorageFileModuleLink.workspace_id == workspace_id,
+                StorageFileModuleLink.file_id.in_(target_fids),
+                StorageFileModuleLink.module_key.in_(("conversa", "whatsapp")),
+            )
+        )
+        for lk in links_res.scalars().all():
+            links_by_fid.setdefault(lk.file_id, []).append(lk)
 
     out: dict[uuid.UUID, tuple[uuid.UUID | None, str | None, bool]] = {}
     for m in messages:
         fid = msg_to_fid.get(m.id)
-        if fid is None:
-            continue
-        st_file = files_by_id.get(fid)
-        if st_file is None or st_file.is_trashed:
-            out[m.id] = (
-                st_file.id if st_file else None,
-                format_file_code(st_file) if st_file else None,
-                True,
-            )
-        else:
-            out[m.id] = (st_file.id, format_file_code(st_file), False)
-            try:
+        ext_id = getattr(m, "external_id", None)
+        st_file = files_by_id.get(fid) if fid is not None else None
+        matched_link: StorageFileModuleLink | None = None
+        resolved_filename: str | None = (
+            getattr(m, "media_filename", None) or _extract_legacy_url_filename(getattr(m, "media_url", None))
+        )
+        resolved_album_id: str | None = getattr(m, "album_id", None)
+
+        if fid is not None:
+            if st_file is None or st_file.is_trashed:
+                out[m.id] = (
+                    st_file.id if st_file else None,
+                    format_file_code(st_file) if st_file else None,
+                    True,
+                )
+                if st_file is not None and not resolved_filename:
+                    resolved_filename = st_file.filename
+            else:
+                out[m.id] = (st_file.id, format_file_code(st_file), False)
+                resolved_filename = st_file.filename
                 raw_meta = st_file.metadata_json if isinstance(st_file.metadata_json, dict) else {}
-                m.metadata_json = {
-                    k: v
-                    for k, v in raw_meta.items()
-                    if k not in ("gateway_filenames", "gateway_filename")
-                }
-                m._stored_description = st_file.description
+                st_links = links_by_fid.get(st_file.id, [])
+                matched_link = _match_module_link_by_ext(st_links, ext_id)
+                resolved_album_id = _resolve_album_id_from_meta(raw_meta, ext_id) or resolved_album_id
+                try:
+                    m.metadata_json = {
+                        k: v for k, v in raw_meta.items() if k not in INTERNAL_STORAGE_META_KEYS
+                    }
+                    m._stored_description = st_file.description
+                    if hasattr(m, "media_mime_type") and not getattr(m, "media_mime_type", None) and st_file.content_type:
+                        m.media_mime_type = st_file.content_type
+                except Exception:
+                    pass
+
+        is_conversa_msg = hasattr(m, "body") and not hasattr(m, "content")
+        if is_conversa_msg:
+            try:
+                m.media_filename = resolved_filename
+                m.album_id = resolved_album_id
+                st_links_count = len(links_by_fid.get(st_file.id, [])) if st_file is not None else 0
+                m.caption = _resolve_conversa_message_caption(
+                    m,
+                    resolved_filename,
+                    st_file,
+                    matched_link,
+                    links_count=st_links_count,
+                )
             except Exception:
                 pass
+
     return out

@@ -1587,11 +1587,21 @@ async def hub_data_messages(
             "sticker",
         ):
             cand_content = (m.content or "").strip()
-            if cand_content and cand_content.lower() not in placeholder_texts:
+            is_doc_filename = (
+                (m.media_type or "") == "document"
+                and (m.media_filename or "").strip()
+                and cand_content == (m.media_filename or "").strip()
+            )
+            if cand_content and cand_content.lower() not in placeholder_texts and not is_doc_filename:
                 eff_caption = cand_content
         if not eff_caption and not media_deleted:
             stored_desc = str(getattr(m, "_stored_description", None) or "").strip()
-            if stored_desc:
+            is_doc_desc_filename = (
+                (m.media_type or "") == "document"
+                and (m.media_filename or "").strip()
+                and stored_desc == (m.media_filename or "").strip()
+            )
+            if stored_desc and not is_doc_desc_filename:
                 eff_caption = stored_desc
 
         items.append(
