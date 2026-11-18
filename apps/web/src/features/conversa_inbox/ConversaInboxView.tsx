@@ -60,6 +60,10 @@ import {
   storedFileToAttachment,
 } from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
 import {
+  ChatDateDivider,
+  getMessageLocalDayKey,
+} from "@/features/conversa_inbox/components/ChatDateDivider";
+import {
   ChatMessageComposer,
   consumeComposerDraft,
   restoreComposerDraft,
@@ -479,7 +483,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           </div>
         )}
 
-        {visibleMessages.map((m) => {
+        {visibleMessages.map((m, idx) => {
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
           const docMeta = isDoc
@@ -495,18 +499,22 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
             : !isGenericMediaPlaceholder && Boolean(cleanBody);
+          const dayKey = getMessageLocalDayKey(m.created_at);
+          const prevDayKey = idx > 0 ? getMessageLocalDayKey(visibleMessages[idx - 1].created_at) : "";
+          const showDateDivider = Boolean(dayKey) && (idx === 0 || dayKey !== prevDayKey);
 
           return (
-            <div
-              key={m.id}
-              id={`chat-msg-${m.id}`}
-              className={cn(
-                "flex rounded-2xl transition-all duration-300",
-                isOutbound ? "justify-end" : "justify-start",
-                highlightedMsgId === m.id &&
-                  "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
-              )}
-            >
+            <React.Fragment key={m.id}>
+              {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+              <div
+                id={`chat-msg-${m.id}`}
+                className={cn(
+                  "flex rounded-2xl transition-all duration-300",
+                  isOutbound ? "justify-end" : "justify-start",
+                  highlightedMsgId === m.id &&
+                    "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                )}
+              >
               <div
                 className={cn(
                   "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
@@ -675,7 +683,8 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   })}
                 </div>
               </div>
-            </div>
+              </div>
+            </React.Fragment>
           );
         })}
       </>
@@ -1440,12 +1449,15 @@ export const ConversaInboxView: React.FC = () => {
   const handleCloseThread = async () => {
     if (!activeWorkspace || !activeThread) return;
     const closingId = activeThread.id;
+    const closingContactId = activeThread.contact_id;
     try {
       await AXIOS_INSTANCE.patch(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${closingId}`,
         { status: "resolved", mark_as_read: true }
       );
-      const remaining = threads.filter((t) => t.id !== closingId);
+      const remaining = threads
+        .filter((t) => t.id !== closingId)
+        .map((t) => (t.contact_id === closingContactId ? { ...t, unread_count: 0 } : t));
       setThreads(remaining);
       threadsSigRef.current = buildThreadsSignature(remaining);
       setSelectedThreadId(remaining[0]?.id || null);

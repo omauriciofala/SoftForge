@@ -30,6 +30,10 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
+import {
+  ChatDateDivider,
+  getMessageLocalDayKey,
+} from "@/features/conversa_inbox/components/ChatDateDivider";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
@@ -636,7 +640,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                       Nenhuma mensagem encontrada nesta sessão.
                     </div>
                   ) : (
-                    visibleMessages.map((m) => {
+                    visibleMessages.map((m, msgIdx) => {
                       const isOutbound = m.direction === "outbound";
                       const isDoc = m.message_type === "document";
                       const docMeta = isDoc
@@ -652,15 +656,23 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                       const shouldRenderBody = isDoc
                         ? Boolean(docMeta?.caption)
                         : !isGenericPlaceholder && Boolean(cleanBody);
+                      const dayKey = getMessageLocalDayKey(m.created_at);
+                      const prevDayKey =
+                        msgIdx > 0
+                          ? getMessageLocalDayKey(visibleMessages[msgIdx - 1].created_at)
+                          : "";
+                      const showDateDivider =
+                        Boolean(dayKey) && (msgIdx === 0 || dayKey !== prevDayKey);
 
                       return (
-                        <div
-                          key={m.id}
-                          className={cn(
-                            "flex",
-                            isOutbound ? "justify-end" : "justify-start"
-                          )}
-                        >
+                        <React.Fragment key={m.id}>
+                          {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+                          <div
+                            className={cn(
+                              "flex",
+                              isOutbound ? "justify-end" : "justify-start"
+                            )}
+                          >
                           <div
                             className={cn(
                               "max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
@@ -824,7 +836,8 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                               {formatDateTimeStamp(m.created_at)}
                             </div>
                           </div>
-                        </div>
+                          </div>
+                        </React.Fragment>
                       );
                     })
                   )}
