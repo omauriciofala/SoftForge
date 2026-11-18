@@ -84,7 +84,7 @@ class PessoasPersonCreate(BaseModel):
     addr_state: str | None = Field(default=None, max_length=10)
     addr_ibge_code: str | None = Field(default=None, max_length=20)
 
-    # 9 Papéis
+    # 10 Papéis
     is_customer: bool = False
     is_supplier: bool = False
     is_employee: bool = False
@@ -94,6 +94,7 @@ class PessoasPersonCreate(BaseModel):
     is_carrier: bool = False
     is_requester: bool = False
     is_user: bool = False
+    is_contact: bool = False
 
     notes: str | None = None
     group_ids: list[uuid.UUID] = Field(default_factory=list)
@@ -140,7 +141,7 @@ class PessoasPersonUpdate(BaseModel):
     addr_state: str | None = Field(default=None, max_length=10)
     addr_ibge_code: str | None = Field(default=None, max_length=20)
 
-    # 9 Papéis
+    # 10 Papéis
     is_customer: bool | None = None
     is_supplier: bool | None = None
     is_employee: bool | None = None
@@ -150,6 +151,7 @@ class PessoasPersonUpdate(BaseModel):
     is_carrier: bool | None = None
     is_requester: bool | None = None
     is_user: bool | None = None
+    is_contact: bool | None = None
 
     notes: str | None = None
     group_ids: list[uuid.UUID] | None = None
@@ -201,7 +203,7 @@ class PessoasPersonRead(BaseModel):
     addr_state: str | None = None
     addr_ibge_code: str | None = None
 
-    # 9 Papéis
+    # 10 Papéis
     is_customer: bool = False
     is_supplier: bool = False
     is_employee: bool = False
@@ -211,6 +213,7 @@ class PessoasPersonRead(BaseModel):
     is_carrier: bool = False
     is_requester: bool = False
     is_user: bool = False
+    is_contact: bool = False
 
     notes: str | None = None
 
@@ -248,6 +251,7 @@ class PessoasOverviewKPIs(BaseModel):
     suppliers_count: int = 0
     employees_count: int = 0
     users_count: int = 0
+    contacts_count: int = 0
     groups_count: int = 0
     whatsapp_linked_count: int = 0
     financas_linked_count: int = 0

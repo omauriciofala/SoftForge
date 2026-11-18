@@ -64,7 +64,7 @@ import {
 } from "./pessoasApi";
 
 export interface PessoasDirectoryEngineProps {
-  presetRole?: "customer" | "supplier" | "employee";
+  presetRole?: "customer" | "supplier" | "employee" | "contact";
   createTriggerCounter?: number;
   inviteTriggerCounter?: number;
 }
@@ -113,7 +113,7 @@ interface PersonFormState {
   addr_state: string;
   addr_ibge_code: string;
 
-  // 9 Papéis
+  // 10 Papéis
   is_customer: boolean;
   is_supplier: boolean;
   is_employee: boolean;
@@ -123,6 +123,7 @@ interface PersonFormState {
   is_carrier: boolean;
   is_requester: boolean;
   is_user: boolean;
+  is_contact: boolean;
 
   notes: string;
   group_ids: string[];
@@ -137,7 +138,9 @@ function todayBr(): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-function makeEmptyForm(presetRole?: "customer" | "supplier" | "employee"): PersonFormState {
+function makeEmptyForm(
+  presetRole?: "customer" | "supplier" | "employee" | "contact"
+): PersonFormState {
   return {
     id: null,
     name: "",
@@ -180,6 +183,7 @@ function makeEmptyForm(presetRole?: "customer" | "supplier" | "employee"): Perso
     is_carrier: false,
     is_requester: false,
     is_user: false,
+    is_contact: presetRole === "contact",
     notes: "",
     group_ids: [],
     whatsapp_contact_name: null,
@@ -229,6 +233,7 @@ function personToForm(p: PessoasPerson): PersonFormState {
     is_carrier: Boolean(p.is_carrier),
     is_requester: Boolean(p.is_requester),
     is_user: Boolean(p.is_user),
+    is_contact: Boolean(p.is_contact),
     notes: p.notes || "",
     group_ids: p.group_ids || [],
     whatsapp_contact_name: p.whatsapp_contact_name,
@@ -256,6 +261,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
     customers_count: 0,
     suppliers_count: 0,
     employees_count: 0,
+    contacts_count: 0,
     users_count: 0,
     groups_count: 0,
     whatsapp_linked_count: 0,
@@ -695,6 +701,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
       if (presetRole === "customer" && !p.is_customer) return false;
       if (presetRole === "supplier" && !p.is_supplier) return false;
       if (presetRole === "employee" && !p.is_employee) return false;
+      if (presetRole === "contact" && !p.is_contact) return false;
 
       if (filterType !== "all" && p.person_type !== filterType) return false;
       if (filterStatus !== "all" && p.status !== filterStatus) return false;
@@ -868,6 +875,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
       is_carrier: form.is_carrier,
       is_requester: form.is_requester,
       is_user: form.is_user,
+      is_contact: form.is_contact,
       notes: form.notes.trim() || null,
       group_ids: form.group_ids,
     };
@@ -1077,14 +1085,14 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
         <div className="rounded-lg border border-border bg-card p-3.5 shadow-2xs">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Sinc. Finanças & WhatsApp
+            Sinc. Finanças & Contatos
           </div>
           <div className="mt-1 flex items-baseline justify-between">
             <span className="text-xl font-bold text-emerald-600 dark:text-emerald-400">
               {kpis.financas_linked_count}
             </span>
             <span className="text-[11px] text-muted-foreground">
-              WA: {kpis.whatsapp_linked_count}
+              Contatos: {kpis.contacts_count ?? kpis.whatsapp_linked_count}
             </span>
           </div>
         </div>

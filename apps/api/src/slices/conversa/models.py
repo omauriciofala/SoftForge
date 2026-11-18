@@ -74,6 +74,7 @@ class ConversaContact(Base):
     """Contato omnichannel unificado do App Conversa com identidade estável `wa_identity` e ficha JSONB."""
 
     __tablename__ = "conversa_contacts"
+    __allow_unmapped__ = True
     __table_args__ = (
         UniqueConstraint("workspace_id", "wa_identity", name="uq_conversa_contact_ws_identity"),
     )
@@ -109,6 +110,16 @@ class ConversaContact(Base):
     ficha: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     google_contact_resource_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+
+    # Atributos transitórios preenchidos em lote pelo service para serialização O(1)
+    person_name: str | None = None
+    person_code: int | None = None
+    person_doc_num: str | None = None
 
     threads: Mapped[list["ConversaThread"]] = relationship(
         "ConversaThread",
