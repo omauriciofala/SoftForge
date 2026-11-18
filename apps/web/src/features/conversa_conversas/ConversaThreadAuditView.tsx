@@ -1,0 +1,1122 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  IconArrowLeft,
+  IconBrandFacebook,
+  IconBrandInstagram,
+  IconBrandWhatsapp,
+  IconCheck,
+  IconCopy,
+  IconDownload,
+  IconExternalLink,
+  IconFileCode,
+  IconFileDescription,
+  IconFileSpreadsheet,
+  IconFileText,
+  IconFileTypePdf,
+  IconFileZip,
+  IconFolders,
+  IconHistory,
+  IconInbox,
+  IconLink,
+  IconMessageSearch,
+  IconPhoto,
+  IconRefresh,
+  IconSearch,
+  IconTemplate,
+  IconUser,
+} from "@tabler/icons-react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { Button } from "@/components/ui/button";
+import {
+  buildConversationGallery,
+  ChatGalleryModal,
+  ChatMediaLightbox,
+} from "@/components/ui/chat-gallery-modal";
+import { ClearableInput } from "@/components/ui/clearable-input";
+import { ContactAvatar } from "@/components/ui/contact-avatar";
+import { EmptyState } from "@/components/ui/data-table-card";
+import { PageHeader } from "@/components/ui/page-header";
+import { useRouter } from "@/core/router";
+import {
+  ChatDateDivider,
+  getMessageLocalDayKey,
+} from "@/features/conversa_inbox/components/ChatDateDivider";
+import { parseAppRouteSegments } from "@/features/registry";
+import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { cn } from "@/lib/utils";
+
+export { FEATURE_META } from "./meta";
+
+interface AuditThreadDetail {
+  id: string;
+  code: string;
+  workspace_id: string;
+  contact_id: string;
+  contact_name: string;
+  contact_person_id?: string | null;
+  contact_person_name?: string | null;
+  contact_person_code?: number | null;
+  contact_wa_identity: string;
+  contact_phone?: string | null;
+  contact_ficha?: Record<string, string>;
+  contact_notes?: string | null;
+  channel: string;
+  status: string;
+  ai_paused: boolean;
+  unread_count: number;
+  window_open: boolean;
+  is_test: boolean;
+  last_inbound_at?: string | null;
+  last_message_at?: string | null;
+  last_message_preview?: string | null;
+  started_at: string;
+  closed_at?: string | null;
+  messages_count: number;
+}
+
+interface AuditMessageItem {
+  id: string;
+  thread_id: string;
+  direction: "inbound" | "outbound";
+  sender_type: string;
+  sender_name?: string | null;
+  message_type: string;
+  body: string;
+  media_url?: string | null;
+  media_mime_type?: string | null;
+  stored_file_id?: string | null;
+  stored_file_code?: string | null;
+  media_deleted?: boolean;
+  template_name?: string | null;
+  status: string;
+  created_at: string;
+}
+
+type AuditTabId = "timeline" | "media";
+type DirectionFilter = "all" | "inbound" | "outbound";
+
+function formatFullTimestamp(iso?: string | null): string {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+  } catch {
+    return "—";
+  }
+}
+
+function formatDuration(startedAt?: string | null, closedAt?: string | null): string {
+  if (!startedAt) return "—";
+  try {
+    const endMs = closedAt ? new Date(closedAt).getTime() : Date.now();
+    const diffMs = endMs - new Date(startedAt).getTime();
+    if (!Number.isFinite(diffMs) || diffMs <= 0) return "< 1 min";
+    const totalMins = Math.floor(diffMs / 60000);
+    if (totalMins < 1) return "< 1 min";
+    if (totalMins < 60) return `${totalMins} min`;
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hours < 24) return mins > 0 ? `${hours}h ${mins}min` : `${hours}h`;
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+  } catch {
+    return "—";
+  }
+}
+
+function renderChannelIcon(channel: string, className = "h-4 w-4") {
+  if (channel === "instagram") {
+    return <IconBrandInstagram className={cn(className, "text-pink-600 shrink-0")} />;
+  }
+  if (channel === "messenger") {
+    return <IconBrandFacebook className={cn(className, "text-blue-600 shrink-0")} />;
+  }
+  return <IconBrandWhatsapp className={cn(className, "text-emerald-600 shrink-0")} />;
+}
+
+function formatChannelLabel(channel: string): string {
+  switch (channel) {
+    case "whatsapp":
+      return "WhatsApp";
+    case "whatsapp_cloud":
+      return "WhatsApp Cloud API";
+    case "instagram":
+      return "Instagram Direct";
+    case "messenger":
+      return "Facebook Messenger";
+    default:
+      return channel;
+  }
+}
+
+function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
+  if (!mediaUrl) return null;
+  const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
+  if (!raw || raw.toLowerCase() === "download") return null;
+  try {
+    return decodeURIComponent(raw).trim() || null;
+  } catch {
+    return raw.trim() || null;
+  }
+}
+
+function resolveDocumentMeta(body: string, mediaUrl?: string | null, mimeType?: string | null) {
+  const urlName = extractFilenameFromUrl(mediaUrl);
+  const cleanBody = (body || "").trim();
+  const isPlaceholder = !cleanBody || cleanBody === "[document]";
+  const fileName = !isPlaceholder ? cleanBody : urlName || "Documento anexo";
+  const displayTitle =
+    urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
+      ? urlName
+      : fileName;
+  const caption = !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
+
+  const dotIdx = displayTitle.lastIndexOf(".");
+  const ext =
+    dotIdx > 0 && dotIdx < displayTitle.length - 1
+      ? displayTitle.slice(dotIdx + 1).toUpperCase().slice(0, 8)
+      : mimeType?.split("/").pop()?.toUpperCase().slice(0, 8) || "DOC";
+
+  return { displayTitle, caption, ext };
+}
+
+function renderDocumentIcon(ext: string, isOutbound: boolean) {
+  const upper = ext.toUpperCase();
+  const iconClass = cn(
+    "h-5 w-5 shrink-0",
+    isOutbound ? "text-primary-foreground" : "text-primary"
+  );
+  if (upper === "PDF") return <IconFileTypePdf className={iconClass} />;
+  if (["XLS", "XLSX", "CSV", "ODS"].includes(upper)) {
+    return <IconFileSpreadsheet className={iconClass} />;
+  }
+  if (["XML", "JSON", "KML", "KMZ", "HTML"].includes(upper)) {
+    return <IconFileCode className={iconClass} />;
+  }
+  if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(upper)) {
+    return <IconFileZip className={iconClass} />;
+  }
+  if (["DOC", "DOCX", "TXT", "RTF", "ODT"].includes(upper)) {
+    return <IconFileText className={iconClass} />;
+  }
+  return <IconFileDescription className={iconClass} />;
+}
+
+export const ConversaThreadAuditView: React.FC = () => {
+  const { activeWorkspace } = useWorkspaces();
+  const { segments, navigate } = useRouter();
+
+  const threadRef = useMemo(() => {
+    const parsed = parseAppRouteSegments(segments || []);
+    return parsed.restSegments[0]?.trim() || null;
+  }, [segments]);
+
+  const [thread, setThread] = useState<AuditThreadDetail | null>(null);
+  const [messages, setMessages] = useState<AuditMessageItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<AuditTabId>("timeline");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [directionFilter, setDirectionFilter] = useState<DirectionFilter>("all");
+  const [copiedField, setCopiedField] = useState<"code" | "link" | "uuid" | null>(null);
+
+  const [isGalleryOpen, setIsGalleryOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+
+  const copyToClipboard = useCallback((value: string, field: "code" | "link" | "uuid") => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(value);
+    }
+    setCopiedField(field);
+    window.setTimeout(() => {
+      setCopiedField((curr) => (curr === field ? null : curr));
+    }, 2000);
+  }, []);
+
+  const workspaceId = activeWorkspace?.id || null;
+  const fetchReqSeqRef = useRef<number>(0);
+
+  const fetchAuditData = useCallback(async () => {
+    if (!workspaceId || !threadRef) return;
+    const reqSeq = ++fetchReqSeqRef.current;
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const threadRes = await AXIOS_INSTANCE.get<AuditThreadDetail>(
+        `/api/v1/workspaces/${workspaceId}/conversa/threads/by-ref/${encodeURIComponent(threadRef)}`
+      );
+      if (fetchReqSeqRef.current !== reqSeq) return;
+      const loadedThread = threadRes.data;
+      setThread(loadedThread);
+
+      const msgsRes = await AXIOS_INSTANCE.get<AuditMessageItem[]>(
+        `/api/v1/workspaces/${workspaceId}/conversa/threads/${loadedThread.id}/messages`
+      );
+      if (fetchReqSeqRef.current !== reqSeq) return;
+      setMessages(msgsRes.data);
+    } catch (err: any) {
+      if (fetchReqSeqRef.current !== reqSeq) return;
+      setErrorMsg(
+        err?.response?.data?.message ||
+          err?.response?.data?.error?.message ||
+          `Não foi possível localizar a conversa '${threadRef}'.`
+      );
+    } finally {
+      if (fetchReqSeqRef.current === reqSeq) {
+        setLoading(false);
+      }
+    }
+  }, [workspaceId, threadRef]);
+
+  useEffect(() => {
+    if (!threadRef) {
+      navigate("/crm/inbox", { replace: true });
+      return;
+    }
+    void fetchAuditData();
+  }, [threadRef, fetchAuditData, navigate]);
+
+  const handleOpenStoredFileStudio = useCallback(
+    async (fileCodeOrId: string) => {
+      if (!activeWorkspace || !fileCodeOrId) return;
+      try {
+        const res = await AXIOS_INSTANCE.get<StoredFileItem>(
+          `/api/v1/workspaces/${activeWorkspace.id}/storage/by-code/${encodeURIComponent(fileCodeOrId)}`
+        );
+        setStudioFile(res.data);
+        setStudioOpen(true);
+      } catch {
+        // ignore
+      }
+    },
+    [activeWorkspace]
+  );
+
+  const gallery = useMemo(
+    () => buildConversationGallery(messages, thread?.contact_name || "Contato"),
+    [messages, thread?.contact_name]
+  );
+
+  const mediaIndexByMessageId = useMemo(() => {
+    const map = new Map<string, number>();
+    gallery.mediaItems.forEach((item, idx) => {
+      map.set(item.messageId, idx);
+    });
+    return map;
+  }, [gallery.mediaItems]);
+
+  const directionStats = useMemo(() => {
+    let inbound = 0;
+    let outbound = 0;
+    for (const m of messages) {
+      if (m.direction === "outbound") outbound += 1;
+      else inbound += 1;
+    }
+    return { inbound, outbound };
+  }, [messages]);
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return messages.filter((m) => {
+      if (directionFilter !== "all" && m.direction !== directionFilter) return false;
+      if (!q) return true;
+      return (
+        (m.body || "").toLowerCase().includes(q) ||
+        (m.sender_name || "").toLowerCase().includes(q) ||
+        (m.stored_file_code || "").toLowerCase().includes(q) ||
+        formatFullTimestamp(m.created_at).toLowerCase().includes(q)
+      );
+    });
+  }, [messages, directionFilter, searchQuery]);
+
+  const storedFilesInThread = useMemo(() => {
+    const seen = new Set<string>();
+    const list: AuditMessageItem[] = [];
+    for (const m of messages) {
+      if (!m.media_url && !m.stored_file_id) continue;
+      const key = m.stored_file_id || m.media_url || m.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(m);
+    }
+    return list;
+  }, [messages]);
+
+  const handleJumpToMessage = useCallback((messageId: string) => {
+    if (!messageId) return;
+    setActiveTab("timeline");
+    setSearchQuery("");
+    setDirectionFilter("all");
+    setHighlightedMsgId(messageId);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(`audit-msg-${messageId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 80);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
+    }, 3200);
+  }, []);
+
+  if (!activeWorkspace) {
+    return (
+      <div className="p-8 text-center text-sm text-muted-foreground">
+        Selecione um workspace para visualizar a conversa.
+      </div>
+    );
+  }
+
+  const canonicalUrl =
+    typeof window !== "undefined" && thread
+      ? `${window.location.origin}/crm/conversas/${thread.code}`
+      : `/crm/conversas/${thread?.code || threadRef || ""}`;
+
+  const isClosed = Boolean(thread?.closed_at) || thread?.status !== "open";
+
+  return (
+    <div className="space-y-5" data-testid="conversa-thread-audit-page">
+      <PageHeader
+        title={
+          thread
+            ? `Conversa ${thread.code} — ${thread.contact_name}`
+            : `Conversa ${threadRef || ""}`
+        }
+        subtitle="Auditoria completa, linha do tempo e mídias desta conversa."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => copyToClipboard(canonicalUrl, "link")}
+              disabled={!thread}
+            >
+              {copiedField === "link" ? (
+                <IconCheck size={15} className="mr-1.5 text-emerald-600" />
+              ) : (
+                <IconLink size={15} className="mr-1.5" />
+              )}
+              <span>{copiedField === "link" ? "Link Copiado" : "Copiar Link"}</span>
+            </Button>
+
+            {thread && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate(`/crm/contatos/${thread.contact_id}/historico`)}
+                >
+                  <IconHistory size={15} className="mr-1.5" />
+                  <span>Histórico do Contato</span>
+                </Button>
+
+                {!isClosed && (
+                  <Button
+                    size="sm"
+                    onClick={() => navigate(`/crm/inbox?thread=${thread.id}`)}
+                  >
+                    <IconInbox size={15} className="mr-1.5" />
+                    <span>Abrir na Caixa de Entrada</span>
+                  </Button>
+                )}
+              </>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void fetchAuditData()}
+              disabled={loading}
+              aria-label="Atualizar dados da conversa"
+            >
+              <span className={cn("inline-flex", loading && "animate-spin")}>
+                <IconRefresh size={15} />
+              </span>
+            </Button>
+          </div>
+        }
+      />
+
+      {loading && !thread ? (
+        <div className="rounded-xl border border-border bg-card p-10 text-center text-xs text-muted-foreground">
+          Carregando registro auditável da conversa...
+        </div>
+      ) : errorMsg || !thread ? (
+        <div className="rounded-xl border border-border bg-card p-8">
+          <EmptyState
+            icon={<IconMessageSearch className="h-5 w-5" />}
+            title="Conversa não localizada"
+            description={errorMsg || "Verifique se o código CNV-XXXX pertence a este Workspace."}
+          />
+          <div className="mt-4 flex justify-center">
+            <Button variant="outline" size="sm" onClick={() => navigate("/crm/inbox")}>
+              <IconArrowLeft size={15} className="mr-1.5" />
+              Voltar para Caixa de Entrada
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Faixa de Metadados de Acompanhamento & Auditoria */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            {/* Card 1: Identificação & Status */}
+            <div className="rounded-xl border border-border bg-card p-4 shadow-2xs space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Referência & Status
+                </span>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 text-[11px] font-semibold",
+                    isClosed
+                      ? "text-muted-foreground"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "h-2 w-2 rounded-full",
+                      isClosed ? "bg-muted-foreground/60" : "bg-emerald-500"
+                    )}
+                  />
+                  {isClosed ? "Encerrada" : "Em andamento"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span
+                  className="text-lg font-bold font-mono text-foreground"
+                  data-testid="audit-thread-code"
+                >
+                  {thread.code}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(thread.code, "code")}
+                  title="Copiar ID da conversa"
+                  aria-label="Copiar ID da conversa"
+                  className="p-1 rounded-md border border-border bg-muted/40 text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  {copiedField === "code" ? (
+                    <IconCheck size={13} className="text-emerald-600" />
+                  ) : (
+                    <IconCopy size={13} />
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-muted-foreground pt-1 border-t border-border/60">
+                <span className="truncate" title={thread.id}>
+                  UUID: {thread.id}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(thread.id, "uuid")}
+                  title="Copiar UUID técnico"
+                  aria-label="Copiar UUID técnico"
+                  className="hover:text-foreground shrink-0"
+                >
+                  {copiedField === "uuid" ? "Copiado" : "Copiar"}
+                </button>
+              </div>
+            </div>
+
+            {/* Card 2: Contato & Pessoa Vinculada */}
+            <div className="rounded-xl border border-border bg-card p-4 shadow-2xs space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Contato & Pessoa
+              </div>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ContactAvatar
+                  workspaceId={activeWorkspace.id}
+                  name={thread.contact_name}
+                  seed={thread.contact_phone || thread.contact_wa_identity || thread.contact_id}
+                  avatarTarget={thread.contact_phone || thread.contact_wa_identity}
+                  size="md"
+                  shape="rounded"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-foreground truncate">
+                    {thread.contact_name}
+                  </div>
+                  {thread.contact_person_name ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate("/pes/contatos")}
+                      className="text-xs text-muted-foreground hover:text-primary truncate flex items-center gap-1 max-w-full"
+                      title="Ver Pessoa vinculada em /pes/contatos"
+                    >
+                      <IconUser size={12} className="shrink-0" />
+                      <span className="truncate">
+                        {thread.contact_person_code ? `#${thread.contact_person_code} · ` : ""}
+                        {thread.contact_person_name}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="text-[11px] text-muted-foreground truncate">
+                      Sem vínculo com Pessoa
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground pt-1 border-t border-border/60 truncate">
+                {renderChannelIcon(thread.channel, "h-3.5 w-3.5")}
+                <span>{formatChannelLabel(thread.channel)}</span>
+                <span>·</span>
+                <span className="font-mono truncate">
+                  {thread.contact_phone || thread.contact_wa_identity}
+                </span>
+              </div>
+            </div>
+
+            {/* Card 3: Cronologia da Sessão */}
+            <div className="rounded-xl border border-border bg-card p-4 shadow-2xs space-y-1.5 text-xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                Cronologia & Duração
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Início:</span>
+                <span className="font-mono text-foreground">
+                  {formatFullTimestamp(thread.started_at)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Encerramento:</span>
+                <span className="font-mono text-foreground">
+                  {thread.closed_at ? formatFullTimestamp(thread.closed_at) : "Sessão ativa"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
+                <span className="text-muted-foreground">Duração:</span>
+                <span className="font-semibold text-foreground">
+                  {formatDuration(thread.started_at, thread.closed_at)}
+                </span>
+              </div>
+            </div>
+
+            {/* Card 4: Métricas de Auditoria */}
+            <div className="rounded-xl border border-border bg-card p-4 shadow-2xs space-y-1.5 text-xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">
+                Volume & Acervo
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Mensagens:</span>
+                <span className="font-mono font-semibold text-foreground">
+                  {messages.length} ({directionStats.inbound} E · {directionStats.outbound} S)
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Arquivos / Mídias:</span>
+                <button
+                  type="button"
+                  onClick={() => setIsGalleryOpen(true)}
+                  className="font-mono font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  {storedFilesInThread.length} item(ns)
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
+                <span className="text-muted-foreground">Automação IA:</span>
+                <span className="font-medium text-foreground">
+                  {thread.ai_paused ? "Pausada nesta conversa" : "Ativa"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Abas: Linha do Tempo Auditável vs Mídias & Arquivos (ARQ-XXXX) */}
+          <div className="rounded-xl border border-border bg-card shadow-2xs overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-border bg-muted/20 flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="Visões de auditoria da conversa"
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    setActiveTab((prev) => (prev === "timeline" ? "media" : "timeline"));
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-muted/70 p-0.5 text-xs"
+              >
+                <button
+                  id="audit-tab-timeline"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "timeline"}
+                  aria-controls="audit-tabpanel-timeline"
+                  tabIndex={activeTab === "timeline" ? 0 : -1}
+                  onClick={() => setActiveTab("timeline")}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 font-medium transition-colors",
+                    activeTab === "timeline"
+                      ? "bg-background text-foreground shadow-2xs font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  Linha do Tempo ({messages.length})
+                </button>
+                <button
+                  id="audit-tab-media"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === "media"}
+                  aria-controls="audit-tabpanel-media"
+                  tabIndex={activeTab === "media" ? 0 : -1}
+                  onClick={() => setActiveTab("media")}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 font-medium transition-colors",
+                    activeTab === "media"
+                      ? "bg-background text-foreground shadow-2xs font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  Mídias & Arquivos ({storedFilesInThread.length})
+                </button>
+              </div>
+
+              {activeTab === "timeline" ? (
+                <div className="flex flex-wrap items-center gap-2 flex-1 justify-end min-w-[240px]">
+                  <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: "all", label: "Todas" },
+                        { id: "inbound", label: "Entrada" },
+                        { id: "outbound", label: "Saída" },
+                      ] as Array<{ id: DirectionFilter; label: string }>
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setDirectionFilter(opt.id)}
+                        className={cn(
+                          "rounded px-2 py-1 font-medium transition-colors",
+                          directionFilter === opt.id
+                            ? "bg-primary/10 text-primary font-semibold"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="w-full sm:w-72">
+                    <ClearableInput
+                      placeholder="Buscar mensagem, autor, ARQ-XXXX ou data..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onClear={() => setSearchQuery("")}
+                      leftIcon={<IconSearch size={14} />}
+                      className="h-8 text-xs"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsGalleryOpen(true)}
+                  disabled={gallery.totalCount === 0}
+                  className="h-8 text-xs gap-1.5"
+                >
+                  <IconPhoto size={14} className="text-primary" />
+                  <span>Abrir Galeria Completa</span>
+                </Button>
+              )}
+            </div>
+
+            {activeTab === "timeline" ? (
+              <div
+                id="audit-tabpanel-timeline"
+                role="tabpanel"
+                aria-labelledby="audit-tab-timeline"
+                className="p-4 md:p-6 space-y-3 bg-muted/10 max-h-[68vh] overflow-y-auto"
+              >
+                {filteredMessages.length === 0 ? (
+                  <div className="py-10">
+                    <EmptyState
+                      icon={<IconMessageSearch className="h-5 w-5" />}
+                      title="Nenhuma mensagem encontrada"
+                      description="Ajuste os filtros de busca ou direção acima."
+                    />
+                  </div>
+                ) : (
+                  filteredMessages.map((m, msgIdx) => {
+                    const isOutbound = m.direction === "outbound";
+                    const isDoc = m.message_type === "document";
+                    const docMeta = isDoc
+                      ? resolveDocumentMeta(m.body, m.media_url, m.media_mime_type)
+                      : null;
+                    const cleanBody = (m.body || "").trim();
+                    const isGenericPlaceholder = [
+                      "[document]",
+                      "[audio]",
+                      "[image]",
+                      "[video]",
+                    ].includes(cleanBody);
+                    const shouldRenderBody = isDoc
+                      ? Boolean(docMeta?.caption)
+                      : !isGenericPlaceholder && Boolean(cleanBody);
+                    const dayKey = getMessageLocalDayKey(m.created_at);
+                    const prevDayKey =
+                      msgIdx > 0
+                        ? getMessageLocalDayKey(filteredMessages[msgIdx - 1].created_at)
+                        : "";
+                    const showDateDivider =
+                      Boolean(dayKey) && (msgIdx === 0 || dayKey !== prevDayKey);
+
+                    return (
+                      <React.Fragment key={m.id}>
+                        {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+                        <div
+                          id={`audit-msg-${m.id}`}
+                          className={cn(
+                            "flex rounded-2xl transition-all duration-300",
+                            isOutbound ? "justify-end" : "justify-start",
+                            highlightedMsgId === m.id &&
+                              "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                          )}
+                        >
+                        <div
+                          className={cn(
+                            "max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                            isOutbound
+                              ? "bg-primary text-primary-foreground rounded-tr-xs"
+                              : "bg-card border border-border text-foreground rounded-tl-xs"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono">
+                            <span>
+                              {isOutbound
+                                ? `Saída · ${m.sender_name || "Operador"}`
+                                : `Entrada · ${m.sender_name || thread.contact_name}`}
+                            </span>
+                            <span>{formatFullTimestamp(m.created_at)}</span>
+                          </div>
+
+                          {m.message_type === "template" && (
+                            <div className="flex items-center gap-1 text-[10px] opacity-90 font-semibold">
+                              <IconTemplate className="h-3 w-3" />
+                              <span>HSM: {m.template_name || "template"}</span>
+                            </div>
+                          )}
+
+                          {m.media_deleted ? (
+                            <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
+                              Arquivo removido da biblioteca de Arquivos
+                              {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
+                            </div>
+                          ) : (
+                            <>
+                              {m.media_url && m.message_type === "audio" && (
+                                <audio
+                                  controls
+                                  src={withAuthMediaUrl(m.media_url)}
+                                  className="max-w-full h-8 my-1"
+                                />
+                              )}
+                              {m.media_url && m.message_type === "image" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const idx = mediaIndexByMessageId.get(m.id);
+                                    if (typeof idx === "number") {
+                                      setLightboxIndex(idx);
+                                    } else {
+                                      window.open(
+                                        withAuthMediaUrl(m.media_url),
+                                        "_blank",
+                                        "noopener,noreferrer"
+                                      );
+                                    }
+                                  }}
+                                  className="block text-left group cursor-zoom-in"
+                                >
+                                  <img
+                                    src={withAuthMediaUrl(m.media_url)}
+                                    alt={m.body}
+                                    loading="lazy"
+                                    className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
+                                  />
+                                </button>
+                              )}
+                              {m.media_url && m.message_type === "video" && (
+                                <video
+                                  controls
+                                  src={withAuthMediaUrl(m.media_url)}
+                                  className="max-h-64 rounded-lg my-1"
+                                />
+                              )}
+                            </>
+                          )}
+
+                          {isDoc && docMeta && !m.media_deleted && (
+                            <div
+                              className={cn(
+                                "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
+                                isOutbound
+                                  ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
+                                  : "bg-muted/50 border-border text-foreground"
+                              )}
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div
+                                  className={cn(
+                                    "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
+                                    isOutbound
+                                      ? "bg-primary-foreground/15 border-primary-foreground/25"
+                                      : "bg-background border-border"
+                                  )}
+                                >
+                                  {renderDocumentIcon(docMeta.ext, isOutbound)}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-semibold truncate">
+                                    {docMeta.displayTitle}
+                                  </div>
+                                  <div className="text-[10px] opacity-80 font-mono uppercase">
+                                    Documento · {docMeta.ext}
+                                    {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
+                                  </div>
+                                </div>
+                              </div>
+                              {m.media_url && (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <a
+                                    href={withAuthMediaUrl(m.media_url)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border",
+                                      isOutbound
+                                        ? "bg-primary-foreground/15 border-primary-foreground/30 text-primary-foreground"
+                                        : "bg-background border-border text-foreground"
+                                    )}
+                                  >
+                                    <IconExternalLink size={13} />
+                                    <span>Abrir</span>
+                                  </a>
+                                  <a
+                                    href={withAuthMediaUrl(m.media_url)}
+                                    download={docMeta.displayTitle}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border",
+                                      isOutbound
+                                        ? "bg-primary-foreground text-primary border-primary-foreground"
+                                        : "bg-primary text-primary-foreground border-primary"
+                                    )}
+                                  >
+                                    <IconDownload size={13} />
+                                    <span>Baixar</span>
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {m.stored_file_id && !m.media_deleted && (
+                            <div className="flex justify-end pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleOpenStoredFileStudio(
+                                    m.stored_file_code || m.stored_file_id!
+                                  )
+                                }
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                                  isOutbound
+                                    ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                                    : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                                )}
+                              >
+                                <IconFolders size={11} />
+                                <span>{m.stored_file_code || "Arquivos"}</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {shouldRenderBody && (
+                            <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                              {isDoc ? docMeta?.caption : m.body}
+                            </p>
+                          )}
+
+                          <div className="text-[10px] opacity-75 text-right font-mono">
+                            Status: {m.status}
+                          </div>
+                        </div>
+                        </div>
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </div>
+            ) : storedFilesInThread.length === 0 ? (
+              <div
+                id="audit-tabpanel-media"
+                role="tabpanel"
+                aria-labelledby="audit-tab-media"
+                className="p-8"
+              >
+                <EmptyState
+                  icon={<IconFolders className="h-5 w-5" />}
+                  title="Nenhum arquivo ou mídia nesta conversa"
+                  description="Fotos, vídeos, áudios e documentos trocados aparecerão catalogados aqui."
+                />
+              </div>
+            ) : (
+              <div
+                id="audit-tabpanel-media"
+                role="tabpanel"
+                aria-labelledby="audit-tab-media"
+                className="divide-y divide-border"
+              >
+                {storedFilesInThread.map((m) => {
+                  const ext =
+                    extractFilenameFromUrl(m.media_url)?.split(".").pop()?.toUpperCase() ||
+                    m.message_type.toUpperCase();
+                  return (
+                    <div
+                      key={m.id}
+                      className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 hover:bg-muted/30 transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {m.media_url && m.message_type === "image" && !m.media_deleted ? (
+                          <img
+                            src={withAuthMediaUrl(m.media_url)}
+                            alt={m.body}
+                            className="h-11 w-11 rounded-lg object-cover border border-border shrink-0"
+                          />
+                        ) : (
+                          <div className="h-11 w-11 rounded-lg border border-border bg-muted/40 flex items-center justify-center shrink-0">
+                            {renderDocumentIcon(ext, false)}
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-foreground truncate">
+                              {m.stored_file_code || m.message_type.toUpperCase()}
+                            </span>
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              {formatFullTimestamp(m.created_at)}
+                            </span>
+                          </div>
+                          <div className="text-xs text-muted-foreground truncate max-w-md">
+                            {m.media_deleted
+                              ? "Arquivo removido da biblioteca de Arquivos"
+                              : m.body && !["[image]", "[video]", "[audio]", "[document]"].includes(m.body)
+                                ? m.body
+                                : `Enviado por ${
+                                    m.direction === "outbound"
+                                      ? m.sender_name || "Operador"
+                                      : m.sender_name || thread.contact_name
+                                  }`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleJumpToMessage(m.id)}
+                          className="h-7 text-xs"
+                        >
+                          Ver na Linha do Tempo
+                        </Button>
+                        {m.stored_file_id && !m.media_deleted && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              void handleOpenStoredFileStudio(
+                                m.stored_file_code || m.stored_file_id!
+                              )
+                            }
+                            className="h-7 text-xs gap-1"
+                          >
+                            <IconFolders size={13} />
+                            <span>Abrir em Arquivos</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <ChatGalleryModal
+            open={isGalleryOpen}
+            onClose={() => setIsGalleryOpen(false)}
+            title={`${thread.code} — ${thread.contact_name}`}
+            mediaItems={gallery.mediaItems}
+            audioItems={gallery.audioItems}
+            docItems={gallery.docItems}
+            linkItems={gallery.linkItems}
+            onSelectMedia={(index: number) => {
+              setIsGalleryOpen(false);
+              setLightboxIndex(index);
+            }}
+            onJumpToMessage={handleJumpToMessage}
+          />
+
+          {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
+            <ChatMediaLightbox
+              items={gallery.mediaItems}
+              activeIndex={lightboxIndex}
+              onClose={() => setLightboxIndex(null)}
+              onChangeIndex={setLightboxIndex}
+              onJumpToMessage={handleJumpToMessage}
+              onOpenGalleryGrid={() => {
+                setLightboxIndex(null);
+                setIsGalleryOpen(true);
+              }}
+            />
+          )}
+
+          <AttachmentModal
+            open={studioOpen}
+            onClose={() => {
+              setStudioOpen(false);
+              setStudioFile(null);
+            }}
+            workspaceId={activeWorkspace.id}
+            initialFile={studioFile}
+            onSaved={(saved) => {
+              setStudioFile(saved);
+              void fetchAuditData();
+            }}
+            onDeleted={() => {
+              setStudioOpen(false);
+              setStudioFile(null);
+              void fetchAuditData();
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
+};
+export default ConversaThreadAuditView;

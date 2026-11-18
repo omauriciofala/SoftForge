@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -110,15 +110,56 @@ def is_thread_window_open(thread: ConversaThread, now: datetime | None = None) -
     return (ref_now - last_in) <= timedelta(hours=24)
 
 
+def format_thread_code(thread: ConversaThread) -> str:
+    """Retorna o código curto de referência da conversa no formato CNV-XXXX."""
+    if getattr(thread, "code", None) and str(thread.code).strip():
+        return str(thread.code).strip().upper()
+    return f"CNV-{thread.id.hex[:4].upper()}"
+
+
+async def generate_unique_thread_code(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID | None = None,
+) -> str:
+    """Gera código curto único por Workspace no formato CNV-XXXX (4 caracteres hexadecimais)."""
+    alphabet = "0123456789ABCDEF"
+    candidates: list[str] = []
+    if thread_id:
+        hex_id = thread_id.hex.upper()
+        for offset in (0, 4, 8, 12, 16, 20):
+            candidates.append(f"CNV-{hex_id[offset : offset + 4]}")
+    for _ in range(16):
+        suffix = "".join(secrets.choice(alphabet) for _ in range(4))
+        candidates.append(f"CNV-{suffix}")
+
+    taken = set(
+        (
+            await session.scalars(
+                select(ConversaThread.code).where(
+                    ConversaThread.workspace_id == workspace_id,
+                    ConversaThread.code.in_(candidates),
+                )
+            )
+        ).all()
+    )
+    for cand in candidates:
+        if cand not in taken:
+            return cand
+    return f"CNV-{''.join(secrets.choice(alphabet) for _ in range(6))}"
+
+
 def serialize_thread(thread: ConversaThread, messages_count: int = 0) -> ConversaThreadResponse:
     contact = thread.contact
     return ConversaThreadResponse(
         id=thread.id,
+        code=format_thread_code(thread),
         workspace_id=thread.workspace_id,
         contact_id=thread.contact_id,
         contact_name=contact.name if contact else "Contato",
         contact_person_id=contact.person_id if contact else None,
         contact_person_name=contact.person_name if contact else None,
+        contact_person_code=contact.person_code if contact else None,
         contact_wa_identity=contact.wa_identity if contact else "",
         contact_phone=contact.phone if contact else None,
         contact_ficha=dict(contact.ficha or {}) if contact else {},
@@ -1094,7 +1135,11 @@ async def create_or_get_thread(
         return serialize_thread(existing, messages_count=counts.get(existing.id, 0))
 
     now = datetime.now(UTC)
+    new_tid = uuid.uuid4()
+    new_code = await generate_unique_thread_code(session, workspace_id, new_tid)
     thread = ConversaThread(
+        id=new_tid,
+        code=new_code,
         workspace_id=workspace_id,
         contact_id=contact.id,
         channel=target_channel,
@@ -1113,6 +1158,174 @@ async def create_or_get_thread(
     await session.refresh(thread)
     thread.contact = contact
     return serialize_thread(thread, messages_count=0)
+
+
+async def get_thread_by_ref(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    code_or_id: str,
+) -> ConversaThreadResponse:
+    """Resolve uma conversa pelo código curto `CNV-XXXX` (ou `XXXX`) ou pelo `UUID` completo."""
+    raw = (code_or_id or "").strip()
+    if not raw:
+        raise NotFoundException(message="Conversa não encontrada.")
+
+    thread: ConversaThread | None = None
+    try:
+        parsed_uuid = uuid.UUID(raw)
+        thread = await session.scalar(
+            select(ConversaThread).where(
+                ConversaThread.workspace_id == workspace_id,
+                ConversaThread.id == parsed_uuid,
+            )
+        )
+    except ValueError:
+        upper = raw.upper()
+        bare = upper[4:] if upper.startswith("CNV-") else upper.lstrip("#")
+        norm_code = f"CNV-{bare}"
+        thread = await session.scalar(
+            select(ConversaThread).where(
+                ConversaThread.workspace_id == workspace_id,
+                ConversaThread.code == norm_code,
+            )
+        )
+        if thread is None and re.fullmatch(r"[0-9A-F]{4}", bare):
+            prefix = bare.lower()
+            thread = await session.scalar(
+                select(ConversaThread)
+                .where(
+                    ConversaThread.workspace_id == workspace_id,
+                    or_(ConversaThread.code.is_(None), ConversaThread.code == ""),
+                    cast(ConversaThread.id, String).ilike(f"{prefix}%"),
+                )
+                .limit(1)
+            )
+
+    if thread is None:
+        safe_ref = raw[:40]
+        raise NotFoundException(
+            message=f"Conversa '{safe_ref}' não encontrada neste Workspace."
+        )
+
+    if thread.contact is not None:
+        await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
+    counts = await _count_messages_by_threads(session, workspace_id, [thread.id])
+    return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
+
+
+def _collect_contact_identity_candidates(contact: ConversaContact | None) -> set[str]:
+    """Extrai variantes de JID, telefone e LID para associar mensagens internas ao contato."""
+    candidates: set[str] = set()
+    if contact is None:
+        return candidates
+    for raw_val in (contact.wa_identity, contact.phone, contact.wa_user_id):
+        clean = str(raw_val or "").strip()
+        if not clean:
+            continue
+        candidates.add(clean)
+        candidates.add(clean.lower())
+        no_prefix = clean.split(":", 1)[-1].strip() if ":" in clean else clean
+        if no_prefix:
+            candidates.add(no_prefix)
+            candidates.add(no_prefix.lower())
+        local_part = no_prefix.split("@", 1)[0].strip() if "@" in no_prefix else no_prefix
+        if local_part:
+            candidates.add(local_part)
+        digits = re.sub(r"\D", "", local_part)
+        if len(digits) >= 8:
+            candidates.add(digits)
+    return candidates
+
+
+async def _mark_all_contact_messages_as_read_internal(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread: ConversaThread,
+) -> None:
+    """
+    Ao encerrar uma conversa no SoftForge, zera `unread_count` de todas as threads
+    do contato no workspace e marca todas as suas mensagens `inbound` como `read`
+    internamente no banco (sem disparar recibo externo MarkRead para o WhatsApp).
+    """
+    contact_id = thread.contact_id
+    await session.execute(
+        update(ConversaThread)
+        .where(
+            ConversaThread.workspace_id == workspace_id,
+            ConversaThread.contact_id == contact_id,
+            ConversaThread.unread_count > 0,
+        )
+        .values(unread_count=0)
+        .execution_options(synchronize_session=False)
+    )
+
+    contact_thread_ids_subq = select(ConversaThread.id).where(
+        ConversaThread.workspace_id == workspace_id,
+        ConversaThread.contact_id == contact_id,
+    )
+    await session.execute(
+        update(ConversaThreadMessage)
+        .where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id.in_(contact_thread_ids_subq),
+            ConversaThreadMessage.direction == "inbound",
+            ConversaThreadMessage.status.notin_(("read", "failed")),
+        )
+        .values(status="read")
+        .execution_options(synchronize_session=False)
+    )
+
+    contact = thread.contact
+    if contact is None:
+        contact = await session.get(ConversaContact, contact_id)
+    identity_candidates = _collect_contact_identity_candidates(contact)
+
+    raw_ext_rows = (
+        await session.execute(
+            select(ConversaThreadMessage.external_id).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.thread_id.in_(contact_thread_ids_subq),
+                ConversaThreadMessage.direction == "inbound",
+                ConversaThreadMessage.external_id.is_not(None),
+            )
+        )
+    ).scalars().all()
+    ext_ids: set[str] = set()
+    for raw_ext in raw_ext_rows:
+        clean_ext = str(raw_ext or "").strip()
+        if not clean_ext:
+            continue
+        ext_ids.add(clean_ext)
+        if ":" in clean_ext:
+            bare_ext = clean_ext.split(":", 1)[-1].strip()
+            if bare_ext:
+                ext_ids.add(bare_ext)
+
+    from src.slices.whatsapp.models import WhatsAppConversation, WhatsAppMessage
+
+    wa_match_clauses: list[Any] = []
+    if identity_candidates:
+        wa_match_clauses.append(WhatsAppMessage.from_phone.in_(identity_candidates))
+        wa_conv_ids_subq = select(WhatsAppConversation.id).where(
+            WhatsAppConversation.workspace_id == workspace_id,
+            WhatsAppConversation.contact_phone.in_(identity_candidates),
+        )
+        wa_match_clauses.append(WhatsAppMessage.conversation_id.in_(wa_conv_ids_subq))
+    if ext_ids:
+        wa_match_clauses.append(WhatsAppMessage.external_id.in_(ext_ids))
+
+    if wa_match_clauses:
+        await session.execute(
+            update(WhatsAppMessage)
+            .where(
+                WhatsAppMessage.workspace_id == workspace_id,
+                WhatsAppMessage.direction == "inbound",
+                WhatsAppMessage.status.notin_(("read", "played", "revoked", "failed")),
+                or_(*wa_match_clauses),
+            )
+            .values(status="read")
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def update_thread(
@@ -1136,6 +1349,7 @@ async def update_thread(
             if thread.closed_at is None:
                 thread.closed_at = datetime.now(UTC)
             thread.unread_count = 0
+            await _mark_all_contact_messages_as_read_internal(session, workspace_id, thread)
         elif req.status == "open":
             thread.status = "open"
             thread.closed_at = None
@@ -1426,7 +1640,10 @@ async def send_thread_message(
                 resolved_media_url = gw_media_url
             msg_status = gw_status
 
-    effective_body = clean_body or clean_filename or f"[{req.message_type}]"
+    if req.message_type == "document":
+        effective_body = clean_body or clean_filename or "[document]"
+    else:
+        effective_body = clean_body or f"[{req.message_type}]"
     inferred_mime = req.media_mime_type or (stored_file_obj.content_type if stored_file_obj else None)
     if not inferred_mime and (clean_filename or resolved_media_url):
         inferred_mime = mimetypes.guess_type(clean_filename or resolved_media_url or "")[0]
@@ -1514,7 +1731,11 @@ async def ingest_inbound_message(
 
     now = datetime.now(UTC)
     if not thread:
+        new_tid = uuid.uuid4()
+        new_code = await generate_unique_thread_code(session, workspace_id, new_tid)
         thread = ConversaThread(
+            id=new_tid,
+            code=new_code,
             workspace_id=workspace_id,
             contact_id=contact.id,
             channel=req.channel,
@@ -1816,7 +2037,10 @@ async def create_group_message(
         if gw_media_url and not resolved_media_url:
             resolved_media_url = gw_media_url
 
-    effective_body = clean_body or clean_filename or f"[{req.message_type}]"
+    if req.message_type == "document":
+        effective_body = clean_body or clean_filename or "[document]"
+    else:
+        effective_body = clean_body or f"[{req.message_type}]"
 
     now = datetime.now(UTC)
     msg = ConversaWhatsAppGroupMessage(

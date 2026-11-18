@@ -1220,7 +1220,13 @@ async def _bridge_direct_message_to_conversa(
 
     if thread is None:
         created_new_thread = True
+        new_tid = uuid.uuid4()
+        from src.slices.conversa.service import generate_unique_thread_code
+
+        new_tcode = await generate_unique_thread_code(session, workspace_id, new_tid)
         thread = ConversaThread(
+            id=new_tid,
+            code=new_tcode,
             workspace_id=workspace_id,
             contact_id=contact.id,
             channel="whatsapp",

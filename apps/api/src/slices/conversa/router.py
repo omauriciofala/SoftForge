@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -72,6 +72,7 @@ from src.slices.conversa.service import (
     get_contact_by_id,
     get_or_create_agent_config,
     get_results_summary,
+    get_thread_by_ref,
     ingest_inbound_message,
     list_bookings,
     list_capi_events,
@@ -448,6 +449,21 @@ async def create_thread_endpoint(
 ) -> ConversaThreadResponse:
     _ = membership
     return await create_or_get_thread(session, workspace_id, req)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/threads/by-ref/{code_or_id}",
+    response_model=ConversaThreadResponse,
+    summary="Obter conversa pelo código curto CNV-XXXX ou UUID (Página Isolada de Auditoria)",
+)
+async def get_thread_by_ref_endpoint(
+    workspace_id: uuid.UUID,
+    code_or_id: Annotated[str, Path(min_length=1, max_length=64)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadResponse:
+    _ = membership
+    return await get_thread_by_ref(session, workspace_id, code_or_id)
 
 
 @router.patch(

@@ -8,6 +8,7 @@ import {
   IconChevronLeft,
   IconChevronUp,
   IconClock,
+  IconCopy,
   IconDownload,
   IconExternalLink,
   IconFileCode,
@@ -18,14 +19,15 @@ import {
   IconFileZip,
   IconFilter,
   IconFolders,
+  IconHistory,
   IconInbox,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
+  IconLink,
   IconMessagePlus,
   IconPhoto,
   IconPlayerStopFilled,
   IconPlugConnected,
-  IconPlus,
   IconRefresh,
   IconRobot,
   IconSearch,
@@ -51,7 +53,21 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
-import { ChatMessageComposer } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import {
+  ChatAttachmentPreviewStage,
+  type QueuedChatAttachment,
+  readFilesToAttachments,
+  storedFileToAttachment,
+} from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
+import {
+  ChatDateDivider,
+  getMessageLocalDayKey,
+} from "@/features/conversa_inbox/components/ChatDateDivider";
+import {
+  ChatMessageComposer,
+  consumeComposerDraft,
+  restoreComposerDraft,
+} from "@/features/conversa_inbox/components/ChatMessageComposer";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -77,6 +93,7 @@ interface ConversaContactItem {
 
 interface ConversaThreadItem {
   id: string;
+  code?: string;
   workspace_id: string;
   contact_id: string;
   contact_name: string;
@@ -189,28 +206,15 @@ function formatShortTime(iso?: string | null): string {
   }
 }
 
-interface PendingAttachment {
-  name: string;
-  mediaType: "image" | "video" | "audio" | "document";
-  mimeType: string;
-  base64?: string;
-  storedFileId?: string;
-  storedFileCode?: string;
-  sizeBytes: number;
-}
-
-function formatFileSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  return `${(kb / 1024).toFixed(2)} MB`;
+function formatThreadCodeLabel(thread: { id: string; code?: string }): string {
+  if (thread.code && thread.code.trim()) return thread.code.trim().toUpperCase();
+  return `CNV-${thread.id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
 }
 
 function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
   if (!mediaUrl) return null;
   const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
-  if (!raw) return null;
+  if (!raw || raw.toLowerCase() === "download") return null;
   try {
     return decodeURIComponent(raw).trim() || null;
   } catch {
@@ -376,6 +380,8 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
                   <div className="flex items-center gap-1.5 text-muted-foreground truncate">
+                    <span className="font-mono">{formatThreadCodeLabel(t)}</span>
+                    <span>·</span>
                     <span>{formatChannelLabel(t.channel)}</span>
                     {hasOfficial24hWindow(t.channel) && (
                       <>
@@ -477,7 +483,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           </div>
         )}
 
-        {visibleMessages.map((m) => {
+        {visibleMessages.map((m, idx) => {
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
           const docMeta = isDoc
@@ -493,18 +499,22 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
             : !isGenericMediaPlaceholder && Boolean(cleanBody);
+          const dayKey = getMessageLocalDayKey(m.created_at);
+          const prevDayKey = idx > 0 ? getMessageLocalDayKey(visibleMessages[idx - 1].created_at) : "";
+          const showDateDivider = Boolean(dayKey) && (idx === 0 || dayKey !== prevDayKey);
 
           return (
-            <div
-              key={m.id}
-              id={`chat-msg-${m.id}`}
-              className={cn(
-                "flex rounded-2xl transition-all duration-300",
-                isOutbound ? "justify-end" : "justify-start",
-                highlightedMsgId === m.id &&
-                  "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
-              )}
-            >
+            <React.Fragment key={m.id}>
+              {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+              <div
+                id={`chat-msg-${m.id}`}
+                className={cn(
+                  "flex rounded-2xl transition-all duration-300",
+                  isOutbound ? "justify-end" : "justify-start",
+                  highlightedMsgId === m.id &&
+                    "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                )}
+              >
               <div
                 className={cn(
                   "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
@@ -673,7 +683,8 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   })}
                 </div>
               </div>
-            </div>
+              </div>
+            </React.Fragment>
           );
         })}
       </>
@@ -742,11 +753,13 @@ export const ConversaInboxView: React.FC = () => {
   // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
 
-  // Message composer + Attachment + Voice Recorder (PTT)
+  // Message composer + Attachment Preview Stage + Voice Recorder (PTT)
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
-  const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null);
+  const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
+  const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
+  const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
 
@@ -767,10 +780,7 @@ export const ConversaInboxView: React.FC = () => {
   const [inboundPushName, setInboundPushName] = useState("");
   const [inboundContent, setInboundContent] = useState("");
 
-  // New Ficha field
-  const [newFichaKey, setNewFichaKey] = useState("");
-  const [newFichaValue, setNewFichaValue] = useState("");
-  const [savingFicha, setSavingFicha] = useState(false);
+  const [copiedRefType, setCopiedRefType] = useState<"code" | "link" | null>(null);
 
   // Conversation Gallery Modal + Media Lightbox + Jump-to-Message highlight
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
@@ -901,6 +911,10 @@ export const ConversaInboxView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
+    setQueuedAttachments([]);
+    setActiveAttachmentIdx(0);
+    setIsDraggingOverChat(false);
+    setComposerError(null);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
@@ -996,7 +1010,9 @@ export const ConversaInboxView: React.FC = () => {
       if (t.status !== "open" || Boolean(t.closed_at)) return false;
       if (statusFilter === "unread" && t.unread_count <= 0) return false;
       if (!q) return true;
+      const codeLower = formatThreadCodeLabel(t).toLowerCase();
       return (
+        codeLower.includes(q) ||
         t.contact_name.toLowerCase().includes(q) ||
         (t.contact_person_name && t.contact_person_name.toLowerCase().includes(q)) ||
         (t.contact_phone && t.contact_phone.toLowerCase().includes(q)) ||
@@ -1088,36 +1104,101 @@ export const ConversaInboxView: React.FC = () => {
     setPickerOpen(true);
   }, []);
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 25 * 1024 * 1024) {
-      setComposerError("O arquivo selecionado excede o limite de 25 MB.");
-      e.target.value = "";
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64 = typeof reader.result === "string" ? reader.result : "";
-      if (!base64) return;
-      const mime = file.type || "application/octet-stream";
-      let mediaType: PendingAttachment["mediaType"] = "document";
-      if (mime.startsWith("image/")) mediaType = "image";
-      else if (mime.startsWith("video/")) mediaType = "video";
-      else if (mime.startsWith("audio/")) mediaType = "audio";
+  const queuedAttachmentsRef = useRef<QueuedChatAttachment[]>([]);
+  queuedAttachmentsRef.current = queuedAttachments;
 
-      setPendingAttachment({
-        name: file.name,
-        mediaType,
-        mimeType: mime,
-        base64,
-        sizeBytes: file.size,
-      });
-      setComposerError(null);
-    };
-    reader.readAsDataURL(file);
+  const enqueueLocalFiles = useCallback(
+    async (files: File[], explicitInitialCaption?: string) => {
+      if (!files.length) return;
+      const targetThreadId = selectedThreadIdRef.current;
+      const wasEmpty = queuedAttachmentsRef.current.length === 0;
+      const migratedDraft =
+        explicitInitialCaption !== undefined
+          ? explicitInitialCaption
+          : wasEmpty && targetThreadId
+            ? consumeComposerDraft(targetThreadId)
+            : "";
+
+      const { items, rejected } = await readFilesToAttachments(files, migratedDraft);
+      if (selectedThreadIdRef.current !== targetThreadId) {
+        if (migratedDraft && targetThreadId) {
+          restoreComposerDraft(targetThreadId, migratedDraft);
+        }
+        return;
+      }
+
+      if (rejected.length > 0) {
+        setComposerError(
+          `Arquivo(s) acima do limite de 25 MB ignorado(s): ${rejected.join(", ")}.`
+        );
+      } else {
+        setComposerError(null);
+      }
+
+      if (items.length === 0) {
+        if (migratedDraft && targetThreadId) {
+          restoreComposerDraft(targetThreadId, migratedDraft);
+        }
+        return;
+      }
+
+      const startIdx = queuedAttachmentsRef.current.length;
+      setQueuedAttachments((prev) => [...prev, ...items]);
+      setActiveAttachmentIdx(startIdx);
+    },
+    []
+  );
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(e.target.files || []);
     e.target.value = "";
+    if (!selected.length) return;
+    void enqueueLocalFiles(selected);
   };
+
+  const handlePasteComposerFiles = useCallback(
+    (files: File[], currentDraft: string) => {
+      void enqueueLocalFiles(files, currentDraft);
+    },
+    [enqueueLocalFiles]
+  );
+
+  const handlePasteStageFiles = useCallback(
+    (files: File[]) => {
+      void enqueueLocalFiles(files, "");
+    },
+    [enqueueLocalFiles]
+  );
+
+  const handleUpdateAttachmentCaption = useCallback((id: string, caption: string) => {
+    setQueuedAttachments((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, caption } : item))
+    );
+  }, []);
+
+  const handleRemoveQueuedAttachment = useCallback((id: string) => {
+    const current = queuedAttachmentsRef.current;
+    const removed = current.find((item) => item.id === id);
+    const next = current.filter((item) => item.id !== id);
+    const tid = selectedThreadIdRef.current;
+    if (next.length === 0 && removed?.caption.trim() && tid) {
+      restoreComposerDraft(tid, removed.caption);
+    }
+    setQueuedAttachments(next);
+    setActiveAttachmentIdx((currIdx) =>
+      Math.min(currIdx, Math.max(next.length - 1, 0))
+    );
+  }, []);
+
+  const handleCancelAllAttachments = useCallback(() => {
+    const firstCaption = queuedAttachmentsRef.current[0]?.caption || "";
+    const tid = selectedThreadIdRef.current;
+    if (tid && firstCaption.trim()) {
+      restoreComposerDraft(tid, firstCaption);
+    }
+    setQueuedAttachments([]);
+    setActiveAttachmentIdx(0);
+  }, []);
 
   const stopRecordingCleanup = () => {
     if (recordingTimerRef.current) {
@@ -1220,33 +1301,17 @@ export const ConversaInboxView: React.FC = () => {
 
   const handleSendTextMessage = useCallback(
     async (text: string): Promise<boolean> => {
-      if (!activeWorkspace || !activeThread) return false;
-      if (!text.trim() && !pendingAttachment) return false;
+      if (!activeWorkspace || !activeThread || !text.trim()) return false;
       setSendingMsg(true);
       setComposerError(null);
       try {
-        if (pendingAttachment) {
-          await AXIOS_INSTANCE.post(
-            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
-            {
-              body: text.trim() || pendingAttachment.name,
-              message_type: pendingAttachment.mediaType,
-              media_data: pendingAttachment.base64,
-              stored_file_id: pendingAttachment.storedFileId,
-              media_filename: pendingAttachment.name,
-              media_mime_type: pendingAttachment.mimeType,
-            }
-          );
-          setPendingAttachment(null);
-        } else {
-          await AXIOS_INSTANCE.post(
-            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
-            {
-              body: text.trim(),
-              message_type: "text",
-            }
-          );
-        }
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
+          {
+            body: text.trim(),
+            message_type: "text",
+          }
+        );
         await fetchThreadMessages(activeThread.id, { silent: true, force: true });
         await fetchThreads({ silent: true, force: true });
         return true;
@@ -1261,8 +1326,56 @@ export const ConversaInboxView: React.FC = () => {
         setSendingMsg(false);
       }
     },
-    [activeWorkspace, activeThread, pendingAttachment, fetchThreadMessages, fetchThreads]
+    [activeWorkspace, activeThread, fetchThreadMessages, fetchThreads]
   );
+
+  const handleSendQueuedAttachments = useCallback(async () => {
+    if (!activeWorkspace || !activeThread || queuedAttachments.length === 0) return;
+    const originThreadId = activeThread.id;
+    setSendingMsg(true);
+    setComposerError(null);
+    const totalInitial = queuedAttachments.length;
+    const remaining = [...queuedAttachments];
+    try {
+      while (remaining.length > 0) {
+        const att = remaining[0];
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${originThreadId}/messages`,
+          {
+            body: att.caption.trim(),
+            message_type: att.mediaType,
+            media_data: att.base64,
+            stored_file_id: att.storedFileId,
+            media_filename: att.name,
+            media_mime_type: att.mimeType,
+          }
+        );
+        remaining.shift();
+      }
+      await fetchThreadMessages(originThreadId, { silent: true, force: true });
+      await fetchThreads({ silent: true, force: true });
+      if (selectedThreadIdRef.current === originThreadId) {
+        setQueuedAttachments([]);
+        setActiveAttachmentIdx(0);
+      }
+    } catch (err: any) {
+      if (remaining.length < totalInitial) {
+        await fetchThreadMessages(originThreadId, { silent: true, force: true });
+        await fetchThreads({ silent: true, force: true });
+      }
+      if (selectedThreadIdRef.current === originThreadId) {
+        setQueuedAttachments(remaining);
+        setActiveAttachmentIdx(0);
+        const apiMsg =
+          err?.response?.data?.message ||
+          err?.response?.data?.error?.message ||
+          "Não foi possível enviar o(s) anexo(s).";
+        setComposerError(apiMsg);
+      }
+    } finally {
+      setSendingMsg(false);
+    }
+  }, [activeWorkspace, activeThread, queuedAttachments, fetchThreadMessages, fetchThreads]);
 
   const handleSendTemplateMessage = async () => {
     if (!activeWorkspace || !activeThread || !selectedTemplateId) return;
@@ -1336,12 +1449,15 @@ export const ConversaInboxView: React.FC = () => {
   const handleCloseThread = async () => {
     if (!activeWorkspace || !activeThread) return;
     const closingId = activeThread.id;
+    const closingContactId = activeThread.contact_id;
     try {
       await AXIOS_INSTANCE.patch(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${closingId}`,
         { status: "resolved", mark_as_read: true }
       );
-      const remaining = threads.filter((t) => t.id !== closingId);
+      const remaining = threads
+        .filter((t) => t.id !== closingId)
+        .map((t) => (t.contact_id === closingContactId ? { ...t, unread_count: 0 } : t));
       setThreads(remaining);
       threadsSigRef.current = buildThreadsSignature(remaining);
       setSelectedThreadId(remaining[0]?.id || null);
@@ -1354,90 +1470,15 @@ export const ConversaInboxView: React.FC = () => {
     }
   };
 
-  const [enrichQuery, setEnrichQuery] = useState("");
-  const [enrichingBrasilApi, setEnrichingBrasilApi] = useState(false);
-  const [enrichMessage, setEnrichMessage] = useState<string | null>(null);
-
-  const handleEnrichViaBrasilApi = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!activeWorkspace || !activeContact) return;
-    setEnrichingBrasilApi(true);
-    setEnrichMessage(null);
-    const digits = enrichQuery.replace(/\D/g, "");
-    const payload: { cnpj?: string; cep?: string; auto_ddd: boolean } = { auto_ddd: true };
-    if (digits.length === 14) {
-      payload.cnpj = digits;
-    } else if (digits.length === 8) {
-      payload.cep = digits;
+  const copyThreadRef = useCallback((value: string, kind: "code" | "link") => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(value);
     }
-    try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${activeContact.id}/enrich-brasilapi`,
-        payload
-      );
-      setEnrichQuery("");
-      setEnrichMessage("Ficha enriquecida via BrasilAPI.");
-      await fetchActiveContact(activeContact.id);
-      await fetchThreads({ silent: true, force: true });
-    } catch (err: any) {
-      setEnrichMessage(
-        err?.response?.data?.message || "Não foi possível consultar na BrasilAPI."
-      );
-    } finally {
-      setEnrichingBrasilApi(false);
-    }
-  };
-
-  const handleAddFichaField = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !activeContact || !newFichaKey.trim()) return;
-    setSavingFicha(true);
-    try {
-      const res = await AXIOS_INSTANCE.put<ConversaContactItem>(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${activeContact.id}/ficha`,
-        {
-          ficha: {
-            [newFichaKey.trim()]: newFichaValue.trim(),
-          },
-        }
-      );
-      setNewFichaKey("");
-      setNewFichaValue("");
-      if (res.data && !Array.isArray(res.data)) {
-        setActiveContact(res.data);
-      } else {
-        await fetchActiveContact(activeContact.id);
-      }
-    } catch (err) {
-      console.error("Erro ao atualizar ficha:", err);
-    } finally {
-      setSavingFicha(false);
-    }
-  };
-
-  const handleRemoveFichaField = async (key: string) => {
-    if (!activeWorkspace || !activeContact) return;
-    setSavingFicha(true);
-    try {
-      const res = await AXIOS_INSTANCE.put<ConversaContactItem>(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${activeContact.id}/ficha`,
-        {
-          ficha: {
-            [key]: null,
-          },
-        }
-      );
-      if (res.data && !Array.isArray(res.data)) {
-        setActiveContact(res.data);
-      } else {
-        await fetchActiveContact(activeContact.id);
-      }
-    } catch (err) {
-      console.error("Erro ao remover campo da ficha:", err);
-    } finally {
-      setSavingFicha(false);
-    }
-  };
+    setCopiedRefType(kind);
+    window.setTimeout(() => {
+      setCopiedRefType((curr) => (curr === kind ? null : curr));
+    }, 2000);
+  }, []);
 
   if (!activeWorkspace) {
     return (
@@ -1522,7 +1563,7 @@ export const ConversaInboxView: React.FC = () => {
           </div>
 
           <ClearableInput
-            placeholder="Buscar contato, pessoa, telefone ou trecho..."
+            placeholder="Buscar contato, pessoa, CNV-XXXX, telefone ou trecho..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onClear={() => setSearchQuery("")}
@@ -1644,6 +1685,39 @@ export const ConversaInboxView: React.FC = () => {
           COLUNA 2 (CANVAS CENTRAL 100% ALTURA): CHAT ATIVO + COMPOSER ISOLADO
          ===================================================================== */}
       <section
+        onDragOver={(e) => {
+          if (
+            !activeThread ||
+            (hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open)
+          ) {
+            return;
+          }
+          if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+            e.preventDefault();
+            if (!isDraggingOverChat) setIsDraggingOverChat(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          const nextTarget = e.relatedTarget as Node | null;
+          if (!nextTarget || !e.currentTarget.contains(nextTarget)) {
+            setIsDraggingOverChat(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (
+            !activeThread ||
+            (hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open)
+          ) {
+            return;
+          }
+          if (e.dataTransfer?.files?.length) {
+            e.preventDefault();
+            setIsDraggingOverChat(false);
+            void enqueueLocalFiles(Array.from(e.dataTransfer.files));
+          } else {
+            setIsDraggingOverChat(false);
+          }
+        }}
         className={cn(
           "relative flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
           !activeThread && "max-md:hidden"
@@ -1726,6 +1800,13 @@ export const ConversaInboxView: React.FC = () => {
                       </p>
                     ) : null}
                     <p className="text-[11px] text-muted-foreground truncate">
+                      <span
+                        className="font-mono font-medium text-foreground/90"
+                        data-testid="inbox-header-thread-code"
+                      >
+                        {formatThreadCodeLabel(activeThread)}
+                      </span>
+                      {" · "}
                       <span className="font-mono">
                         {activeThread.contact_phone || activeThread.contact_wa_identity}
                       </span>
@@ -1842,162 +1923,187 @@ export const ConversaInboxView: React.FC = () => {
               </div>
             </header>
 
-            {/* Timeline de Mensagens com Janela Progressiva de 80 Mensagens */}
-            <div
-              ref={messagesContainerRef}
-              className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
-            >
-              <InboxMessageTimeline
-                loadingMessages={loadingMessages}
-                totalCount={messages.length}
-                hiddenCount={hiddenMessagesCount}
-                visibleMessages={visibleMessages}
-                highlightedMsgId={highlightedMsgId}
-                mediaIndexByMessageId={mediaIndexByMessageId}
-                onLoadOlderMessages={handleLoadOlderMessages}
-                onOpenLightbox={setLightboxIndex}
-                onOpenStoredFileStudio={handleOpenStoredFileStudio}
-              />
-              <div ref={messagesEndRef} />
-            </div>
+            {/* Input oculto de arquivos (suporta múltiplos anexos estilo WhatsApp Web) */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              onChange={handleFileSelect}
+              className="hidden"
+              aria-label="Selecionar arquivo para envio"
+            />
 
-            {/* Composer Fixo no Rodapé do Chat (Isolado com estado local por conversa) */}
-            <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
-              {composerError && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                  <div className="flex items-center gap-2">
-                    <IconAlertTriangle className="h-4 w-4 shrink-0" />
-                    <span>{composerError}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setComposerError(null)}
-                    aria-label="Fechar alerta de erro"
-                    className="text-destructive hover:opacity-80"
-                  >
-                    <IconX size={14} />
-                  </button>
-                </div>
-              )}
+            {isDraggingOverChat && (
+              <div className="pointer-events-none absolute inset-x-3 top-16 bottom-3 z-30 rounded-2xl border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center shadow-lg">
+                <IconPhoto className="h-9 w-9 text-primary mb-2" />
+                <p className="text-sm font-semibold text-foreground">
+                  Solte o(s) arquivo(s) aqui para pré-visualizar
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Imagens, vídeos, áudios e documentos até 25 MB
+                </p>
+              </div>
+            )}
 
-              {hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open ? (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
-                  <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
-                    <IconClock className="h-4 w-4 shrink-0" />
-                    <span>
-                      Janela de 24h fechada. Envie um Modelo HSM aprovado para retomar o contato.
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <SearchableSelect
-                        options={templateOptions}
-                        value={selectedTemplateId}
-                        onChange={setSelectedTemplateId}
-                        placeholder="Selecionar modelo HSM aprovado..."
-                      />
-                    </div>
-                    <Button
-                      size="sm"
-                      disabled={!selectedTemplateId || sendingMsg}
-                      onClick={handleSendTemplateMessage}
+            {/* Área abaixo do Header: Timeline montada + Composer (desmonta no palco) + Palco absoluto */}
+            <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div
+                ref={messagesContainerRef}
+                className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
+              >
+                <InboxMessageTimeline
+                  loadingMessages={loadingMessages}
+                  totalCount={messages.length}
+                  hiddenCount={hiddenMessagesCount}
+                  visibleMessages={visibleMessages}
+                  highlightedMsgId={highlightedMsgId}
+                  mediaIndexByMessageId={mediaIndexByMessageId}
+                  onLoadOlderMessages={handleLoadOlderMessages}
+                  onOpenLightbox={setLightboxIndex}
+                  onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                />
+                <div ref={messagesEndRef} />
+              </div>
+
+              {queuedAttachments.length === 0 && (
+                <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
+                  {composerError && (
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
                     >
-                      <IconTemplate className="mr-1.5 h-4 w-4" />
-                      Disparar HSM
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    onChange={handleFileSelect}
-                    className="hidden"
-                    aria-label="Selecionar arquivo para envio"
-                  />
-
-                  {pendingAttachment && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {renderDocumentIcon(
-                          pendingAttachment.name.split(".").pop() || "DOC",
-                          false
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-semibold text-foreground truncate">
-                            {pendingAttachment.name}
-                          </div>
-                          <div className="text-[10px] text-muted-foreground font-mono">
-                            {pendingAttachment.mediaType.toUpperCase()} ·{" "}
-                            {formatFileSize(pendingAttachment.sizeBytes)}
-                          </div>
-                        </div>
+                      <div className="flex items-center gap-2">
+                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>{composerError}</span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setPendingAttachment(null)}
-                        title="Remover anexo"
-                        aria-label="Remover anexo"
-                        className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                        onClick={() => setComposerError(null)}
+                        aria-label="Fechar alerta de erro"
+                        className="text-destructive hover:opacity-80"
                       >
                         <IconX size={14} />
                       </button>
                     </div>
                   )}
 
-                  {isRecordingVoice ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
-                      <div className="flex items-center gap-2 text-xs font-medium text-destructive">
-                        <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+                  {hasOfficial24hWindow(activeThread.channel) && !activeThread.window_open ? (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+                        <IconClock className="h-4 w-4 shrink-0" />
                         <span>
-                          Gravando nota de voz (PTT)...{" "}
-                          <span className="font-mono">
-                            {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
-                            {String(recordingSeconds % 60).padStart(2, "0")}
-                          </span>
+                          Janela de 24h fechada. Envie um Modelo HSM aprovado para retomar o contato.
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1">
+                          <SearchableSelect
+                            options={templateOptions}
+                            value={selectedTemplateId}
+                            onChange={setSelectedTemplateId}
+                            placeholder="Selecionar modelo HSM aprovado..."
+                          />
+                        </div>
                         <Button
-                          type="button"
-                          variant="outline"
                           size="sm"
-                          onClick={handleCancelVoiceRecording}
-                          disabled={sendingMsg}
-                          className="h-8 px-2.5 text-xs gap-1"
+                          disabled={!selectedTemplateId || sendingMsg}
+                          onClick={handleSendTemplateMessage}
                         >
-                          <IconTrash size={14} />
-                          <span>Cancelar</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleFinishAndSendVoice}
-                          disabled={sendingMsg}
-                          className="h-8 px-3 text-xs gap-1.5"
-                        >
-                          <IconPlayerStopFilled size={13} />
-                          <span>Enviar Áudio</span>
+                          <IconTemplate className="mr-1.5 h-4 w-4" />
+                          Disparar HSM
                         </Button>
                       </div>
                     </div>
                   ) : (
-                    <ChatMessageComposer
-                      entityKey={activeThread.id}
-                      sending={sendingMsg}
-                      hasPendingAttachment={Boolean(pendingAttachment)}
-                      placeholder={
-                        pendingAttachment
-                          ? "Adicione uma legenda opcional para o anexo..."
-                          : "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)..."
-                      }
-                      onSend={handleSendTextMessage}
-                      onOpenLocalFilePicker={handleOpenLocalFilePicker}
-                      onOpenStoragePicker={handleOpenStoragePicker}
-                      onStartVoiceRecording={handleStartVoiceRecording}
-                    />
+                    <div className="space-y-2">
+                      {isRecordingVoice ? (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
+                          <div className="flex items-center gap-2 text-xs font-medium text-destructive">
+                            <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+                            <span>
+                              Gravando nota de voz (PTT)...{" "}
+                              <span className="font-mono">
+                                {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
+                                {String(recordingSeconds % 60).padStart(2, "0")}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={handleCancelVoiceRecording}
+                              disabled={sendingMsg}
+                              className="h-8 px-2.5 text-xs gap-1"
+                            >
+                              <IconTrash size={14} />
+                              <span>Cancelar</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={handleFinishAndSendVoice}
+                              disabled={sendingMsg}
+                              className="h-8 px-3 text-xs gap-1.5"
+                            >
+                              <IconPlayerStopFilled size={13} />
+                              <span>Enviar Áudio</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <ChatMessageComposer
+                          entityKey={activeThread.id}
+                          sending={sendingMsg}
+                          placeholder="Digite sua mensagem (Enter envia · Shift+Enter quebra linha)..."
+                          onSend={handleSendTextMessage}
+                          onOpenLocalFilePicker={handleOpenLocalFilePicker}
+                          onOpenStoragePicker={handleOpenStoragePicker}
+                          onStartVoiceRecording={handleStartVoiceRecording}
+                          onPasteFiles={handlePasteComposerFiles}
+                        />
+                      )}
+                    </div>
                   )}
+                </div>
+              )}
+
+              {queuedAttachments.length > 0 && (
+                <div className="absolute inset-0 z-20 flex flex-col bg-background">
+                  {composerError && (
+                    <div
+                      role="alert"
+                      className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shrink-0"
+                    >
+                      <div className="flex items-center gap-2">
+                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>{composerError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setComposerError(null)}
+                        aria-label="Fechar alerta de erro"
+                        className="text-destructive hover:opacity-80"
+                      >
+                        <IconX size={14} />
+                      </button>
+                    </div>
+                  )}
+
+                  <ChatAttachmentPreviewStage
+                    items={queuedAttachments}
+                    activeIndex={activeAttachmentIdx}
+                    sending={sendingMsg}
+                    onSelectIndex={setActiveAttachmentIdx}
+                    onUpdateCaption={handleUpdateAttachmentCaption}
+                    onRemoveItem={handleRemoveQueuedAttachment}
+                    onCancelAll={handleCancelAllAttachments}
+                    onAddLocalFiles={handleOpenLocalFilePicker}
+                    onAddStorageFile={handleOpenStoragePicker}
+                    onPasteMoreFiles={handlePasteStageFiles}
+                    onSendAll={handleSendQueuedAttachments}
+                  />
                 </div>
               )}
             </div>
@@ -2119,19 +2225,97 @@ export const ConversaInboxView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Lista de Atributos JSONB Qualificados */}
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-foreground flex items-center justify-between">
-                    <span>Campos Qualificados</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      ({Object.keys(activeContact.ficha || {}).length})
+                {/* Bloco de Referência & Página Isolada da Conversa (Acompanhamento / Auditoria) */}
+                <div className="rounded-xl border border-border bg-card p-3 space-y-2.5 text-xs shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Conversa Atual
                     </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="font-mono font-bold text-foreground"
+                        data-testid="inbox-ficha-thread-code"
+                      >
+                        {formatThreadCodeLabel(activeThread)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyThreadRef(formatThreadCodeLabel(activeThread), "code")
+                        }
+                        title="Copiar ID da conversa"
+                        aria-label="Copiar ID da conversa"
+                        className="p-1 rounded border border-border bg-muted/40 text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        {copiedRefType === "code" ? (
+                          <IconCheck size={12} className="text-emerald-600" />
+                        ) : (
+                          <IconCopy size={12} />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                  {Object.keys(activeContact.ficha || {}).length === 0 ? (
-                    <p className="text-xs text-muted-foreground rounded-lg border border-dashed border-border p-3 text-center">
-                      Nenhum atributo registrado na ficha ainda.
-                    </p>
-                  ) : (
+
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={`/crm/conversas/${encodeURIComponent(formatThreadCodeLabel(activeThread))}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="inbox-ficha-isolated-link"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors"
+                      title="Abrir esta conversa em página isolada para acompanhamento e auditoria"
+                    >
+                      <IconExternalLink size={14} />
+                      <span>Abrir Página Isolada</span>
+                    </a>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const origin =
+                          typeof window !== "undefined" ? window.location.origin : "";
+                        copyThreadRef(
+                          `${origin}/crm/conversas/${formatThreadCodeLabel(activeThread)}`,
+                          "link"
+                        );
+                      }}
+                      title="Copiar link direto da conversa"
+                      aria-label="Copiar link da conversa"
+                      className="h-8 w-8 p-0 shrink-0"
+                    >
+                      {copiedRefType === "link" ? (
+                        <IconCheck size={14} className="text-emerald-600" />
+                      ) : (
+                        <IconLink size={14} />
+                      )}
+                    </Button>
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      navigate(`/crm/contatos/${activeThread.contact_id}/historico`)
+                    }
+                    className="w-full h-8 text-xs gap-1.5"
+                  >
+                    <IconHistory size={14} />
+                    <span>Histórico de Conversas do Contato</span>
+                  </Button>
+                </div>
+
+                {/* Lista de Atributos Qualificados (Somente Leitura quando existentes) */}
+                {Object.keys(activeContact.ficha || {}).length > 0 && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-semibold text-foreground flex items-center justify-between">
+                      <span>Campos Qualificados</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        ({Object.keys(activeContact.ficha).length})
+                      </span>
+                    </div>
                     <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card">
                       {Object.entries(activeContact.ficha).map(([k, v]) => (
                         <div
@@ -2144,93 +2328,11 @@ export const ConversaInboxView: React.FC = () => {
                               {String(v)}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFichaField(k)}
-                            disabled={savingFicha}
-                            className="text-muted-foreground hover:text-destructive transition-colors p-1 shrink-0"
-                            title="Remover atributo"
-                            aria-label={`Remover atributo ${k}`}
-                          >
-                            <IconTrash className="h-3.5 w-3.5" />
-                          </button>
                         </div>
                       ))}
                     </div>
-                  )}
-                </div>
-
-                {/* Adicionar / Atualizar Atributo */}
-                <form
-                  onSubmit={handleAddFichaField}
-                  className="space-y-2 pt-3 border-t border-border/60"
-                >
-                  <div className="text-xs font-semibold text-foreground">
-                    Adicionar / Atualizar Atributo
                   </div>
-                  <ClearableInput
-                    placeholder="Chave (ex: interesse)"
-                    value={newFichaKey}
-                    onChange={(e) => setNewFichaKey(e.target.value)}
-                    onClear={() => setNewFichaKey("")}
-                    className="h-8 text-xs"
-                  />
-                  <ClearableInput
-                    placeholder="Valor (ex: Implante)"
-                    value={newFichaValue}
-                    onChange={(e) => setNewFichaValue(e.target.value)}
-                    onClear={() => setNewFichaValue("")}
-                    className="h-8 text-xs"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    className="w-full h-8 text-xs"
-                    disabled={!newFichaKey.trim() || savingFicha}
-                  >
-                    <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                    Salvar
-                  </Button>
-                </form>
-
-                {/* Enriquecimento Rápido via BrasilAPI (CNPJ / CEP / DDD) */}
-                <form
-                  onSubmit={handleEnrichViaBrasilApi}
-                  className="space-y-2 pt-3 border-t border-border/60"
-                >
-                  <div className="text-xs font-semibold text-foreground">
-                    Enriquecer via BrasilAPI (CNPJ / CEP / DDD)
-                  </div>
-                  <ClearableInput
-                    placeholder="CNPJ (14 díg.) ou CEP (8 díg.)..."
-                    value={enrichQuery}
-                    onChange={(e) => setEnrichQuery(e.target.value)}
-                    onClear={() => setEnrichQuery("")}
-                    className="h-8 text-xs"
-                  />
-                  {enrichMessage && (
-                    <p className="text-[11px] text-muted-foreground">{enrichMessage}</p>
-                  )}
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    size="sm"
-                    className="w-full h-8 text-xs"
-                    disabled={enrichingBrasilApi}
-                  >
-                    <IconRefresh
-                      className={cn(
-                        "mr-1.5 h-3.5 w-3.5",
-                        enrichingBrasilApi && "animate-spin"
-                      )}
-                    />
-                    {enrichingBrasilApi
-                      ? "Consultando BrasilAPI..."
-                      : enrichQuery.trim()
-                        ? "Consultar e Preencher Ficha"
-                        : "Detectar UF/DDD do Telefone"}
-                  </Button>
-                </form>
+                )}
               </>
             )}
           </div>
@@ -2242,22 +2344,14 @@ export const ConversaInboxView: React.FC = () => {
         workspaceId={activeWorkspace.id}
         onClose={() => setPickerOpen(false)}
         onSelectFile={(f) => {
-          const ct = (f.content_type || "").toLowerCase();
-          const mediaType: PendingAttachment["mediaType"] = ct.startsWith("image/")
-            ? "image"
-            : ct.startsWith("video/")
-              ? "video"
-              : ct.startsWith("audio/")
-                ? "audio"
-                : "document";
-          setPendingAttachment({
-            name: f.filename,
-            mediaType,
-            mimeType: f.content_type,
-            storedFileId: f.id,
-            storedFileCode: f.code,
-            sizeBytes: f.file_size_bytes,
-          });
+          const currentLen = queuedAttachmentsRef.current.length;
+          const initialCaption =
+            currentLen === 0 && selectedThreadId
+              ? consumeComposerDraft(selectedThreadId)
+              : "";
+          const att = storedFileToAttachment(f, initialCaption);
+          setQueuedAttachments((prev) => [...prev, att]);
+          setActiveAttachmentIdx(currentLen);
         }}
       />
 

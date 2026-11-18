@@ -1,0 +1,571 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  IconFileCode,
+  IconFileDescription,
+  IconFileSpreadsheet,
+  IconFileText,
+  IconFileTypePdf,
+  IconFileZip,
+  IconFolders,
+  IconMusic,
+  IconPlus,
+  IconSend,
+  IconVideo,
+  IconX,
+} from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import { ClearableInput } from "@/components/ui/clearable-input";
+import { applySeamlessAutoGrow } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
+import { cn } from "@/lib/utils";
+
+export interface QueuedChatAttachment {
+  id: string;
+  name: string;
+  mediaType: "image" | "video" | "audio" | "document";
+  mimeType: string;
+  base64?: string;
+  previewUrl?: string;
+  thumbUrl?: string;
+  storedFileId?: string;
+  storedFileCode?: string;
+  sizeBytes: number;
+  caption: string;
+}
+
+export function formatAttachmentSize(bytes: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+export function extractAttachmentExt(filename: string, mimeType?: string): string {
+  const dotIdx = filename.lastIndexOf(".");
+  if (dotIdx > 0 && dotIdx < filename.length - 1) {
+    return filename.slice(dotIdx + 1).toUpperCase().slice(0, 8);
+  }
+  return mimeType?.split("/").pop()?.toUpperCase().slice(0, 8) || "DOC";
+}
+
+export function inferChatMediaType(
+  mimeType: string,
+  filename: string
+): QueuedChatAttachment["mediaType"] {
+  const mime = (mimeType || "").toLowerCase();
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+
+  const ext = extractAttachmentExt(filename, mimeType).toLowerCase();
+  if (["jpg", "jpeg", "png", "webp", "gif", "bmp", "svg", "avif"].includes(ext)) {
+    return "image";
+  }
+  if (["mp4", "webm", "mov", "m4v"].includes(ext)) {
+    return "video";
+  }
+  if (["mp3", "ogg", "opus", "wav", "m4a", "aac"].includes(ext)) {
+    return "audio";
+  }
+  return "document";
+}
+
+function makeAttachmentUid(): string {
+  return `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function readSingleFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      resolve(typeof reader.result === "string" ? reader.result : "");
+    };
+    reader.onerror = () => resolve("");
+    reader.readAsDataURL(file);
+  });
+}
+
+export const MAX_ATTACHMENT_BATCH = 10;
+
+export async function readFilesToAttachments(
+  files: File[],
+  initialCaption = "",
+  maxSizeBytes = 25 * 1024 * 1024,
+  maxBatchCount = MAX_ATTACHMENT_BATCH
+): Promise<{ items: QueuedChatAttachment[]; rejected: string[] }> {
+  const items: QueuedChatAttachment[] = [];
+  const rejected: string[] = [];
+  const cappedFiles = files.slice(0, maxBatchCount);
+  if (files.length > maxBatchCount) {
+    for (let k = maxBatchCount; k < files.length; k += 1) {
+      rejected.push(`${files[k].name || "arquivo"} (limite de ${maxBatchCount} por vez)`);
+    }
+  }
+
+  for (let i = 0; i < cappedFiles.length; i += 1) {
+    const file = cappedFiles[i];
+    if (file.size > maxSizeBytes) {
+      rejected.push(file.name || "arquivo");
+      continue;
+    }
+    const dataUrl = await readSingleFileAsDataUrl(file);
+    if (!dataUrl) continue;
+
+    let displayName = (file.name || "").trim();
+    if (!displayName || displayName === "image.png" || displayName === "blob") {
+      const ext = (file.type || "image/png").split("/")[1]?.split(";")[0] || "png";
+      const now = new Date();
+      const stamp = `${String(now.getHours()).padStart(2, "0")}${String(
+        now.getMinutes()
+      ).padStart(2, "0")}${String(now.getSeconds()).padStart(2, "0")}`;
+      displayName = `captura-${stamp}.${ext}`;
+    }
+
+    const mime = file.type || "application/octet-stream";
+    const mediaType = inferChatMediaType(mime, displayName);
+
+    items.push({
+      id: makeAttachmentUid(),
+      name: displayName,
+      mediaType,
+      mimeType: mime,
+      base64: dataUrl,
+      previewUrl: dataUrl,
+      thumbUrl: mediaType === "image" ? dataUrl : undefined,
+      sizeBytes: file.size,
+      caption: items.length === 0 ? initialCaption : "",
+    });
+  }
+
+  return { items, rejected };
+}
+
+export function storedFileToAttachment(
+  f: StoredFileItem,
+  initialCaption = ""
+): QueuedChatAttachment {
+  const mime = f.content_type || "application/octet-stream";
+  const mediaType = inferChatMediaType(mime, f.filename);
+  const authUrl = f.download_url ? withAuthMediaUrl(f.download_url) : undefined;
+  const thumbUrl =
+    mediaType === "image" && authUrl
+      ? `${authUrl}${authUrl.includes("?") ? "&" : "?"}thumb=1`
+      : undefined;
+
+  return {
+    id: makeAttachmentUid(),
+    name: f.filename,
+    mediaType,
+    mimeType: mime,
+    previewUrl: authUrl,
+    thumbUrl,
+    storedFileId: f.id,
+    storedFileCode: f.code,
+    sizeBytes: f.file_size_bytes,
+    caption: initialCaption,
+  };
+}
+
+function renderDocTypeIcon(ext: string, sizeClass = "h-8 w-8") {
+  const upper = ext.toUpperCase();
+  const cls = cn(sizeClass, "text-primary shrink-0");
+  if (upper === "PDF") return <IconFileTypePdf className={cls} />;
+  if (["XLS", "XLSX", "CSV", "ODS"].includes(upper)) {
+    return <IconFileSpreadsheet className={cls} />;
+  }
+  if (["XML", "JSON", "KML", "KMZ", "HTML"].includes(upper)) {
+    return <IconFileCode className={cls} />;
+  }
+  if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(upper)) {
+    return <IconFileZip className={cls} />;
+  }
+  if (["DOC", "DOCX", "TXT", "RTF", "ODT"].includes(upper)) {
+    return <IconFileText className={cls} />;
+  }
+  return <IconFileDescription className={cls} />;
+}
+
+export interface ChatAttachmentPreviewStageProps {
+  items: QueuedChatAttachment[];
+  activeIndex: number;
+  sending: boolean;
+  onSelectIndex: (index: number) => void;
+  onUpdateCaption: (id: string, caption: string) => void;
+  onRemoveItem: (id: string) => void;
+  onCancelAll: () => void;
+  onAddLocalFiles: () => void;
+  onAddStorageFile: () => void;
+  onPasteMoreFiles?: (files: File[]) => void;
+  onSendAll: () => Promise<void> | void;
+  senderName?: string;
+  onSenderNameChange?: (name: string) => void;
+  extraControls?: React.ReactNode;
+}
+
+/**
+ * Palco de Pré-visualização de Anexos estilo WhatsApp Web para /crm/inbox e /crm/grupos:
+ * - Exibe miniatura/prévia real grande da imagem, player de vídeo/áudio ou cartão rico de documento
+ * - Tira inferior com miniaturas clicáveis (52x52), remoção individual e botões '+' para adicionar mais
+ * - Caixa de legenda individual auto-expansível SEM barra/setinhas de rolagem
+ */
+export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProps> =
+  React.memo(
+    ({
+      items,
+      activeIndex,
+      sending,
+      onSelectIndex,
+      onUpdateCaption,
+      onRemoveItem,
+      onCancelAll,
+      onAddLocalFiles,
+      onAddStorageFile,
+      onPasteMoreFiles,
+      onSendAll,
+      senderName,
+      onSenderNameChange,
+      extraControls,
+    }) => {
+      const safeIndex = Math.min(Math.max(activeIndex, 0), Math.max(items.length - 1, 0));
+      const activeItem = items[safeIndex] || null;
+      const captionRef = useRef<HTMLTextAreaElement | null>(null);
+      const [imgDims, setImgDims] = useState<Record<string, string>>({});
+
+      useLayoutEffect(() => {
+        applySeamlessAutoGrow(captionRef.current);
+      }, [activeItem?.id, activeItem?.caption]);
+
+      useEffect(() => {
+        captionRef.current?.focus();
+      }, [activeItem?.id]);
+
+      useEffect(() => {
+        const onResize = () => applySeamlessAutoGrow(captionRef.current);
+        window.addEventListener("resize", onResize);
+        return () => window.removeEventListener("resize", onResize);
+      }, []);
+
+      useEffect(() => {
+        const onKeyDown = (ev: KeyboardEvent) => {
+          if (ev.key === "Escape" && !sending) {
+            if (ev.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+            ev.preventDefault();
+            onCancelAll();
+          }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+      }, [onCancelAll, sending]);
+
+      const handleCaptionKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          if (!sending) {
+            void onSendAll();
+          }
+        }
+      };
+
+      const handleCaptionPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+        if (!onPasteMoreFiles) return;
+        const clipItems = Array.from(e.clipboardData?.items || []);
+        const pastedFiles: File[] = [];
+        for (const item of clipItems) {
+          if (item.kind === "file") {
+            const f = item.getAsFile();
+            if (f) pastedFiles.push(f);
+          }
+        }
+        if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
+          pastedFiles.push(...Array.from(e.clipboardData.files));
+        }
+        if (pastedFiles.length > 0) {
+          e.preventDefault();
+          onPasteMoreFiles(pastedFiles);
+        }
+      };
+
+      const handleImageLoad = useCallback(
+        (id: string, ev: React.SyntheticEvent<HTMLImageElement>) => {
+          const el = ev.currentTarget;
+          if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+            const label = `${el.naturalWidth} × ${el.naturalHeight} px`;
+            setImgDims((prev) => (prev[id] === label ? prev : { ...prev, [id]: label }));
+          }
+        },
+        []
+      );
+
+      if (!activeItem) return null;
+
+      const ext = extractAttachmentExt(activeItem.name, activeItem.mimeType);
+      const sizeStr = formatAttachmentSize(activeItem.sizeBytes);
+      const dimsStr = imgDims[activeItem.id];
+
+      return (
+        <div
+          role="region"
+          aria-label="Pré-visualização de anexo"
+          data-testid="chat-attachment-preview-stage"
+          className="flex-1 min-h-0 flex flex-col bg-muted/25 dark:bg-background overflow-hidden"
+        >
+          {/* Barra Superior do Palco */}
+          <div className="h-11 px-4 border-b border-border/60 bg-card/70 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={onCancelAll}
+                disabled={sending}
+                title="Cancelar envio de anexos (Esc)"
+                aria-label="Fechar pré-visualização de anexo"
+                className="p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
+              >
+                <IconX size={16} />
+              </button>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-foreground truncate">
+                  {activeItem.name}
+                </div>
+                <div className="text-[10px] font-mono text-muted-foreground truncate">
+                  {[
+                    ext,
+                    sizeStr,
+                    dimsStr,
+                    activeItem.storedFileCode ? activeItem.storedFileCode : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </div>
+            </div>
+
+            {items.length > 1 && (
+              <span className="text-[11px] font-mono text-muted-foreground shrink-0">
+                {safeIndex + 1} de {items.length} arquivos
+              </span>
+            )}
+          </div>
+
+          {/* Palco Central de Mídia (Imagem, Vídeo, Áudio ou Documento) */}
+          <div className="flex-1 min-h-0 flex items-center justify-center p-4 md:p-6 overflow-auto">
+            {activeItem.mediaType === "image" && activeItem.previewUrl ? (
+              <img
+                src={activeItem.previewUrl}
+                alt={activeItem.name}
+                onLoad={(ev) => handleImageLoad(activeItem.id, ev)}
+                data-testid="attachment-stage-image"
+                className="max-h-full max-w-full rounded-xl object-contain shadow-md border border-border/50 bg-card"
+              />
+            ) : activeItem.mediaType === "video" && activeItem.previewUrl ? (
+              <video
+                key={activeItem.id}
+                controls
+                src={activeItem.previewUrl}
+                data-testid="attachment-stage-video"
+                className="max-h-full max-w-full rounded-xl shadow-md border border-border/50 bg-black"
+              />
+            ) : activeItem.mediaType === "audio" ? (
+              <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xs flex flex-col items-center text-center gap-3">
+                <div className="h-14 w-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+                  <IconMusic className="h-7 w-7" />
+                </div>
+                <div className="min-w-0 max-w-full">
+                  <div className="text-sm font-semibold text-foreground break-words">
+                    {activeItem.name}
+                  </div>
+                  <div className="text-xs font-mono text-muted-foreground mt-0.5">
+                    Áudio · {ext}
+                    {sizeStr ? ` · ${sizeStr}` : ""}
+                  </div>
+                </div>
+                {activeItem.previewUrl ? (
+                  <audio
+                    key={activeItem.id}
+                    controls
+                    src={activeItem.previewUrl}
+                    className="w-full mt-1"
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <div
+                data-testid="attachment-stage-document"
+                className="w-full max-w-md rounded-2xl border border-border bg-card p-7 shadow-2xs flex flex-col items-center text-center gap-3"
+              >
+                <div className="h-16 w-16 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center">
+                  {renderDocTypeIcon(ext, "h-8 w-8")}
+                </div>
+                <div className="min-w-0 max-w-full space-y-1">
+                  <div className="text-sm font-semibold text-foreground break-words">
+                    {activeItem.name}
+                  </div>
+                  <div className="text-xs font-mono text-muted-foreground uppercase">
+                    Documento · {ext}
+                    {sizeStr ? ` · ${sizeStr}` : ""}
+                    {activeItem.storedFileCode ? ` · ${activeItem.storedFileCode}` : ""}
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Pré-visualização pronta para envio na conversa
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Barra de Legenda Individual (Auto-expansível SEM barra/setinhas de rolagem) */}
+          <div className="px-4 pt-2.5 pb-2 border-t border-border/60 bg-card/80 shrink-0">
+            <div className="max-w-3xl mx-auto flex flex-wrap md:flex-nowrap items-end gap-2">
+              {onSenderNameChange !== undefined ? (
+                <div className="w-36 shrink-0">
+                  <ClearableInput
+                    aria-label="Autor da mensagem"
+                    placeholder="Autor"
+                    value={senderName || ""}
+                    onChange={(e) => onSenderNameChange(e.target.value)}
+                    onClear={() => onSenderNameChange("")}
+                  />
+                </div>
+              ) : null}
+
+              <div className="relative flex-1 min-w-0 flex items-center">
+                <textarea
+                  ref={captionRef}
+                  rows={1}
+                  value={activeItem.caption}
+                  onChange={(e) => onUpdateCaption(activeItem.id, e.target.value)}
+                  onKeyDown={handleCaptionKeyDown}
+                  onPaste={handleCaptionPaste}
+                  disabled={sending}
+                  placeholder="Adicione uma legenda opcional (Enter envia · Shift+Enter quebra linha)..."
+                  aria-label="Legenda do anexo"
+                  className="flex min-h-[36px] w-full resize-none overflow-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden rounded-md border border-input bg-background px-3 py-2 pr-8 text-xs leading-5 shadow-2xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                />
+                {activeItem.caption.length > 0 && !sending ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateCaption(activeItem.id, "");
+                      captionRef.current?.focus();
+                    }}
+                    title="Limpar legenda"
+                    aria-label="Limpar legenda"
+                    className="absolute right-2 bottom-2 flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                  >
+                    <IconX size={13} stroke={2} />
+                  </button>
+                ) : null}
+              </div>
+
+              {extraControls}
+            </div>
+          </div>
+
+          {/* Tira Inferior de Miniaturas (Estilo WhatsApp Web) + Botão Enviar */}
+          <div className="px-4 py-2.5 border-t border-border/50 bg-card/95 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden py-0.5 min-w-0">
+              {items.map((item, idx) => {
+                const isSelected = idx === safeIndex;
+                const itemExt = extractAttachmentExt(item.name, item.mimeType);
+                const thumbSrc = item.thumbUrl || item.previewUrl;
+
+                return (
+                  <div key={item.id} className="relative group shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectIndex(idx)}
+                      disabled={sending}
+                      title={item.name}
+                      aria-label={`Selecionar anexo ${item.name}`}
+                      aria-current={isSelected ? "true" : undefined}
+                      className={cn(
+                        "h-[52px] w-[52px] rounded-lg overflow-hidden flex flex-col items-center justify-center bg-muted/60 transition-all border",
+                        isSelected
+                          ? "ring-2 ring-primary border-primary opacity-100"
+                          : "border-border opacity-75 hover:opacity-100"
+                      )}
+                    >
+                      {item.mediaType === "image" && thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt={item.name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : item.mediaType === "video" ? (
+                        <IconVideo className="h-5 w-5 text-primary" />
+                      ) : item.mediaType === "audio" ? (
+                        <IconMusic className="h-5 w-5 text-primary" />
+                      ) : (
+                        <>
+                          {renderDocTypeIcon(itemExt, "h-4 w-4")}
+                          <span className="text-[9px] font-mono font-bold text-muted-foreground mt-0.5 truncate max-w-[42px]">
+                            {itemExt}
+                          </span>
+                        </>
+                      )}
+                    </button>
+
+                    {!sending && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveItem(item.id);
+                        }}
+                        title={`Remover ${item.name}`}
+                        aria-label={`Remover ${item.name}`}
+                        className={cn(
+                          "absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-card border border-border text-muted-foreground hover:bg-destructive hover:text-destructive-foreground hover:border-destructive flex items-center justify-center shadow-2xs transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100",
+                          isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                        )}
+                      >
+                        <IconX size={11} stroke={2.5} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={onAddLocalFiles}
+                disabled={sending}
+                title="Adicionar mais arquivos do computador"
+                aria-label="Adicionar mais arquivos do computador"
+                className="h-[52px] w-[52px] rounded-lg border border-dashed border-border bg-background hover:bg-muted/60 hover:border-primary/50 text-muted-foreground hover:text-foreground flex items-center justify-center shrink-0 transition-colors disabled:opacity-50"
+              >
+                <IconPlus size={18} />
+              </button>
+
+              <button
+                type="button"
+                onClick={onAddStorageFile}
+                disabled={sending}
+                title="Adicionar arquivo do App Arquivos (ARQ-XXXX)"
+                aria-label="Adicionar arquivo de Arquivos"
+                className="h-[52px] w-[52px] rounded-lg border border-dashed border-border bg-background hover:bg-muted/60 hover:border-primary/50 text-muted-foreground hover:text-foreground flex items-center justify-center shrink-0 transition-colors disabled:opacity-50"
+              >
+                <IconFolders size={17} />
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              disabled={sending || items.length === 0}
+              onClick={() => void onSendAll()}
+              className="h-9 px-4 shrink-0"
+            >
+              <IconSend className="mr-1.5 h-4 w-4" />
+              {sending
+                ? "Enviando..."
+                : items.length > 1
+                  ? `Enviar (${items.length})`
+                  : "Enviar"}
+            </Button>
+          </div>
+        </div>
+      );
+    }
+  );
+ChatAttachmentPreviewStage.displayName = "ChatAttachmentPreviewStage";
