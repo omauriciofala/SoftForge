@@ -51,6 +51,7 @@ interface ContactDetailItem {
 
 interface ContactThreadSessionItem {
   id: string;
+  code?: string;
   workspace_id: string;
   contact_id: string;
   contact_name: string;
@@ -123,7 +124,7 @@ function formatSessionDuration(startedAt?: string | null, closedAt?: string | nu
 function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
   if (!mediaUrl) return null;
   const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
-  if (!raw) return null;
+  if (!raw || raw.toLowerCase() === "download") return null;
   try {
     return decodeURIComponent(raw).trim() || null;
   } catch {
@@ -309,6 +310,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
       const stamp = `${formatDateTimeStamp(s.started_at)} ${formatDateTimeStamp(s.closed_at)}`.toLowerCase();
       return (
         stamp.includes(q) ||
+        (s.code && s.code.toLowerCase().includes(q)) ||
         (s.last_message_preview && s.last_message_preview.toLowerCase().includes(q))
       );
     });
@@ -490,9 +492,16 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-foreground">
-                        Conversa #{sessionNumber}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-bold text-foreground">
+                          Conversa #{sessionNumber}
+                        </span>
+                        {sess.code && (
+                          <span className="text-[10px] font-mono text-muted-foreground">
+                            · {sess.code}
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={cn(
                           "inline-flex items-center gap-1.5 text-[11px] font-medium",
@@ -578,11 +587,12 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                       </span>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
-                      Canal: {activeSession.channel} · {messages.length} mensagem(ns) registradas nesta sessão
+                      {activeSession.code ? `${activeSession.code} · ` : ""}Canal:{" "}
+                      {activeSession.channel} · {messages.length} mensagem(ns) registradas nesta sessão
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <div className="w-48">
                       <ClearableInput
                         placeholder="Buscar na conversa..."
@@ -603,6 +613,16 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                       <IconPhoto size={14} className="text-primary" />
                       <span>Galeria ({gallery.totalCount})</span>
                     </Button>
+                    <a
+                      href={`/crm/conversas/${encodeURIComponent(activeSession.code || activeSession.id)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Abrir conversa em página isolada para auditoria e acompanhamento"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                    >
+                      <IconExternalLink size={14} className="text-primary" />
+                      <span>Página Isolada</span>
+                    </a>
                   </div>
                 </div>
 

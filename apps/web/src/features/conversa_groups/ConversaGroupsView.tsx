@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  IconAlertTriangle,
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
@@ -37,7 +38,17 @@ import { EmptyState } from "@/components/ui/data-table-card";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
-import { ChatMessageComposer } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import {
+  ChatAttachmentPreviewStage,
+  type QueuedChatAttachment,
+  readFilesToAttachments,
+  storedFileToAttachment,
+} from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
+import {
+  ChatMessageComposer,
+  consumeComposerDraft,
+  restoreComposerDraft,
+} from "@/features/conversa_inbox/components/ChatMessageComposer";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -79,27 +90,10 @@ interface ConversaGroupMessageItem {
   created_at: string;
 }
 
-interface PendingGroupAttachment {
-  name: string;
-  mediaType: "image" | "video" | "audio" | "document";
-  base64?: string;
-  storedFileId?: string;
-  storedFileCode?: string;
-  sizeBytes: number;
-}
-
-function formatFileSize(bytes: number): string {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(1)} KB`;
-  return `${(kb / 1024).toFixed(2)} MB`;
-}
-
 function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
   if (!mediaUrl) return null;
   const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
-  if (!raw) return null;
+  if (!raw || raw.toLowerCase() === "download") return null;
   try {
     return decodeURIComponent(raw).trim() || null;
   } catch {
@@ -655,11 +649,16 @@ export const ConversaGroupsView: React.FC = () => {
   const [newSubject, setNewSubject] = useState("");
   const [newParticipantsCount, setNewParticipantsCount] = useState("12");
 
-  // Send message form
+  // Send message form + Attachment Preview Stage
   const [senderName, setSenderName] = useState("Operador");
   const [isFromMe, setIsFromMe] = useState(true);
   const [sending, setSending] = useState(false);
-  const [pendingAttachment, setPendingAttachment] = useState<PendingGroupAttachment | null>(null);
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
+  const queuedAttachmentsRef = useRef<QueuedChatAttachment[]>([]);
+  queuedAttachmentsRef.current = queuedAttachments;
+  const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
+  const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
 
   // Group Gallery Modal + Media Lightbox + Jump-to-Message highlight
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
@@ -751,6 +750,10 @@ export const ConversaGroupsView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
+    setQueuedAttachments([]);
+    setActiveAttachmentIdx(0);
+    setIsDraggingOverChat(false);
+    setComposerError(null);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
@@ -960,68 +963,187 @@ export const ConversaGroupsView: React.FC = () => {
     setPickerOpen(true);
   }, []);
 
+  const enqueueLocalGroupFiles = useCallback(
+    async (files: File[], explicitInitialCaption?: string) => {
+      if (!files.length) return;
+      const targetGroupId = selectedGroupIdRef.current;
+      const currentQueueLen = queuedAttachmentsRef.current.length;
+      const migratedDraft =
+        explicitInitialCaption !== undefined
+          ? explicitInitialCaption
+          : currentQueueLen === 0 && targetGroupId
+            ? consumeComposerDraft(targetGroupId)
+            : "";
+
+      const { items, rejected } = await readFilesToAttachments(files, migratedDraft);
+      if (selectedGroupIdRef.current !== targetGroupId) {
+        if (migratedDraft && targetGroupId) {
+          restoreComposerDraft(targetGroupId, migratedDraft);
+        }
+        return;
+      }
+
+      if (rejected.length > 0) {
+        setComposerError(
+          `Arquivo(s) acima do limite de 25 MB ignorado(s): ${rejected.join(", ")}.`
+        );
+      } else {
+        setComposerError(null);
+      }
+      if (items.length === 0) {
+        if (migratedDraft && targetGroupId) {
+          restoreComposerDraft(targetGroupId, migratedDraft);
+        }
+        return;
+      }
+
+      const startIdx = queuedAttachmentsRef.current.length;
+      setQueuedAttachments((prev) => [...prev, ...items]);
+      setActiveAttachmentIdx(startIdx);
+    },
+    []
+  );
+
   const handleGroupFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64 = typeof reader.result === "string" ? reader.result : "";
-      if (!base64) return;
-      const mime = file.type || "application/octet-stream";
-      let mediaType: PendingGroupAttachment["mediaType"] = "document";
-      if (mime.startsWith("image/")) mediaType = "image";
-      else if (mime.startsWith("video/")) mediaType = "video";
-      else if (mime.startsWith("audio/")) mediaType = "audio";
-      setPendingAttachment({
-        name: file.name,
-        mediaType,
-        base64,
-        sizeBytes: file.size,
-      });
-    };
-    reader.readAsDataURL(file);
+    const selected = Array.from(e.target.files || []);
     e.target.value = "";
+    if (!selected.length) return;
+    void enqueueLocalGroupFiles(selected);
   };
+
+  const handlePasteComposerFiles = useCallback(
+    (files: File[], currentDraft: string) => {
+      void enqueueLocalGroupFiles(files, currentDraft);
+    },
+    [enqueueLocalGroupFiles]
+  );
+
+  const handlePasteStageFiles = useCallback(
+    (files: File[]) => {
+      void enqueueLocalGroupFiles(files, "");
+    },
+    [enqueueLocalGroupFiles]
+  );
+
+  const handleUpdateAttachmentCaption = useCallback((id: string, caption: string) => {
+    setQueuedAttachments((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, caption } : item))
+    );
+  }, []);
+
+  const handleRemoveQueuedAttachment = useCallback(
+    (id: string) => {
+      const current = queuedAttachmentsRef.current;
+      const removed = current.find((item) => item.id === id);
+      const next = current.filter((item) => item.id !== id);
+      if (next.length === 0 && removed?.caption.trim() && selectedGroupId) {
+        restoreComposerDraft(selectedGroupId, removed.caption);
+      }
+      setQueuedAttachments(next);
+      setActiveAttachmentIdx((currIdx) =>
+        Math.min(currIdx, Math.max(next.length - 1, 0))
+      );
+    },
+    [selectedGroupId]
+  );
+
+  const handleCancelAllAttachments = useCallback(() => {
+    const firstCaption = queuedAttachmentsRef.current[0]?.caption || "";
+    if (firstCaption.trim() && selectedGroupId) {
+      restoreComposerDraft(selectedGroupId, firstCaption);
+    }
+    setQueuedAttachments([]);
+    setActiveAttachmentIdx(0);
+  }, [selectedGroupId]);
 
   const handleSendGroupMessage = useCallback(
     async (text: string): Promise<boolean> => {
-      if (!activeWorkspace || !activeGroup) return false;
-      if (!text.trim() && !pendingAttachment) return false;
+      if (!activeWorkspace || !activeGroup || !text.trim()) return false;
       setSending(true);
+      setComposerError(null);
       try {
         await AXIOS_INSTANCE.post(
           `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`,
           {
             sender_name: senderName.trim() || "Operador",
-            body: text.trim() || pendingAttachment?.name || "",
+            body: text.trim(),
             direction: isFromMe ? "outbound" : "inbound",
-            message_type: pendingAttachment ? pendingAttachment.mediaType : "text",
-            media_data: pendingAttachment?.base64,
-            stored_file_id: pendingAttachment?.storedFileId,
-            media_filename: pendingAttachment?.name,
+            message_type: "text",
           }
         );
-        setPendingAttachment(null);
         await fetchGroupMessages(activeGroup.id, { silent: true, force: true });
         await fetchGroups({ silent: true, force: true });
         return true;
-      } catch (err) {
-        console.error("Erro ao registrar mensagem no grupo:", err);
+      } catch (err: any) {
+        setComposerError(
+          err?.response?.data?.message ||
+            err?.response?.data?.error?.message ||
+            "Não foi possível enviar a mensagem no grupo."
+        );
         return false;
       } finally {
         setSending(false);
       }
     },
-    [
-      activeWorkspace,
-      activeGroup,
-      pendingAttachment,
-      senderName,
-      isFromMe,
-      fetchGroupMessages,
-      fetchGroups,
-    ]
+    [activeWorkspace, activeGroup, senderName, isFromMe, fetchGroupMessages, fetchGroups]
   );
+
+  const handleSendQueuedGroupAttachments = useCallback(async () => {
+    if (!activeWorkspace || !activeGroup || queuedAttachments.length === 0) return;
+    const originGroupId = activeGroup.id;
+    setSending(true);
+    setComposerError(null);
+    const totalInitial = queuedAttachments.length;
+    const remaining = [...queuedAttachments];
+    try {
+      while (remaining.length > 0) {
+        const att = remaining[0];
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${originGroupId}/messages`,
+          {
+            sender_name: senderName.trim() || "Operador",
+            body: att.caption.trim(),
+            direction: isFromMe ? "outbound" : "inbound",
+            message_type: att.mediaType,
+            media_data: att.base64,
+            stored_file_id: att.storedFileId,
+            media_filename: att.name,
+          }
+        );
+        remaining.shift();
+      }
+      await fetchGroupMessages(originGroupId, { silent: true, force: true });
+      await fetchGroups({ silent: true, force: true });
+      if (selectedGroupIdRef.current === originGroupId) {
+        setQueuedAttachments([]);
+        setActiveAttachmentIdx(0);
+      }
+    } catch (err: any) {
+      if (remaining.length < totalInitial) {
+        void fetchGroupMessages(originGroupId, { silent: true, force: true });
+        void fetchGroups({ silent: true, force: true });
+      }
+      if (selectedGroupIdRef.current === originGroupId) {
+        setQueuedAttachments(remaining);
+        setActiveAttachmentIdx(0);
+        setComposerError(
+          err?.response?.data?.message ||
+            err?.response?.data?.error?.message ||
+            "Não foi possível enviar o(s) anexo(s) no grupo."
+        );
+      }
+    } finally {
+      setSending(false);
+    }
+  }, [
+    activeWorkspace,
+    activeGroup,
+    queuedAttachments,
+    senderName,
+    isFromMe,
+    fetchGroupMessages,
+    fetchGroups,
+  ]);
 
   const groupTeamSwitch = useMemo(
     () => (
@@ -1201,6 +1323,29 @@ export const ConversaGroupsView: React.FC = () => {
           COLUNA 2 (CANVAS CENTRAL 100% ALTURA): TIMELINE DO GRUPO + COMPOSER ISOLADO
          ===================================================================== */}
       <section
+        onDragOver={(e) => {
+          if (!activeGroup) return;
+          if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
+            e.preventDefault();
+            if (!isDraggingOverChat) setIsDraggingOverChat(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          const nextTarget = e.relatedTarget as Node | null;
+          if (!nextTarget || !e.currentTarget.contains(nextTarget)) {
+            setIsDraggingOverChat(false);
+          }
+        }}
+        onDrop={(e) => {
+          if (!activeGroup) return;
+          if (e.dataTransfer?.files?.length) {
+            e.preventDefault();
+            setIsDraggingOverChat(false);
+            void enqueueLocalGroupFiles(Array.from(e.dataTransfer.files));
+          } else {
+            setIsDraggingOverChat(false);
+          }
+        }}
         className={cn(
           "relative flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
           !activeGroup && "max-md:hidden"
@@ -1341,78 +1486,123 @@ export const ConversaGroupsView: React.FC = () => {
               </div>
             </header>
 
-            <div
-              ref={messagesContainerRef}
-              className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
-            >
-              <GroupMessageTimeline
-                loadingMessages={loadingMessages}
-                totalCount={messages.length}
-                hiddenCount={hiddenMessagesCount}
-                visibleMessages={visibleMessages}
-                highlightedMsgId={highlightedMsgId}
-                mediaIndexByMessageId={mediaIndexByMessageId}
-                onLoadOlderMessages={handleLoadOlderMessages}
-                onOpenLightbox={setLightboxIndex}
-                onOpenStoredFileStudio={handleOpenStoredFileStudio}
-              />
-              <div ref={messagesEndRef} />
-            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              onChange={handleGroupFileSelect}
+              className="hidden"
+              aria-label="Selecionar arquivo para envio no grupo"
+            />
 
-            <div className="p-3 border-t border-border bg-card/60 space-y-2 shrink-0">
-              <input
-                ref={fileInputRef}
-                type="file"
-                onChange={handleGroupFileSelect}
-                className="hidden"
-                aria-label="Selecionar arquivo para envio no grupo"
-              />
+            {isDraggingOverChat && (
+              <div className="pointer-events-none absolute inset-x-3 top-16 bottom-3 z-30 rounded-2xl border-2 border-dashed border-primary bg-background/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center shadow-lg">
+                <IconPhoto className="h-9 w-9 text-primary mb-2" />
+                <p className="text-sm font-semibold text-foreground">
+                  Solte o(s) arquivo(s) aqui para pré-visualizar no grupo
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Imagens, vídeos, áudios e documentos até 25 MB
+                </p>
+              </div>
+            )}
 
-              {pendingAttachment && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {renderDocumentIcon(
-                      pendingAttachment.name.split(".").pop() || "DOC",
-                      false
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-semibold text-foreground truncate">
-                        {pendingAttachment.name}
+            <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div
+                ref={messagesContainerRef}
+                className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
+              >
+                <GroupMessageTimeline
+                  loadingMessages={loadingMessages}
+                  totalCount={messages.length}
+                  hiddenCount={hiddenMessagesCount}
+                  visibleMessages={visibleMessages}
+                  highlightedMsgId={highlightedMsgId}
+                  mediaIndexByMessageId={mediaIndexByMessageId}
+                  onLoadOlderMessages={handleLoadOlderMessages}
+                  onOpenLightbox={setLightboxIndex}
+                  onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                />
+                <div ref={messagesEndRef} />
+              </div>
+
+              {queuedAttachments.length === 0 && (
+                <div className="p-3 border-t border-border bg-card/60 space-y-2 shrink-0">
+                  {composerError && (
+                    <div
+                      role="alert"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                    >
+                      <div className="flex items-center gap-2">
+                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>{composerError}</span>
                       </div>
-                      <div className="text-[10px] text-muted-foreground font-mono">
-                        {pendingAttachment.mediaType.toUpperCase()} ·{" "}
-                        {formatFileSize(pendingAttachment.sizeBytes)}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setComposerError(null)}
+                        aria-label="Fechar alerta de erro"
+                        className="text-destructive hover:opacity-80"
+                      >
+                        <IconX size={14} />
+                      </button>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPendingAttachment(null)}
-                    title="Remover anexo"
-                    aria-label="Remover anexo"
-                    className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                  >
-                    <IconX size={14} />
-                  </button>
+                  )}
+
+                  <ChatMessageComposer
+                    entityKey={activeGroup.id}
+                    sending={sending}
+                    placeholder="Digite uma mensagem no grupo (Enter envia · Shift+Enter quebra linha)..."
+                    onSend={handleSendGroupMessage}
+                    onOpenLocalFilePicker={handleOpenLocalFilePicker}
+                    onOpenStoragePicker={handleOpenStoragePicker}
+                    onPasteFiles={handlePasteComposerFiles}
+                    senderName={senderName}
+                    onSenderNameChange={setSenderName}
+                    extraControls={groupTeamSwitch}
+                  />
                 </div>
               )}
 
-              <ChatMessageComposer
-                entityKey={activeGroup.id}
-                sending={sending}
-                hasPendingAttachment={Boolean(pendingAttachment)}
-                placeholder={
-                  pendingAttachment
-                    ? "Adicione uma legenda opcional para o anexo..."
-                    : "Digite uma mensagem no grupo (Enter envia · Shift+Enter quebra linha)..."
-                }
-                onSend={handleSendGroupMessage}
-                onOpenLocalFilePicker={handleOpenLocalFilePicker}
-                onOpenStoragePicker={handleOpenStoragePicker}
-                senderName={senderName}
-                onSenderNameChange={setSenderName}
-                extraControls={groupTeamSwitch}
-              />
+              {queuedAttachments.length > 0 && (
+                <div className="absolute inset-0 z-20 flex flex-col bg-background">
+                  {composerError && (
+                    <div
+                      role="alert"
+                      className="mx-4 mt-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive shrink-0"
+                    >
+                      <div className="flex items-center gap-2">
+                        <IconAlertTriangle className="h-4 w-4 shrink-0" />
+                        <span>{composerError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setComposerError(null)}
+                        aria-label="Fechar alerta de erro"
+                        className="text-destructive hover:opacity-80"
+                      >
+                        <IconX size={14} />
+                      </button>
+                    </div>
+                  )}
+
+                  <ChatAttachmentPreviewStage
+                    items={queuedAttachments}
+                    activeIndex={activeAttachmentIdx}
+                    sending={sending}
+                    onSelectIndex={setActiveAttachmentIdx}
+                    onUpdateCaption={handleUpdateAttachmentCaption}
+                    onRemoveItem={handleRemoveQueuedAttachment}
+                    onCancelAll={handleCancelAllAttachments}
+                    onAddLocalFiles={handleOpenLocalFilePicker}
+                    onAddStorageFile={handleOpenStoragePicker}
+                    onPasteMoreFiles={handlePasteStageFiles}
+                    onSendAll={handleSendQueuedGroupAttachments}
+                    senderName={senderName}
+                    onSenderNameChange={setSenderName}
+                    extraControls={groupTeamSwitch}
+                  />
+                </div>
+              )}
             </div>
 
             <ChatGalleryModal
@@ -1557,21 +1747,14 @@ export const ConversaGroupsView: React.FC = () => {
         workspaceId={activeWorkspace.id}
         onClose={() => setPickerOpen(false)}
         onSelectFile={(f) => {
-          const ct = (f.content_type || "").toLowerCase();
-          const mediaType: PendingGroupAttachment["mediaType"] = ct.startsWith("image/")
-            ? "image"
-            : ct.startsWith("video/")
-              ? "video"
-              : ct.startsWith("audio/")
-                ? "audio"
-                : "document";
-          setPendingAttachment({
-            name: f.filename,
-            mediaType,
-            storedFileId: f.id,
-            storedFileCode: f.code,
-            sizeBytes: f.file_size_bytes,
-          });
+          const currentLen = queuedAttachmentsRef.current.length;
+          const initialCaption =
+            currentLen === 0 && selectedGroupId
+              ? consumeComposerDraft(selectedGroupId)
+              : "";
+          const att = storedFileToAttachment(f, initialCaption);
+          setQueuedAttachments((prev) => [...prev, att]);
+          setActiveAttachmentIdx(currentLen);
         }}
       />
 

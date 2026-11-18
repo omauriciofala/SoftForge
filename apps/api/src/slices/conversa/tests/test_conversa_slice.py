@@ -996,6 +996,176 @@ async def test_conversa_contact_person_link_and_bidirectional_profile_name_sync(
     )
     assert role_contacts_empty.json() == []
 
+    # 8. Envio de imagem sem legenda não injeta o nome do arquivo como body visível (#143)
+    tiny_png_b64 = (
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    img_no_caption = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        headers=headers,
+        json={
+            "message_type": "image",
+            "body": "",
+            "media_data": tiny_png_b64,
+            "media_filename": "foto_sem_legenda.png",
+            "media_mime_type": "image/png",
+        },
+    )
+    assert img_no_caption.status_code == 201
+    assert img_no_caption.json()["body"] == "[image]"
+
+    doc_no_caption = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        headers=headers,
+        json={
+            "message_type": "document",
+            "body": "",
+            "media_data": "data:application/pdf;base64,JVBERi0xLjQK",
+            "media_filename": "proposta_comercial.pdf",
+            "media_mime_type": "application/pdf",
+        },
+    )
+    assert doc_no_caption.status_code == 201
+    assert doc_no_caption.json()["body"] == "proposta_comercial.pdf"
 
 
+@pytest.mark.asyncio
+async def test_conversa_thread_reference_code_and_by_ref_audit_lookup(
+    client: AsyncClient,
+) -> None:
+    """
+    Valida a Tarefa #144 + higiene de legenda em grupos (#143):
+    1. Toda conversa (inbound ou manual) recebe `code` único por workspace no padrão `CNV-XXXX`.
+    2. `GET /conversa/threads/by-ref/{code_or_id}` resolve `CNV-XXXX`, sufixo curto `XXXX` (case-insensitive)
+       e `UUID`, expondo `contact_person_code` quando vinculado a uma Pessoa.
+    3. Isolamento multi-tenant impede leitura do código `CNV-XXXX` em outro workspace (`404`).
+    4. Envio de imagem sem legenda em grupo (`/conversa/groups/{id}/messages`) persiste `[image]` sem vazar nome do arquivo.
+    """
+    import re
+
+    ws_a, headers_a = await _setup_workspace(client, "cnvref-a")
+    ws_b, headers_b = await _setup_workspace(client, "cnvref-b")
+
+    # 1. Criar Pessoa e Contato + Conversa no Workspace A
+    p_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/pessoas/items",
+        headers=headers_a,
+        json={
+            "name": "CONSTRUTORA HORIZONTE S.A.",
+            "person_type": "PJ",
+            "doc_num": "22.333.444/0001-55",
+            "is_customer": True,
+        },
+    )
+    assert p_resp.status_code == 200
+    person_id = p_resp.json()["id"]
+    person_code = p_resp.json()["code"]
+
+    in_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/inbound",
+        headers=headers_a,
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5599977776666@s.whatsapp.net",
+            "phone": "5599977776666",
+            "profile_name": "Eng. Roberto Horizonte",
+            "body": "Precisamos de acompanhamento auditável desta cotação.",
+            "external_id": "IN_CNV_REF_1",
+        },
+    )
+    assert in_resp.status_code == 201
+    thread_id = in_resp.json()["thread_id"]
+
+    threads_resp = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads",
+        headers=headers_a,
+    )
+    assert threads_resp.status_code == 200
+    thread_item = threads_resp.json()[0]
+    thread_code = thread_item["code"]
+    contact_id = thread_item["contact_id"]
+    assert re.match(r"^CNV-[0-9A-F]{4,}$", thread_code)
+
+    # Vincular Contato -> Pessoa para validar `contact_person_code` na página isolada
+    link_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_a}/conversa/contacts/{contact_id}",
+        headers=headers_a,
+        json={"person_id": person_id},
+    )
+    assert link_resp.status_code == 200
+
+    # 2. Resolução por código completo (`CNV-XXXX`), por sufixo curto minúsculo (`xxxx`) e por `UUID`
+    by_code = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads/by-ref/{thread_code}",
+        headers=headers_a,
+    )
+    assert by_code.status_code == 200
+    audit_data = by_code.json()
+    assert audit_data["id"] == thread_id
+    assert audit_data["code"] == thread_code
+    assert audit_data["contact_person_id"] == person_id
+    assert audit_data["contact_person_name"] == "CONSTRUTORA HORIZONTE S.A."
+    assert audit_data["contact_person_code"] == person_code
+    assert audit_data["messages_count"] == 1
+
+    bare_hex = thread_code.replace("CNV-", "").lower()
+    by_bare = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads/by-ref/{bare_hex}",
+        headers=headers_a,
+    )
+    assert by_bare.status_code == 200
+    assert by_bare.json()["id"] == thread_id
+
+    by_uuid = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads/by-ref/{thread_id}",
+        headers=headers_a,
+    )
+    assert by_uuid.status_code == 200
+    assert by_uuid.json()["code"] == thread_code
+
+    # 3. Código inexistente e isolamento entre Workspaces retornam 404
+    not_found = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads/by-ref/CNV-ZZZZ",
+        headers=headers_a,
+    )
+    assert not_found.status_code == 404
+
+    cross_tenant = await client.get(
+        f"/api/v1/workspaces/{ws_b}/conversa/threads/by-ref/{thread_code}",
+        headers=headers_b,
+    )
+    assert cross_tenant.status_code == 404
+
+    # 4. Grupo: envio de imagem sem legenda grava `[image]` sem imprimir o filename como legenda (#143)
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/groups",
+        headers=headers_a,
+        json={
+            "group_jid": "120363999888@g.us",
+            "instance_name": "principal",
+            "subject": "Obra Horizonte",
+            "participant_count": 8,
+            "is_monitored": True,
+        },
+    )
+    assert grp_resp.status_code == 201
+    grp_id = grp_resp.json()["id"]
+
+    tiny_png_b64 = (
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    grp_img = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/groups/{grp_id}/messages",
+        headers=headers_a,
+        json={
+            "sender_name": "Operador",
+            "direction": "outbound",
+            "message_type": "image",
+            "body": "",
+            "media_data": tiny_png_b64,
+            "media_filename": "print_obra.png",
+        },
+    )
+    assert grp_img.status_code == 201
+    assert grp_img.json()["body"] == "[image]"
 

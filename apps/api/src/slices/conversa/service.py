@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -110,15 +110,56 @@ def is_thread_window_open(thread: ConversaThread, now: datetime | None = None) -
     return (ref_now - last_in) <= timedelta(hours=24)
 
 
+def format_thread_code(thread: ConversaThread) -> str:
+    """Retorna o código curto de referência da conversa no formato CNV-XXXX."""
+    if getattr(thread, "code", None) and str(thread.code).strip():
+        return str(thread.code).strip().upper()
+    return f"CNV-{thread.id.hex[:4].upper()}"
+
+
+async def generate_unique_thread_code(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID | None = None,
+) -> str:
+    """Gera código curto único por Workspace no formato CNV-XXXX (4 caracteres hexadecimais)."""
+    alphabet = "0123456789ABCDEF"
+    candidates: list[str] = []
+    if thread_id:
+        hex_id = thread_id.hex.upper()
+        for offset in (0, 4, 8, 12, 16, 20):
+            candidates.append(f"CNV-{hex_id[offset : offset + 4]}")
+    for _ in range(16):
+        suffix = "".join(secrets.choice(alphabet) for _ in range(4))
+        candidates.append(f"CNV-{suffix}")
+
+    taken = set(
+        (
+            await session.scalars(
+                select(ConversaThread.code).where(
+                    ConversaThread.workspace_id == workspace_id,
+                    ConversaThread.code.in_(candidates),
+                )
+            )
+        ).all()
+    )
+    for cand in candidates:
+        if cand not in taken:
+            return cand
+    return f"CNV-{''.join(secrets.choice(alphabet) for _ in range(6))}"
+
+
 def serialize_thread(thread: ConversaThread, messages_count: int = 0) -> ConversaThreadResponse:
     contact = thread.contact
     return ConversaThreadResponse(
         id=thread.id,
+        code=format_thread_code(thread),
         workspace_id=thread.workspace_id,
         contact_id=thread.contact_id,
         contact_name=contact.name if contact else "Contato",
         contact_person_id=contact.person_id if contact else None,
         contact_person_name=contact.person_name if contact else None,
+        contact_person_code=contact.person_code if contact else None,
         contact_wa_identity=contact.wa_identity if contact else "",
         contact_phone=contact.phone if contact else None,
         contact_ficha=dict(contact.ficha or {}) if contact else {},
@@ -1094,7 +1135,11 @@ async def create_or_get_thread(
         return serialize_thread(existing, messages_count=counts.get(existing.id, 0))
 
     now = datetime.now(UTC)
+    new_tid = uuid.uuid4()
+    new_code = await generate_unique_thread_code(session, workspace_id, new_tid)
     thread = ConversaThread(
+        id=new_tid,
+        code=new_code,
         workspace_id=workspace_id,
         contact_id=contact.id,
         channel=target_channel,
@@ -1113,6 +1158,59 @@ async def create_or_get_thread(
     await session.refresh(thread)
     thread.contact = contact
     return serialize_thread(thread, messages_count=0)
+
+
+async def get_thread_by_ref(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    code_or_id: str,
+) -> ConversaThreadResponse:
+    """Resolve uma conversa pelo código curto `CNV-XXXX` (ou `XXXX`) ou pelo `UUID` completo."""
+    raw = (code_or_id or "").strip()
+    if not raw:
+        raise NotFoundException(message="Conversa não encontrada.")
+
+    thread: ConversaThread | None = None
+    try:
+        parsed_uuid = uuid.UUID(raw)
+        thread = await session.scalar(
+            select(ConversaThread).where(
+                ConversaThread.workspace_id == workspace_id,
+                ConversaThread.id == parsed_uuid,
+            )
+        )
+    except ValueError:
+        upper = raw.upper()
+        bare = upper[4:] if upper.startswith("CNV-") else upper.lstrip("#")
+        norm_code = f"CNV-{bare}"
+        thread = await session.scalar(
+            select(ConversaThread).where(
+                ConversaThread.workspace_id == workspace_id,
+                ConversaThread.code == norm_code,
+            )
+        )
+        if thread is None and re.fullmatch(r"[0-9A-F]{4}", bare):
+            prefix = bare.lower()
+            thread = await session.scalar(
+                select(ConversaThread)
+                .where(
+                    ConversaThread.workspace_id == workspace_id,
+                    or_(ConversaThread.code.is_(None), ConversaThread.code == ""),
+                    cast(ConversaThread.id, String).ilike(f"{prefix}%"),
+                )
+                .limit(1)
+            )
+
+    if thread is None:
+        safe_ref = raw[:40]
+        raise NotFoundException(
+            message=f"Conversa '{safe_ref}' não encontrada neste Workspace."
+        )
+
+    if thread.contact is not None:
+        await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
+    counts = await _count_messages_by_threads(session, workspace_id, [thread.id])
+    return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
 
 
 async def update_thread(
@@ -1426,7 +1524,10 @@ async def send_thread_message(
                 resolved_media_url = gw_media_url
             msg_status = gw_status
 
-    effective_body = clean_body or clean_filename or f"[{req.message_type}]"
+    if req.message_type == "document":
+        effective_body = clean_body or clean_filename or "[document]"
+    else:
+        effective_body = clean_body or f"[{req.message_type}]"
     inferred_mime = req.media_mime_type or (stored_file_obj.content_type if stored_file_obj else None)
     if not inferred_mime and (clean_filename or resolved_media_url):
         inferred_mime = mimetypes.guess_type(clean_filename or resolved_media_url or "")[0]
@@ -1514,7 +1615,11 @@ async def ingest_inbound_message(
 
     now = datetime.now(UTC)
     if not thread:
+        new_tid = uuid.uuid4()
+        new_code = await generate_unique_thread_code(session, workspace_id, new_tid)
         thread = ConversaThread(
+            id=new_tid,
+            code=new_code,
             workspace_id=workspace_id,
             contact_id=contact.id,
             channel=req.channel,
@@ -1816,7 +1921,10 @@ async def create_group_message(
         if gw_media_url and not resolved_media_url:
             resolved_media_url = gw_media_url
 
-    effective_body = clean_body or clean_filename or f"[{req.message_type}]"
+    if req.message_type == "document":
+        effective_body = clean_body or clean_filename or "[document]"
+    else:
+        effective_body = clean_body or f"[{req.message_type}]"
 
     now = datetime.now(UTC)
     msg = ConversaWhatsAppGroupMessage(

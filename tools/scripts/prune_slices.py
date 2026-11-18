@@ -94,6 +94,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "whatsapp": (
         "whatsapp",
         "conversa_inbox",
+        "conversa_conversas",
         "conversa_groups",
         "conversa_social",
         "conversa_contacts",
@@ -156,6 +157,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0042_conversa_thread_session_timestamps": "whatsapp",
     "0043_whatsapp_engine_objectives_and_pending_media": "whatsapp",
     "0045_add_conversa_contact_person_link": "whatsapp",
+    "0046_add_conversa_thread_code": "whatsapp",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

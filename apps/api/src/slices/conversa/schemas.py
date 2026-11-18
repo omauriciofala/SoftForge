@@ -197,11 +197,13 @@ class ConversaThreadResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    code: str = ""
     workspace_id: uuid.UUID
     contact_id: uuid.UUID
     contact_name: str
     contact_person_id: uuid.UUID | None = None
     contact_person_name: str | None = None
+    contact_person_code: int | None = None
     contact_wa_identity: str
     contact_phone: str | None = None
     contact_ficha: dict[str, Any] = Field(default_factory=dict)
