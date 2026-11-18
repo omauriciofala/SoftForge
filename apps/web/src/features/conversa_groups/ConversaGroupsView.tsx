@@ -31,6 +31,7 @@ import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
+  type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
@@ -91,6 +92,8 @@ interface ConversaGroupMessageItem {
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
+  external_id?: string | null;
+  metadata_json?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -185,7 +188,7 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}`
+        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
     )
     .join(",");
   return `${items.length}|${first.id}|${last.id}|${tail}`;
@@ -1169,6 +1172,26 @@ export const ConversaGroupsView: React.FC = () => {
     [isFromMe]
   );
 
+  const handleSaveGroupMediaDetails = useCallback(
+    async (
+      item: GalleryMediaItem,
+      payload: { caption: string; metadata_json: Record<string, unknown> }
+    ) => {
+      if (!activeWorkspace || !selectedGroupIdRef.current) return;
+      const groupId = selectedGroupIdRef.current;
+      const res = await AXIOS_INSTANCE.patch<ConversaGroupMessageItem>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${groupId}/messages/${item.messageId}`,
+        payload
+      );
+      setMessages((prev) => {
+        const next = prev.map((m) => (m.id === item.messageId ? res.data : m));
+        messagesSigRef.current = buildGroupMessagesSignature(next);
+        return next;
+      });
+    },
+    [activeWorkspace]
+  );
+
   if (!activeWorkspace) {
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
@@ -1637,6 +1660,11 @@ export const ConversaGroupsView: React.FC = () => {
                 onClose={() => setLightboxIndex(null)}
                 onChangeIndex={setLightboxIndex}
                 onJumpToMessage={handleJumpToMessage}
+                onSaveMediaDetails={handleSaveGroupMediaDetails}
+                onOpenStoredFileStudio={(fileCodeOrId) => {
+                  setLightboxIndex(null);
+                  void handleOpenStoredFileStudio(fileCodeOrId);
+                }}
                 onOpenGalleryGrid={() => {
                   setLightboxIndex(null);
                   setIsGalleryOpen(true);

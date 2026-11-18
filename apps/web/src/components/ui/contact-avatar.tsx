@@ -48,9 +48,12 @@ export function pickAvatarTarget(
   seed?: string | null
 ): string | null {
   for (const raw of [avatarTarget, seed]) {
-    const trimmed = (raw ?? "").trim();
+    let trimmed = (raw ?? "").trim();
     if (!trimmed) continue;
     if (trimmed.startsWith("manual_") || trimmed.startsWith("bsuid:")) continue;
+    if (trimmed.includes("@")) {
+      trimmed = trimmed.replace(/:\d+@/i, "@");
+    }
 
     if (
       trimmed.endsWith("@g.us") ||
@@ -75,6 +78,7 @@ export function pickAvatarTarget(
 
 export interface ContactAvatarProps {
   workspaceId?: string | null;
+  instanceId?: string | null;
   name: string;
   seed: string;
   avatarTarget?: string | null;
@@ -93,6 +97,7 @@ export interface ContactAvatarProps {
 
 export const ContactAvatar: React.FC<ContactAvatarProps> = ({
   workspaceId,
+  instanceId,
   name,
   seed,
   avatarTarget,
@@ -113,12 +118,13 @@ export const ContactAvatar: React.FC<ContactAvatarProps> = ({
   } as const;
 
   const resolvedTarget = pickAvatarTarget(avatarTarget, seed);
+  const instParam = instanceId ? `&instance_id=${encodeURIComponent(instanceId)}` : "";
   const basePreviewSrc =
     avatarUrl?.trim() ||
     (workspaceId && resolvedTarget
       ? `/api/v1/whatsapp/avatars/${workspaceId}?target=${encodeURIComponent(
           resolvedTarget
-        )}`
+        )}${instParam}`
       : null);
 
   const primarySrc =

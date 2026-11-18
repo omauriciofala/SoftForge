@@ -1,6 +1,8 @@
+import asyncio
 import hashlib
 import hmac
 import mimetypes
+import re
 import secrets
 import urllib.parse
 import uuid
@@ -8,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,6 +26,7 @@ from src.slices.whatsapp.schemas import (
     WhatsAppConversationResponse,
     WhatsAppInstanceCreate,
     WhatsAppInstanceResponse,
+    WhatsAppInstanceSettings,
     WhatsAppInstanceUpdate,
     WhatsAppMediaSendRequest,
     WhatsAppMessageResponse,
@@ -39,6 +42,217 @@ from src.slices.whatsapp.webhook_fanout import (
     generate_instance_api_key,
 )
 
+_BACKGROUND_AUTO_READ_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def get_instance_settings(instance: WhatsAppInstance | None) -> WhatsAppInstanceSettings:
+    """Resolve `WhatsAppInstanceSettings` validadas com fallback seguro para registros legados."""
+    if instance is None or not isinstance(getattr(instance, "settings_json", None), dict):
+        return WhatsAppInstanceSettings()
+    try:
+        return WhatsAppInstanceSettings.model_validate(instance.settings_json or {})
+    except Exception:
+        return WhatsAppInstanceSettings()
+
+
+async def push_instance_config_to_gateway(instance: WhatsAppInstance) -> bool:
+    """Empurra configurações em tempo real (presença, chamadas, status e grupos) ao gateway Go."""
+    cfg = get_instance_settings(instance)
+    payload = {
+        "always_online": cfg.always_online,
+        "reject_calls": cfg.reject_calls,
+        "reject_calls_message": cfg.reject_calls_message,
+        "auto_view_status": cfg.auto_view_status,
+        "ignore_groups": cfg.ignore_groups,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            resp = await client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/config",
+                json=payload,
+            )
+            return resp.status_code == 200
+    except Exception as exc:
+        logger.debug(f"[WhatsApp] Aviso ao sincronizar config no gateway para {instance.id}: {exc}")
+        return False
+
+
+def _strip_whatsapp_target_prefixes(raw_target: str) -> str:
+    cleaned = str(raw_target or "").strip()
+    while ":" in cleaned and "@" in cleaned:
+        # Remove sufixo de device apenas se não for prefixo wa:
+        head, _ = cleaned.split(":", 1)
+        if head and head[0].isalpha() and "@" not in head:
+            cleaned = cleaned.split(":", 1)[1].strip()
+        else:
+            break
+    while ":" in cleaned and not cleaned.split(":", 1)[0].isdigit():
+        head, tail = cleaned.split(":", 1)
+        if head and head[0].isalpha() and "@" not in head:
+            cleaned = tail.strip()
+        else:
+            break
+    if "@" in cleaned:
+        cleaned = re.sub(r":\d+@", "@", cleaned)
+    return cleaned
+
+
+async def sync_contact_read_to_whatsapp_gateway(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_targets: list[str],
+    preferred_instance_id: uuid.UUID | None = None,
+) -> int:
+    """Marca mensagens inbound como lidas no banco WhatsApp e envia MarkRead + MarkChatAsRead ao gateway."""
+    candidates: set[str] = set()
+    preferred_targets: list[str] = []
+    for raw_t in contact_targets:
+        clean = _strip_whatsapp_target_prefixes(raw_t)
+        if not clean:
+            continue
+        _, norm_key, _ = normalize_whatsapp_target(clean)
+        if norm_key:
+            candidates.add(norm_key)
+            if norm_key not in preferred_targets:
+                preferred_targets.append(norm_key)
+        candidates.add(clean)
+        digits = "".join(c for c in clean if c.isdigit())
+        if len(digits) >= 8:
+            candidates.add(digits)
+
+    if not candidates or not preferred_targets:
+        return 0
+
+    unread_stmt = select(WhatsAppMessage).where(
+        WhatsAppMessage.workspace_id == workspace_id,
+        WhatsAppMessage.direction == "inbound",
+        WhatsAppMessage.status.notin_(("read", "played", "revoked", "failed")),
+        WhatsAppMessage.from_phone.in_(candidates),
+    )
+    if preferred_instance_id is not None:
+        unread_stmt = unread_stmt.where(WhatsAppMessage.instance_id == preferred_instance_id)
+
+    unread_msgs = list((await session.execute(unread_stmt)).scalars().all())
+    ext_by_instance: dict[uuid.UUID, list[str]] = {}
+    to_by_instance: dict[uuid.UUID, str] = {}
+    unread_ids: list[uuid.UUID] = []
+    for m_row in unread_msgs:
+        unread_ids.append(m_row.id)
+        ext = str(m_row.external_id or "").strip()
+        if ext and not ext.startswith("call:") and not ext.startswith("call_reply:"):
+            ext_by_instance.setdefault(m_row.instance_id, []).append(ext)
+        if m_row.instance_id not in to_by_instance and m_row.from_phone:
+            to_by_instance[m_row.instance_id] = m_row.from_phone
+
+    if unread_ids:
+        await session.execute(
+            update(WhatsAppMessage)
+            .where(WhatsAppMessage.id.in_(unread_ids))
+            .values(status="read")
+            .execution_options(synchronize_session=False)
+        )
+        await session.flush()
+
+    inst_stmt = select(WhatsAppInstance).where(
+        WhatsAppInstance.workspace_id == workspace_id,
+        WhatsAppInstance.is_active.is_(True),
+    )
+    if preferred_instance_id is not None:
+        inst_stmt = inst_stmt.where(WhatsAppInstance.id == preferred_instance_id)
+    instances = list((await session.execute(inst_stmt)).scalars().all())
+
+    dispatched = 0
+    default_to = preferred_targets[0]
+    for inst in instances:
+        cfg = get_instance_settings(inst)
+        if cfg.read_receipt_mode == "never_on_phone":
+            continue
+        inst_ext_ids = ext_by_instance.get(inst.id, [])
+        if inst.status != "connected" and not inst_ext_ids:
+            continue
+        target_to = to_by_instance.get(inst.id) or default_to
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.post(
+                    f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{inst.id}/read",
+                    json={
+                        "to": target_to,
+                        "message_ids": inst_ext_ids[-25:],
+                        "mark_chat_read": True,
+                    },
+                )
+                if resp.status_code < 500:
+                    dispatched += 1
+        except Exception as exc:
+            logger.debug(f"[WhatsApp] Aviso não-bloqueante em /read para {inst.id}: {exc}")
+    return dispatched
+
+
+async def _delayed_auto_mark_read(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    contact_phone: str,
+    delay_seconds: int,
+) -> None:
+    """Aguarda `delay_seconds` após inbound e marca como lida no Inbox + celular."""
+    try:
+        await asyncio.sleep(max(1, int(delay_seconds)))
+        from src.core.database import AsyncSessionLocal
+        from src.slices.conversa.models import ConversaContact, ConversaThread, ConversaThreadMessage
+
+        async with AsyncSessionLocal() as db:
+            inst = await db.get(WhatsAppInstance, instance_id)
+            if inst is None or inst.workspace_id != workspace_id or not inst.is_active:
+                return
+            cfg = get_instance_settings(inst)
+            if cfg.read_receipt_mode != "auto_delay":
+                return
+
+            contact_stmt = select(ConversaContact.id).where(
+                ConversaContact.workspace_id == workspace_id,
+                or_(
+                    ConversaContact.wa_identity == contact_phone,
+                    ConversaContact.phone == contact_phone,
+                ),
+            )
+            contact_ids = list((await db.execute(contact_stmt)).scalars().all())
+            if contact_ids:
+                th_stmt = select(ConversaThread.id).where(
+                    ConversaThread.workspace_id == workspace_id,
+                    ConversaThread.contact_id.in_(contact_ids),
+                    ConversaThread.status == "open",
+                )
+                thread_ids = list((await db.execute(th_stmt)).scalars().all())
+                if thread_ids:
+                    await db.execute(
+                        update(ConversaThread)
+                        .where(ConversaThread.id.in_(thread_ids))
+                        .values(unread_count=0)
+                        .execution_options(synchronize_session=False)
+                    )
+                    await db.execute(
+                        update(ConversaThreadMessage)
+                        .where(
+                            ConversaThreadMessage.thread_id.in_(thread_ids),
+                            ConversaThreadMessage.direction == "inbound",
+                            ConversaThreadMessage.status.notin_(("read", "failed")),
+                        )
+                        .values(status="read")
+                        .execution_options(synchronize_session=False)
+                    )
+
+            await sync_contact_read_to_whatsapp_gateway(
+                db,
+                workspace_id,
+                [contact_phone],
+                preferred_instance_id=instance_id,
+            )
+            await db.commit()
+    except asyncio.CancelledError:
+        return
+    except Exception as exc:
+        logger.warning(f"[WhatsApp] Erro na leitura automática temporizada: {exc}")
+
 
 async def create_instance(
     session: AsyncSession,
@@ -47,6 +261,9 @@ async def create_instance(
 ) -> WhatsAppInstance:
     """Cria uma nova instância do WhatsApp para o workspace com `apikey` dedicada."""
     _, key_prefix, key_hash, key_encrypted = generate_instance_api_key()
+    inst_settings = (
+        req.settings.model_dump() if req.settings is not None else WhatsAppInstanceSettings().model_dump()
+    )
     instance = WhatsAppInstance(
         workspace_id=workspace_id,
         name=req.name,
@@ -59,10 +276,12 @@ async def create_instance(
         enable_conversa=req.enable_conversa,
         enable_external_api=req.enable_external_api,
         enable_agentic=req.enable_agentic,
+        settings_json=inst_settings,
         is_active=True,
     )
     session.add(instance)
     await session.flush()
+    await push_instance_config_to_gateway(instance)
     return instance
 
 
@@ -72,7 +291,7 @@ async def serialize_instance_response(
     include_secret_key: bool = True,
     webhooks_count: int | None = None,
 ) -> WhatsAppInstanceResponse:
-    """Serializa `WhatsAppInstance` populando `api_key` (quando autorizado) e `webhooks_count`."""
+    """Serializa `WhatsAppInstance` populando `api_key`, `settings` e `webhooks_count`."""
     raw_key = await ensure_instance_api_key(session, instance)
     wh_count = webhooks_count
     if wh_count is None:
@@ -81,6 +300,7 @@ async def serialize_instance_response(
     resp = WhatsAppInstanceResponse.model_validate(instance)
     resp.api_key = raw_key if include_secret_key else None
     resp.webhooks_count = wh_count
+    resp.settings = get_instance_settings(instance)
     return resp
 
 
@@ -204,7 +424,7 @@ async def update_instance(
     instance_id: uuid.UUID,
     req: WhatsAppInstanceUpdate,
 ) -> WhatsAppInstance:
-    """Atualiza as propriedades e objetivos da instância."""
+    """Atualiza as propriedades, objetivos e configurações de comportamento da instância."""
     instance = await get_instance(session, workspace_id, instance_id)
     if req.name is not None:
         instance.name = req.name
@@ -216,7 +436,10 @@ async def update_instance(
         instance.enable_external_api = req.enable_external_api
     if req.enable_agentic is not None:
         instance.enable_agentic = req.enable_agentic
+    if req.settings is not None:
+        instance.settings_json = req.settings.model_dump()
     await session.flush()
+    await push_instance_config_to_gateway(instance)
     return instance
 
 
@@ -256,10 +479,20 @@ async def start_session(
     status = "qr_ready"
 
     try:
+        cfg = get_instance_settings(instance)
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions",
-                json={"instance_id": str(instance.id)},
+                json={
+                    "instance_id": str(instance.id),
+                    "config": {
+                        "always_online": cfg.always_online,
+                        "reject_calls": cfg.reject_calls,
+                        "reject_calls_message": cfg.reject_calls_message,
+                        "auto_view_status": cfg.auto_view_status,
+                        "ignore_groups": cfg.ignore_groups,
+                    },
+                },
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -1426,16 +1659,20 @@ async def _bridge_group_to_conversa(
                 m["resolved_media_url"] = existing_gmsg.media_url
                 continue
 
-        if m_url or m_type != "text":
+        if m_url or m.get("media_data") or m_type != "text":
             try:
                 from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
 
+                grp_caption_val = str(m.get("caption") or "").strip() or (
+                    raw_txt if m_type != "text" and raw_txt else None
+                )
                 _, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
                     session=session,
                     workspace_id=workspace_id,
                     instance_id=instance_id,
                     media_type=m_type,
                     raw_media_url=m.get("media_url") or m_url,
+                    media_data_b64=m.get("media_data"),
                     media_filename=m_filename,
                     media_mimetype=m.get("media_mimetype"),
                     context_group="groups",
@@ -1444,7 +1681,7 @@ async def _bridge_group_to_conversa(
                     target_route=f"/crm/grupos?group={group.id}",
                     external_ref=str(ext_id) if ext_id else None,
                     sender_name=sender_name,
-                    caption=raw_txt if m_type != "text" and raw_txt else None,
+                    caption=grp_caption_val,
                     occurred_at=ts,
                     contact_phone=sender_phone,
                 )
@@ -1762,6 +1999,8 @@ async def fetch_gateway_avatar(
     cleaned_target = (target or "").strip()
     if not cleaned_target:
         return None
+    if "@" in cleaned_target:
+        cleaned_target = re.sub(r":\d+@", "@", cleaned_target)
 
     resolved_inst_id = instance_id
     if resolved_inst_id is None:
@@ -1877,6 +2116,7 @@ async def handle_webhook_event(
             instance.jid = data.get("jid")
         instance.qr_code = None
         await session.flush()
+        await push_instance_config_to_gateway(instance)
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
@@ -2025,6 +2265,86 @@ async def handle_webhook_event(
         await fanout_instance_event(session, instance, event_type, data, extra_softforge=extra_sf)
         if msg.raw_media_info:
             await _enqueue_pending_media_rescue_jobs(session, [msg.id])
+
+        if not is_from_me and clean_phone:
+            inst_cfg = get_instance_settings(instance)
+            if inst_cfg.read_receipt_mode == "auto_delay":
+                if inst_cfg.auto_read_delay_seconds <= 0:
+                    msg.status = "read"
+                    session.add(msg)
+                    try:
+                        from src.slices.conversa.models import (
+                            ConversaContact,
+                            ConversaThread,
+                            ConversaThreadMessage,
+                        )
+
+                        c_ids = list(
+                            (
+                                await session.execute(
+                                    select(ConversaContact.id).where(
+                                        ConversaContact.workspace_id == instance.workspace_id,
+                                        or_(
+                                            ConversaContact.wa_identity == clean_phone,
+                                            ConversaContact.phone == clean_phone,
+                                        ),
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        if c_ids:
+                            t_ids = list(
+                                (
+                                    await session.execute(
+                                        select(ConversaThread.id).where(
+                                            ConversaThread.workspace_id == instance.workspace_id,
+                                            ConversaThread.contact_id.in_(c_ids),
+                                            ConversaThread.status == "open",
+                                        )
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            if t_ids:
+                                await session.execute(
+                                    update(ConversaThread)
+                                    .where(ConversaThread.id.in_(t_ids))
+                                    .values(unread_count=0)
+                                    .execution_options(synchronize_session=False)
+                                )
+                                await session.execute(
+                                    update(ConversaThreadMessage)
+                                    .where(
+                                        ConversaThreadMessage.thread_id.in_(t_ids),
+                                        ConversaThreadMessage.direction == "inbound",
+                                    )
+                                    .values(status="read")
+                                    .execution_options(synchronize_session=False)
+                                )
+                    except ImportError:
+                        pass
+                    await sync_contact_read_to_whatsapp_gateway(
+                        session,
+                        instance.workspace_id,
+                        [clean_phone],
+                        preferred_instance_id=instance.id,
+                    )
+                else:
+                    await session.flush()
+                    task = asyncio.create_task(
+                        _delayed_auto_mark_read(
+                            instance.workspace_id,
+                            instance.id,
+                            clean_phone,
+                            inst_cfg.auto_read_delay_seconds,
+                        )
+                    )
+                    _BACKGROUND_AUTO_READ_TASKS.add(task)
+                    task.add_done_callback(_BACKGROUND_AUTO_READ_TASKS.discard)
+
         return {
             "status": "processed",
             "event": event_type,
@@ -2033,6 +2353,8 @@ async def handle_webhook_event(
         }
 
     elif event_type == "whatsapp.group_message.received":
+        if get_instance_settings(instance).ignore_groups:
+            return {"status": "ignored", "reason": "ignore_groups"}
         group_jid = str(data.get("group_jid") or "").strip()
         group_name = str(data.get("group_name") or group_jid).strip()
         participant_count = int(data.get("participant_count") or 0)
@@ -2040,12 +2362,20 @@ async def handle_webhook_event(
         is_from_me = bool(data.get("is_from_me", False))
         ext_msg_id = str(data.get("message_id") or "").strip() or None
         raw_grp_media_dict = _extract_valid_raw_media_info(data.get("raw_media_info"))
+        grp_media_type = str(data.get("media_type") or "text").strip().lower() or "text"
+        grp_content_raw = str(data.get("content") or "").strip()
+        grp_caption_raw = str(data.get("caption") or "").strip()
+        grp_caption = grp_caption_raw or (
+            grp_content_raw if grp_media_type != "text" and grp_content_raw else None
+        )
 
         msg_item = {
             "message_id": ext_msg_id,
-            "content": data.get("content"),
-            "media_type": data.get("media_type") or "text",
+            "content": grp_content_raw or grp_caption_raw or "",
+            "caption": grp_caption,
+            "media_type": grp_media_type,
             "media_url": media_url,
+            "media_data": data.get("media_data"),
             "media_filename": data.get("media_filename"),
             "media_mimetype": data.get("media_mimetype"),
             "is_from_me": is_from_me,
@@ -2068,11 +2398,10 @@ async def handle_webhook_event(
             )
 
         resolved_grp_url = str(msg_item.get("resolved_media_url") or "").strip() or media_url
-        grp_media_type = str(data.get("media_type") or "text").strip().lower() or "text"
         if (
             grp_media_type != "text"
-            and resolved_grp_url
-            and not resolved_grp_url.startswith("/api/v1/storage/files/")
+            and (resolved_grp_url or data.get("media_data"))
+            and not (resolved_grp_url or "").startswith("/api/v1/storage/files/")
         ):
             try:
                 from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
@@ -2083,6 +2412,7 @@ async def handle_webhook_event(
                     instance_id=instance.id,
                     media_type=grp_media_type,
                     raw_media_url=data.get("media_url") or resolved_grp_url,
+                    media_data_b64=data.get("media_data"),
                     media_filename=data.get("media_filename"),
                     media_mimetype=data.get("media_mimetype"),
                     context_group="groups",
@@ -2091,6 +2421,7 @@ async def handle_webhook_event(
                     target_route="/crm/wpp/whatsapp",
                     external_ref=ext_msg_id,
                     sender_name=str(data.get("sender_name") or "Participante"),
+                    caption=grp_caption,
                     occurred_at=_parse_iso_timestamp(data.get("timestamp")),
                     contact_phone=str(data.get("sender_phone") or "").strip() or None,
                 )
@@ -2113,7 +2444,8 @@ async def handle_webhook_event(
                 direction="outbound" if is_from_me else "inbound",
                 to_phone=group_jid[:80],
                 from_phone=str(data.get("sender_phone") or data.get("sender_jid") or "group")[:80],
-                content=str(data.get("content") or ""),
+                content=grp_content_raw or (grp_caption or ""),
+                caption=grp_caption,
                 media_type=grp_media_type,
                 media_url=resolved_grp_url,
                 media_filename=data.get("media_filename"),
@@ -2155,6 +2487,9 @@ async def handle_webhook_event(
     elif event_type == "whatsapp.message.receipt":
         raw_ids = [str(mid).strip() for mid in (data.get("message_ids") or []) if str(mid).strip()]
         next_status = str(data.get("status") or "delivered").strip().lower()
+        receipt_type = str(data.get("receipt_type") or "").strip().lower()
+        inst_cfg = get_instance_settings(instance)
+        is_read_self = receipt_type == "read-self"
         if raw_ids:
             m_stmt = select(WhatsAppMessage).where(
                 WhatsAppMessage.workspace_id == instance.workspace_id,
@@ -2166,8 +2501,13 @@ async def handle_webhook_event(
                     m_row.status = next_status
                     session.add(m_row)
             try:
-                from src.slices.conversa.models import ConversaThreadMessage
+                from src.slices.conversa.models import (
+                    ConversaContact,
+                    ConversaThread,
+                    ConversaThreadMessage,
+                )
 
+                touched_inbound_threads: set[uuid.UUID] = set()
                 ct_stmt = select(ConversaThreadMessage).where(
                     ConversaThreadMessage.workspace_id == instance.workspace_id,
                     ConversaThreadMessage.external_id.in_(raw_ids),
@@ -2175,12 +2515,146 @@ async def handle_webhook_event(
                 for ct_row in (await session.execute(ct_stmt)).scalars().all():
                     ct_row.status = "read" if next_status in ("read", "played") else "delivered"
                     session.add(ct_row)
+                    if ct_row.direction == "inbound" and next_status in ("read", "played"):
+                        touched_inbound_threads.add(ct_row.thread_id)
+                await session.flush()
+
+                if inst_cfg.sync_phone_read and (is_read_self or next_status in ("read", "played")):
+                    if touched_inbound_threads:
+                        for tid in touched_inbound_threads:
+                            if is_read_self:
+                                await session.execute(
+                                    update(ConversaThreadMessage)
+                                    .where(
+                                        ConversaThreadMessage.thread_id == tid,
+                                        ConversaThreadMessage.direction == "inbound",
+                                        ConversaThreadMessage.status.notin_(("read", "failed")),
+                                    )
+                                    .values(status="read")
+                                    .execution_options(synchronize_session=False)
+                                )
+                            rem_unread = int(
+                                (
+                                    await session.execute(
+                                        select(func.count(ConversaThreadMessage.id)).where(
+                                            ConversaThreadMessage.thread_id == tid,
+                                            ConversaThreadMessage.direction == "inbound",
+                                            ConversaThreadMessage.status.notin_(("read", "played", "failed")),
+                                        )
+                                    )
+                                ).scalar_one()
+                            )
+                            await session.execute(
+                                update(ConversaThread)
+                                .where(ConversaThread.id == tid)
+                                .values(unread_count=rem_unread)
+                                .execution_options(synchronize_session=False)
+                            )
+                    elif is_read_self:
+                        peer_raw = str(data.get("phone") or data.get("chat_jid") or "").strip()
+                        _, peer_clean, _ = normalize_whatsapp_target(peer_raw)
+                        if peer_clean:
+                            c_ids = list(
+                                (
+                                    await session.execute(
+                                        select(ConversaContact.id).where(
+                                            ConversaContact.workspace_id == instance.workspace_id,
+                                            or_(
+                                                ConversaContact.wa_identity == peer_clean,
+                                                ConversaContact.phone == peer_clean,
+                                            ),
+                                        )
+                                    )
+                                )
+                                .scalars()
+                                .all()
+                            )
+                            if c_ids:
+                                open_tids = list(
+                                    (
+                                        await session.execute(
+                                            select(ConversaThread.id).where(
+                                                ConversaThread.workspace_id == instance.workspace_id,
+                                                ConversaThread.contact_id.in_(c_ids),
+                                            )
+                                        )
+                                    )
+                                    .scalars()
+                                    .all()
+                                )
+                                if open_tids:
+                                    await session.execute(
+                                        update(ConversaThread)
+                                        .where(ConversaThread.id.in_(open_tids))
+                                        .values(unread_count=0)
+                                        .execution_options(synchronize_session=False)
+                                    )
+                                    await session.execute(
+                                        update(ConversaThreadMessage)
+                                        .where(
+                                            ConversaThreadMessage.thread_id.in_(open_tids),
+                                            ConversaThreadMessage.direction == "inbound",
+                                        )
+                                        .values(status="read")
+                                        .execution_options(synchronize_session=False)
+                                    )
             except ImportError:
                 pass
             await session.flush()
 
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type, "updated_ids": len(raw_ids)}
+
+    elif event_type == "whatsapp.call.received":
+        from_raw = str(data.get("from_phone") or data.get("from_jid") or "").strip()
+        _, from_clean, _ = normalize_whatsapp_target(from_raw)
+        rejected = bool(data.get("rejected"))
+        media_kind = "vídeo" if str(data.get("media") or "").lower() == "video" else "voz"
+        auto_reply = str(data.get("auto_reply_message") or "").strip()
+        is_grp = bool(data.get("is_group"))
+        call_ts = _parse_iso_timestamp(data.get("timestamp"))
+        call_ext_id = str(data.get("call_id") or "").strip() or None
+
+        if getattr(instance, "enable_conversa", True) and from_clean and not is_grp:
+            summary_txt = (
+                f"📞 Chamada de {media_kind} recusada automaticamente"
+                if rejected
+                else f"📞 Tentativa de chamada de {media_kind} recebida"
+            )
+            await _bridge_direct_message_to_conversa(
+                session=session,
+                workspace_id=instance.workspace_id,
+                phone=from_clean,
+                contact_name=None,
+                content=summary_txt,
+                media_type="text",
+                media_url=None,
+                is_from_me=False,
+                external_id=f"call:{call_ext_id}" if call_ext_id else None,
+                msg_time=call_ts,
+                increment_unread=not rejected,
+                instance_id=instance.id,
+            )
+            await session.flush()
+            if rejected and auto_reply:
+                await _bridge_direct_message_to_conversa(
+                    session=session,
+                    workspace_id=instance.workspace_id,
+                    phone=from_clean,
+                    contact_name=None,
+                    content=auto_reply,
+                    media_type="text",
+                    media_url=None,
+                    is_from_me=True,
+                    external_id=f"call_reply:{call_ext_id}" if call_ext_id else None,
+                    msg_time=call_ts,
+                    increment_unread=False,
+                    instance_id=instance.id,
+                )
+                await session.flush()
+
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.chat.presence":
         await fanout_instance_event(session, instance, event_type, data)

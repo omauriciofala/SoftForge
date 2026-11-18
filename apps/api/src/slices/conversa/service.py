@@ -54,6 +54,7 @@ from src.slices.conversa.schemas import (
     ConversaLeadStageEventResponse,
     ConversaLeadStageMoveRequest,
     ConversaLeadUpdate,
+    ConversaMessageDetailsUpdate,
     ConversaResultsSummaryResponse,
     ConversaSocialInteractionCreate,
     ConversaSocialInteractionResponse,
@@ -1343,6 +1344,7 @@ async def update_thread(
     if not thread:
         raise NotFoundException(message="Conversa não encontrada.")
 
+    should_sync_wa_gateway = False
     if req.status is not None:
         if req.status in ("resolved", "closed"):
             thread.status = "resolved"
@@ -1350,6 +1352,7 @@ async def update_thread(
                 thread.closed_at = datetime.now(UTC)
             thread.unread_count = 0
             await _mark_all_contact_messages_as_read_internal(session, workspace_id, thread)
+            should_sync_wa_gateway = True
         elif req.status == "open":
             thread.status = "open"
             thread.closed_at = None
@@ -1359,6 +1362,33 @@ async def update_thread(
         thread.ai_paused = req.ai_paused
     if req.mark_as_read:
         thread.unread_count = 0
+        await session.execute(
+            update(ConversaThreadMessage)
+            .where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.thread_id == thread.id,
+                ConversaThreadMessage.direction == "inbound",
+                ConversaThreadMessage.status.notin_(("read", "failed")),
+            )
+            .values(status="read")
+            .execution_options(synchronize_session=False)
+        )
+        should_sync_wa_gateway = True
+
+    if should_sync_wa_gateway:
+        contact_obj = thread.contact or await session.get(ConversaContact, thread.contact_id)
+        targets = [
+            str(v).strip()
+            for v in (
+                getattr(contact_obj, "phone", None),
+                getattr(contact_obj, "wa_identity", None),
+            )
+            if v and str(v).strip()
+        ]
+        if targets:
+            from src.slices.whatsapp.service import sync_contact_read_to_whatsapp_gateway
+
+            await sync_contact_read_to_whatsapp_gateway(session, workspace_id, targets)
 
     session.add(thread)
     await session.commit()
@@ -1669,6 +1699,31 @@ async def send_thread_message(
 
     session.add(msg)
     session.add(thread)
+    await session.execute(
+        update(ConversaThreadMessage)
+        .where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id == thread.id,
+            ConversaThreadMessage.direction == "inbound",
+            ConversaThreadMessage.status.notin_(("read", "failed")),
+        )
+        .values(status="read")
+        .execution_options(synchronize_session=False)
+    )
+    reply_contact = thread.contact or await session.get(ConversaContact, thread.contact_id)
+    reply_targets = [
+        str(v).strip()
+        for v in (
+            getattr(reply_contact, "phone", None),
+            getattr(reply_contact, "wa_identity", None),
+        )
+        if v and str(v).strip()
+    ]
+    if reply_targets:
+        from src.slices.whatsapp.service import sync_contact_read_to_whatsapp_gateway
+
+        await sync_contact_read_to_whatsapp_gateway(session, workspace_id, reply_targets)
+
     await session.commit()
     await session.refresh(msg)
     if stored_file_obj is not None:
@@ -1677,6 +1732,10 @@ async def send_thread_message(
         msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
         msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
         msg.media_deleted = False  # type: ignore[attr-defined]
+        raw_meta = stored_file_obj.metadata_json if isinstance(stored_file_obj.metadata_json, dict) else {}
+        msg.metadata_json = {  # type: ignore[attr-defined]
+            k: v for k, v in raw_meta.items() if k not in ("gateway_filenames", "gateway_filename")
+        }
     return msg
 
 
@@ -1807,6 +1866,10 @@ async def ingest_inbound_message(
         msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
         msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
         msg.media_deleted = False  # type: ignore[attr-defined]
+        raw_meta = stored_file_obj.metadata_json if isinstance(stored_file_obj.metadata_json, dict) else {}
+        msg.metadata_json = {  # type: ignore[attr-defined]
+            k: v for k, v in raw_meta.items() if k not in ("gateway_filenames", "gateway_filename")
+        }
     return msg
 
 
@@ -2071,6 +2134,279 @@ async def create_group_message(
         msg.stored_file_id = stored_file_obj.id  # type: ignore[attr-defined]
         msg.stored_file_code = format_file_code(stored_file_obj)  # type: ignore[attr-defined]
         msg.media_deleted = False  # type: ignore[attr-defined]
+        raw_meta = stored_file_obj.metadata_json if isinstance(stored_file_obj.metadata_json, dict) else {}
+        msg.metadata_json = {  # type: ignore[attr-defined]
+            k: v for k, v in raw_meta.items() if k not in ("gateway_filenames", "gateway_filename")
+        }
+    return msg
+
+
+_INTERNAL_STORAGE_META_KEYS = {"gateway_filenames", "gateway_filename"}
+
+
+def _sanitize_custom_metadata_json(raw: dict[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    for k, v in raw.items():
+        key_str = str(k or "").strip()[:100]
+        if not key_str or key_str in _INTERNAL_STORAGE_META_KEYS:
+            continue
+        if isinstance(v, (str, int, float, bool)) or v is None:
+            cleaned[key_str] = v.strip()[:1000] if isinstance(v, str) else v
+        else:
+            cleaned[key_str] = str(v)[:1000]
+    return cleaned
+
+
+async def _sync_media_caption_and_metadata_across_vault(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    media_url: str | None,
+    external_id: str | None,
+    media_type: str,
+    caption: str | None,
+    metadata_json: dict[str, Any] | None,
+) -> None:
+    """
+    Sincroniza internamente (sem chamar webhook nem gateway) a legenda e os atributos
+    extras (`metadata_json`) entre a mensagem do Conversa, `StoredFile`/`StorageFileModuleLink`
+    e `WhatsAppMessage` (para exposição imediata em `/api/wa/data/messages` e `/api/wa/data/media`).
+    """
+    from src.slices.storage.models import StoredFile
+    from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
+    from src.slices.whatsapp.models import WhatsAppMessage
+
+    fid = extract_stored_file_id_from_url(media_url)
+    stored: StoredFile | None = None
+    if fid is not None:
+        cand = await session.get(StoredFile, fid)
+        if cand is not None and cand.workspace_id == workspace_id:
+            stored = cand
+
+    clean_cap = caption.strip() if caption is not None else None
+    ext_candidates: set[str] = set()
+    if external_id and external_id.strip():
+        raw_ext = external_id.strip()
+        ext_candidates.add(raw_ext)
+        if ":" in raw_ext:
+            bare = raw_ext.split(":", 1)[-1].strip()
+            if bare:
+                ext_candidates.add(bare)
+
+    if stored is not None:
+        if clean_cap is not None:
+            stored.description = clean_cap[:500] if clean_cap else None
+            stored.updated_at = datetime.now(UTC)
+            links = list(stored.module_links or [])
+            matched_links = [
+                lk
+                for lk in links
+                if ext_candidates
+                and lk.external_ref
+                and (
+                    lk.external_ref in ext_candidates
+                    or lk.external_ref.split(":", 1)[-1] in ext_candidates
+                )
+            ]
+            if not matched_links:
+                wa_or_conv = [lk for lk in links if lk.module_key in ("whatsapp", "conversa")]
+                if len(wa_or_conv) == 1:
+                    matched_links = wa_or_conv
+            for lk in matched_links:
+                lk.caption = clean_cap[:500] if clean_cap else None
+                session.add(lk)
+
+        if metadata_json is not None:
+            existing_meta = stored.metadata_json if isinstance(stored.metadata_json, dict) else {}
+            preserved_internal = {
+                k: v for k, v in existing_meta.items() if k in _INTERNAL_STORAGE_META_KEYS
+            }
+            next_meta = _sanitize_custom_metadata_json(metadata_json)
+            stored.metadata_json = {**preserved_internal, **next_meta}
+            stored.updated_at = datetime.now(UTC)
+
+        session.add(stored)
+
+    if clean_cap is not None:
+        wa_clauses: list[Any] = []
+        if ext_candidates:
+            wa_clauses.append(WhatsAppMessage.external_id.in_(ext_candidates))
+        if stored is not None:
+            wa_clauses.append(
+                WhatsAppMessage.media_url.like(f"%/storage/files/{stored.id}/download%")
+            )
+        if wa_clauses:
+            wa_rows = (
+                await session.execute(
+                    select(WhatsAppMessage).where(
+                        WhatsAppMessage.workspace_id == workspace_id,
+                        or_(*wa_clauses),
+                    )
+                )
+            ).scalars().all()
+            now_utc = datetime.now(UTC)
+            for w_msg in wa_rows:
+                w_msg.caption = clean_cap or None
+                effective_mt = (w_msg.media_type or media_type or "").strip().lower()
+                if effective_mt in ("image", "video", "audio", "sticker"):
+                    w_msg.content = clean_cap if clean_cap else f"[{effective_mt}]"
+                elif effective_mt == "document":
+                    w_msg.content = clean_cap if clean_cap else (w_msg.media_filename or "[document]")
+                w_msg.updated_at = now_utc
+                session.add(w_msg)
+
+
+async def update_thread_message_details(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    message_id: uuid.UUID,
+    req: ConversaMessageDetailsUpdate,
+) -> ConversaThreadMessage:
+    t_res = await session.execute(
+        select(ConversaThread).where(
+            ConversaThread.workspace_id == workspace_id,
+            ConversaThread.id == thread_id,
+        )
+    )
+    thread = t_res.scalar_one_or_none()
+    if thread is None:
+        raise NotFoundException(message="Conversa não encontrada.")
+
+    m_res = await session.execute(
+        select(ConversaThreadMessage).where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id == thread_id,
+            ConversaThreadMessage.id == message_id,
+        )
+    )
+    msg = m_res.scalar_one_or_none()
+    if msg is None:
+        raise NotFoundException(message="Mensagem não encontrada nesta conversa.")
+
+    if req.caption is not None:
+        clean_cap = req.caption.strip()
+        if msg.message_type in ("image", "video", "audio", "sticker"):
+            msg.body = clean_cap if clean_cap else f"[{msg.message_type}]"
+        else:
+            msg.body = clean_cap
+        session.add(msg)
+
+        last_msg_id = (
+            await session.execute(
+                select(ConversaThreadMessage.id)
+                .where(
+                    ConversaThreadMessage.workspace_id == workspace_id,
+                    ConversaThreadMessage.thread_id == thread_id,
+                )
+                .order_by(ConversaThreadMessage.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last_msg_id == msg.id:
+            thread.last_message_preview = msg.body[:480]
+            session.add(thread)
+
+    await _sync_media_caption_and_metadata_across_vault(
+        session,
+        workspace_id,
+        media_url=msg.media_url,
+        external_id=msg.external_id,
+        media_type=msg.message_type,
+        caption=req.caption,
+        metadata_json=req.metadata_json,
+    )
+
+    await session.commit()
+    await session.refresh(msg)
+    try:
+        from src.slices.whatsapp.media_storage_bridge import enrich_messages_with_storage_state
+
+        storage_map = await enrich_messages_with_storage_state(session, workspace_id, [msg])
+        if msg.id in storage_map:
+            fid, fcode, deleted = storage_map[msg.id]
+            msg.stored_file_id = fid  # type: ignore[attr-defined]
+            msg.stored_file_code = fcode  # type: ignore[attr-defined]
+            msg.media_deleted = deleted  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    return msg
+
+
+async def update_group_message_details(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    message_id: uuid.UUID,
+    req: ConversaMessageDetailsUpdate,
+) -> ConversaWhatsAppGroupMessage:
+    g_res = await session.execute(
+        select(ConversaWhatsAppGroup).where(
+            ConversaWhatsAppGroup.workspace_id == workspace_id,
+            ConversaWhatsAppGroup.id == group_id,
+        )
+    )
+    group = g_res.scalar_one_or_none()
+    if group is None:
+        raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    m_res = await session.execute(
+        select(ConversaWhatsAppGroupMessage).where(
+            ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+            ConversaWhatsAppGroupMessage.group_id == group_id,
+            ConversaWhatsAppGroupMessage.id == message_id,
+        )
+    )
+    msg = m_res.scalar_one_or_none()
+    if msg is None:
+        raise NotFoundException(message="Mensagem não encontrada neste grupo.")
+
+    if req.caption is not None:
+        clean_cap = req.caption.strip()
+        if msg.message_type in ("image", "video", "audio", "sticker"):
+            msg.body = clean_cap if clean_cap else f"[{msg.message_type}]"
+        else:
+            msg.body = clean_cap
+        session.add(msg)
+
+        last_msg_id = (
+            await session.execute(
+                select(ConversaWhatsAppGroupMessage.id)
+                .where(
+                    ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                    ConversaWhatsAppGroupMessage.group_id == group_id,
+                )
+                .order_by(ConversaWhatsAppGroupMessage.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if last_msg_id == msg.id:
+            group.last_message_preview = f"{msg.sender_name}: {msg.body}"[:480]
+            session.add(group)
+
+    await _sync_media_caption_and_metadata_across_vault(
+        session,
+        workspace_id,
+        media_url=msg.media_url,
+        external_id=msg.external_id,
+        media_type=msg.message_type,
+        caption=req.caption,
+        metadata_json=req.metadata_json,
+    )
+
+    await session.commit()
+    await session.refresh(msg)
+    try:
+        from src.slices.whatsapp.media_storage_bridge import enrich_messages_with_storage_state
+
+        storage_map = await enrich_messages_with_storage_state(session, workspace_id, [msg])
+        if msg.id in storage_map:
+            fid, fcode, deleted = storage_map[msg.id]
+            msg.stored_file_id = fid  # type: ignore[attr-defined]
+            msg.stored_file_code = fcode  # type: ignore[attr-defined]
+            msg.media_deleted = deleted  # type: ignore[attr-defined]
+    except Exception:
+        pass
     return msg
 
 

@@ -10,6 +10,7 @@ import {
   IconClock,
   IconCopy,
   IconDownload,
+  IconEdit,
   IconExternalLink,
   IconFileCode,
   IconFileDescription,
@@ -45,6 +46,7 @@ import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
+  type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
@@ -68,6 +70,10 @@ import {
   consumeComposerDraft,
   restoreComposerDraft,
 } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import {
+  ConversaContactEditModal,
+  type ConversaContactItem,
+} from "@/features/conversa_contacts/components/ConversaContactEditModal";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -78,18 +84,6 @@ import { cn } from "@/lib/utils";
 export { FEATURE_META } from "./meta";
 
 const MESSAGE_WINDOW_STEP = 80;
-
-interface ConversaContactItem {
-  id: string;
-  name: string;
-  name_source: string;
-  phone?: string | null;
-  wa_identity: string;
-  channel: string;
-  person_id?: string | null;
-  person_name?: string | null;
-  ficha: Record<string, string>;
-}
 
 interface ConversaThreadItem {
   id: string;
@@ -128,6 +122,8 @@ interface ConversaThreadMessageItem {
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
+  external_id?: string | null;
+  metadata_json?: Record<string, unknown> | null;
   template_name?: string | null;
   status: string;
   created_at: string;
@@ -282,7 +278,7 @@ function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}`
+        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
     )
     .join(",");
   return `${items.length}|${first.id}|${last.id}|${tail}`;
@@ -752,6 +748,7 @@ export const ConversaInboxView: React.FC = () => {
 
   // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
+  const [isEditContactOpen, setIsEditContactOpen] = useState<boolean>(false);
 
   // Message composer + Attachment Preview Stage + Voice Recorder (PTT)
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
@@ -801,7 +798,12 @@ export const ConversaInboxView: React.FC = () => {
     setIsFichaOpen((prev) => !prev);
   }, []);
 
-  // Carrega templates HSM apenas uma vez por workspace (sem repetir a cada 5s)
+  const [inboxReadConfig, setInboxReadConfig] = useState<{
+    mode: string;
+    viewDelaySeconds: number;
+  }>({ mode: "on_view", viewDelaySeconds: 3 });
+
+  // Carrega templates HSM e preferência de leitura das conexões WhatsApp uma vez por workspace
   useEffect(() => {
     if (!activeWorkspace) return;
     let cancelled = false;
@@ -810,6 +812,36 @@ export const ConversaInboxView: React.FC = () => {
     )
       .then((res) => {
         if (!cancelled) setTemplates(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        // ignore
+      });
+    AXIOS_INSTANCE.get<
+      Array<{
+        status?: string;
+        is_active?: boolean;
+        settings?: {
+          read_receipt_mode?: string;
+          view_read_delay_seconds?: number;
+        };
+      }>
+    >(`/api/v1/workspaces/${activeWorkspace.id}/whatsapp/instances`)
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        const preferred =
+          list.find((i) => i.is_active !== false && i.status === "connected") ||
+          list.find((i) => i.is_active !== false) ||
+          list[0];
+        if (preferred?.settings) {
+          setInboxReadConfig({
+            mode: preferred.settings.read_receipt_mode || "on_view",
+            viewDelaySeconds:
+              typeof preferred.settings.view_read_delay_seconds === "number"
+                ? preferred.settings.view_read_delay_seconds
+                : 3,
+          });
+        }
       })
       .catch(() => {
         // ignore
@@ -929,6 +961,47 @@ export const ConversaInboxView: React.FC = () => {
     [threads, selectedThreadId]
   );
   activeContactIdRef.current = activeThread?.contact_id ?? null;
+
+  // Marca conversa como lida no Inbox (e limpa balão verde no celular) após o tempo configurado de visualização
+  useEffect(() => {
+    if (
+      !activeWorkspace ||
+      !activeThread ||
+      activeThread.unread_count <= 0 ||
+      inboxReadConfig.mode === "on_reply_or_close"
+    ) {
+      return;
+    }
+    const targetThreadId = activeThread.id;
+    const workspaceId = activeWorkspace.id;
+    const delayMs = Math.max(0, inboxReadConfig.viewDelaySeconds) * 1000;
+    const timer = window.setTimeout(() => {
+      void AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/conversa/threads/${targetThreadId}`,
+        { mark_as_read: true }
+      )
+        .then(() => {
+          setThreads((prev) => {
+            const next = prev.map((t) =>
+              t.id === targetThreadId ? { ...t, unread_count: 0 } : t
+            );
+            threadsSigRef.current = buildThreadsSignature(next);
+            return next;
+          });
+        })
+        .catch(() => {
+          // non-blocking read sync
+        });
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeWorkspace,
+    activeThread,
+    inboxReadConfig.mode,
+    inboxReadConfig.viewDelaySeconds,
+  ]);
 
   useEffect(() => {
     if (!activeThread?.contact_id) {
@@ -1445,6 +1518,26 @@ export const ConversaInboxView: React.FC = () => {
       console.error("Erro ao alternar pausa da IA:", err);
     }
   };
+
+  const handleSaveMediaDetails = useCallback(
+    async (
+      item: GalleryMediaItem,
+      payload: { caption: string; metadata_json: Record<string, unknown> }
+    ) => {
+      if (!activeWorkspace || !selectedThreadIdRef.current) return;
+      const threadId = selectedThreadIdRef.current;
+      const res = await AXIOS_INSTANCE.patch<ConversaThreadMessageItem>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${threadId}/messages/${item.messageId}`,
+        payload
+      );
+      setMessages((prev) => {
+        const next = prev.map((m) => (m.id === item.messageId ? res.data : m));
+        messagesSigRef.current = buildMessagesSignature(next);
+        return next;
+      });
+    },
+    [activeWorkspace]
+  );
 
   const handleCloseThread = async () => {
     if (!activeWorkspace || !activeThread) return;
@@ -2130,6 +2223,11 @@ export const ConversaInboxView: React.FC = () => {
                 onClose={() => setLightboxIndex(null)}
                 onChangeIndex={setLightboxIndex}
                 onJumpToMessage={handleJumpToMessage}
+                onSaveMediaDetails={handleSaveMediaDetails}
+                onOpenStoredFileStudio={(fileCodeOrId) => {
+                  setLightboxIndex(null);
+                  void handleOpenStoredFileStudio(fileCodeOrId);
+                }}
                 onOpenGalleryGrid={() => {
                   setLightboxIndex(null);
                   setIsGalleryOpen(true);
@@ -2223,6 +2321,18 @@ export const ConversaInboxView: React.FC = () => {
                       {activeContact.name_source}
                     </span>
                   </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="inbox-ficha-edit-contact-btn"
+                    onClick={() => setIsEditContactOpen(true)}
+                    className="mt-3 h-8 text-xs gap-1.5"
+                  >
+                    <IconEdit size={14} />
+                    <span>Editar Contato / Vincular Pessoa</span>
+                  </Button>
                 </div>
 
                 {/* Bloco de Referência & Página Isolada da Conversa (Acompanhamento / Auditoria) */}
@@ -2371,6 +2481,31 @@ export const ConversaInboxView: React.FC = () => {
           setStudioOpen(false);
           setStudioFile(null);
           if (selectedThreadId) void fetchThreadMessages(selectedThreadId, { force: true });
+        }}
+      />
+
+      <ConversaContactEditModal
+        open={isEditContactOpen}
+        workspaceId={activeWorkspace.id}
+        contact={activeContact}
+        onClose={() => setIsEditContactOpen(false)}
+        onSaved={async (updated) => {
+          setActiveContact(updated);
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.contact_id === updated.id
+                ? {
+                    ...t,
+                    contact_name: updated.name,
+                    contact_phone: updated.phone ?? t.contact_phone,
+                    contact_person_id: updated.person_id ?? null,
+                    contact_person_name: updated.person_name ?? null,
+                  }
+                : t
+            )
+          );
+          setIsEditContactOpen(false);
+          await fetchThreads({ silent: true, force: true });
         }}
       />
 

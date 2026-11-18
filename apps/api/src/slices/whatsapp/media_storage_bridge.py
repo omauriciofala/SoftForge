@@ -559,14 +559,27 @@ async def enrich_messages_with_storage_state(
     files_by_id = {f.id: f for f in rows_res.scalars().all()}
 
     out: dict[uuid.UUID, tuple[uuid.UUID | None, str | None, bool]] = {}
-    for mid, fid in msg_to_fid.items():
+    for m in messages:
+        fid = msg_to_fid.get(m.id)
+        if fid is None:
+            continue
         st_file = files_by_id.get(fid)
         if st_file is None or st_file.is_trashed:
-            out[mid] = (
+            out[m.id] = (
                 st_file.id if st_file else None,
                 format_file_code(st_file) if st_file else None,
                 True,
             )
         else:
-            out[mid] = (st_file.id, format_file_code(st_file), False)
+            out[m.id] = (st_file.id, format_file_code(st_file), False)
+            try:
+                raw_meta = st_file.metadata_json if isinstance(st_file.metadata_json, dict) else {}
+                m.metadata_json = {
+                    k: v
+                    for k, v in raw_meta.items()
+                    if k not in ("gateway_filenames", "gateway_filename")
+                }
+                m._stored_description = st_file.description
+            except Exception:
+                pass
     return out

@@ -1537,7 +1537,12 @@ async def hub_data_messages(
     if direction:
         stmt = stmt.where(WhatsAppMessage.direction == direction.strip().lower())
     if since is not None:
-        stmt = stmt.where(WhatsAppMessage.created_at >= since)
+        stmt = stmt.where(
+            or_(
+                WhatsAppMessage.created_at >= since,
+                WhatsAppMessage.updated_at >= since,
+            )
+        )
 
     total = int(
         (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
@@ -1554,6 +1559,16 @@ async def hub_data_messages(
 
     storage_map = await enrich_messages_with_storage_state(session, auth.workspace_id, rows)
     origin = _resolve_public_origin(request)
+    placeholder_texts = {
+        "[image]",
+        "[imagem]",
+        "[foto]",
+        "[video]",
+        "[audio]",
+        "[document]",
+        "[sticker]",
+        "[media]",
+    }
 
     items: list[dict[str, Any]] = []
     for m in rows:
@@ -1562,6 +1577,23 @@ async def hub_data_messages(
         if st_fid is not None and not media_deleted:
             tok, _ = create_signed_media_token(auth.workspace_id, st_fid, thumb=False)
             signed_url = f"{origin}/api/wa/media/s/{tok}"
+
+        eff_caption = (m.caption or "").strip()
+        if not eff_caption and (m.media_type or "") in (
+            "image",
+            "video",
+            "audio",
+            "document",
+            "sticker",
+        ):
+            cand_content = (m.content or "").strip()
+            if cand_content and cand_content.lower() not in placeholder_texts:
+                eff_caption = cand_content
+        if not eff_caption and not media_deleted:
+            stored_desc = str(getattr(m, "_stored_description", None) or "").strip()
+            if stored_desc:
+                eff_caption = stored_desc
+
         items.append(
             {
                 "id": str(m.id),
@@ -1573,7 +1605,7 @@ async def hub_data_messages(
                 "from_phone": m.from_phone,
                 "to_phone": m.to_phone,
                 "content": m.content,
-                "caption": m.caption,
+                "caption": eff_caption or None,
                 "media_type": m.media_type,
                 "media_filename": m.media_filename,
                 "media_mimetype": m.media_mimetype,
@@ -1592,6 +1624,7 @@ async def hub_data_messages(
                 "is_revoked": m.is_revoked,
                 "status": m.status,
                 "created_at": m.created_at.isoformat() if m.created_at else None,
+                "updated_at": m.updated_at.isoformat() if m.updated_at else None,
             }
         )
 
