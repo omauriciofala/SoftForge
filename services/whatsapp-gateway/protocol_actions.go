@@ -466,6 +466,22 @@ type MarkReadRequest struct {
 }
 
 // POST /api/sessions/{id}/read — Confirma leitura / reprodução de mensagens e limpa balão de não lida no aparelho
+func buildMarkReadLastKey(chatJID, senderJID types.JID, ids []types.MessageID) *waCommon.MessageKey {
+	if len(ids) == 0 {
+		return nil
+	}
+	targetNonAD := chatJID.ToNonAD()
+	lastKey := &waCommon.MessageKey{
+		RemoteJID: proto.String(targetNonAD.String()),
+		FromMe:    proto.Bool(false),
+		ID:        proto.String(string(ids[len(ids)-1])),
+	}
+	if chatJID.Server == types.GroupServer && !senderJID.IsEmpty() {
+		lastKey.Participant = proto.String(senderJID.ToNonAD().String())
+	}
+	return lastKey
+}
+
 func (s *GatewayServer) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.PathValue("id")
 	var req MarkReadRequest
@@ -499,30 +515,33 @@ func (s *GatewayServer) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
+	isGroupChat := chatJID.Server == types.GroupServer
 	if len(ids) > 0 {
-		var errMark error
-		if req.Played {
-			errMark = client.MarkRead(r.Context(), ids, now, chatJID, senderJID, types.ReceiptTypePlayed)
+		if isGroupChat && senderJID.IsEmpty() {
+			// Em grupos (@g.us), whatsmeow exige senderJID para client.MarkRead;
+			// sem senderJID seguimos direto para SendAppState(BuildMarkChatAsRead) para limpar o balão verde no aparelho.
 		} else {
-			errMark = client.MarkRead(r.Context(), ids, now, chatJID, senderJID)
-		}
-		if errMark != nil {
-			respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao marcar leitura: %v", errMark))
-			return
+			var errMark error
+			if req.Played {
+				errMark = client.MarkRead(r.Context(), ids, now, chatJID, senderJID, types.ReceiptTypePlayed)
+			} else {
+				errMark = client.MarkRead(r.Context(), ids, now, chatJID, senderJID)
+			}
+			if errMark != nil {
+				if isGroupChat {
+					s.logger.Warnf("[MarkRead] Aviso não-bloqueante ao enviar MarkRead de grupo para %s: %v", chatJID.String(), errMark)
+				} else {
+					respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao marcar leitura: %v", errMark))
+					return
+				}
+			}
 		}
 	}
 
 	appStateSynced := false
 	if !req.Played && (req.MarkChatRead || len(ids) > 0) {
 		targetNonAD := chatJID.ToNonAD()
-		var lastKey *waCommon.MessageKey
-		if len(ids) > 0 {
-			lastKey = &waCommon.MessageKey{
-				RemoteJID: proto.String(targetNonAD.String()),
-				FromMe:    proto.Bool(false),
-				ID:        proto.String(string(ids[len(ids)-1])),
-			}
-		}
+		lastKey := buildMarkReadLastKey(chatJID, senderJID, ids)
 		if errApp := client.SendAppState(r.Context(), appstate.BuildMarkChatAsRead(targetNonAD, true, now, lastKey)); errApp != nil {
 			s.logger.Warnf("[MarkRead] Aviso não-bloqueante ao sincronizar AppState MarkChatAsRead para %s: %v", targetNonAD.String(), errApp)
 		} else {
