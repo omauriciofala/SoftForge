@@ -2053,6 +2053,16 @@ async def create_group_message(
             code="EMPTY_MESSAGE",
         )
 
+    effective_sender_name = (req.sender_name or "").strip()
+    if not effective_sender_name and sender_user_id is not None:
+        from src.slices.auth.models import User
+
+        auth_user = await session.get(User, sender_user_id)
+        if auth_user and (auth_user.full_name or "").strip():
+            effective_sender_name = auth_user.full_name.strip()[:160]
+    if not effective_sender_name:
+        effective_sender_name = "Operador"
+
     ext_id = f"grp_{uuid.uuid4().hex[:12]}"
     resolved_media_url = req.media_url
     effective_b64 = req.media_data
@@ -2073,11 +2083,12 @@ async def create_group_message(
                 media_data_b64=req.media_data,
                 stored_file_id=req.stored_file_id,
                 media_filename=clean_filename or None,
+                media_mimetype=req.media_mime_type,
                 context_group="groups",
                 context_id=group.group_jid,
                 context_label=group.subject,
                 target_route=f"/crm/grupos?group={group.id}",
-                sender_name=req.sender_name,
+                sender_name=effective_sender_name,
                 caption=clean_body or None,
                 contact_phone=req.sender_phone,
                 sender_user_id=sender_user_id,
@@ -2121,7 +2132,7 @@ async def create_group_message(
         workspace_id=workspace_id,
         group_id=group.id,
         sender_jid=req.sender_jid,
-        sender_name=req.sender_name,
+        sender_name=effective_sender_name,
         sender_phone=req.sender_phone,
         direction=req.direction,
         message_type=req.message_type,
@@ -2129,7 +2140,7 @@ async def create_group_message(
         media_url=resolved_media_url,
         external_id=ext_id,
     )
-    group.last_message_preview = f"{req.sender_name}: {effective_body}"[:480]
+    group.last_message_preview = f"{effective_sender_name}: {effective_body}"[:480]
     group.last_message_at = now
     group.is_monitored = True
     if req.direction == "inbound":

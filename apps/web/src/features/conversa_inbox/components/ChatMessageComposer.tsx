@@ -7,7 +7,6 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { ClearableInput } from "@/components/ui/clearable-input";
 
 export interface ChatMessageComposerProps {
   /** Identificador da conversa/grupo ativo para preservar rascunho ao alternar chats */
@@ -21,11 +20,6 @@ export interface ChatMessageComposerProps {
   onStartVoiceRecording?: () => void;
   /** Colar imagem/arquivo da área de transferência (Ctrl+V / PrintScreen) estilo WhatsApp Web */
   onPasteFiles?: (files: File[], currentDraft: string) => void;
-  /** Campo opcional de Autor (usado em /crm/grupos) */
-  senderName?: string;
-  onSenderNameChange?: (name: string) => void;
-  /** Controles extras opcionais antes do botão Enviar (ex: Switch Equipe em /crm/grupos) */
-  extraControls?: React.ReactNode;
 }
 
 /**
@@ -83,9 +77,6 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
     onOpenStoragePicker,
     onStartVoiceRecording,
     onPasteFiles,
-    senderName,
-    onSenderNameChange,
-    extraControls,
   }) => {
     const prevKeyRef = useRef<string>(entityKey);
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -224,18 +215,6 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
           </Button>
         ) : null}
 
-        {onSenderNameChange !== undefined ? (
-          <div className="w-36 shrink-0">
-            <ClearableInput
-              aria-label="Autor da mensagem"
-              placeholder="Autor"
-              value={senderName || ""}
-              onChange={(e) => onSenderNameChange(e.target.value)}
-              onClear={() => onSenderNameChange("")}
-            />
-          </div>
-        ) : null}
-
         <div className="relative flex-1 min-w-0 flex items-center">
           <textarea
             ref={textareaRef}
@@ -264,8 +243,6 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
             </button>
           ) : null}
         </div>
-
-        {extraControls}
 
         <Button
           type="submit"

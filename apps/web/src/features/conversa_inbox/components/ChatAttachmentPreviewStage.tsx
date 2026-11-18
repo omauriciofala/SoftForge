@@ -14,7 +14,6 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { ClearableInput } from "@/components/ui/clearable-input";
 import { applySeamlessAutoGrow } from "@/features/conversa_inbox/components/ChatMessageComposer";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
@@ -198,9 +197,6 @@ export interface ChatAttachmentPreviewStageProps {
   onAddStorageFile: () => void;
   onPasteMoreFiles?: (files: File[]) => void;
   onSendAll: () => Promise<void> | void;
-  senderName?: string;
-  onSenderNameChange?: (name: string) => void;
-  extraControls?: React.ReactNode;
 }
 
 /**
@@ -223,9 +219,6 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
       onAddStorageFile,
       onPasteMoreFiles,
       onSendAll,
-      senderName,
-      onSenderNameChange,
-      extraControls,
     }) => {
       const safeIndex = Math.min(Math.max(activeIndex, 0), Math.max(items.length - 1, 0));
       const activeItem = items[safeIndex] || null;
@@ -415,19 +408,7 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
 
           {/* Barra de Legenda Individual (Auto-expansível SEM barra/setinhas de rolagem) */}
           <div className="px-4 pt-2.5 pb-2 border-t border-border/60 bg-card/80 shrink-0">
-            <div className="max-w-3xl mx-auto flex flex-wrap md:flex-nowrap items-end gap-2">
-              {onSenderNameChange !== undefined ? (
-                <div className="w-36 shrink-0">
-                  <ClearableInput
-                    aria-label="Autor da mensagem"
-                    placeholder="Autor"
-                    value={senderName || ""}
-                    onChange={(e) => onSenderNameChange(e.target.value)}
-                    onClear={() => onSenderNameChange("")}
-                  />
-                </div>
-              ) : null}
-
+            <div className="max-w-3xl mx-auto flex items-end gap-2">
               <div className="relative flex-1 min-w-0 flex items-center">
                 <textarea
                   ref={captionRef}
@@ -456,8 +437,6 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
                   </button>
                 ) : null}
               </div>
-
-              {extraControls}
             </div>
           </div>
 
