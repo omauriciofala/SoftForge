@@ -213,35 +213,43 @@ class PessoasService:
             )
             changed = True
 
-        # 4. Link with ConversaContact by phone digits when matching
-        contacts = (
-            (
+        # 4. Reconciliação 1:1 dos vínculos explícitos PessoasPerson <-> ConversaContact
+        # (Contatos do Conversa podem existir sem Pessoa vinculada; não faz auto-vínculo silencioso por telefone)
+        if ConversaContact is not None:
+            contacts = (
                 await db.scalars(
                     select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
                 )
             ).all()
-            if ConversaContact is not None
-            else []
-        )
-        if contacts:
-            contact_by_digits: dict[str, ConversaContact] = {}
-            for c in contacts:
-                for raw_phone in (c.phone, c.wa_identity):
-                    d = normalize_digits(raw_phone)
-                    if len(d) >= 10:
-                        contact_by_digits[d[-10:]] = c
-                        contact_by_digits[d] = c
+            contact_by_id = {c.id: c for c in contacts}
+            person_by_id = {p.id: p for p in existing_persons if not p.is_trashed}
 
             for person in existing_persons:
-                if not person.whatsapp_contact_id:
-                    for ph in (person.ct_whatsapp_phone, person.ct_mobile_phone):
-                        d = normalize_digits(ph)
-                        if len(d) >= 10:
-                            matched_contact = contact_by_digits.get(d) or contact_by_digits.get(d[-10:])
-                            if matched_contact:
-                                person.whatsapp_contact_id = matched_contact.id
-                                changed = True
-                                break
+                if person.whatsapp_contact_id:
+                    linked_c = contact_by_id.get(person.whatsapp_contact_id)
+                    if linked_c is None:
+                        person.whatsapp_contact_id = None
+                        if person.is_contact:
+                            person.is_contact = False
+                        changed = True
+                    elif not person.is_trashed:
+                        if not person.is_contact:
+                            person.is_contact = True
+                            changed = True
+                        if linked_c.person_id != person.id:
+                            linked_c.person_id = person.id
+                            changed = True
+
+            for c in contacts:
+                if c.person_id:
+                    linked_p = person_by_id.get(c.person_id)
+                    if linked_p is None:
+                        c.person_id = None
+                        changed = True
+                    elif linked_p.whatsapp_contact_id is None:
+                        linked_p.whatsapp_contact_id = c.id
+                        linked_p.is_contact = True
+                        changed = True
 
         if changed:
             await db.commit()
@@ -251,8 +259,9 @@ class PessoasService:
         db: AsyncSession,
         workspace_id: uuid.UUID,
         person: PessoasPerson,
+        unlink_contact_requested: bool = False,
     ) -> None:
-        """Sincroniza bidirecionalmente a Pessoa com `FinancasParty` e `ConversaContact`."""
+        """Sincroniza bidirecionalmente a Pessoa com `FinancasParty` e `ConversaContact` (1:1 explícito)."""
         # 1. Sync with FinancasParty when customer/supplier or already linked
         if FinancasParty is not None and (
             person.is_customer or person.is_supplier or person.financas_party_id
@@ -303,19 +312,30 @@ class PessoasService:
                 party.uf = person.addr_state
                 party.status = person.status == "active" and not person.is_trashed
 
-        # 2. Sync with ConversaContact by WhatsApp / Mobile phone
-        wa_digits = normalize_digits(person.ct_whatsapp_phone or person.ct_mobile_phone)
-        if ConversaContact is not None and len(wa_digits) >= 10:
-            contacts = (
-                await db.scalars(
-                    select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+        # 2. Sincronização 1:1 explícita com ConversaContact (profile_name <-> contact.name)
+        if ConversaContact is not None and person.whatsapp_contact_id:
+            linked_contact = await db.scalar(
+                select(ConversaContact).where(
+                    ConversaContact.id == person.whatsapp_contact_id,
+                    ConversaContact.workspace_id == workspace_id,
                 )
-            ).all()
-            for c in contacts:
-                c_digits = normalize_digits(c.phone or c.wa_identity)
-                if c_digits and (c_digits == wa_digits or c_digits[-10:] == wa_digits[-10:]):
-                    person.whatsapp_contact_id = c.id
-                    break
+            )
+            if linked_contact is None:
+                person.whatsapp_contact_id = None
+                person.is_contact = False
+            elif unlink_contact_requested:
+                linked_contact.person_id = None
+                person.whatsapp_contact_id = None
+                person.is_contact = False
+            elif person.is_trashed:
+                linked_contact.person_id = None
+            else:
+                person.is_contact = True
+                linked_contact.person_id = person.id
+                eff_profile = (person.profile_name or person.name).strip()[:160]
+                if eff_profile and linked_contact.name != eff_profile:
+                    linked_contact.name = eff_profile
+                    linked_contact.name_source = "manual"
 
     async def _serialize_persons(
         self,
@@ -360,7 +380,10 @@ class PessoasService:
         if wa_ids and ConversaContact is not None:
             wa_rows = (
                 await db.scalars(
-                    select(ConversaContact).where(ConversaContact.id.in_(wa_ids))
+                    select(ConversaContact).where(
+                        ConversaContact.workspace_id == workspace_id,
+                        ConversaContact.id.in_(wa_ids),
+                    )
                 )
             ).all()
             wa_names = {c.id: c.name for c in wa_rows}
@@ -493,6 +516,7 @@ class PessoasService:
             suppliers_count=sum(1 for p in active_persons if p.is_supplier),
             employees_count=sum(1 for p in active_persons if p.is_employee),
             users_count=sum(1 for p in active_persons if p.is_user or p.user_id is not None),
+            contacts_count=sum(1 for p in active_persons if p.is_contact),
             groups_count=len(groups),
             whatsapp_linked_count=sum(1 for p in active_persons if p.whatsapp_contact_id is not None),
             financas_linked_count=sum(1 for p in active_persons if p.financas_party_id is not None),
@@ -541,6 +565,7 @@ class PessoasService:
             "carrier": PessoasPerson.is_carrier,
             "requester": PessoasPerson.is_requester,
             "user": PessoasPerson.is_user,
+            "contact": PessoasPerson.is_contact,
         }
         if role and role in role_map:
             stmt = stmt.where(role_map[role].is_(True))
@@ -651,6 +676,7 @@ class PessoasService:
             is_carrier=payload.is_carrier,
             is_requester=payload.is_requester,
             is_user=payload.is_user,
+            is_contact=payload.is_contact,
             notes=payload.notes,
         )
         db.add(person)
@@ -734,6 +760,9 @@ class PessoasService:
             data["doc_num"] = doc_digits
             data["person_type"] = infer_person_type(doc_digits, data.get("person_type") or person.person_type)
 
+        unlink_contact_requested = bool(
+            person.whatsapp_contact_id is not None and data.get("is_contact") is False
+        )
         for key, value in data.items():
             setattr(person, key, value)
 
@@ -758,7 +787,12 @@ class PessoasService:
                     )
                 )
 
-        await self._sync_person_integrations(db, workspace_id, person)
+        await self._sync_person_integrations(
+            db,
+            workspace_id,
+            person,
+            unlink_contact_requested=unlink_contact_requested,
+        )
         await db.commit()
         await db.refresh(person)
         serialized = await self._serialize_persons(db, workspace_id, [person])
@@ -908,6 +942,15 @@ class PessoasService:
                         WorkspaceMember.user_id == person.user_id,
                     )
                 )
+            if person.whatsapp_contact_id and ConversaContact is not None:
+                linked_c = await db.scalar(
+                    select(ConversaContact).where(
+                        ConversaContact.id == person.whatsapp_contact_id,
+                        ConversaContact.workspace_id == workspace_id,
+                    )
+                )
+                if linked_c is not None:
+                    linked_c.person_id = None
             await db.delete(person)
             await db.commit()
             return {"status": "deleted_permanently"}
@@ -990,6 +1033,7 @@ class PessoasService:
             target.is_carrier = target.is_carrier or source.is_carrier
             target.is_requester = target.is_requester or source.is_requester
             target.is_user = target.is_user or source.is_user
+            target.is_contact = target.is_contact or source.is_contact
             if source.user_id is not None and target.user_id is None:
                 transferred_uid = source.user_id
                 source.user_id = None
@@ -1034,11 +1078,32 @@ class PessoasService:
                     moved_fin += 1
 
         if "whatsapp_contact" in payload.move_keys and source.whatsapp_contact_id:
+            source_wa_id = source.whatsapp_contact_id
             if not target.whatsapp_contact_id:
-                target.whatsapp_contact_id = source.whatsapp_contact_id
+                target.whatsapp_contact_id = source_wa_id
+                target.is_contact = True
+                if ConversaContact is not None:
+                    moved_c = await db.scalar(
+                        select(ConversaContact).where(
+                            ConversaContact.id == source_wa_id,
+                            ConversaContact.workspace_id == workspace_id,
+                        )
+                    )
+                    if moved_c is not None:
+                        moved_c.person_id = target.id
+            elif ConversaContact is not None:
+                orphan_c = await db.scalar(
+                    select(ConversaContact).where(
+                        ConversaContact.id == source_wa_id,
+                        ConversaContact.workspace_id == workspace_id,
+                    )
+                )
+                if orphan_c is not None and orphan_c.person_id == source.id:
+                    orphan_c.person_id = None
             if not target.ct_whatsapp_phone and source.ct_whatsapp_phone:
                 target.ct_whatsapp_phone = source.ct_whatsapp_phone
             source.whatsapp_contact_id = None
+            source.is_contact = False
             moved_wa = True
 
         if "groups" in payload.move_keys:
@@ -1377,7 +1442,8 @@ class PessoasService:
         is_customer = role == "customer"
         is_supplier = role == "supplier"
         is_employee = role == "employee"
-        if not (is_customer or is_supplier or is_employee):
+        is_contact = role == "contact"
+        if not (is_customer or is_supplier or is_employee or is_contact):
             is_customer = True
 
         create_dto = PessoasPersonCreate(
@@ -1415,6 +1481,7 @@ class PessoasService:
             is_customer=is_customer,
             is_supplier=is_supplier,
             is_employee=is_employee,
+            is_contact=is_contact,
         )
 
         created = await self.create_person(db, invite.workspace_id, create_dto)

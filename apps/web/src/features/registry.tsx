@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  IconAddressBook,
   IconArrowsLeftRight,
   IconArrowDownLeft,
   IconArrowUpRight,
@@ -841,6 +842,18 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "PessoasColaboradoresView",
     category: "addon",
     order: 40,
+    showInSidebar: true,
+  },
+  pessoas_contatos: {
+    id: "pessoas_contatos",
+    appId: "pessoas",
+    slug: "contatos",
+    aliases: ["pessoas-contatos"],
+    label: "Contatos",
+    icon: IconAddressBook,
+    exportName: "PessoasContatosView",
+    category: "core",
+    order: 42,
     showInSidebar: true,
   },
   members: {

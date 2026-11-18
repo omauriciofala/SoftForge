@@ -820,4 +820,182 @@ async def test_conversa_close_thread_timestamps_and_independent_sessions_history
     assert by_id[sess2_thread_id]["messages_count"] == 1
 
 
+@pytest.mark.asyncio
+async def test_conversa_contact_person_link_and_bidirectional_profile_name_sync(
+    client: AsyncClient,
+) -> None:
+    """
+    Valida o vínculo explícito 1:1 Contato (Conversa) <-> Pessoa (Pessoas) (#141):
+    - Contatos nascem desvinculados (sem auto-link silencioso por telefone).
+    - Vincular a uma Pessoa existente ativa o papel `is_contact=True`, sincroniza
+      `ConversaContact.name <-> PessoasPerson.profile_name` e propaga `contact_person_name` nas threads.
+    - Contato com nome apenas numérico adota `profile_name || name` da Pessoa ao vincular.
+    - Criação rápida (`create_person`) cria e vincula nova Pessoa no mesmo PATCH, desfazendo vínculo anterior.
+    - Desvincular (`person_id=None`) limpa `is_contact=False` e `whatsapp_contact_id=None`.
+    """
+    workspace_id, headers = await _setup_workspace(client, "personlink")
+
+    # 1. Criar Pessoa existente (Cliente PJ) com mesmo telefone de um futuro contato
+    p_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "DISTRIBUIDORA NORTE LTDA",
+            "person_type": "PJ",
+            "doc_num": "12.345.678/0001-99",
+            "ct_mobile_phone": "5599988887777",
+            "is_customer": True,
+        },
+    )
+    assert p_resp.status_code == 200
+    person_a_id = p_resp.json()["id"]
+    assert p_resp.json()["is_contact"] is False
+
+    # 2. Contato nasce via inbound com nome apenas numérico -> permanece desvinculado!
+    in_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+        headers=headers,
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5599988887777@s.whatsapp.net",
+            "phone": "5599988887777",
+            "profile_name": "5599988887777",
+            "body": "Olá, quero cotar cimento!",
+            "external_id": "IN_LINK_1",
+        },
+    )
+    assert in_resp.status_code == 201
+    thread_id = in_resp.json()["thread_id"]
+
+    # Mesmo após bootstrap de Pessoas, não ocorre auto-link silencioso por telefone
+    boot_before = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/bootstrap?trashed=false",
+        headers=headers,
+    )
+    assert boot_before.status_code == 200
+    assert boot_before.json()["kpis"]["contacts_count"] == 0
+
+    contacts_before = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        headers=headers,
+    )
+    assert contacts_before.status_code == 200
+    c_item = contacts_before.json()[0]
+    contact_id = c_item["id"]
+    assert c_item["person_id"] is None
+    assert c_item["person_name"] is None
+
+    # 3. Vincular explicitamente Contato -> Pessoa A (como o nome era numérico, assume o nome da Pessoa)
+    link_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+        headers=headers,
+        json={"person_id": person_a_id},
+    )
+    assert link_resp.status_code == 200
+    linked_c = link_resp.json()
+    assert linked_c["person_id"] == person_a_id
+    assert linked_c["person_name"] == "DISTRIBUIDORA NORTE LTDA"
+    assert linked_c["name"] == "DISTRIBUIDORA NORTE LTDA"
+    assert linked_c["name_source"] == "manual"
+
+    # Thread da Caixa de Entrada expõe `contact_person_name` para a 2ª linha suave no header
+    threads_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        headers=headers,
+    )
+    assert threads_resp.status_code == 200
+    t_item = next(t for t in threads_resp.json() if t["id"] == thread_id)
+    assert t_item["contact_person_id"] == person_a_id
+    assert t_item["contact_person_name"] == "DISTRIBUIDORA NORTE LTDA"
+
+    # Papel `role=contact` (/pes/contatos) lista a Pessoa A e KPI contacts_count == 1
+    role_contacts = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list?role=contact",
+        headers=headers,
+    )
+    assert role_contacts.status_code == 200
+    assert len(role_contacts.json()) == 1
+    assert role_contacts.json()[0]["id"] == person_a_id
+    assert role_contacts.json()[0]["is_contact"] is True
+
+    # 4. Sincronização bidirecional A -> B: renomear Contato atualiza `profile_name` da Pessoa
+    rename_c = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+        headers=headers,
+        json={"name": "João Compras (Norte)"},
+    )
+    assert rename_c.status_code == 200
+    assert rename_c.json()["name"] == "João Compras (Norte)"
+
+    p_check = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list?role=contact",
+        headers=headers,
+    )
+    assert p_check.json()[0]["profile_name"] == "João Compras (Norte)"
+    assert p_check.json()[0]["name"] == "DISTRIBUIDORA NORTE LTDA"
+
+    # 5. Sincronização bidirecional B -> A: editar `profile_name` em Pessoas reflete em `ConversaContact.name`
+    upd_person = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{person_a_id}",
+        headers=headers,
+        json={"profile_name": "João Diretor Norte"},
+    )
+    assert upd_person.status_code == 200
+    assert upd_person.json()["profile_name"] == "João Diretor Norte"
+
+    c_after_person_edit = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+        headers=headers,
+    )
+    assert c_after_person_edit.status_code == 200
+    assert c_after_person_edit.json()["name"] == "João Diretor Norte"
+    assert c_after_person_edit.json()["person_name"] == "DISTRIBUIDORA NORTE LTDA"
+
+    # 6. Criar Nova Pessoa rápida (`create_person`) no modal do Contato transfere vínculo 1:1
+    quick_create = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+        headers=headers,
+        json={
+            "name": "Maria Compradora",
+            "create_person": {
+                "name": "MARIA SILVA REPRESENTACOES",
+                "person_type": "PF",
+                "doc_num": "987.654.321-00",
+                "email": "maria@silvarep.com.br",
+            },
+        },
+    )
+    assert quick_create.status_code == 200
+    qc_data = quick_create.json()
+    person_b_id = qc_data["person_id"]
+    assert person_b_id is not None and person_b_id != person_a_id
+    assert qc_data["person_name"] == "MARIA SILVA REPRESENTACOES"
+    assert qc_data["name"] == "Maria Compradora"
+
+    # Pessoa A perdeu o papel `is_contact`, e apenas Pessoa B aparece em role=contact
+    role_contacts_after_qc = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list?role=contact",
+        headers=headers,
+    )
+    assert [p["id"] for p in role_contacts_after_qc.json()] == [person_b_id]
+    assert role_contacts_after_qc.json()[0]["profile_name"] == "Maria Compradora"
+
+    # 7. Desvincular (`person_id: None`) limpa ambos os lados
+    unlink_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+        headers=headers,
+        json={"person_id": None},
+    )
+    assert unlink_resp.status_code == 200
+    assert unlink_resp.json()["person_id"] is None
+    assert unlink_resp.json()["person_name"] is None
+
+    role_contacts_empty = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list?role=contact",
+        headers=headers,
+    )
+    assert role_contacts_empty.json() == []
+
+
+
 

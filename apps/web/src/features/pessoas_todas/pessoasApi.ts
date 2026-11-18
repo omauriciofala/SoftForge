@@ -63,7 +63,7 @@ export interface PessoasPerson {
   addr_state: string | null;
   addr_ibge_code: string | null;
 
-  // 9 Papéis
+  // 10 Papéis
   is_customer: boolean;
   is_supplier: boolean;
   is_employee: boolean;
@@ -73,6 +73,7 @@ export interface PessoasPerson {
   is_carrier: boolean;
   is_requester: boolean;
   is_user: boolean;
+  is_contact: boolean;
 
   notes: string | null;
 
@@ -110,6 +111,7 @@ export interface PessoasOverviewKPIs {
   suppliers_count: number;
   employees_count: number;
   users_count?: number;
+  contacts_count?: number;
   groups_count: number;
   whatsapp_linked_count: number;
   financas_linked_count: number;
@@ -165,7 +167,8 @@ export interface RoleDefinition {
     | "is_driver"
     | "is_carrier"
     | "is_requester"
-    | "is_user";
+    | "is_user"
+    | "is_contact";
   filterValue: string;
   label: string;
   shortLabel: string;
@@ -175,6 +178,7 @@ export const PERSON_ROLE_DEFINITIONS: RoleDefinition[] = [
   { key: "is_customer", filterValue: "customer", label: "Cliente", shortLabel: "Cliente" },
   { key: "is_supplier", filterValue: "supplier", label: "Fornecedor", shortLabel: "Fornecedor" },
   { key: "is_employee", filterValue: "employee", label: "Colaborador / Funcionário", shortLabel: "Colaborador" },
+  { key: "is_contact", filterValue: "contact", label: "Contato", shortLabel: "Contato" },
   { key: "is_outsourced", filterValue: "outsourced", label: "Terceirizado", shortLabel: "Terceirizado" },
   { key: "is_seller", filterValue: "seller", label: "Vendedor", shortLabel: "Vendedor" },
   { key: "is_driver", filterValue: "driver", label: "Motorista", shortLabel: "Motorista" },

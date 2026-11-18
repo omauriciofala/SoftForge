@@ -117,6 +117,8 @@ def serialize_thread(thread: ConversaThread, messages_count: int = 0) -> Convers
         workspace_id=thread.workspace_id,
         contact_id=thread.contact_id,
         contact_name=contact.name if contact else "Contato",
+        contact_person_id=contact.person_id if contact else None,
+        contact_person_name=contact.person_name if contact else None,
         contact_wa_identity=contact.wa_identity if contact else "",
         contact_phone=contact.phone if contact else None,
         contact_ficha=dict(contact.ficha or {}) if contact else {},
@@ -545,6 +547,69 @@ async def delete_template(
 # =========================================================================
 
 
+def _is_raw_phone_or_placeholder_name(name: str | None) -> bool:
+    clean = (name or "").strip()
+    if not clean or clean in {"~", "-", "Contato"}:
+        return True
+    stripped = re.sub(r"@(s\.whatsapp\.net|lid|c\.us)$", "", clean, flags=re.IGNORECASE)
+    return not any(ch.isalpha() for ch in stripped)
+
+
+async def _attach_person_metadata_to_contacts(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contacts: Sequence[ConversaContact],
+) -> None:
+    """Enriquece em lote (O(1) query) `person_id`, `person_name`, `person_code` e `person_doc_num`."""
+    if not contacts:
+        return
+
+    for c in contacts:
+        c.person_name = None
+        c.person_code = None
+        c.person_doc_num = None
+
+    try:
+        from sqlalchemy import or_
+
+        from src.slices.pessoas.models import PessoasPerson
+    except ModuleNotFoundError:  # pragma: no cover
+        return
+
+    contact_ids = [c.id for c in contacts]
+    explicit_pids = [c.person_id for c in contacts if c.person_id is not None]
+
+    conds = [PessoasPerson.whatsapp_contact_id.in_(contact_ids)]
+    if explicit_pids:
+        conds.append(PessoasPerson.id.in_(explicit_pids))
+
+    p_rows = (
+        await session.scalars(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.is_trashed.is_(False),
+                or_(*conds),
+            )
+        )
+    ).all()
+
+    by_pid = {p.id: p for p in p_rows}
+    by_wa_cid = {p.whatsapp_contact_id: p for p in p_rows if p.whatsapp_contact_id is not None}
+
+    for c in contacts:
+        matched_p = (by_pid.get(c.person_id) if c.person_id else None) or by_wa_cid.get(c.id)
+        if matched_p is not None:
+            if c.person_id != matched_p.id:
+                c.person_id = matched_p.id
+            c.person_name = matched_p.name
+            c.person_code = matched_p.code
+            c.person_doc_num = matched_p.doc_num
+        elif c.person_id is not None:
+            # Pessoa foi movida para a lixeira ou removida -> limpa referência obsoleta
+            c.person_id = None
+            c.person_name = None
+
+
 async def list_contacts(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -560,15 +625,23 @@ async def list_contacts(
     stmt = stmt.order_by(ConversaContact.updated_at.desc())
     res = await session.execute(stmt)
     items = list(res.scalars().all())
+    await _attach_person_metadata_to_contacts(session, workspace_id, items)
     if q and q.strip():
         needle = q.strip().lower()
-        items = [
-            c
-            for c in items
-            if needle in c.name.lower()
-            or needle in c.wa_identity.lower()
-            or (c.phone and needle in c.phone.lower())
-        ]
+        needle_digits = re.sub(r"\D+", "", needle)
+        filtered: list[ConversaContact] = []
+        for c in items:
+            p_name = (c.person_name or "").lower()
+            p_doc = c.person_doc_num or ""
+            if (
+                needle in c.name.lower()
+                or needle in c.wa_identity.lower()
+                or (c.phone and needle in c.phone.lower())
+                or (p_name and needle in p_name)
+                or (needle_digits and p_doc and needle_digits in p_doc)
+            ):
+                filtered.append(c)
+        items = filtered
     return items
 
 
@@ -618,6 +691,7 @@ async def create_contact(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await _attach_person_metadata_to_contacts(session, workspace_id, [item])
     return item
 
 
@@ -634,6 +708,7 @@ async def get_contact_by_id(
     item = res.scalar_one_or_none()
     if not item:
         raise NotFoundException(message="Contato não encontrado.")
+    await _attach_person_metadata_to_contacts(session, workspace_id, [item])
     return item
 
 
@@ -652,8 +727,10 @@ async def update_contact(
     if not item:
         raise NotFoundException(message="Contato não encontrado.")
 
-    if req.name is not None and req.name.strip():
-        item.name = req.name.strip()
+    previous_name = item.name
+    explicit_name = req.name.strip() if (req.name is not None and req.name.strip()) else None
+    if explicit_name is not None:
+        item.name = explicit_name
         # Invariante: edição explícita pelo operador congela name_source como 'manual'
         item.name_source = "manual"
     if req.phone is not None:
@@ -667,9 +744,165 @@ async def update_contact(
     if req.avatar_url is not None:
         item.avatar_url = req.avatar_url
 
+    # Reconciliação 1:1 com PessoasPerson (vínculo, desvínculo, criação rápida e profile_name)
+    try:
+        from datetime import date as dt_date
+
+        from sqlalchemy import or_
+
+        from src.slices.pessoas.models import PessoasPerson
+        from src.slices.pessoas.service import infer_person_type, normalize_digits
+    except ModuleNotFoundError:  # pragma: no cover
+        PessoasPerson = None  # type: ignore[assignment,misc]
+
+    if PessoasPerson is not None:
+        async def _unlink_previous_person(exclude_person_id: uuid.UUID | None = None) -> None:
+            conds = [PessoasPerson.whatsapp_contact_id == item.id]
+            if item.person_id is not None:
+                conds.append(PessoasPerson.id == item.person_id)
+            old_persons = (
+                await session.scalars(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        or_(*conds),
+                    )
+                )
+            ).all()
+            for op_row in old_persons:
+                if exclude_person_id and op_row.id == exclude_person_id:
+                    continue
+                if op_row.whatsapp_contact_id == item.id:
+                    op_row.whatsapp_contact_id = None
+                op_row.is_contact = False
+
+        if req.create_person is not None:
+            doc_digits = normalize_digits(req.create_person.doc_num) or None
+            if doc_digits:
+                dup_p = await session.scalar(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.doc_num == doc_digits,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+                if dup_p is not None:
+                    raise AppException(
+                        message=f"Já existe uma pessoa ativa com o CPF/CNPJ informado ({dup_p.name}).",
+                        status_code=409,
+                        code="PERSON_DOCUMENT_CONFLICT",
+                    )
+
+            max_code = await session.scalar(
+                select(func.max(PessoasPerson.code)).where(
+                    PessoasPerson.workspace_id == workspace_id
+                )
+            )
+            next_code = (max_code or 100) + 1
+            chosen_profile = (explicit_name or item.name or req.create_person.name).strip()
+            if _is_raw_phone_or_placeholder_name(chosen_profile):
+                chosen_profile = req.create_person.name.strip()
+
+            eff_phone = item.phone
+            if not eff_phone and item.wa_identity and item.wa_identity.split("@")[0].isdigit():
+                eff_phone = item.wa_identity.split("@")[0]
+
+            await _unlink_previous_person()
+
+            new_person = PessoasPerson(
+                workspace_id=workspace_id,
+                code=next_code,
+                name=req.create_person.name.strip()[:255],
+                profile_name=chosen_profile[:255],
+                doc_num=doc_digits,
+                person_type=infer_person_type(doc_digits, req.create_person.person_type),
+                status="active",
+                register_date=dt_date.today(),
+                ct_main_email=(req.create_person.email or "").strip()[:255] or None,
+                ct_mobile_phone=eff_phone,
+                ct_whatsapp_phone=eff_phone,
+                is_contact=True,
+                whatsapp_contact_id=item.id,
+            )
+            session.add(new_person)
+            await session.flush()
+
+            item.person_id = new_person.id
+            item.name = chosen_profile[:160]
+            item.name_source = "manual"
+
+        elif "person_id" in req.model_fields_set:
+            if req.person_id is None:
+                await _unlink_previous_person()
+                item.person_id = None
+            else:
+                target_p = await session.scalar(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == req.person_id,
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+                if target_p is None:
+                    raise NotFoundException(message="Pessoa selecionada não encontrada.")
+
+                await _unlink_previous_person(exclude_person_id=target_p.id)
+
+                # Garante 1:1 caso essa Pessoa estivesse vinculada a outro contato
+                if target_p.whatsapp_contact_id and target_p.whatsapp_contact_id != item.id:
+                    prev_c = await session.scalar(
+                        select(ConversaContact).where(
+                            ConversaContact.id == target_p.whatsapp_contact_id,
+                            ConversaContact.workspace_id == workspace_id,
+                        )
+                    )
+                    if prev_c is not None:
+                        prev_c.person_id = None
+
+                # Determina o Nome do Contato / Nome de Perfil sincronizado
+                person_preferred = (target_p.profile_name or target_p.name).strip()
+                if (
+                    explicit_name is not None
+                    and explicit_name != previous_name
+                    and not _is_raw_phone_or_placeholder_name(explicit_name)
+                ):
+                    chosen_profile = explicit_name
+                elif _is_raw_phone_or_placeholder_name(explicit_name or item.name) and person_preferred:
+                    chosen_profile = person_preferred
+                else:
+                    chosen_profile = (explicit_name or item.name or person_preferred).strip()
+
+                item.person_id = target_p.id
+                item.name = chosen_profile[:160]
+                item.name_source = "manual"
+
+                target_p.whatsapp_contact_id = item.id
+                target_p.is_contact = True
+                target_p.profile_name = chosen_profile[:255]
+                if not target_p.ct_whatsapp_phone and item.phone:
+                    target_p.ct_whatsapp_phone = item.phone
+
+        elif explicit_name is not None:
+            # Contato já vinculado sendo renomeado -> propaga para profile_name da Pessoa
+            conds = [PessoasPerson.whatsapp_contact_id == item.id]
+            if item.person_id is not None:
+                conds.append(PessoasPerson.id == item.person_id)
+            linked_p = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.is_trashed.is_(False),
+                    or_(*conds),
+                )
+            )
+            if linked_p is not None:
+                linked_p.profile_name = explicit_name[:255]
+                linked_p.is_contact = True
+                linked_p.whatsapp_contact_id = item.id
+                item.person_id = linked_p.id
+
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await _attach_person_metadata_to_contacts(session, workspace_id, [item])
     return item
 
 
@@ -699,6 +932,7 @@ async def patch_contact_ficha(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await _attach_person_metadata_to_contacts(session, workspace_id, [item])
     return item
 
 
@@ -715,6 +949,30 @@ async def delete_contact(
     item = res.scalar_one_or_none()
     if not item:
         raise NotFoundException(message="Contato não encontrado.")
+
+    try:
+        from sqlalchemy import or_
+
+        from src.slices.pessoas.models import PessoasPerson
+
+        conds = [PessoasPerson.whatsapp_contact_id == item.id]
+        if item.person_id is not None:
+            conds.append(PessoasPerson.id == item.person_id)
+        linked_persons = (
+            await session.scalars(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    or_(*conds),
+                )
+            )
+        ).all()
+        for lp in linked_persons:
+            if lp.whatsapp_contact_id == item.id:
+                lp.whatsapp_contact_id = None
+            lp.is_contact = False
+    except ModuleNotFoundError:  # pragma: no cover
+        pass
+
     await session.delete(item)
     await session.commit()
 
@@ -775,6 +1033,11 @@ async def list_threads(
 
     res = await session.execute(stmt)
     threads = list(res.scalars().all())
+    await _attach_person_metadata_to_contacts(
+        session,
+        workspace_id,
+        [t.contact for t in threads if t.contact is not None],
+    )
     counts = await _count_messages_by_threads(session, workspace_id, [t.id for t in threads])
     return [serialize_thread(t, messages_count=counts.get(t.id, 0)) for t in threads]
 
@@ -807,6 +1070,7 @@ async def create_or_get_thread(
     contact = c_res.scalar_one_or_none()
     if not contact:
         raise NotFoundException(message="Contato informado não encontrado.")
+    await _attach_person_metadata_to_contacts(session, workspace_id, [contact])
 
     target_channel = req.channel or contact.channel
     # Reutiliza apenas sessão ATIVA (open e sem closed_at); se todas as anteriores
@@ -825,6 +1089,7 @@ async def create_or_get_thread(
     existing_res = await session.execute(existing_stmt)
     existing = existing_res.scalars().first()
     if existing:
+        existing.contact = contact
         counts = await _count_messages_by_threads(session, workspace_id, [existing.id])
         return serialize_thread(existing, messages_count=counts.get(existing.id, 0))
 
@@ -884,6 +1149,8 @@ async def update_thread(
     session.add(thread)
     await session.commit()
     await session.refresh(thread)
+    if thread.contact is not None:
+        await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
     counts = await _count_messages_by_threads(session, workspace_id, [thread.id])
     return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
 

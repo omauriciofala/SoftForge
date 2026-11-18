@@ -124,6 +124,17 @@ class ConversaContactCreate(BaseModel):
     avatar_url: str | None = Field(default=None, max_length=500)
 
 
+class ConversaQuickPersonCreate(BaseModel):
+    """Criação rápida de uma Pessoa em /pes a partir de um Contato do Conversa."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=255)
+    person_type: Literal["PF", "PJ", "ND"] | None = None
+    doc_num: str | None = Field(default=None, max_length=30)
+    email: str | None = Field(default=None, max_length=255)
+
+
 class ConversaContactUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     phone: str | None = Field(default=None, max_length=40)
@@ -131,6 +142,8 @@ class ConversaContactUpdate(BaseModel):
     notes: str | None = None
     ficha: dict[str, Any] | None = None
     avatar_url: str | None = Field(default=None, max_length=500)
+    person_id: uuid.UUID | None = None
+    create_person: ConversaQuickPersonCreate | None = None
 
 
 class ConversaContactFichaPatch(BaseModel):
@@ -155,6 +168,10 @@ class ConversaContactResponse(BaseModel):
     ficha: dict[str, Any]
     google_contact_resource_name: str | None = None
     avatar_url: str | None = None
+    person_id: uuid.UUID | None = None
+    person_name: str | None = None
+    person_code: int | None = None
+    person_doc_num: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -183,6 +200,8 @@ class ConversaThreadResponse(BaseModel):
     workspace_id: uuid.UUID
     contact_id: uuid.UUID
     contact_name: str
+    contact_person_id: uuid.UUID | None = None
+    contact_person_name: str | None = None
     contact_wa_identity: str
     contact_phone: str | None = None
     contact_ficha: dict[str, Any] = Field(default_factory=dict)

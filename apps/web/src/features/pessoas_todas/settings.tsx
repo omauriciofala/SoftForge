@@ -37,10 +37,20 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
         description: "Equipe interna, engenheiros e técnicos.",
         href: "/pes/colab",
       },
+      {
+        title: "Contatos",
+        description: "Pessoas vinculadas a contatos do App Conversa.",
+        href: "/pes/contatos",
+      },
     ],
   },
   {
-    sliceIds: ["pessoas_clientes", "pessoas_fornecedores", "pessoas_colaboradores"],
+    sliceIds: [
+      "pessoas_clientes",
+      "pessoas_fornecedores",
+      "pessoas_colaboradores",
+      "pessoas_contatos",
+    ],
     relatedLinks: [
       {
         title: "Todas as Pessoas",

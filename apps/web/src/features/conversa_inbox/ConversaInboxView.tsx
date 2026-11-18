@@ -6,6 +6,7 @@ import {
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
+  IconChevronUp,
   IconClock,
   IconDownload,
   IconExternalLink,
@@ -21,8 +22,6 @@ import {
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconMessagePlus,
-  IconMicrophone,
-  IconPaperclip,
   IconPhoto,
   IconPlayerStopFilled,
   IconPlugConnected,
@@ -52,6 +51,7 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
+import { ChatMessageComposer } from "@/features/conversa_inbox/components/ChatMessageComposer";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -61,6 +61,8 @@ import { cn } from "@/lib/utils";
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
 
+const MESSAGE_WINDOW_STEP = 80;
+
 interface ConversaContactItem {
   id: string;
   name: string;
@@ -68,6 +70,8 @@ interface ConversaContactItem {
   phone?: string | null;
   wa_identity: string;
   channel: string;
+  person_id?: string | null;
+  person_name?: string | null;
   ficha: Record<string, string>;
 }
 
@@ -78,6 +82,8 @@ interface ConversaThreadItem {
   contact_name: string;
   contact_wa_identity: string;
   contact_phone?: string | null;
+  contact_person_id?: string | null;
+  contact_person_name?: string | null;
   channel: string;
   status: string;
   unread_count: number;
@@ -217,11 +223,11 @@ function resolveDocumentMeta(body: string, mediaUrl?: string | null, mimeType?: 
   const cleanBody = (body || "").trim();
   const isPlaceholder = !cleanBody || cleanBody === "[document]";
   const fileName = !isPlaceholder ? cleanBody : urlName || "Documento anexo";
-  const displayTitle = urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
-    ? urlName
-    : fileName;
-  const caption =
-    !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
+  const displayTitle =
+    urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
+      ? urlName
+      : fileName;
+  const caption = !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
 
   const dotIdx = displayTitle.lastIndexOf(".");
   const ext =
@@ -254,12 +260,434 @@ function renderDocumentIcon(ext: string, isOutbound: boolean) {
   return <IconFileDescription className={iconClass} />;
 }
 
+function buildThreadsSignature(items: ConversaThreadItem[]): string {
+  if (items.length === 0) return "0";
+  return items
+    .map(
+      (t) =>
+        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}`
+    )
+    .join("|");
+}
+
+function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
+  if (items.length === 0) return "0";
+  const first = items[0];
+  const last = items[items.length - 1];
+  const tail = items
+    .slice(-20)
+    .map(
+      (m) =>
+        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}`
+    )
+    .join(",");
+  return `${items.length}|${first.id}|${last.id}|${tail}`;
+}
+
+interface InboxThreadListItemsProps {
+  workspaceId: string;
+  loadingThreads: boolean;
+  threads: ConversaThreadItem[];
+  selectedThreadId: string | null;
+  onSelectThread: (threadId: string) => void;
+}
+
+const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
+  ({ workspaceId, loadingThreads, threads, selectedThreadId, onSelectThread }) => {
+    if (loadingThreads && threads.length === 0) {
+      return (
+        <div className="p-6 text-center text-xs text-muted-foreground">
+          Carregando conversas...
+        </div>
+      );
+    }
+    if (threads.length === 0) {
+      return (
+        <div className="p-6">
+          <EmptyState
+            icon={<IconInbox className="h-5 w-5" />}
+            title="Nenhuma conversa encontrada"
+            description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
+          />
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {threads.map((t) => {
+          const isSelected = t.id === selectedThreadId;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onSelectThread(t.id)}
+              className={cn(
+                "w-full text-left px-3 py-2.5 transition-colors flex items-start gap-2.5",
+                isSelected
+                  ? "bg-primary/10 border-l-2 border-l-primary"
+                  : "hover:bg-muted/50"
+              )}
+            >
+              {/* Avatar + Ícone do Canal */}
+              <div className="relative shrink-0 mt-0.5">
+                <ContactAvatar
+                  workspaceId={workspaceId}
+                  name={t.contact_name}
+                  seed={t.contact_phone || t.contact_wa_identity || t.contact_id}
+                  avatarTarget={t.contact_phone || t.contact_wa_identity}
+                  size="md"
+                  shape="rounded"
+                  isSelected={isSelected}
+                />
+                <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
+                  {renderChannelIcon(t.channel, "h-3 w-3")}
+                </div>
+              </div>
+
+              {/* Corpo do Item na Sub-Sidebar (mantido enxuto sem 2ª linha de Pessoa) */}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span
+                    className={cn(
+                      "text-[13px] truncate",
+                      isSelected || t.unread_count > 0
+                        ? "font-semibold text-foreground"
+                        : "font-medium text-foreground/90"
+                    )}
+                  >
+                    {t.contact_name}
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                    {formatShortTime(t.last_message_at)}
+                  </span>
+                </div>
+
+                <p
+                  className={cn(
+                    "text-xs truncate mt-0.5",
+                    t.unread_count > 0
+                      ? "text-foreground font-medium"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {t.last_message_preview || "Sem mensagens ainda"}
+                </p>
+
+                <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
+                  <div className="flex items-center gap-1.5 text-muted-foreground truncate">
+                    <span>{formatChannelLabel(t.channel)}</span>
+                    {hasOfficial24hWindow(t.channel) && (
+                      <>
+                        <span>·</span>
+                        <span
+                          className={cn(
+                            "font-medium",
+                            t.window_open
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-amber-600 dark:text-amber-400"
+                          )}
+                        >
+                          {t.window_open ? "24h aberta" : "24h fechada"}
+                        </span>
+                      </>
+                    )}
+                    {t.ai_paused && (
+                      <>
+                        <span>·</span>
+                        <span className="text-amber-600 dark:text-amber-400">
+                          IA pausada
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {t.unread_count > 0 && (
+                    <span className="font-mono font-bold text-primary shrink-0">
+                      {t.unread_count} nova(s)
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </>
+    );
+  }
+);
+InboxThreadListItems.displayName = "InboxThreadListItems";
+
+interface InboxMessageTimelineProps {
+  loadingMessages: boolean;
+  totalCount: number;
+  hiddenCount: number;
+  visibleMessages: ConversaThreadMessageItem[];
+  highlightedMsgId: string | null;
+  mediaIndexByMessageId: Map<string, number>;
+  onLoadOlderMessages: () => void;
+  onOpenLightbox: (index: number) => void;
+  onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+}
+
+const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
+  ({
+    loadingMessages,
+    totalCount,
+    hiddenCount,
+    visibleMessages,
+    highlightedMsgId,
+    mediaIndexByMessageId,
+    onLoadOlderMessages,
+    onOpenLightbox,
+    onOpenStoredFileStudio,
+  }) => {
+    if (loadingMessages && totalCount === 0) {
+      return (
+        <div className="text-center text-xs text-muted-foreground py-12">
+          Carregando histórico de mensagens...
+        </div>
+      );
+    }
+    if (totalCount === 0) {
+      return (
+        <div className="text-center text-xs text-muted-foreground py-12">
+          Nenhuma mensagem registrada nesta conversa.
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {hiddenCount > 0 && (
+          <div className="flex justify-center pb-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onLoadOlderMessages}
+              className="h-7 px-3 text-[11px] gap-1.5 rounded-full bg-card shadow-2xs"
+            >
+              <IconChevronUp size={13} />
+              <span>
+                Carregar mensagens anteriores (+
+                {Math.min(MESSAGE_WINDOW_STEP, hiddenCount)} de {hiddenCount} restantes)
+              </span>
+            </Button>
+          </div>
+        )}
+
+        {visibleMessages.map((m) => {
+          const isOutbound = m.direction === "outbound";
+          const isDoc = m.message_type === "document";
+          const docMeta = isDoc
+            ? resolveDocumentMeta(m.body, m.media_url, m.media_mime_type)
+            : null;
+          const cleanBody = (m.body || "").trim();
+          const isGenericMediaPlaceholder = [
+            "[document]",
+            "[audio]",
+            "[image]",
+            "[video]",
+          ].includes(cleanBody);
+          const shouldRenderBodyText = isDoc
+            ? Boolean(docMeta?.caption)
+            : !isGenericMediaPlaceholder && Boolean(cleanBody);
+
+          return (
+            <div
+              key={m.id}
+              id={`chat-msg-${m.id}`}
+              className={cn(
+                "flex rounded-2xl transition-all duration-300",
+                isOutbound ? "justify-end" : "justify-start",
+                highlightedMsgId === m.id &&
+                  "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+              )}
+            >
+              <div
+                className={cn(
+                  "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                  isOutbound
+                    ? "bg-primary text-primary-foreground rounded-tr-xs"
+                    : "bg-card border border-border text-foreground rounded-tl-xs"
+                )}
+              >
+                {m.message_type === "template" && (
+                  <div className="flex items-center gap-1 text-[10px] opacity-85 font-semibold">
+                    <IconTemplate className="h-3 w-3" />
+                    <span>HSM: {m.template_name || "template"}</span>
+                  </div>
+                )}
+                {m.media_deleted ? (
+                  <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
+                    Arquivo removido da biblioteca de Arquivos
+                    {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
+                  </div>
+                ) : (
+                  <>
+                    {m.media_url && m.message_type === "audio" && (
+                      <audio
+                        controls
+                        src={withAuthMediaUrl(m.media_url)}
+                        className="max-w-full h-8 my-1"
+                      />
+                    )}
+                    {m.media_url && m.message_type === "image" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = mediaIndexByMessageId.get(m.id);
+                          if (typeof idx === "number") {
+                            onOpenLightbox(idx);
+                          } else {
+                            window.open(
+                              withAuthMediaUrl(m.media_url),
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
+                          }
+                        }}
+                        title="Ampliar imagem na Galeria (Lightbox)"
+                        className="block text-left group cursor-zoom-in"
+                      >
+                        <img
+                          src={withAuthMediaUrl(m.media_url)}
+                          alt={m.body}
+                          loading="lazy"
+                          className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
+                        />
+                      </button>
+                    )}
+                    {m.media_url && m.message_type === "video" && (
+                      <video
+                        controls
+                        src={withAuthMediaUrl(m.media_url)}
+                        className="max-h-64 rounded-lg my-1"
+                      />
+                    )}
+                  </>
+                )}
+                {isDoc && docMeta && !m.media_deleted && (
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
+                      isOutbound
+                        ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
+                        : "bg-muted/50 border-border text-foreground"
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div
+                        className={cn(
+                          "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
+                          isOutbound
+                            ? "bg-primary-foreground/15 border-primary-foreground/25"
+                            : "bg-background border-border"
+                        )}
+                      >
+                        {renderDocumentIcon(docMeta.ext, isOutbound)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="text-xs font-semibold truncate"
+                          title={docMeta.displayTitle}
+                        >
+                          {docMeta.displayTitle}
+                        </div>
+                        <div className="text-[10px] opacity-80 font-mono uppercase">
+                          Documento · {docMeta.ext}
+                          {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    {m.media_url ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={withAuthMediaUrl(m.media_url)}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Visualizar documento em nova aba"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                            isOutbound
+                              ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
+                              : "bg-background border-border hover:bg-muted text-foreground"
+                          )}
+                        >
+                          <IconExternalLink size={13} />
+                          <span>Abrir</span>
+                        </a>
+                        <a
+                          href={withAuthMediaUrl(m.media_url)}
+                          download={docMeta.displayTitle}
+                          title="Baixar arquivo"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                            isOutbound
+                              ? "bg-primary-foreground text-primary border-primary-foreground hover:opacity-90"
+                              : "bg-primary text-primary-foreground border-primary hover:opacity-90"
+                          )}
+                        >
+                          <IconDownload size={13} />
+                          <span>Baixar</span>
+                        </a>
+                      </div>
+                    ) : (
+                      <span className="text-[10px] opacity-70 italic shrink-0">
+                        Sem arquivo
+                      </span>
+                    )}
+                  </div>
+                )}
+                {m.stored_file_id && !m.media_deleted && (
+                  <div className="flex justify-end pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenStoredFileStudio(m.stored_file_code || m.stored_file_id!)
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                        isOutbound
+                          ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                      )}
+                      title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
+                    >
+                      <IconFolders size={11} />
+                      <span>{m.stored_file_code || "Arquivos"}</span>
+                    </button>
+                  </div>
+                )}
+                {shouldRenderBodyText && (
+                  <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                    {isDoc ? docMeta?.caption : m.body}
+                  </p>
+                )}
+                <div className="text-[10px] opacity-75 text-right font-mono">
+                  {new Date(m.created_at).toLocaleTimeString("pt-BR", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+);
+InboxMessageTimeline.displayName = "InboxMessageTimeline";
+
 export const ConversaInboxView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { search, navigate } = useRouter();
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
-  const [contacts, setContacts] = useState<ConversaContactItem[]>([]);
+  const [activeContact, setActiveContact] = useState<ConversaContactItem | null>(null);
   const [templates, setTemplates] = useState<ConversaTemplateItem[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
@@ -268,6 +696,11 @@ export const ConversaInboxView: React.FC = () => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+
+  const threadsSigRef = useRef<string>("");
+  const messagesSigRef = useRef<string>("");
+  const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
+  selectedThreadIdRef.current = selectedThreadId;
 
   useEffect(() => {
     const tParam = new URLSearchParams(search || "").get("thread");
@@ -292,7 +725,9 @@ export const ConversaInboxView: React.FC = () => {
     },
     [activeWorkspace]
   );
+
   const [messages, setMessages] = useState<ConversaThreadMessageItem[]>([]);
+  const [visibleMessageCount, setVisibleMessageCount] = useState<number>(MESSAGE_WINDOW_STEP);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
@@ -308,7 +743,6 @@ export const ConversaInboxView: React.FC = () => {
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
 
   // Message composer + Attachment + Voice Recorder (PTT)
-  const [draftText, setDraftText] = useState("");
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -346,68 +780,118 @@ export const ConversaInboxView: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const isPrependingHistoryRef = useRef<boolean>(false);
+  const prevScrollHeightRef = useRef<number>(0);
+  const prevScrollTopRef = useRef<number>(0);
+  const skipNextAutoScrollBottomRef = useRef<boolean>(false);
+  const lastRenderedThreadIdRef = useRef<string | null>(null);
+  const lastTailMessageIdRef = useRef<string | null>(null);
 
-  const toggleFichaPanel = () => {
+  const toggleFichaPanel = useCallback(() => {
     setIsFichaOpen((prev) => !prev);
-  };
+  }, []);
 
-  const fetchInboxData = useCallback(async () => {
+  // Carrega templates HSM apenas uma vez por workspace (sem repetir a cada 5s)
+  useEffect(() => {
     if (!activeWorkspace) return;
-    setLoadingThreads(true);
-    try {
-      const params = new URLSearchParams();
-      params.set("status", "open");
-      if (channelFilter !== "all") params.set("channel", channelFilter);
-      if (includeTests) params.set("include_tests", "true");
-
-      const [threadsRes, contactsRes, templatesRes] = await Promise.all([
-        AXIOS_INSTANCE.get<ConversaThreadItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads?${params.toString()}`
-        ),
-        AXIOS_INSTANCE.get<ConversaContactItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts`
-        ),
-        AXIOS_INSTANCE.get<ConversaTemplateItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/templates`
-        ),
-      ]);
-      const activeOnly = threadsRes.data.filter(
-        (t) => t.status === "open" && !t.closed_at
-      );
-      setThreads(activeOnly);
-      setContacts(contactsRes.data);
-      setTemplates(templatesRes.data);
-
-      setSelectedThreadId((curr) => {
-        if (curr && activeOnly.some((t) => t.id === curr)) {
-          return curr;
-        }
-        return activeOnly[0]?.id || null;
+    let cancelled = false;
+    AXIOS_INSTANCE.get<ConversaTemplateItem[]>(
+      `/api/v1/workspaces/${activeWorkspace.id}/conversa/templates`
+    )
+      .then((res) => {
+        if (!cancelled) setTemplates(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        // ignore
       });
-    } catch (err) {
-      console.error("Erro ao carregar Caixa de Entrada:", err);
-    } finally {
-      setLoadingThreads(false);
-    }
-  }, [activeWorkspace, channelFilter, includeTests]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace]);
+
+  const fetchThreads = useCallback(
+    async (opts?: { silent?: boolean; force?: boolean }) => {
+      if (!activeWorkspace) return;
+      if (!opts?.silent) setLoadingThreads(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("status", "open");
+        if (channelFilter !== "all") params.set("channel", channelFilter);
+        if (includeTests) params.set("include_tests", "true");
+
+        const threadsRes = await AXIOS_INSTANCE.get<ConversaThreadItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads?${params.toString()}`
+        );
+        const activeOnly = threadsRes.data.filter(
+          (t) => t.status === "open" && !t.closed_at
+        );
+        const nextSig = buildThreadsSignature(activeOnly);
+        if (opts?.force || nextSig !== threadsSigRef.current) {
+          threadsSigRef.current = nextSig;
+          setThreads(activeOnly);
+        }
+
+        setSelectedThreadId((curr) => {
+          if (curr && activeOnly.some((t) => t.id === curr)) {
+            return curr;
+          }
+          return activeOnly[0]?.id || null;
+        });
+      } catch (err) {
+        console.error("Erro ao carregar Caixa de Entrada:", err);
+      } finally {
+        if (!opts?.silent) setLoadingThreads(false);
+      }
+    },
+    [activeWorkspace, channelFilter, includeTests]
+  );
 
   useEffect(() => {
-    fetchInboxData();
-  }, [fetchInboxData]);
+    threadsSigRef.current = "";
+    void fetchThreads({ force: true });
+  }, [fetchThreads]);
+
+  const activeContactIdRef = useRef<string | null>(null);
+
+  const fetchActiveContact = useCallback(
+    async (contactId: string) => {
+      if (!activeWorkspace || !contactId) return;
+      try {
+        const res = await AXIOS_INSTANCE.get<
+          ConversaContactItem | ConversaContactItem[]
+        >(`/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${contactId}`);
+        if (activeContactIdRef.current !== contactId) return;
+        const resolved = Array.isArray(res.data)
+          ? res.data.find((c) => c.id === contactId) || null
+          : res.data;
+        setActiveContact(resolved);
+      } catch {
+        // ignore
+      }
+    },
+    [activeWorkspace]
+  );
 
   const fetchThreadMessages = useCallback(
-    async (threadId: string) => {
+    async (threadId: string, opts?: { silent?: boolean; force?: boolean }) => {
       if (!activeWorkspace) return;
-      setLoadingMessages(true);
+      if (!opts?.silent) setLoadingMessages(true);
       try {
         const res = await AXIOS_INSTANCE.get<ConversaThreadMessageItem[]>(
           `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${threadId}/messages`
         );
-        setMessages(res.data);
+        if (selectedThreadIdRef.current !== threadId) return;
+        const nextSig = buildMessagesSignature(res.data);
+        if (opts?.force || nextSig !== messagesSigRef.current) {
+          messagesSigRef.current = nextSig;
+          setMessages(res.data);
+        }
       } catch (err) {
         console.error("Erro ao carregar mensagens da conversa:", err);
       } finally {
-        setLoadingMessages(false);
+        if (!opts?.silent && selectedThreadIdRef.current === threadId) {
+          setLoadingMessages(false);
+        }
       }
     },
     [activeWorkspace]
@@ -417,27 +901,94 @@ export const ConversaInboxView: React.FC = () => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
+    setVisibleMessageCount(MESSAGE_WINDOW_STEP);
+    messagesSigRef.current = "";
+    lastTailMessageIdRef.current = null;
     setMessages([]);
     if (selectedThreadId) {
-      fetchThreadMessages(selectedThreadId);
+      void fetchThreadMessages(selectedThreadId, { force: true });
     }
   }, [selectedThreadId, fetchThreadMessages]);
 
-  useLayoutEffect(() => {
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
-    }
-  }, [messages.length, selectedThreadId]);
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === selectedThreadId) || null,
+    [threads, selectedThreadId]
+  );
+  activeContactIdRef.current = activeThread?.contact_id ?? null;
 
   useEffect(() => {
+    if (!activeThread?.contact_id) {
+      setActiveContact(null);
+      return;
+    }
+    setActiveContact((curr) =>
+      curr && curr.id === activeThread.contact_id ? curr : null
+    );
+    void fetchActiveContact(activeThread.contact_id);
+  }, [
+    activeThread?.contact_id,
+    activeThread?.contact_name,
+    activeThread?.contact_person_id,
+    fetchActiveContact,
+  ]);
+
+  const hiddenMessagesCount = Math.max(0, messages.length - visibleMessageCount);
+  const visibleMessages = useMemo(
+    () =>
+      hiddenMessagesCount > 0
+        ? messages.slice(messages.length - visibleMessageCount)
+        : messages,
+    [messages, hiddenMessagesCount, visibleMessageCount]
+  );
+
+  const handleLoadOlderMessages = useCallback(() => {
+    const container = messagesContainerRef.current;
+    if (container) {
+      prevScrollHeightRef.current = container.scrollHeight;
+      prevScrollTopRef.current = container.scrollTop;
+      isPrependingHistoryRef.current = true;
+    }
+    setVisibleMessageCount((prev) => prev + MESSAGE_WINDOW_STEP);
+  }, []);
+
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    if (isPrependingHistoryRef.current) {
+      isPrependingHistoryRef.current = false;
+      const delta = container.scrollHeight - prevScrollHeightRef.current;
+      container.scrollTop = Math.max(0, prevScrollTopRef.current + delta);
+      return;
+    }
+
+    if (skipNextAutoScrollBottomRef.current) {
+      skipNextAutoScrollBottomRef.current = false;
+      return;
+    }
+
+    const tailId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const threadChanged = lastRenderedThreadIdRef.current !== selectedThreadId;
+    const tailChanged = tailId !== lastTailMessageIdRef.current;
+
+    lastRenderedThreadIdRef.current = selectedThreadId;
+    lastTailMessageIdRef.current = tailId;
+
+    if (threadChanged || tailChanged) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [visibleMessages, messages, selectedThreadId]);
+
+  // Polling silencioso de 5s: não baixa os 2.532 contatos e não dispara re-render se nada mudou
+  useEffect(() => {
     const timer = window.setInterval(() => {
-      fetchInboxData();
+      void fetchThreads({ silent: true });
       if (selectedThreadId) {
-        fetchThreadMessages(selectedThreadId);
+        void fetchThreadMessages(selectedThreadId, { silent: true });
       }
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [fetchInboxData, fetchThreadMessages, selectedThreadId]);
+  }, [fetchThreads, fetchThreadMessages, selectedThreadId]);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -447,6 +998,7 @@ export const ConversaInboxView: React.FC = () => {
       if (!q) return true;
       return (
         t.contact_name.toLowerCase().includes(q) ||
+        (t.contact_person_name && t.contact_person_name.toLowerCase().includes(q)) ||
         (t.contact_phone && t.contact_phone.toLowerCase().includes(q)) ||
         (t.last_message_preview && t.last_message_preview.toLowerCase().includes(q))
       );
@@ -464,18 +1016,12 @@ export const ConversaInboxView: React.FC = () => {
     return { open, unread };
   }, [threads]);
 
-  const activeThread = useMemo(
-    () => threads.find((t) => t.id === selectedThreadId) || null,
-    [threads, selectedThreadId]
-  );
-
-  const activeContact = useMemo(
-    () =>
-      activeThread
-        ? contacts.find((c) => c.id === activeThread.contact_id) || null
-        : null,
-    [activeThread, contacts]
-  );
+  const linkedPersonName =
+    (activeContact && activeContact.id === activeThread?.contact_id
+      ? activeContact.person_name
+      : null) ||
+    activeThread?.contact_person_name ||
+    null;
 
   const gallery = useMemo(
     () =>
@@ -494,22 +1040,36 @@ export const ConversaInboxView: React.FC = () => {
     return map;
   }, [gallery.mediaItems]);
 
-  const handleJumpToMessage = useCallback((messageId: string) => {
-    if (!messageId) return;
-    setHighlightedMsgId(messageId);
-    if (highlightTimeoutRef.current) {
-      window.clearTimeout(highlightTimeoutRef.current);
-    }
-    window.setTimeout(() => {
-      const el = document.getElementById(`chat-msg-${messageId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+  const handleJumpToMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const targetIdx = messages.findIndex((m) => m.id === messageId);
+      if (targetIdx >= 0) {
+        const needed = messages.length - targetIdx + 12;
+        setVisibleMessageCount((curr) => {
+          if (needed > curr) {
+            skipNextAutoScrollBottomRef.current = true;
+            return needed;
+          }
+          return curr;
+        });
       }
-    }, 60);
-    highlightTimeoutRef.current = window.setTimeout(() => {
-      setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
-    }, 3200);
-  }, []);
+      setHighlightedMsgId(messageId);
+      if (highlightTimeoutRef.current) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      window.setTimeout(() => {
+        const el = document.getElementById(`chat-msg-${messageId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 80);
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
+      }, 3200);
+    },
+    [messages]
+  );
 
   const templateOptions: SearchableOption[] = useMemo(
     () =>
@@ -519,6 +1079,14 @@ export const ConversaInboxView: React.FC = () => {
       })),
     [templates]
   );
+
+  const handleOpenLocalFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleOpenStoragePicker = useCallback(() => {
+    setPickerOpen(true);
+  }, []);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -564,7 +1132,7 @@ export const ConversaInboxView: React.FC = () => {
     setRecordingSeconds(0);
   };
 
-  const handleStartVoiceRecording = async () => {
+  const handleStartVoiceRecording = useCallback(async () => {
     setComposerError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setComposerError("Gravação de áudio não suportada neste navegador.");
@@ -589,7 +1157,7 @@ export const ConversaInboxView: React.FC = () => {
     } catch {
       setComposerError("Permissão de microfone negada ou dispositivo indisponível.");
     }
-  };
+  }, []);
 
   const handleCancelVoiceRecording = () => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
@@ -631,8 +1199,8 @@ export const ConversaInboxView: React.FC = () => {
               is_voice_note: true,
             }
           );
-          await fetchThreadMessages(activeThread.id);
-          await fetchInboxData();
+          await fetchThreadMessages(activeThread.id, { silent: true, force: true });
+          await fetchThreads({ silent: true, force: true });
         } catch (err: any) {
           setComposerError(
             err?.response?.data?.message ||
@@ -650,48 +1218,51 @@ export const ConversaInboxView: React.FC = () => {
     }
   };
 
-  const handleSendTextMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !activeThread) return;
-    if (!draftText.trim() && !pendingAttachment) return;
-    setSendingMsg(true);
-    setComposerError(null);
-    try {
-      if (pendingAttachment) {
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
-          {
-            body: draftText.trim() || pendingAttachment.name,
-            message_type: pendingAttachment.mediaType,
-            media_data: pendingAttachment.base64,
-            stored_file_id: pendingAttachment.storedFileId,
-            media_filename: pendingAttachment.name,
-            media_mime_type: pendingAttachment.mimeType,
-          }
-        );
-        setPendingAttachment(null);
-      } else {
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
-          {
-            body: draftText.trim(),
-            message_type: "text",
-          }
-        );
+  const handleSendTextMessage = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (!activeWorkspace || !activeThread) return false;
+      if (!text.trim() && !pendingAttachment) return false;
+      setSendingMsg(true);
+      setComposerError(null);
+      try {
+        if (pendingAttachment) {
+          await AXIOS_INSTANCE.post(
+            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
+            {
+              body: text.trim() || pendingAttachment.name,
+              message_type: pendingAttachment.mediaType,
+              media_data: pendingAttachment.base64,
+              stored_file_id: pendingAttachment.storedFileId,
+              media_filename: pendingAttachment.name,
+              media_mime_type: pendingAttachment.mimeType,
+            }
+          );
+          setPendingAttachment(null);
+        } else {
+          await AXIOS_INSTANCE.post(
+            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
+            {
+              body: text.trim(),
+              message_type: "text",
+            }
+          );
+        }
+        await fetchThreadMessages(activeThread.id, { silent: true, force: true });
+        await fetchThreads({ silent: true, force: true });
+        return true;
+      } catch (err: any) {
+        const apiMsg =
+          err?.response?.data?.message ||
+          err?.response?.data?.error?.message ||
+          "Não foi possível enviar a mensagem.";
+        setComposerError(apiMsg);
+        return false;
+      } finally {
+        setSendingMsg(false);
       }
-      setDraftText("");
-      await fetchThreadMessages(activeThread.id);
-      await fetchInboxData();
-    } catch (err: any) {
-      const apiMsg =
-        err?.response?.data?.message ||
-        err?.response?.data?.error?.message ||
-        "Não foi possível enviar a mensagem.";
-      setComposerError(apiMsg);
-    } finally {
-      setSendingMsg(false);
-    }
-  };
+    },
+    [activeWorkspace, activeThread, pendingAttachment, fetchThreadMessages, fetchThreads]
+  );
 
   const handleSendTemplateMessage = async () => {
     if (!activeWorkspace || !activeThread || !selectedTemplateId) return;
@@ -709,8 +1280,8 @@ export const ConversaInboxView: React.FC = () => {
         }
       );
       setSelectedTemplateId("");
-      await fetchThreadMessages(activeThread.id);
-      await fetchInboxData();
+      await fetchThreadMessages(activeThread.id, { silent: true, force: true });
+      await fetchThreads({ silent: true, force: true });
     } catch (err: any) {
       setComposerError(
         err?.response?.data?.error?.message || "Falha ao disparar modelo HSM."
@@ -739,9 +1310,9 @@ export const ConversaInboxView: React.FC = () => {
       setInboundPhone("");
       setInboundPushName("");
       setInboundContent("");
-      await fetchInboxData();
+      await fetchThreads({ force: true });
       setSelectedThreadId(res.data.thread_id);
-      await fetchThreadMessages(res.data.thread_id);
+      await fetchThreadMessages(res.data.thread_id, { force: true });
     } catch (err) {
       console.error("Erro ao ingerir mensagem inbound:", err);
     } finally {
@@ -756,7 +1327,7 @@ export const ConversaInboxView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}`,
         { ai_paused: checked }
       );
-      await fetchInboxData();
+      await fetchThreads({ silent: true, force: true });
     } catch (err) {
       console.error("Erro ao alternar pausa da IA:", err);
     }
@@ -772,11 +1343,12 @@ export const ConversaInboxView: React.FC = () => {
       );
       const remaining = threads.filter((t) => t.id !== closingId);
       setThreads(remaining);
+      threadsSigRef.current = buildThreadsSignature(remaining);
       setSelectedThreadId(remaining[0]?.id || null);
       if (remaining.length === 0) {
         setMessages([]);
       }
-      await fetchInboxData();
+      await fetchThreads({ silent: true, force: true });
     } catch (err) {
       console.error("Erro ao encerrar conversa:", err);
     }
@@ -805,7 +1377,8 @@ export const ConversaInboxView: React.FC = () => {
       );
       setEnrichQuery("");
       setEnrichMessage("Ficha enriquecida via BrasilAPI.");
-      await fetchInboxData();
+      await fetchActiveContact(activeContact.id);
+      await fetchThreads({ silent: true, force: true });
     } catch (err: any) {
       setEnrichMessage(
         err?.response?.data?.message || "Não foi possível consultar na BrasilAPI."
@@ -820,7 +1393,7 @@ export const ConversaInboxView: React.FC = () => {
     if (!activeWorkspace || !activeContact || !newFichaKey.trim()) return;
     setSavingFicha(true);
     try {
-      await AXIOS_INSTANCE.put(
+      const res = await AXIOS_INSTANCE.put<ConversaContactItem>(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${activeContact.id}/ficha`,
         {
           ficha: {
@@ -830,7 +1403,11 @@ export const ConversaInboxView: React.FC = () => {
       );
       setNewFichaKey("");
       setNewFichaValue("");
-      await fetchInboxData();
+      if (res.data && !Array.isArray(res.data)) {
+        setActiveContact(res.data);
+      } else {
+        await fetchActiveContact(activeContact.id);
+      }
     } catch (err) {
       console.error("Erro ao atualizar ficha:", err);
     } finally {
@@ -842,7 +1419,7 @@ export const ConversaInboxView: React.FC = () => {
     if (!activeWorkspace || !activeContact) return;
     setSavingFicha(true);
     try {
-      await AXIOS_INSTANCE.put(
+      const res = await AXIOS_INSTANCE.put<ConversaContactItem>(
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${activeContact.id}/ficha`,
         {
           ficha: {
@@ -850,7 +1427,11 @@ export const ConversaInboxView: React.FC = () => {
           },
         }
       );
-      await fetchInboxData();
+      if (res.data && !Array.isArray(res.data)) {
+        setActiveContact(res.data);
+      } else {
+        await fetchActiveContact(activeContact.id);
+      }
     } catch (err) {
       console.error("Erro ao remover campo da ficha:", err);
     } finally {
@@ -930,7 +1511,7 @@ export const ConversaInboxView: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={fetchInboxData}
+                onClick={() => void fetchThreads({ force: true })}
                 title="Atualizar conversas"
                 aria-label="Atualizar conversas"
                 className="h-7 w-7 p-0"
@@ -941,7 +1522,7 @@ export const ConversaInboxView: React.FC = () => {
           </div>
 
           <ClearableInput
-            placeholder="Buscar contato, telefone ou trecho..."
+            placeholder="Buscar contato, pessoa, telefone ou trecho..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onClear={() => setSearchQuery("")}
@@ -1006,6 +1587,7 @@ export const ConversaInboxView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowInboundForm(false)}
+                  aria-label="Fechar formulário Inbound"
                   className="text-muted-foreground hover:text-foreground p-0.5"
                 >
                   <IconX size={13} />
@@ -1046,124 +1628,20 @@ export const ConversaInboxView: React.FC = () => {
           )}
         </div>
 
-        {/* Lista Rolável 100% Altura de Conversas */}
+        {/* Lista Rolável 100% Altura de Conversas (Memoizada) */}
         <div className="flex-1 overflow-y-auto divide-y divide-border/50 min-h-0">
-          {loadingThreads && filteredThreads.length === 0 ? (
-            <div className="p-6 text-center text-xs text-muted-foreground">
-              Carregando conversas...
-            </div>
-          ) : filteredThreads.length === 0 ? (
-            <div className="p-6">
-              <EmptyState
-                icon={<IconInbox className="h-5 w-5" />}
-                title="Nenhuma conversa encontrada"
-                description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
-              />
-            </div>
-          ) : (
-            filteredThreads.map((t) => {
-              const isSelected = t.id === selectedThreadId;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setSelectedThreadId(t.id)}
-                  className={cn(
-                    "w-full text-left px-3 py-2.5 transition-colors flex items-start gap-2.5",
-                    isSelected
-                      ? "bg-primary/10 border-l-2 border-l-primary"
-                      : "hover:bg-muted/50"
-                  )}
-                >
-                  {/* Avatar + Ícone do Canal */}
-                  <div className="relative shrink-0 mt-0.5">
-                    <ContactAvatar
-                      workspaceId={activeWorkspace.id}
-                      name={t.contact_name}
-                      seed={t.contact_phone || t.contact_wa_identity || t.contact_id}
-                      avatarTarget={t.contact_phone || t.contact_wa_identity}
-                      size="md"
-                      shape="rounded"
-                      isSelected={isSelected}
-                    />
-                    <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
-                      {renderChannelIcon(t.channel, "h-3 w-3")}
-                    </div>
-                  </div>
-
-                  {/* Corpo do Item na Sub-Sidebar */}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={cn(
-                          "text-[13px] truncate",
-                          isSelected || t.unread_count > 0
-                            ? "font-semibold text-foreground"
-                            : "font-medium text-foreground/90"
-                        )}
-                      >
-                        {t.contact_name}
-                      </span>
-                      <span className="text-[10px] font-mono text-muted-foreground shrink-0">
-                        {formatShortTime(t.last_message_at)}
-                      </span>
-                    </div>
-
-                    <p
-                      className={cn(
-                        "text-xs truncate mt-0.5",
-                        t.unread_count > 0
-                          ? "text-foreground font-medium"
-                          : "text-muted-foreground"
-                      )}
-                    >
-                      {t.last_message_preview || "Sem mensagens ainda"}
-                    </p>
-
-                    <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
-                      <div className="flex items-center gap-1.5 text-muted-foreground truncate">
-                        <span>{formatChannelLabel(t.channel)}</span>
-                        {hasOfficial24hWindow(t.channel) && (
-                          <>
-                            <span>·</span>
-                            <span
-                              className={cn(
-                                "font-medium",
-                                t.window_open
-                                  ? "text-emerald-600 dark:text-emerald-400"
-                                  : "text-amber-600 dark:text-amber-400"
-                              )}
-                            >
-                              {t.window_open ? "24h aberta" : "24h fechada"}
-                            </span>
-                          </>
-                        )}
-                        {t.ai_paused && (
-                          <>
-                            <span>·</span>
-                            <span className="text-amber-600 dark:text-amber-400">
-                              IA pausada
-                            </span>
-                          </>
-                        )}
-                      </div>
-
-                      {t.unread_count > 0 && (
-                        <span className="font-mono font-bold text-primary shrink-0">
-                          {t.unread_count} nova(s)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })
-          )}
+          <InboxThreadListItems
+            workspaceId={activeWorkspace.id}
+            loadingThreads={loadingThreads}
+            threads={filteredThreads}
+            selectedThreadId={selectedThreadId}
+            onSelectThread={setSelectedThreadId}
+          />
         </div>
       </aside>
 
       {/* =====================================================================
-          COLUNA 2 (CANVAS CENTRAL 100% ALTURA): CHAT ATIVO + COMPOSER
+          COLUNA 2 (CANVAS CENTRAL 100% ALTURA): CHAT ATIVO + COMPOSER ISOLADO
          ===================================================================== */}
       <section
         className={cn(
@@ -1198,8 +1676,8 @@ export const ConversaInboxView: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* Header da Conversa Ativa (h-14) */}
-            <header className="h-14 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-3 shrink-0">
+            {/* Header da Conversa Ativa */}
+            <header className="min-h-14 py-1.5 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
@@ -1239,6 +1717,14 @@ export const ConversaInboxView: React.FC = () => {
                         {activeThread.contact_name}
                       </h2>
                     </div>
+                    {linkedPersonName ? (
+                      <p
+                        className="text-[11px] text-muted-foreground/85 truncate leading-tight"
+                        data-testid="inbox-header-person-name"
+                      >
+                        {linkedPersonName}
+                      </p>
+                    ) : null}
                     <p className="text-[11px] text-muted-foreground truncate">
                       <span className="font-mono">
                         {activeThread.contact_phone || activeThread.contact_wa_identity}
@@ -1356,225 +1842,26 @@ export const ConversaInboxView: React.FC = () => {
               </div>
             </header>
 
-            {/* Timeline de Mensagens (100% da área vertical disponível) */}
+            {/* Timeline de Mensagens com Janela Progressiva de 80 Mensagens */}
             <div
               ref={messagesContainerRef}
               className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
             >
-              {loadingMessages && messages.length === 0 ? (
-                <div className="text-center text-xs text-muted-foreground py-12">
-                  Carregando histórico de mensagens...
-                </div>
-              ) : messages.length === 0 ? (
-                <div className="text-center text-xs text-muted-foreground py-12">
-                  Nenhuma mensagem registrada nesta conversa.
-                </div>
-              ) : (
-                messages.map((m) => {
-                  const isOutbound = m.direction === "outbound";
-                  const isDoc = m.message_type === "document";
-                  const docMeta = isDoc
-                    ? resolveDocumentMeta(m.body, m.media_url, m.media_mime_type)
-                    : null;
-                  const cleanBody = (m.body || "").trim();
-                  const isGenericMediaPlaceholder = [
-                    "[document]",
-                    "[audio]",
-                    "[image]",
-                    "[video]",
-                  ].includes(cleanBody);
-                  const shouldRenderBodyText = isDoc
-                    ? Boolean(docMeta?.caption)
-                    : !isGenericMediaPlaceholder && Boolean(cleanBody);
-
-                  return (
-                    <div
-                      key={m.id}
-                      id={`chat-msg-${m.id}`}
-                      className={cn(
-                        "flex rounded-2xl transition-all duration-300",
-                        isOutbound ? "justify-end" : "justify-start",
-                        highlightedMsgId === m.id &&
-                          "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                          isOutbound
-                            ? "bg-primary text-primary-foreground rounded-tr-xs"
-                            : "bg-card border border-border text-foreground rounded-tl-xs"
-                        )}
-                      >
-                        {m.message_type === "template" && (
-                          <div className="flex items-center gap-1 text-[10px] opacity-85 font-semibold">
-                            <IconTemplate className="h-3 w-3" />
-                            <span>HSM: {m.template_name || "template"}</span>
-                          </div>
-                        )}
-                        {m.media_deleted ? (
-                          <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
-                            Arquivo removido da biblioteca de Arquivos
-                            {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
-                          </div>
-                        ) : (
-                          <>
-                            {m.media_url && m.message_type === "audio" && (
-                              <audio
-                                controls
-                                src={withAuthMediaUrl(m.media_url)}
-                                className="max-w-full h-8 my-1"
-                              />
-                            )}
-                            {m.media_url && m.message_type === "image" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const idx = mediaIndexByMessageId.get(m.id);
-                                  if (typeof idx === "number") {
-                                    setLightboxIndex(idx);
-                                  } else {
-                                    window.open(
-                                      withAuthMediaUrl(m.media_url),
-                                      "_blank",
-                                      "noopener,noreferrer"
-                                    );
-                                  }
-                                }}
-                                title="Ampliar imagem na Galeria (Lightbox)"
-                                className="block text-left group cursor-zoom-in"
-                              >
-                                <img
-                                  src={withAuthMediaUrl(m.media_url)}
-                                  alt={m.body}
-                                  className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
-                                />
-                              </button>
-                            )}
-                            {m.media_url && m.message_type === "video" && (
-                              <video
-                                controls
-                                src={withAuthMediaUrl(m.media_url)}
-                                className="max-h-64 rounded-lg my-1"
-                              />
-                            )}
-                          </>
-                        )}
-                        {isDoc && docMeta && !m.media_deleted && (
-                          <div
-                            className={cn(
-                              "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                              isOutbound
-                                ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
-                                : "bg-muted/50 border-border text-foreground"
-                            )}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                              <div
-                                className={cn(
-                                  "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                                  isOutbound
-                                    ? "bg-primary-foreground/15 border-primary-foreground/25"
-                                    : "bg-background border-border"
-                                )}
-                              >
-                                {renderDocumentIcon(docMeta.ext, isOutbound)}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className="text-xs font-semibold truncate"
-                                  title={docMeta.displayTitle}
-                                >
-                                  {docMeta.displayTitle}
-                                </div>
-                                <div className="text-[10px] opacity-80 font-mono uppercase">
-                                  Documento · {docMeta.ext}
-                                  {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                                </div>
-                              </div>
-                            </div>
-
-                            {m.media_url ? (
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <a
-                                  href={withAuthMediaUrl(m.media_url)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title="Visualizar documento em nova aba"
-                                  className={cn(
-                                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                    isOutbound
-                                      ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
-                                      : "bg-background border-border hover:bg-muted text-foreground"
-                                  )}
-                                >
-                                  <IconExternalLink size={13} />
-                                  <span>Abrir</span>
-                                </a>
-                                <a
-                                  href={withAuthMediaUrl(m.media_url)}
-                                  download={docMeta.displayTitle}
-                                  title="Baixar arquivo"
-                                  className={cn(
-                                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                    isOutbound
-                                      ? "bg-primary-foreground text-primary border-primary-foreground hover:opacity-90"
-                                      : "bg-primary text-primary-foreground border-primary hover:opacity-90"
-                                  )}
-                                >
-                                  <IconDownload size={13} />
-                                  <span>Baixar</span>
-                                </a>
-                              </div>
-                            ) : (
-                              <span className="text-[10px] opacity-70 italic shrink-0">
-                                Sem arquivo
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {m.stored_file_id && !m.media_deleted && (
-                          <div className="flex justify-end pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleOpenStoredFileStudio(
-                                  m.stored_file_code || m.stored_file_id!
-                                )
-                              }
-                              className={cn(
-                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
-                                isOutbound
-                                  ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
-                                  : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
-                              )}
-                              title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
-                            >
-                              <IconFolders size={11} />
-                              <span>{m.stored_file_code || "Arquivos"}</span>
-                            </button>
-                          </div>
-                        )}
-                        {shouldRenderBodyText && (
-                          <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                            {isDoc ? docMeta?.caption : m.body}
-                          </p>
-                        )}
-                        <div className="text-[10px] opacity-75 text-right font-mono">
-                          {new Date(m.created_at).toLocaleTimeString("pt-BR", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
+              <InboxMessageTimeline
+                loadingMessages={loadingMessages}
+                totalCount={messages.length}
+                hiddenCount={hiddenMessagesCount}
+                visibleMessages={visibleMessages}
+                highlightedMsgId={highlightedMsgId}
+                mediaIndexByMessageId={mediaIndexByMessageId}
+                onLoadOlderMessages={handleLoadOlderMessages}
+                onOpenLightbox={setLightboxIndex}
+                onOpenStoredFileStudio={handleOpenStoredFileStudio}
+              />
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Composer Fixo no Rodapé do Chat */}
+            {/* Composer Fixo no Rodapé do Chat (Isolado com estado local por conversa) */}
             <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
               {composerError && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
@@ -1585,6 +1872,7 @@ export const ConversaInboxView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setComposerError(null)}
+                    aria-label="Fechar alerta de erro"
                     className="text-destructive hover:opacity-80"
                   >
                     <IconX size={14} />
@@ -1650,6 +1938,7 @@ export const ConversaInboxView: React.FC = () => {
                         type="button"
                         onClick={() => setPendingAttachment(null)}
                         title="Remover anexo"
+                        aria-label="Remover anexo"
                         className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                       >
                         <IconX size={14} />
@@ -1694,69 +1983,20 @@ export const ConversaInboxView: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <form onSubmit={handleSendTextMessage} className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={sendingMsg}
-                        title="Anexar documento, PDF, planilha, imagem ou vídeo do computador"
-                        aria-label="Anexar arquivo"
-                        className="h-9 w-9 p-0 shrink-0"
-                      >
-                        <IconPaperclip size={16} />
-                      </Button>
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPickerOpen(true)}
-                        disabled={sendingMsg}
-                        title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
-                        aria-label="Escolher de Arquivos"
-                        className="h-9 w-9 p-0 shrink-0"
-                      >
-                        <IconFolders size={16} />
-                      </Button>
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={handleStartVoiceRecording}
-                        disabled={sendingMsg}
-                        title="Gravar nota de voz (PTT)"
-                        aria-label="Gravar nota de voz"
-                        className="h-9 w-9 p-0 shrink-0"
-                      >
-                        <IconMicrophone size={16} />
-                      </Button>
-
-                      <div className="flex-1 min-w-0">
-                        <ClearableInput
-                          placeholder={
-                            pendingAttachment
-                              ? "Adicione uma legenda opcional para o anexo..."
-                              : "Digite sua mensagem e pressione Enter para enviar..."
-                          }
-                          value={draftText}
-                          onChange={(e) => setDraftText(e.target.value)}
-                          onClear={() => setDraftText("")}
-                        />
-                      </div>
-
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={(!draftText.trim() && !pendingAttachment) || sendingMsg}
-                        className="h-9 px-4 shrink-0"
-                      >
-                        <IconSend className="mr-1.5 h-4 w-4" />
-                        Enviar
-                      </Button>
-                    </form>
+                    <ChatMessageComposer
+                      entityKey={activeThread.id}
+                      sending={sendingMsg}
+                      hasPendingAttachment={Boolean(pendingAttachment)}
+                      placeholder={
+                        pendingAttachment
+                          ? "Adicione uma legenda opcional para o anexo..."
+                          : "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)..."
+                      }
+                      onSend={handleSendTextMessage}
+                      onOpenLocalFilePicker={handleOpenLocalFilePicker}
+                      onOpenStoragePicker={handleOpenStoragePicker}
+                      onStartVoiceRecording={handleStartVoiceRecording}
+                    />
                   )}
                 </div>
               )}
@@ -1813,6 +2053,7 @@ export const ConversaInboxView: React.FC = () => {
               type="button"
               onClick={toggleFichaPanel}
               title="Fechar painel da Ficha"
+              aria-label="Fechar painel da Ficha"
               className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <IconX size={15} />
@@ -1850,6 +2091,14 @@ export const ConversaInboxView: React.FC = () => {
                   <h3 className="mt-3 text-base font-bold text-foreground leading-tight break-words max-w-full">
                     {activeContact.name}
                   </h3>
+                  {linkedPersonName ? (
+                    <p
+                      className="mt-0.5 text-xs text-muted-foreground break-words max-w-full"
+                      data-testid="inbox-ficha-person-name"
+                    >
+                      {linkedPersonName}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs font-mono text-muted-foreground break-all">
                     {activeContact.phone || activeContact.wa_identity}
                   </p>
@@ -1901,6 +2150,7 @@ export const ConversaInboxView: React.FC = () => {
                             disabled={savingFicha}
                             className="text-muted-foreground hover:text-destructive transition-colors p-1 shrink-0"
                             title="Remover atributo"
+                            aria-label={`Remover atributo ${k}`}
                           >
                             <IconTrash className="h-3.5 w-3.5" />
                           </button>
@@ -2021,12 +2271,12 @@ export const ConversaInboxView: React.FC = () => {
         initialFile={studioFile}
         onSaved={(saved) => {
           setStudioFile(saved);
-          if (selectedThreadId) void fetchThreadMessages(selectedThreadId);
+          if (selectedThreadId) void fetchThreadMessages(selectedThreadId, { force: true });
         }}
         onDeleted={() => {
           setStudioOpen(false);
           setStudioFile(null);
-          if (selectedThreadId) void fetchThreadMessages(selectedThreadId);
+          if (selectedThreadId) void fetchThreadMessages(selectedThreadId, { force: true });
         }}
       />
 

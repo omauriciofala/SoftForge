@@ -3,6 +3,7 @@ import {
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
+  IconChevronUp,
   IconDownload,
   IconExternalLink,
   IconFileCode,
@@ -14,12 +15,10 @@ import {
   IconFolders,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
-  IconPaperclip,
   IconPhoto,
   IconPlus,
   IconRefresh,
   IconSearch,
-  IconSend,
   IconSettings,
   IconUsersGroup,
   IconX,
@@ -38,6 +37,7 @@ import { EmptyState } from "@/components/ui/data-table-card";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
+import { ChatMessageComposer } from "@/features/conversa_inbox/components/ChatMessageComposer";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -46,6 +46,8 @@ import { cn } from "@/lib/utils";
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
+
+const MESSAGE_WINDOW_STEP = 80;
 
 interface ConversaGroupItem {
   id: string;
@@ -167,6 +169,408 @@ function formatShortTime(iso?: string | null): string {
   }
 }
 
+function buildGroupsSignature(items: ConversaGroupItem[]): string {
+  if (items.length === 0) return "0";
+  return items
+    .map(
+      (g) =>
+        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}`
+    )
+    .join("|");
+}
+
+function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string {
+  if (items.length === 0) return "0";
+  const first = items[0];
+  const last = items[items.length - 1];
+  const tail = items
+    .slice(-20)
+    .map(
+      (m) =>
+        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}`
+    )
+    .join(",");
+  return `${items.length}|${first.id}|${last.id}|${tail}`;
+}
+
+interface GroupListItemsProps {
+  workspaceId: string;
+  loadingGroups: boolean;
+  groups: ConversaGroupItem[];
+  selectedGroupId: string | null;
+  onSelectGroup: (groupId: string) => void;
+}
+
+const GroupListItems: React.FC<GroupListItemsProps> = React.memo(
+  ({ workspaceId, loadingGroups, groups, selectedGroupId, onSelectGroup }) => {
+    if (loadingGroups && groups.length === 0) {
+      return (
+        <div className="p-6 text-center text-xs text-muted-foreground">
+          Carregando grupos...
+        </div>
+      );
+    }
+    if (groups.length === 0) {
+      return (
+        <div className="p-6">
+          <EmptyState
+            icon={<IconUsersGroup className="h-5 w-5" />}
+            title="Nenhum grupo encontrado"
+            description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
+          />
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {groups.map((g) => {
+          const isSelected = g.id === selectedGroupId;
+          return (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => onSelectGroup(g.id)}
+              className={cn(
+                "w-full text-left px-3 py-2.5 transition-colors flex items-start gap-2.5",
+                isSelected
+                  ? "bg-primary/10 border-l-2 border-l-primary"
+                  : "hover:bg-muted/50"
+              )}
+            >
+              <div className="relative shrink-0 mt-0.5">
+                <ContactAvatar
+                  workspaceId={workspaceId}
+                  name={g.subject}
+                  seed={g.group_jid}
+                  avatarTarget={g.group_jid}
+                  size="md"
+                  shape="rounded"
+                  isSelected={isSelected}
+                />
+                <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
+                  <IconBrandWhatsapp className="h-3 w-3 text-emerald-600" />
+                </div>
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span
+                    className={cn(
+                      "text-[13px] truncate",
+                      isSelected || g.unread_count > 0
+                        ? "font-semibold text-foreground"
+                        : "font-medium text-foreground/90"
+                    )}
+                  >
+                    {g.subject}
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                    {formatShortTime(g.last_message_at)}
+                  </span>
+                </div>
+
+                <p
+                  className={cn(
+                    "text-xs truncate mt-0.5",
+                    g.unread_count > 0
+                      ? "text-foreground font-medium"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {g.last_message_preview || g.group_jid}
+                </p>
+
+                <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
+                  <div className="flex items-center gap-1.5 text-muted-foreground truncate">
+                    <span>{g.participant_count} membros</span>
+                    <span>·</span>
+                    <span className="truncate">{g.instance_name}</span>
+                    {!g.is_monitored && (
+                      <>
+                        <span>·</span>
+                        <span className="text-amber-600 dark:text-amber-400 font-medium">
+                          Arquivado
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  {g.unread_count > 0 && (
+                    <span className="font-mono font-bold text-primary shrink-0">
+                      {g.unread_count} nova(s)
+                    </span>
+                  )}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </>
+    );
+  }
+);
+GroupListItems.displayName = "GroupListItems";
+
+interface GroupMessageTimelineProps {
+  loadingMessages: boolean;
+  totalCount: number;
+  hiddenCount: number;
+  visibleMessages: ConversaGroupMessageItem[];
+  highlightedMsgId: string | null;
+  mediaIndexByMessageId: Map<string, number>;
+  onLoadOlderMessages: () => void;
+  onOpenLightbox: (index: number) => void;
+  onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+}
+
+const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
+  ({
+    loadingMessages,
+    totalCount,
+    hiddenCount,
+    visibleMessages,
+    highlightedMsgId,
+    mediaIndexByMessageId,
+    onLoadOlderMessages,
+    onOpenLightbox,
+    onOpenStoredFileStudio,
+  }) => {
+    if (loadingMessages && totalCount === 0) {
+      return (
+        <div className="text-center text-xs text-muted-foreground py-12">
+          Carregando mensagens do grupo...
+        </div>
+      );
+    }
+    if (totalCount === 0) {
+      return (
+        <div className="text-center text-xs text-muted-foreground py-12">
+          Nenhuma mensagem registrada neste grupo ainda.
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {hiddenCount > 0 && (
+          <div className="flex justify-center pb-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onLoadOlderMessages}
+              className="h-7 px-3 text-[11px] gap-1.5 rounded-full bg-card shadow-2xs"
+            >
+              <IconChevronUp size={13} />
+              <span>
+                Carregar mensagens anteriores (+
+                {Math.min(MESSAGE_WINDOW_STEP, hiddenCount)} de {hiddenCount} restantes)
+              </span>
+            </Button>
+          </div>
+        )}
+
+        {visibleMessages.map((m) => {
+          const isOutbound = m.direction === "outbound";
+          const isDoc = m.message_type === "document";
+          const docMeta = isDoc ? resolveDocumentMeta(m.body, m.media_url) : null;
+          const cleanBody = (m.body || "").trim();
+          const isGenericMediaPlaceholder = [
+            "[document]",
+            "[audio]",
+            "[image]",
+            "[video]",
+          ].includes(cleanBody);
+          const shouldRenderBodyText = isDoc
+            ? Boolean(docMeta?.caption)
+            : !isGenericMediaPlaceholder && Boolean(cleanBody);
+
+          return (
+            <div
+              key={m.id}
+              id={`chat-msg-${m.id}`}
+              className={cn(
+                "flex rounded-2xl transition-all duration-300",
+                isOutbound ? "justify-end" : "justify-start",
+                highlightedMsgId === m.id &&
+                  "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+              )}
+            >
+              <div
+                className={cn(
+                  "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                  isOutbound
+                    ? "bg-primary text-primary-foreground rounded-tr-xs"
+                    : "bg-card border border-border text-foreground rounded-tl-xs"
+                )}
+              >
+                <div className="font-semibold text-[11px] opacity-85">
+                  {m.sender_name}
+                </div>
+                {m.media_deleted ? (
+                  <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
+                    Arquivo removido da biblioteca de Arquivos
+                    {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
+                  </div>
+                ) : (
+                  <>
+                    {m.media_url && m.message_type === "audio" && (
+                      <audio
+                        controls
+                        src={withAuthMediaUrl(m.media_url)}
+                        className="max-w-full h-8 my-1"
+                      />
+                    )}
+                    {m.media_url && m.message_type === "image" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = mediaIndexByMessageId.get(m.id);
+                          if (typeof idx === "number") {
+                            onOpenLightbox(idx);
+                          } else {
+                            window.open(
+                              withAuthMediaUrl(m.media_url),
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
+                          }
+                        }}
+                        title="Ampliar imagem na Galeria (Lightbox)"
+                        className="block text-left group cursor-zoom-in"
+                      >
+                        <img
+                          src={withAuthMediaUrl(m.media_url)}
+                          alt={m.body}
+                          loading="lazy"
+                          className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
+                        />
+                      </button>
+                    )}
+                    {m.media_url && m.message_type === "video" && (
+                      <video
+                        controls
+                        src={withAuthMediaUrl(m.media_url)}
+                        className="max-h-64 rounded-lg my-1"
+                      />
+                    )}
+                  </>
+                )}
+                {isDoc && docMeta && !m.media_deleted && (
+                  <div
+                    className={cn(
+                      "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
+                      isOutbound
+                        ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
+                        : "bg-muted/50 border-border text-foreground"
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div
+                        className={cn(
+                          "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
+                          isOutbound
+                            ? "bg-primary-foreground/15 border-primary-foreground/25"
+                            : "bg-background border-border"
+                        )}
+                      >
+                        {renderDocumentIcon(docMeta.ext, isOutbound)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="text-xs font-semibold truncate"
+                          title={docMeta.displayTitle}
+                        >
+                          {docMeta.displayTitle}
+                        </div>
+                        <div className="text-[10px] opacity-80 font-mono uppercase">
+                          Documento · {docMeta.ext}
+                          {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    {m.media_url ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={withAuthMediaUrl(m.media_url)}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Visualizar documento em nova aba"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                            isOutbound
+                              ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
+                              : "bg-background border-border hover:bg-muted text-foreground"
+                          )}
+                        >
+                          <IconExternalLink size={13} />
+                          <span>Abrir</span>
+                        </a>
+                        <a
+                          href={withAuthMediaUrl(m.media_url)}
+                          download={docMeta.displayTitle}
+                          title="Baixar arquivo"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                            isOutbound
+                              ? "bg-primary-foreground text-primary border-primary-foreground hover:opacity-90"
+                              : "bg-primary text-primary-foreground border-primary hover:opacity-90"
+                          )}
+                        >
+                          <IconDownload size={13} />
+                          <span>Baixar</span>
+                        </a>
+                      </div>
+                    ) : (
+                      <span className="text-[10px] opacity-70 italic shrink-0">
+                        Sem arquivo
+                      </span>
+                    )}
+                  </div>
+                )}
+                {m.stored_file_id && !m.media_deleted && (
+                  <div className="flex justify-end pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenStoredFileStudio(m.stored_file_code || m.stored_file_id!)
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                        isOutbound
+                          ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                          : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                      )}
+                      title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
+                    >
+                      <IconFolders size={11} />
+                      <span>{m.stored_file_code || "Arquivos"}</span>
+                    </button>
+                  </div>
+                )}
+                {shouldRenderBodyText && (
+                  <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                    {isDoc ? docMeta?.caption : m.body}
+                  </p>
+                )}
+                <div className="text-[10px] opacity-75 text-right font-mono">
+                  {new Date(m.created_at).toLocaleTimeString("pt-BR", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+);
+GroupMessageTimeline.displayName = "GroupMessageTimeline";
+
 export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { search } = useRouter();
@@ -181,17 +585,36 @@ export const ConversaGroupsView: React.FC = () => {
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
 
+  const groupsSigRef = useRef<string>("");
+  const messagesSigRef = useRef<string>("");
+  const groupsRef = useRef<ConversaGroupItem[]>([]);
+  groupsRef.current = groups;
+  const selectedGroupIdRef = useRef<string | null>(selectedGroupId);
+  selectedGroupIdRef.current = selectedGroupId;
+  const pendingQueryGroupRef = useRef<string | null>(
+    new URLSearchParams(search || "").get("group") || null
+  );
+
   useEffect(() => {
     const gParam = new URLSearchParams(search || "").get("group");
-    if (!gParam) return;
-    setStatusFilter("all");
-    const matched = groups.find((g) => g.id === gParam || g.group_jid === gParam);
-    if (matched) {
-      setSelectedGroupId(matched.id);
-    } else if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(gParam)) {
-      setSelectedGroupId(gParam);
+    if (!gParam) {
+      pendingQueryGroupRef.current = null;
+      return;
     }
-  }, [search, groups]);
+    setStatusFilter("all");
+    const matched = groupsRef.current.find(
+      (g) => g.id === gParam || g.group_jid === gParam
+    );
+    if (matched) {
+      pendingQueryGroupRef.current = null;
+      setSelectedGroupId(matched.id);
+    } else {
+      pendingQueryGroupRef.current = gParam;
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(gParam)) {
+        setSelectedGroupId(gParam);
+      }
+    }
+  }, [search]);
 
   const handleOpenStoredFileStudio = useCallback(
     async (fileCodeOrId: string) => {
@@ -208,7 +631,9 @@ export const ConversaGroupsView: React.FC = () => {
     },
     [activeWorkspace]
   );
+
   const [messages, setMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const [visibleMessageCount, setVisibleMessageCount] = useState<number>(MESSAGE_WINDOW_STEP);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
@@ -219,9 +644,9 @@ export const ConversaGroupsView: React.FC = () => {
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
 
-  const toggleFichaPanel = () => {
+  const toggleFichaPanel = useCallback(() => {
     setIsFichaOpen((prev) => !prev);
-  };
+  }, []);
 
   // Create group form
   const [showCreateGroup, setShowCreateGroup] = useState(false);
@@ -232,7 +657,6 @@ export const ConversaGroupsView: React.FC = () => {
 
   // Send message form
   const [senderName, setSenderName] = useState("Operador");
-  const [draftContent, setDraftContent] = useState("");
   const [isFromMe, setIsFromMe] = useState(true);
   const [sending, setSending] = useState(false);
   const [pendingAttachment, setPendingAttachment] = useState<PendingGroupAttachment | null>(null);
@@ -246,86 +670,159 @@ export const ConversaGroupsView: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const isPrependingHistoryRef = useRef<boolean>(false);
+  const prevScrollHeightRef = useRef<number>(0);
+  const prevScrollTopRef = useRef<number>(0);
+  const skipNextAutoScrollBottomRef = useRef<boolean>(false);
+  const lastRenderedGroupIdRef = useRef<string | null>(null);
+  const lastTailMessageIdRef = useRef<string | null>(null);
 
-  const fetchGroups = useCallback(async () => {
-    if (!activeWorkspace) return;
-    setLoadingGroups(true);
-    try {
-      const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`
-      );
-      setGroups(res.data);
-      const gParam = new URLSearchParams(search || "").get("group");
-      const matchedFromQuery = gParam
-        ? res.data.find((g) => g.id === gParam || g.group_jid === gParam)
-        : undefined;
-      if (matchedFromQuery) {
-        setSelectedGroupId(matchedFromQuery.id);
-      } else if (!selectedGroupId && res.data.length > 0) {
-        const firstOpen = res.data.find((g) => g.is_monitored);
-        setSelectedGroupId(firstOpen ? firstOpen.id : res.data[0].id);
-      }
-    } catch (err) {
-      console.error("Erro ao carregar grupos de WhatsApp:", err);
-    } finally {
-      setLoadingGroups(false);
-    }
-  }, [activeWorkspace, selectedGroupId, search]);
-
-  useEffect(() => {
-    fetchGroups();
-  }, [fetchGroups]);
-
-  const fetchGroupMessages = useCallback(
-    async (groupId: string) => {
+  const fetchGroups = useCallback(
+    async (opts?: { silent?: boolean; force?: boolean }) => {
       if (!activeWorkspace) return;
-      setLoadingMessages(true);
+      if (!opts?.silent) setLoadingGroups(true);
       try {
-        const res = await AXIOS_INSTANCE.get<ConversaGroupMessageItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${groupId}/messages`
+        const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`
         );
-        setMessages(res.data);
+        const nextSig = buildGroupsSignature(res.data);
+        if (opts?.force || nextSig !== groupsSigRef.current) {
+          groupsSigRef.current = nextSig;
+          setGroups(res.data);
+        }
+        const pendingParam = pendingQueryGroupRef.current;
+        if (pendingParam) {
+          pendingQueryGroupRef.current = null;
+          const matchedFromQuery = res.data.find(
+            (g) => g.id === pendingParam || g.group_jid === pendingParam
+          );
+          if (matchedFromQuery) {
+            setSelectedGroupId(matchedFromQuery.id);
+            return;
+          }
+        }
+        setSelectedGroupId((curr) => {
+          if (curr && res.data.some((g) => g.id === curr)) return curr;
+          if (res.data.length === 0) return null;
+          const firstOpen = res.data.find((g) => g.is_monitored);
+          return firstOpen ? firstOpen.id : res.data[0].id;
+        });
       } catch (err) {
-        console.error("Erro ao carregar mensagens do grupo:", err);
+        console.error("Erro ao carregar grupos de WhatsApp:", err);
       } finally {
-        setLoadingMessages(false);
+        if (!opts?.silent) setLoadingGroups(false);
       }
     },
     [activeWorkspace]
   );
 
   useEffect(() => {
+    groupsSigRef.current = "";
+    void fetchGroups({ force: true });
+  }, [fetchGroups]);
+
+  const fetchGroupMessages = useCallback(
+    async (groupId: string, opts?: { silent?: boolean; force?: boolean }) => {
+      if (!activeWorkspace) return;
+      if (!opts?.silent) setLoadingMessages(true);
+      try {
+        const res = await AXIOS_INSTANCE.get<ConversaGroupMessageItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${groupId}/messages`
+        );
+        if (selectedGroupIdRef.current !== groupId) return;
+        const nextSig = buildGroupMessagesSignature(res.data);
+        if (opts?.force || nextSig !== messagesSigRef.current) {
+          messagesSigRef.current = nextSig;
+          setMessages(res.data);
+        }
+      } catch (err) {
+        console.error("Erro ao carregar mensagens do grupo:", err);
+      } finally {
+        if (!opts?.silent && selectedGroupIdRef.current === groupId) {
+          setLoadingMessages(false);
+        }
+      }
+    },
+    [activeWorkspace]
+  );
+
+  // Reseta a timeline APENAS quando selectedGroupId muda (nunca em polling de groups!)
+  useEffect(() => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
+    setVisibleMessageCount(MESSAGE_WINDOW_STEP);
+    messagesSigRef.current = "";
+    lastTailMessageIdRef.current = null;
     setMessages([]);
     if (selectedGroupId) {
-      fetchGroupMessages(selectedGroupId);
+      void fetchGroupMessages(selectedGroupId, { force: true });
       if (activeWorkspace) {
-        const current = groups.find((g) => g.id === selectedGroupId);
+        const current = groupsRef.current.find((g) => g.id === selectedGroupId);
         if (current && current.unread_count > 0) {
           AXIOS_INSTANCE.patch(
             `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${selectedGroupId}`,
             { mark_as_read: true }
           )
-            .then(() => fetchGroups())
+            .then(() => fetchGroups({ silent: true, force: true }))
             .catch(() => undefined);
         }
       }
     }
-  }, [selectedGroupId, fetchGroupMessages, activeWorkspace, groups, fetchGroups]);
+  }, [selectedGroupId, fetchGroupMessages, activeWorkspace, fetchGroups]);
+
+  const hiddenMessagesCount = Math.max(0, messages.length - visibleMessageCount);
+  const visibleMessages = useMemo(
+    () =>
+      hiddenMessagesCount > 0
+        ? messages.slice(messages.length - visibleMessageCount)
+        : messages,
+    [messages, hiddenMessagesCount, visibleMessageCount]
+  );
+
+  const handleLoadOlderMessages = useCallback(() => {
+    const container = messagesContainerRef.current;
+    if (container) {
+      prevScrollHeightRef.current = container.scrollHeight;
+      prevScrollTopRef.current = container.scrollTop;
+      isPrependingHistoryRef.current = true;
+    }
+    setVisibleMessageCount((prev) => prev + MESSAGE_WINDOW_STEP);
+  }, []);
 
   useLayoutEffect(() => {
-    if (messagesContainerRef.current) {
-      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    if (isPrependingHistoryRef.current) {
+      isPrependingHistoryRef.current = false;
+      const delta = container.scrollHeight - prevScrollHeightRef.current;
+      container.scrollTop = Math.max(0, prevScrollTopRef.current + delta);
+      return;
     }
-  }, [messages.length, selectedGroupId]);
+
+    if (skipNextAutoScrollBottomRef.current) {
+      skipNextAutoScrollBottomRef.current = false;
+      return;
+    }
+
+    const tailId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    const groupChanged = lastRenderedGroupIdRef.current !== selectedGroupId;
+    const tailChanged = tailId !== lastTailMessageIdRef.current;
+
+    lastRenderedGroupIdRef.current = selectedGroupId;
+    lastTailMessageIdRef.current = tailId;
+
+    if (groupChanged || tailChanged) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [visibleMessages, messages, selectedGroupId]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      fetchGroups();
+      void fetchGroups({ silent: true });
       if (selectedGroupId) {
-        fetchGroupMessages(selectedGroupId);
+        void fetchGroupMessages(selectedGroupId, { silent: true });
       }
     }, 5000);
     return () => window.clearInterval(timer);
@@ -381,22 +878,36 @@ export const ConversaGroupsView: React.FC = () => {
     return map;
   }, [gallery.mediaItems]);
 
-  const handleJumpToMessage = useCallback((messageId: string) => {
-    if (!messageId) return;
-    setHighlightedMsgId(messageId);
-    if (highlightTimeoutRef.current) {
-      window.clearTimeout(highlightTimeoutRef.current);
-    }
-    window.setTimeout(() => {
-      const el = document.getElementById(`chat-msg-${messageId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+  const handleJumpToMessage = useCallback(
+    (messageId: string) => {
+      if (!messageId) return;
+      const targetIdx = messages.findIndex((m) => m.id === messageId);
+      if (targetIdx >= 0) {
+        const needed = messages.length - targetIdx + 12;
+        setVisibleMessageCount((curr) => {
+          if (needed > curr) {
+            skipNextAutoScrollBottomRef.current = true;
+            return needed;
+          }
+          return curr;
+        });
       }
-    }, 60);
-    highlightTimeoutRef.current = window.setTimeout(() => {
-      setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
-    }, 3200);
-  }, []);
+      setHighlightedMsgId(messageId);
+      if (highlightTimeoutRef.current) {
+        window.clearTimeout(highlightTimeoutRef.current);
+      }
+      window.setTimeout(() => {
+        const el = document.getElementById(`chat-msg-${messageId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 80);
+      highlightTimeoutRef.current = window.setTimeout(() => {
+        setHighlightedMsgId((curr) => (curr === messageId ? null : curr));
+      }, 3200);
+    },
+    [messages]
+  );
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -419,7 +930,7 @@ export const ConversaGroupsView: React.FC = () => {
       setShowCreateGroup(false);
       setNewGroupJid("");
       setNewSubject("");
-      await fetchGroups();
+      await fetchGroups({ force: true });
       setSelectedGroupId(res.data.id);
     } catch (err) {
       console.error("Erro ao cadastrar grupo:", err);
@@ -435,11 +946,19 @@ export const ConversaGroupsView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${group.id}`,
         { is_monitored: !group.is_monitored, mark_as_read: true }
       );
-      await fetchGroups();
+      await fetchGroups({ silent: true, force: true });
     } catch (err) {
       console.error("Erro ao arquivar/reabrir grupo:", err);
     }
   };
+
+  const handleOpenLocalFilePicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleOpenStoragePicker = useCallback(() => {
+    setPickerOpen(true);
+  }, []);
 
   const handleGroupFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -464,34 +983,59 @@ export const ConversaGroupsView: React.FC = () => {
     e.target.value = "";
   };
 
-  const handleSendGroupMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !activeGroup) return;
-    if (!draftContent.trim() && !pendingAttachment) return;
-    setSending(true);
-    try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`,
-        {
-          sender_name: senderName.trim() || "Operador",
-          body: draftContent.trim() || pendingAttachment?.name || "",
-          direction: isFromMe ? "outbound" : "inbound",
-          message_type: pendingAttachment ? pendingAttachment.mediaType : "text",
-          media_data: pendingAttachment?.base64,
-          stored_file_id: pendingAttachment?.storedFileId,
-          media_filename: pendingAttachment?.name,
-        }
-      );
-      setDraftContent("");
-      setPendingAttachment(null);
-      await fetchGroupMessages(activeGroup.id);
-      await fetchGroups();
-    } catch (err) {
-      console.error("Erro ao registrar mensagem no grupo:", err);
-    } finally {
-      setSending(false);
-    }
-  };
+  const handleSendGroupMessage = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (!activeWorkspace || !activeGroup) return false;
+      if (!text.trim() && !pendingAttachment) return false;
+      setSending(true);
+      try {
+        await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`,
+          {
+            sender_name: senderName.trim() || "Operador",
+            body: text.trim() || pendingAttachment?.name || "",
+            direction: isFromMe ? "outbound" : "inbound",
+            message_type: pendingAttachment ? pendingAttachment.mediaType : "text",
+            media_data: pendingAttachment?.base64,
+            stored_file_id: pendingAttachment?.storedFileId,
+            media_filename: pendingAttachment?.name,
+          }
+        );
+        setPendingAttachment(null);
+        await fetchGroupMessages(activeGroup.id, { silent: true, force: true });
+        await fetchGroups({ silent: true, force: true });
+        return true;
+      } catch (err) {
+        console.error("Erro ao registrar mensagem no grupo:", err);
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [
+      activeWorkspace,
+      activeGroup,
+      pendingAttachment,
+      senderName,
+      isFromMe,
+      fetchGroupMessages,
+      fetchGroups,
+    ]
+  );
+
+  const groupTeamSwitch = useMemo(
+    () => (
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 px-1 h-9">
+        <Switch
+          checked={isFromMe}
+          onCheckedChange={setIsFromMe}
+          aria-label="Enviado pela equipe"
+        />
+        <span>Equipe</span>
+      </div>
+    ),
+    [isFromMe]
+  );
 
   if (!activeWorkspace) {
     return (
@@ -540,7 +1084,7 @@ export const ConversaGroupsView: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={fetchGroups}
+                onClick={() => void fetchGroups({ force: true })}
                 title="Atualizar grupos"
                 aria-label="Atualizar grupos"
                 className="h-7 w-7 p-0"
@@ -597,6 +1141,7 @@ export const ConversaGroupsView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowCreateGroup(false)}
+                  aria-label="Fechar formulário de grupo"
                   className="text-muted-foreground hover:text-foreground p-0.5"
                 >
                   <IconX size={13} />
@@ -640,109 +1185,20 @@ export const ConversaGroupsView: React.FC = () => {
           )}
         </div>
 
-        {/* Lista Rolável 100% Altura de Grupos */}
+        {/* Lista Rolável 100% Altura de Grupos (Memoizada) */}
         <div className="flex-1 overflow-y-auto divide-y divide-border/50 min-h-0">
-          {loadingGroups && filteredGroups.length === 0 ? (
-            <div className="p-6 text-center text-xs text-muted-foreground">
-              Carregando grupos...
-            </div>
-          ) : filteredGroups.length === 0 ? (
-            <div className="p-6">
-              <EmptyState
-                icon={<IconUsersGroup className="h-5 w-5" />}
-                title="Nenhum grupo encontrado"
-                description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
-              />
-            </div>
-          ) : (
-            filteredGroups.map((g) => {
-              const isSelected = g.id === selectedGroupId;
-              return (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setSelectedGroupId(g.id)}
-                  className={cn(
-                    "w-full text-left px-3 py-2.5 transition-colors flex items-start gap-2.5",
-                    isSelected
-                      ? "bg-primary/10 border-l-2 border-l-primary"
-                      : "hover:bg-muted/50"
-                  )}
-                >
-                  <div className="relative shrink-0 mt-0.5">
-                    <ContactAvatar
-                      workspaceId={activeWorkspace.id}
-                      name={g.subject}
-                      seed={g.group_jid}
-                      avatarTarget={g.group_jid}
-                      size="md"
-                      shape="rounded"
-                      isSelected={isSelected}
-                    />
-                    <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
-                      <IconBrandWhatsapp className="h-3 w-3 text-emerald-600" />
-                    </div>
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={cn(
-                          "text-[13px] truncate",
-                          isSelected || g.unread_count > 0
-                            ? "font-semibold text-foreground"
-                            : "font-medium text-foreground/90"
-                        )}
-                      >
-                        {g.subject}
-                      </span>
-                      <span className="text-[10px] font-mono text-muted-foreground shrink-0">
-                        {formatShortTime(g.last_message_at)}
-                      </span>
-                    </div>
-
-                    <p
-                      className={cn(
-                        "text-xs truncate mt-0.5",
-                        g.unread_count > 0
-                          ? "text-foreground font-medium"
-                          : "text-muted-foreground"
-                      )}
-                    >
-                      {g.last_message_preview || g.group_jid}
-                    </p>
-
-                    <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
-                      <div className="flex items-center gap-1.5 text-muted-foreground truncate">
-                        <span>{g.participant_count} membros</span>
-                        <span>·</span>
-                        <span className="truncate">{g.instance_name}</span>
-                        {!g.is_monitored && (
-                          <>
-                            <span>·</span>
-                            <span className="text-amber-600 dark:text-amber-400 font-medium">
-                              Arquivado
-                            </span>
-                          </>
-                        )}
-                      </div>
-
-                      {g.unread_count > 0 && (
-                        <span className="font-mono font-bold text-primary shrink-0">
-                          {g.unread_count} nova(s)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })
-          )}
+          <GroupListItems
+            workspaceId={activeWorkspace.id}
+            loadingGroups={loadingGroups}
+            groups={filteredGroups}
+            selectedGroupId={selectedGroupId}
+            onSelectGroup={setSelectedGroupId}
+          />
         </div>
       </aside>
 
       {/* =====================================================================
-          COLUNA 2 (CANVAS CENTRAL 100% ALTURA): TIMELINE DO GRUPO + COMPOSER
+          COLUNA 2 (CANVAS CENTRAL 100% ALTURA): TIMELINE DO GRUPO + COMPOSER ISOLADO
          ===================================================================== */}
       <section
         className={cn(
@@ -889,211 +1345,17 @@ export const ConversaGroupsView: React.FC = () => {
               ref={messagesContainerRef}
               className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
             >
-              {loadingMessages && messages.length === 0 ? (
-                <div className="text-center text-xs text-muted-foreground py-12">
-                  Carregando mensagens do grupo...
-                </div>
-              ) : messages.length === 0 ? (
-                <div className="text-center text-xs text-muted-foreground py-12">
-                  Nenhuma mensagem registrada neste grupo ainda.
-                </div>
-              ) : (
-                messages.map((m) => {
-                  const isOutbound = m.direction === "outbound";
-                  const isDoc = m.message_type === "document";
-                  const docMeta = isDoc ? resolveDocumentMeta(m.body, m.media_url) : null;
-                  const cleanBody = (m.body || "").trim();
-                  const isGenericMediaPlaceholder = [
-                    "[document]",
-                    "[audio]",
-                    "[image]",
-                    "[video]",
-                  ].includes(cleanBody);
-                  const shouldRenderBodyText = isDoc
-                    ? Boolean(docMeta?.caption)
-                    : !isGenericMediaPlaceholder && Boolean(cleanBody);
-
-                  return (
-                    <div
-                      key={m.id}
-                      id={`chat-msg-${m.id}`}
-                      className={cn(
-                        "flex rounded-2xl transition-all duration-300",
-                        isOutbound ? "justify-end" : "justify-start",
-                        highlightedMsgId === m.id &&
-                          "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                          isOutbound
-                            ? "bg-primary text-primary-foreground rounded-tr-xs"
-                            : "bg-card border border-border text-foreground rounded-tl-xs"
-                        )}
-                      >
-                        <div className="font-semibold text-[11px] opacity-85">
-                          {m.sender_name}
-                        </div>
-                        {m.media_deleted ? (
-                          <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
-                            Arquivo removido da biblioteca de Arquivos
-                            {m.stored_file_code ? ` (${m.stored_file_code})` : ""}
-                          </div>
-                        ) : (
-                          <>
-                            {m.media_url && m.message_type === "audio" && (
-                              <audio
-                                controls
-                                src={withAuthMediaUrl(m.media_url)}
-                                className="max-w-full h-8 my-1"
-                              />
-                            )}
-                            {m.media_url && m.message_type === "image" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const idx = mediaIndexByMessageId.get(m.id);
-                                  if (typeof idx === "number") {
-                                    setLightboxIndex(idx);
-                                  } else {
-                                    window.open(
-                                      withAuthMediaUrl(m.media_url),
-                                      "_blank",
-                                      "noopener,noreferrer"
-                                    );
-                                  }
-                                }}
-                                title="Ampliar imagem na Galeria (Lightbox)"
-                                className="block text-left group cursor-zoom-in"
-                              >
-                                <img
-                                  src={withAuthMediaUrl(m.media_url)}
-                                  alt={m.body}
-                                  className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
-                                />
-                              </button>
-                            )}
-                            {m.media_url && m.message_type === "video" && (
-                              <video
-                                controls
-                                src={withAuthMediaUrl(m.media_url)}
-                                className="max-h-64 rounded-lg my-1"
-                              />
-                            )}
-                          </>
-                        )}
-                        {isDoc && docMeta && !m.media_deleted && (
-                          <div
-                            className={cn(
-                              "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                              isOutbound
-                                ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
-                                : "bg-muted/50 border-border text-foreground"
-                            )}
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                              <div
-                                className={cn(
-                                  "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                                  isOutbound
-                                    ? "bg-primary-foreground/15 border-primary-foreground/25"
-                                    : "bg-background border-border"
-                                )}
-                              >
-                                {renderDocumentIcon(docMeta.ext, isOutbound)}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div
-                                  className="text-xs font-semibold truncate"
-                                  title={docMeta.displayTitle}
-                                >
-                                  {docMeta.displayTitle}
-                                </div>
-                                <div className="text-[10px] opacity-80 font-mono uppercase">
-                                  Documento · {docMeta.ext}
-                                  {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                                </div>
-                              </div>
-                            </div>
-
-                            {m.media_url ? (
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <a
-                                  href={withAuthMediaUrl(m.media_url)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title="Visualizar documento em nova aba"
-                                  className={cn(
-                                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                    isOutbound
-                                      ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
-                                      : "bg-background border-border hover:bg-muted text-foreground"
-                                  )}
-                                >
-                                  <IconExternalLink size={13} />
-                                  <span>Abrir</span>
-                                </a>
-                                <a
-                                  href={withAuthMediaUrl(m.media_url)}
-                                  download={docMeta.displayTitle}
-                                  title="Baixar arquivo"
-                                  className={cn(
-                                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                    isOutbound
-                                      ? "bg-primary-foreground text-primary border-primary-foreground hover:opacity-90"
-                                      : "bg-primary text-primary-foreground border-primary hover:opacity-90"
-                                  )}
-                                >
-                                  <IconDownload size={13} />
-                                  <span>Baixar</span>
-                                </a>
-                              </div>
-                            ) : (
-                              <span className="text-[10px] opacity-70 italic shrink-0">
-                                Sem arquivo
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        {m.stored_file_id && !m.media_deleted && (
-                          <div className="flex justify-end pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleOpenStoredFileStudio(
-                                  m.stored_file_code || m.stored_file_id!
-                                )
-                              }
-                              className={cn(
-                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
-                                isOutbound
-                                  ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
-                                  : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
-                              )}
-                              title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
-                            >
-                              <IconFolders size={11} />
-                              <span>{m.stored_file_code || "Arquivos"}</span>
-                            </button>
-                          </div>
-                        )}
-                        {shouldRenderBodyText && (
-                          <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                            {isDoc ? docMeta?.caption : m.body}
-                          </p>
-                        )}
-                        <div className="text-[10px] opacity-75 text-right font-mono">
-                          {new Date(m.created_at).toLocaleTimeString("pt-BR", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
+              <GroupMessageTimeline
+                loadingMessages={loadingMessages}
+                totalCount={messages.length}
+                hiddenCount={hiddenMessagesCount}
+                visibleMessages={visibleMessages}
+                highlightedMsgId={highlightedMsgId}
+                mediaIndexByMessageId={mediaIndexByMessageId}
+                onLoadOlderMessages={handleLoadOlderMessages}
+                onOpenLightbox={setLightboxIndex}
+                onOpenStoredFileStudio={handleOpenStoredFileStudio}
+              />
               <div ref={messagesEndRef} />
             </div>
 
@@ -1127,6 +1389,7 @@ export const ConversaGroupsView: React.FC = () => {
                     type="button"
                     onClick={() => setPendingAttachment(null)}
                     title="Remover anexo"
+                    aria-label="Remover anexo"
                     className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <IconX size={14} />
@@ -1134,72 +1397,22 @@ export const ConversaGroupsView: React.FC = () => {
                 </div>
               )}
 
-              <form
-                onSubmit={handleSendGroupMessage}
-                className="flex flex-wrap md:flex-nowrap items-center gap-2"
-              >
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={sending}
-                  title="Anexar documento ou mídia do computador"
-                  aria-label="Anexar arquivo no grupo"
-                  className="h-9 w-9 p-0 shrink-0"
-                >
-                  <IconPaperclip size={16} />
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPickerOpen(true)}
-                  disabled={sending}
-                  title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
-                  aria-label="Escolher de Arquivos"
-                  className="h-9 w-9 p-0 shrink-0"
-                >
-                  <IconFolders size={16} />
-                </Button>
-                <div className="w-36 shrink-0">
-                  <ClearableInput
-                    placeholder="Autor"
-                    value={senderName}
-                    onChange={(e) => setSenderName(e.target.value)}
-                    onClear={() => setSenderName("")}
-                  />
-                </div>
-                <div className="flex-1 min-w-[180px]">
-                  <ClearableInput
-                    placeholder={
-                      pendingAttachment
-                        ? "Adicione uma legenda opcional para o anexo..."
-                        : "Digite uma mensagem no grupo..."
-                    }
-                    value={draftContent}
-                    onChange={(e) => setDraftContent(e.target.value)}
-                    onClear={() => setDraftContent("")}
-                  />
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0 px-1">
-                  <Switch
-                    checked={isFromMe}
-                    onCheckedChange={setIsFromMe}
-                    aria-label="Enviado pela equipe"
-                  />
-                  <span>Equipe</span>
-                </div>
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="h-9 px-4 shrink-0"
-                  disabled={(!draftContent.trim() && !pendingAttachment) || sending}
-                >
-                  <IconSend className="mr-1.5 h-4 w-4" />
-                  Enviar
-                </Button>
-              </form>
+              <ChatMessageComposer
+                entityKey={activeGroup.id}
+                sending={sending}
+                hasPendingAttachment={Boolean(pendingAttachment)}
+                placeholder={
+                  pendingAttachment
+                    ? "Adicione uma legenda opcional para o anexo..."
+                    : "Digite uma mensagem no grupo (Enter envia · Shift+Enter quebra linha)..."
+                }
+                onSend={handleSendGroupMessage}
+                onOpenLocalFilePicker={handleOpenLocalFilePicker}
+                onOpenStoragePicker={handleOpenStoragePicker}
+                senderName={senderName}
+                onSenderNameChange={setSenderName}
+                extraControls={groupTeamSwitch}
+              />
             </div>
 
             <ChatGalleryModal
@@ -1372,12 +1585,12 @@ export const ConversaGroupsView: React.FC = () => {
         initialFile={studioFile}
         onSaved={(saved) => {
           setStudioFile(saved);
-          if (selectedGroupId) void fetchGroupMessages(selectedGroupId);
+          if (selectedGroupId) void fetchGroupMessages(selectedGroupId, { force: true });
         }}
         onDeleted={() => {
           setStudioOpen(false);
           setStudioFile(null);
-          if (selectedGroupId) void fetchGroupMessages(selectedGroupId);
+          if (selectedGroupId) void fetchGroupMessages(selectedGroupId, { force: true });
         }}
       />
 

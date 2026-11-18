@@ -155,6 +155,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0041_whatsapp_api_hub_and_webhooks": "whatsapp",
     "0042_conversa_thread_session_timestamps": "whatsapp",
     "0043_whatsapp_engine_objectives_and_pending_media": "whatsapp",
+    "0045_add_conversa_contact_person_link": "whatsapp",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
