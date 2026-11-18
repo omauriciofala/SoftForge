@@ -132,12 +132,20 @@ class ConversaThread(Base):
     """Conversa 1:1 na Caixa de Entrada do App Conversa com controle de janela de 24h e pausa de IA."""
 
     __tablename__ = "conversa_threads"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "code", name="uq_conversa_threads_ws_code"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    code: Mapped[str | None] = mapped_column(
+        String(24),
+        index=True,
+        nullable=True,
     )
     contact_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),

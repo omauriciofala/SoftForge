@@ -13,12 +13,14 @@ export interface ChatMessageComposerProps {
   /** Identificador da conversa/grupo ativo para preservar rascunho ao alternar chats */
   entityKey: string;
   sending: boolean;
-  hasPendingAttachment: boolean;
+  hasPendingAttachment?: boolean;
   placeholder: string;
   onSend: (text: string) => Promise<boolean>;
   onOpenLocalFilePicker: () => void;
   onOpenStoragePicker: () => void;
   onStartVoiceRecording?: () => void;
+  /** Colar imagem/arquivo da área de transferência (Ctrl+V / PrintScreen) estilo WhatsApp Web */
+  onPasteFiles?: (files: File[], currentDraft: string) => void;
   /** Campo opcional de Autor (usado em /crm/grupos) */
   senderName?: string;
   onSenderNameChange?: (name: string) => void;
@@ -28,25 +30,59 @@ export interface ChatMessageComposerProps {
 
 /**
  * Store em memória por sessão para preservar rascunhos mesmo se o composer
- * desmontar temporariamente (ex.: gravação PTT ou retorno à lista no mobile).
+ * desmontar temporariamente (ex.: palco de anexo, gravação PTT ou retorno à lista no mobile).
  */
 const sessionDraftsMap = new Map<string, string>();
+
+/** Consome e limpa o rascunho salvo de uma conversa (usado ao migrar texto para legenda de anexo). */
+export function consumeComposerDraft(entityKey: string): string {
+  const val = sessionDraftsMap.get(entityKey) || "";
+  sessionDraftsMap.delete(entityKey);
+  return val;
+}
+
+/** Restaura o rascunho de uma conversa caso a pré-visualização de anexo seja cancelada ou rejeitada. */
+export function restoreComposerDraft(entityKey: string, draft: string): void {
+  if (!entityKey || !draft.trim()) return;
+  if (!sessionDraftsMap.get(entityKey)) {
+    sessionDraftsMap.set(entityKey, draft);
+  }
+}
+
+/**
+ * Calcula a altura ideal de uma <textarea> auto-expansível sem barra/setinhas de rolagem,
+ * crescendo livremente até ~42% da janela para nunca ocultar o botão Enviar.
+ */
+export function applySeamlessAutoGrow(el: HTMLTextAreaElement | null): void {
+  if (!el) return;
+  el.style.height = "auto";
+  const maxPx =
+    typeof window !== "undefined" && window.innerHeight > 0
+      ? Math.max(180, Math.round(window.innerHeight * 0.42))
+      : 280;
+  const rawScroll = el.scrollHeight;
+  const nextHeight = Math.min(Math.max(rawScroll, 36), maxPx);
+  el.style.height = `${nextHeight}px`;
+  el.style.overflowY = rawScroll > maxPx ? "auto" : "hidden";
+}
 
 /**
  * Composer isolado para /crm/inbox e /crm/grupos:
  * - Mantém o texto digitado em estado local + Map por conversa (zero re-render na sub-sidebar e na timeline!)
- * - <textarea> auto-expansível estilo WhatsApp Web (1 a 5 linhas): Enter envia, Shift+Enter quebra linha
+ * - <textarea> auto-expansível estilo WhatsApp Web SEM barra/setinhas de scroll: Enter envia, Shift+Enter quebra linha
+ * - Suporta Ctrl+V de imagens/arquivos da área de transferência
  */
 export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.memo(
   ({
     entityKey,
     sending,
-    hasPendingAttachment,
+    hasPendingAttachment = false,
     placeholder,
     onSend,
     onOpenLocalFilePicker,
     onOpenStoragePicker,
     onStartVoiceRecording,
+    onPasteFiles,
     senderName,
     onSenderNameChange,
     extraControls,
@@ -58,35 +94,34 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
       () => sessionDraftsMap.get(entityKey) || ""
     );
 
-    // Restaura rascunho ao alternar entre conversas A <-> B
+    // Restaura rascunho ao alternar entre conversas A <-> B ou ao fechar palco de anexo
     useEffect(() => {
-      if (prevKeyRef.current !== entityKey) {
-        prevKeyRef.current = entityKey;
-        const saved = sessionDraftsMap.get(entityKey) || "";
-        setText(saved);
-      }
+      prevKeyRef.current = entityKey;
+      const saved = sessionDraftsMap.get(entityKey) || "";
+      setText(saved);
     }, [entityKey]);
 
-    const adjustTextareaHeight = useCallback(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.style.height = "auto";
-      const nextHeight = Math.min(Math.max(el.scrollHeight, 36), 120);
-      el.style.height = `${nextHeight}px`;
+    useLayoutEffect(() => {
+      applySeamlessAutoGrow(textareaRef.current);
+    }, [text, entityKey]);
+
+    useEffect(() => {
+      const onResize = () => applySeamlessAutoGrow(textareaRef.current);
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
     }, []);
 
-    useLayoutEffect(() => {
-      adjustTextareaHeight();
-    }, [text, entityKey, adjustTextareaHeight]);
-
-    const updateText = (val: string) => {
-      setText(val);
-      if (val) {
-        sessionDraftsMap.set(entityKey, val);
-      } else {
-        sessionDraftsMap.delete(entityKey);
-      }
-    };
+    const updateText = useCallback(
+      (val: string) => {
+        setText(val);
+        if (val) {
+          sessionDraftsMap.set(entityKey, val);
+        } else {
+          sessionDraftsMap.delete(entityKey);
+        }
+      },
+      [entityKey]
+    );
 
     const submitCurrentDraft = async () => {
       const trimmed = text.trim();
@@ -117,6 +152,30 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
       }
     };
 
+    const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      if (!onPasteFiles) return;
+      const clipItems = Array.from(e.clipboardData?.items || []);
+      const pastedFiles: File[] = [];
+      for (const item of clipItems) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) pastedFiles.push(f);
+        }
+      }
+      if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
+        pastedFiles.push(...Array.from(e.clipboardData.files));
+      }
+      if (pastedFiles.length > 0) {
+        e.preventDefault();
+        const hasValidSize = pastedFiles.some((f) => f.size <= 25 * 1024 * 1024);
+        const currentDraft = hasValidSize ? text : "";
+        if (hasValidSize) {
+          updateText("");
+        }
+        onPasteFiles(pastedFiles, currentDraft);
+      }
+    };
+
     const canSend = (Boolean(text.trim()) || hasPendingAttachment) && !sending;
 
     return (
@@ -130,7 +189,7 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
           size="sm"
           onClick={onOpenLocalFilePicker}
           disabled={sending}
-          title="Anexar documento, PDF, planilha, imagem ou vídeo do computador"
+          title="Anexar foto, vídeo, áudio ou documento do computador"
           aria-label="Anexar arquivo"
           className="h-9 w-9 p-0 shrink-0"
         >
@@ -184,10 +243,11 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
             value={text}
             onChange={(e) => updateText(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={sending}
             placeholder={placeholder}
             aria-label="Mensagem"
-            className="flex min-h-[36px] max-h-[120px] w-full resize-none overflow-y-auto rounded-md border border-input bg-background px-3 py-2 pr-8 text-xs leading-5 shadow-2xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex min-h-[36px] w-full resize-none overflow-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden rounded-md border border-input bg-background px-3 py-2 pr-8 text-xs leading-5 shadow-2xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
           />
           {text.length > 0 && !sending ? (
             <button

@@ -185,6 +185,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     );
   }, [activeSubNavItems, routeResolution.subSegment]);
 
+  const rawCaseSegments = useMemo(
+    () =>
+      pathname
+        .split("/")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [pathname]
+  );
+
+  const preservedRestSegments = useMemo(() => {
+    const count = routeResolution.restSegments.length;
+    if (count === 0) return [];
+    if (activeSubItem) return routeResolution.restSegments;
+    return rawCaseSegments.slice(-count);
+  }, [routeResolution.restSegments, activeSubItem, rawCaseSegments]);
+
   // Sincroniza URL canônica (`/inicio`, `/equipe/membros` ou `/app/conversa/canais`)
   useEffect(() => {
     if (!activeFeature) return;
@@ -194,8 +210,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
         ? `/${activeSubNavItems[0].id}`
         : "";
     const subPath =
-      routeResolution.restSegments.length > 0
-        ? `/${routeResolution.restSegments.join("/")}`
+      preservedRestSegments.length > 0
+        ? `/${preservedRestSegments.join("/")}`
         : defaultSubSuffix;
     const canonicalPath = `${featureBasePath}${subPath}`;
 
@@ -206,7 +222,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     activeFeature,
     activeSubNavItems,
     routeResolution.subSegment,
-    routeResolution.restSegments,
+    preservedRestSegments,
     pathname,
     navigate,
   ]);
@@ -857,7 +873,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                     stroke={1.5}
                   />
                   <span className="font-medium text-primary truncate">
-                    {activeSubItem?.title || routeResolution.subSegment}
+                    {activeSubItem?.title || preservedRestSegments[0] || routeResolution.subSegment}
                   </span>
                 </>
               )}

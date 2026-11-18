@@ -10,11 +10,11 @@ Além do núcleo **`SoftForge`** (Dashboard, Projetos, Conhecimento, MCP, Aparê
 
 | Aplicativo (`appId`) | Rota Base | Fatias de Backend (`apps/api/src/slices/`) | Finalidade Principal |
 | :--- | :--- | :--- | :--- |
-| **Pessoas** | `/pes/*` | `pessoas`, `workspaces` (`members`), `brasilapi` | Cadastro unificado de Clientes, Fornecedores, Colaboradores, **Usuários & RBAC (`/pes/usuarios/*`)** e Grupos com consulta de CNPJ/CEP |
-| **Suprimentos** | `/app/suprimentos/*` | `suprimentos` | Gestão de Materiais, Serviços, Depósitos em 3 níveis (`P1`/`P2`/`P3`), Movimentações, Saldos, Seriais, Inventários e Auditoria de RAM |
-| **Finanças** | `/app/financas/*` | `financas` | Contas Bancárias/Caixas, Plano de Categorias, Centros de Custo, Contas a Pagar, Contas a Receber, Extrato e Fluxo de Caixa |
-| **Atendimento & Chamados** | `/app/tickets/*` | `tickets` | Central de Chamados (Helpdesk), Tarefas de Atendimento, Acionamentos de Campo (RFO), Canais & SLA, Segmentos, Status e Templates |
-| **Conversa CRM** | `/app/conversa/*` | `conversa`, `whatsapp` | Caixa de Entrada Omnichannel, Funil/Pipeline CRM, Contatos, Grupos, Agendamentos, Social, Agente IA e Resultados |
+| **Pessoas** | `/pes/*` | `pessoas`, `workspaces` (`members`), `brasilapi` | Cadastro unificado de Clientes, Fornecedores, Colaboradores, **Contatos (`/pes/contatos`)**, **Usuários & RBAC (`/pes/usuarios/*`)** e Grupos com consulta de CNPJ/CEP |
+| **Suprimentos** | `/sup/*` | `suprimentos` | Gestão de Materiais, Serviços, Depósitos em 3 níveis (`P1`/`P2`/`P3`), Movimentações, Saldos, Seriais, Inventários e Auditoria de RAM |
+| **Finanças** | `/fin/*` | `financas` | Contas Bancárias/Caixas, Plano de Categorias, Centros de Custo, Contas a Pagar, Contas a Receber, Extrato e Fluxo de Caixa |
+| **Atendimento & Chamados** | `/tkt/*` | `tickets` | Central de Chamados (Helpdesk), Tarefas de Atendimento, Acionamentos de Campo (RFO), Canais & SLA, Segmentos, Status e Templates |
+| **Conversa CRM** | `/crm/*` | `conversa`, `whatsapp` | Caixa de Entrada Omnichannel (`/crm/inbox` com pré-visualização de anexos estilo WhatsApp Web e códigos `CNV-XXXX`), Página Isolada de Auditoria (`/crm/conversas/CNV-XXXX`), Funil CRM, Contatos (com vínculo opcional 1:1 a Pessoas), Grupos, Canais, Agendamentos, Social, Agente IA e Resultados |
 | **Chat IA** | `/app/chat-ia/*` | `ai_chat` | Assistente conversacional multi-modelo integrado ao contexto e documentos do workspace |
 
 ---

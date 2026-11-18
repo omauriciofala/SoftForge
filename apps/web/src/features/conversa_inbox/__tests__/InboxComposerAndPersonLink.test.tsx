@@ -1,10 +1,14 @@
 import React, { useState } from "react";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversaContactsView } from "@/features/conversa_contacts/ConversaContactsView";
+import { ConversaThreadAuditView } from "@/features/conversa_conversas/ConversaThreadAuditView";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
-import { ChatMessageComposer } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import {
+  applySeamlessAutoGrow,
+  ChatMessageComposer,
+} from "@/features/conversa_inbox/components/ChatMessageComposer";
 import {
   getFeatureBasePath,
   getRegisteredApps,
@@ -24,6 +28,11 @@ const mockWs = {
 };
 
 const mockNavigate = vi.fn();
+const mockRouterState = {
+  pathname: "/crm/inbox",
+  search: "",
+  segments: ["crm", "inbox"],
+};
 
 vi.mock("@/features/workspaces/WorkspaceContext", () => ({
   useWorkspaces: () => ({
@@ -38,9 +47,9 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
 
 vi.mock("@/core/router", () => ({
   useRouter: () => ({
-    pathname: "/crm/inbox",
-    search: "",
-    segments: ["crm", "inbox"],
+    pathname: mockRouterState.pathname,
+    search: mockRouterState.search,
+    segments: mockRouterState.segments,
     navigate: mockNavigate,
   }),
 }));
@@ -49,6 +58,9 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
   beforeEach(() => {
     vi.restoreAllMocks();
     mockNavigate.mockReset();
+    mockRouterState.pathname = "/crm/inbox";
+    mockRouterState.search = "";
+    mockRouterState.segments = ["crm", "inbox"];
   });
 
   it("isola a digitação no ChatMessageComposer (0 re-renders na timeline irmã), preserva rascunhos A <-> B e diferencia Enter vs Shift+Enter", async () => {
@@ -299,5 +311,292 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
       await screen.findByText(/#109 — CARLOS FERRAGENS LTDA/i)
     ).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Criar Nova Pessoa/i })).toBeTruthy();
+  });
+
+  it("expande a caixa de texto sem barra/setinhas de scroll (overflow-hidden) e abre o palco estilo WhatsApp Web com miniatura real de imagem, múltiplos anexos e Ctrl+V (#143)", async () => {
+    const user = userEvent.setup();
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/threads") && !url.includes("/messages")) {
+        return {
+          data: [
+            {
+              id: "th-attach-1",
+              workspace_id: mockWs.id,
+              contact_id: "ct-attach-1",
+              contact_name: "Ana Compras",
+              contact_wa_identity: "5599988881111@s.whatsapp.net",
+              contact_phone: "5599988881111",
+              channel: "whatsapp",
+              status: "open",
+              unread_count: 0,
+              is_test: false,
+              ai_paused: false,
+              window_open: true,
+              started_at: "2026-11-18T10:00:00Z",
+              closed_at: null,
+            },
+          ],
+        };
+      }
+      if (url.includes("/conversa/contacts/ct-attach-1")) {
+        return {
+          data: {
+            id: "ct-attach-1",
+            name: "Ana Compras",
+            name_source: "manual",
+            phone: "5599988881111",
+            wa_identity: "5599988881111@s.whatsapp.net",
+            channel: "whatsapp",
+            ficha: {},
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: { id: "sent-1" },
+    } as any);
+
+    render(<ConversaInboxView />);
+
+    const msgTextarea = (await screen.findByRole("textbox", {
+      name: "Mensagem",
+    })) as HTMLTextAreaElement;
+
+    // Garante ausência de barra/setinhas de scroll e crescimento livre linha a linha
+    expect(msgTextarea.className).toContain("overflow-hidden");
+    expect(msgTextarea.className).toContain("[scrollbar-width:none]");
+    expect(msgTextarea.className).not.toContain("max-h-[120px]");
+
+    Object.defineProperty(msgTextarea, "scrollHeight", {
+      value: 196,
+      configurable: true,
+    });
+    applySeamlessAutoGrow(msgTextarea);
+    expect(msgTextarea.style.height).toBe("196px");
+    expect(msgTextarea.style.overflowY).toBe("hidden");
+
+    // Digita rascunho e cola imagem via Ctrl+V -> transfere texto para a legenda e abre miniatura real!
+    await user.type(msgTextarea, "Segue foto do equipamento");
+    const pngFile = new File(["fake-png-bytes"], "equipamento.png", {
+      type: "image/png",
+    });
+
+    fireEvent.paste(msgTextarea, {
+      clipboardData: {
+        items: [
+          {
+            kind: "file",
+            type: "image/png",
+            getAsFile: () => pngFile,
+          },
+        ],
+        files: [pngFile],
+      },
+    });
+
+    const stage = await screen.findByTestId("chat-attachment-preview-stage");
+    expect(stage).toBeTruthy();
+
+    const stageImg = await screen.findByTestId("attachment-stage-image");
+    expect(stageImg.getAttribute("src")).toContain("data:image/png;base64,");
+
+    const captionTextarea = screen.getByRole("textbox", {
+      name: "Legenda do anexo",
+    }) as HTMLTextAreaElement;
+    expect(captionTextarea.value).toBe("Segue foto do equipamento");
+    expect(captionTextarea.className).toContain("[scrollbar-width:none]");
+
+    // Adiciona um 2º arquivo pelo input file (múltiplos anexos na tira inferior)
+    const pdfFile = new File(["%PDF-1.4"], "orcamento.pdf", {
+      type: "application/pdf",
+    });
+    const fileInput = screen.getByLabelText("Selecionar arquivo para envio");
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+    expect(await screen.findByTestId("attachment-stage-document")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Enviar (2)" })).toBeTruthy();
+
+    // Envia os 2 anexos sequencialmente e fecha o palco
+    await user.click(screen.getByRole("button", { name: "Enviar (2)" }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(postSpy.mock.calls[0][1]).toMatchObject({
+      body: "Segue foto do equipamento",
+      message_type: "image",
+      media_filename: "equipamento.png",
+    });
+    expect(postSpy.mock.calls[1][1]).toMatchObject({
+      body: "",
+      message_type: "document",
+      media_filename: "orcamento.pdf",
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("chat-attachment-preview-stage")).toBeNull();
+    });
+  });
+
+  it("exibe CNV-XXXX e link de Página Isolada no Drawer Ficha limpo (sem formulários manuais) e renderiza /crm/conversas/CNV-8F2A para auditoria (#144)", async () => {
+    const user = userEvent.setup();
+
+    // 1. Confirma que conversa_conversas está registrada em /crm/conversas sem poluir a sidebar
+    const features = getRegisteredFeatures();
+    const auditFeat = resolveFeatureBySlug("conversas", features, "conversa");
+    expect(auditFeat?.id).toBe("conversa_conversas");
+    expect(auditFeat?.showInSidebar).toBe(false);
+    expect(getFeatureBasePath(auditFeat!)).toBe("/crm/conversas");
+
+    // 2. Na Caixa de Entrada (/crm/inbox): CNV-8F2A visível, formulários manuais removidos e link target=_blank presente
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/threads/by-ref/CNV-8F2A")) {
+        return {
+          data: {
+            id: "th-audit-8f2a",
+            code: "CNV-8F2A",
+            workspace_id: mockWs.id,
+            contact_id: "ct-audit-1",
+            contact_name: "Eng. Roberto Horizonte",
+            contact_person_id: "person-77",
+            contact_person_name: "CONSTRUTORA HORIZONTE S.A.",
+            contact_person_code: 77,
+            contact_wa_identity: "5599977776666@s.whatsapp.net",
+            contact_phone: "5599977776666",
+            channel: "whatsapp",
+            status: "open",
+            unread_count: 0,
+            is_test: false,
+            ai_paused: false,
+            window_open: true,
+            started_at: "2026-11-18T09:15:30Z",
+            closed_at: null,
+            messages_count: 2,
+          },
+        };
+      }
+      if (url.includes("/conversa/threads") && !url.includes("/messages")) {
+        return {
+          data: [
+            {
+              id: "th-audit-8f2a",
+              code: "CNV-8F2A",
+              workspace_id: mockWs.id,
+              contact_id: "ct-audit-1",
+              contact_name: "Eng. Roberto Horizonte",
+              contact_person_id: "person-77",
+              contact_person_name: "CONSTRUTORA HORIZONTE S.A.",
+              contact_person_code: 77,
+              contact_wa_identity: "5599977776666@s.whatsapp.net",
+              contact_phone: "5599977776666",
+              channel: "whatsapp",
+              status: "open",
+              unread_count: 0,
+              is_test: false,
+              ai_paused: false,
+              window_open: true,
+              started_at: "2026-11-18T09:15:30Z",
+              closed_at: null,
+              messages_count: 2,
+            },
+          ],
+        };
+      }
+      if (url.includes("/conversa/threads/th-audit-8f2a/messages")) {
+        return {
+          data: [
+            {
+              id: "m-aud-1",
+              thread_id: "th-audit-8f2a",
+              direction: "inbound",
+              sender_type: "contact",
+              sender_name: "Eng. Roberto Horizonte",
+              message_type: "text",
+              body: "Solicito proposta assinada para auditoria.",
+              status: "delivered",
+              created_at: "2026-11-18T09:15:30Z",
+            },
+            {
+              id: "m-aud-2",
+              thread_id: "th-audit-8f2a",
+              direction: "outbound",
+              sender_type: "agent",
+              sender_name: "Operador Comercial",
+              message_type: "document",
+              body: "proposta_horizonte.pdf",
+              media_url: "/api/v1/storage/files/f-1/download",
+              media_mime_type: "application/pdf",
+              stored_file_id: "f-1",
+              stored_file_code: "ARQ-9C10",
+              status: "sent",
+              created_at: "2026-11-18T09:18:45Z",
+            },
+          ],
+        };
+      }
+      if (url.includes("/conversa/contacts/ct-audit-1")) {
+        return {
+          data: {
+            id: "ct-audit-1",
+            name: "Eng. Roberto Horizonte",
+            name_source: "manual",
+            phone: "5599977776666",
+            wa_identity: "5599977776666@s.whatsapp.net",
+            channel: "whatsapp",
+            person_id: "person-77",
+            person_name: "CONSTRUTORA HORIZONTE S.A.",
+            ficha: {},
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    const { unmount } = render(<ConversaInboxView />);
+
+    expect(
+      await screen.findByText("Solicito proposta assinada para auditoria.")
+    ).toBeTruthy();
+    expect(screen.getAllByText("CNV-8F2A").length).toBeGreaterThanOrEqual(2);
+
+    // Abre o Drawer Ficha e confirma limpeza + card Conversa Atual com link isolado
+    await user.click(
+      screen.getByRole("button", { name: "Abrir Ficha de Eng. Roberto Horizonte" })
+    );
+
+    const fichaCode = await screen.findByTestId("inbox-ficha-thread-code");
+    expect(fichaCode.textContent).toBe("CNV-8F2A");
+
+    const isolatedLink = screen.getByTestId(
+      "inbox-ficha-isolated-link"
+    ) as HTMLAnchorElement;
+    expect(isolatedLink.getAttribute("href")).toBe("/crm/conversas/CNV-8F2A");
+    expect(isolatedLink.getAttribute("target")).toBe("_blank");
+
+    expect(screen.queryByText(/Adicionar \/ Atualizar Atributo/i)).toBeNull();
+    expect(screen.queryByText(/Enriquecer via BrasilAPI/i)).toBeNull();
+
+    unmount();
+
+    // 3. Renderiza a Página Isolada /crm/conversas/CNV-8F2A
+    mockRouterState.pathname = "/crm/conversas/CNV-8F2A";
+    mockRouterState.segments = ["crm", "conversas", "CNV-8F2A"];
+
+    render(<ConversaThreadAuditView />);
+
+    const auditCode = await screen.findByTestId("audit-thread-code");
+    expect(auditCode.textContent).toBe("CNV-8F2A");
+    expect(screen.getByText(/#77 · CONSTRUTORA HORIZONTE S\.A\./)).toBeTruthy();
+    expect(
+      screen.getByText("Solicito proposta assinada para auditoria.")
+    ).toBeTruthy();
+
+    // Alterna para a aba Mídias & Arquivos (1) e confere o código ARQ-9C10
+    await user.click(screen.getByRole("tab", { name: /Mídias & Arquivos \(1\)/i }));
+    expect(await screen.findByText("ARQ-9C10")).toBeTruthy();
+    expect(screen.getByText("proposta_horizonte.pdf")).toBeTruthy();
   });
 });
