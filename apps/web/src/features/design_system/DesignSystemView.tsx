@@ -340,7 +340,6 @@ export const DesignSystemView: React.FC = () => {
     }
   }, [segments, activeSection.id, navigate]);
 
-  const [copiedMd, setCopiedMd] = useState(false);
   const [copiedIcon, setCopiedIcon] = useState<string | null>(null);
   const [iconQuery, setIconQuery] = useState("");
 
@@ -424,28 +423,13 @@ export const DesignSystemView: React.FC = () => {
     return isNaN(v) ? 1 : v > 10 ? v / 100 : v;
   }, [currentFontScale]);
 
-  const copyDesignMd = () => {
-    navigator.clipboard.writeText(DESIGN_MD_RAW);
-    setCopiedMd(true);
-    setTimeout(() => setCopiedMd(false), 2500);
-  };
-
   return (
     <div className="space-y-5">
-      {/* Topo Canônico Tabler da Seção Ativa (border-b pb-4, sem Card empilhado abaixo) */}
+      {/* Topo Canônico Tabler da Seção Ativa (somente título sr-only informativo, sem botões de ação/engrenagem) */}
       <PageHeader
         title={activeSection.title}
         subtitle={activeSection.summary}
-        actions={
-          <Button
-            size="sm"
-            onClick={copyDesignMd}
-            className="h-8 text-xs gap-1.5"
-          >
-            {copiedMd ? <IconCheck size={14} /> : <IconCopy size={14} />}
-            <span>{copiedMd ? "DESIGN.md Copiado!" : "Copiar DESIGN.md"}</span>
-          </Button>
-        }
+        hideSliceSettings
       />
 
       {/* Área Principal da Seção Selecionada (A Sub-Sidebar fica fora do conteúdo, entre a Sidebar e o Main) */}
