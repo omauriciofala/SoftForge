@@ -80,7 +80,7 @@ class PessoasPerson(Base):
     addr_state: Mapped[str | None] = mapped_column(String(10), index=True, nullable=True)
     addr_ibge_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
-    # 9 Papéis Transversais no Sistema
+    # 10 Papéis Transversais no Sistema
     is_customer: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     is_supplier: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     is_employee: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
@@ -90,6 +90,7 @@ class PessoasPerson(Base):
     is_carrier: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     is_requester: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     is_user: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_contact: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
 
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
