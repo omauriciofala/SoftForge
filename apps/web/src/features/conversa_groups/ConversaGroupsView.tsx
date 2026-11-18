@@ -1511,17 +1511,17 @@ export const ConversaGroupsView: React.FC = () => {
                   type="button"
                   variant="outline"
                   size="sm"
+                  data-testid="group-header-gallery-btn"
                   onClick={() => setIsGalleryOpen(true)}
-                  title="Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
-                  className="h-8 px-2.5 text-xs gap-1.5"
+                  title={
+                    gallery.totalCount > 0
+                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
+                      : "Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
+                  }
+                  aria-label="Abrir galeria do grupo"
+                  className="h-8 w-8 p-0 shrink-0"
                 >
-                  <IconPhoto size={15} className="text-primary" />
-                  <span className="hidden md:inline">Galeria</span>
-                  {gallery.totalCount > 0 && (
-                    <span className="font-mono text-[10px] font-bold text-primary">
-                      ({gallery.totalCount})
-                    </span>
-                  )}
+                  <IconPhoto size={16} className="text-primary" />
                 </Button>
 
                 <Button
@@ -1792,7 +1792,7 @@ export const ConversaGroupsView: React.FC = () => {
           onClose={() => setIsSliceDrawerOpen(false)}
           sliceId="conversa_groups"
           sliceLabel="Grupos de WhatsApp"
-          sliceSlug="app/conversa/grupos"
+          sliceSlug="crm/grupos"
         />
       )}
     </div>

@@ -18,7 +18,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   icon: IconPlugConnected,
   category: "addon",
   order: 90,
-  showInSidebar: true,
+  showInSidebar: false,
   subNavSearchPlaceholder: "Filtrar canal ou plataforma...",
   subNav: [
     {

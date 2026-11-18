@@ -9,7 +9,6 @@ import {
   IconClock,
   IconCopy,
   IconDownload,
-  IconEdit,
   IconExternalLink,
   IconFilter,
   IconFolders,
@@ -20,7 +19,6 @@ import {
   IconLink,
   IconMessagePlus,
   IconPhoto,
-  IconPlugConnected,
   IconRefresh,
   IconRobot,
   IconSearch,
@@ -28,6 +26,7 @@ import {
   IconSettings,
   IconTemplate,
   IconUser,
+  IconUsers,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -1391,17 +1390,6 @@ export const ConversaInboxView: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => navigate("/crm/wpp/whatsapp")}
-                title="Gerenciar Canais & Conexões (/crm/wpp/whatsapp)"
-                aria-label="Gerenciar Canais"
-                className="h-7 w-7 p-0"
-              >
-                <IconPlugConnected size={13} />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
                 onClick={() => void fetchThreads({ force: true })}
                 title="Atualizar conversas"
                 aria-label="Atualizar conversas"
@@ -1714,17 +1702,17 @@ export const ConversaInboxView: React.FC = () => {
                   type="button"
                   variant="outline"
                   size="sm"
+                  data-testid="inbox-header-gallery-btn"
                   onClick={() => setIsGalleryOpen(true)}
-                  title="Galeria de fotos, vídeos, áudios, documentos e links desta conversa"
-                  className="h-8 px-2.5 text-xs gap-1.5"
+                  title={
+                    gallery.totalCount > 0
+                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
+                      : "Galeria de fotos, vídeos, áudios, documentos e links desta conversa"
+                  }
+                  aria-label="Abrir galeria da conversa"
+                  className="h-8 w-8 p-0 shrink-0"
                 >
-                  <IconPhoto size={15} className="text-primary" />
-                  <span className="hidden md:inline">Galeria</span>
-                  {gallery.totalCount > 0 && (
-                    <span className="font-mono text-[10px] font-bold text-primary">
-                      ({gallery.totalCount})
-                    </span>
-                  )}
+                  <IconPhoto size={16} className="text-primary" />
                 </Button>
 
                 <Button
@@ -1967,17 +1955,57 @@ export const ConversaInboxView: React.FC = () => {
                     </span>
                   </div>
 
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    data-testid="inbox-ficha-edit-contact-btn"
-                    onClick={() => setIsEditContactOpen(true)}
-                    className="mt-3 h-8 text-xs gap-1.5"
+                  <div
+                    role="toolbar"
+                    aria-label="Ações rápidas do contato"
+                    data-testid="inbox-ficha-toolbar"
+                    className="mt-3 inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 shadow-2xs"
                   >
-                    <IconEdit size={14} />
-                    <span>Editar Contato / Vincular Pessoa</span>
-                  </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="inbox-ficha-edit-contact-btn"
+                      onClick={() => setIsEditContactOpen(true)}
+                      title="Editar Contato / Vincular Pessoa"
+                      aria-label="Editar Contato / Vincular Pessoa"
+                      className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                    >
+                      <IconUsers size={16} />
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="inbox-ficha-history-btn"
+                      onClick={() =>
+                        navigate(`/crm/contatos/${activeThread.contact_id}/historico`)
+                      }
+                      title="Histórico de Conversas do Contato"
+                      aria-label="Histórico de Conversas do Contato"
+                      className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                    >
+                      <IconHistory size={16} />
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="inbox-ficha-gallery-btn"
+                      onClick={() => setIsGalleryOpen(true)}
+                      title={
+                        gallery.totalCount > 0
+                          ? `Galeria desta conversa (${gallery.totalCount})`
+                          : "Galeria desta conversa"
+                      }
+                      aria-label="Abrir galeria pela Ficha"
+                      className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                    >
+                      <IconPhoto size={16} />
+                    </Button>
+                  </div>
                 </div>
 
                 {/* Bloco de Referência & Página Isolada da Conversa (Acompanhamento / Auditoria) */}
@@ -2047,19 +2075,6 @@ export const ConversaInboxView: React.FC = () => {
                       )}
                     </Button>
                   </div>
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      navigate(`/crm/contatos/${activeThread.contact_id}/historico`)
-                    }
-                    className="w-full h-8 text-xs gap-1.5"
-                  >
-                    <IconHistory size={14} />
-                    <span>Histórico de Conversas do Contato</span>
-                  </Button>
                 </div>
 
                 {/* Lista de Atributos Qualificados (Somente Leitura quando existentes) */}
@@ -2144,7 +2159,7 @@ export const ConversaInboxView: React.FC = () => {
           onClose={() => setIsSliceDrawerOpen(false)}
           sliceId="conversa_inbox"
           sliceLabel="Caixa de Entrada"
-          sliceSlug="app/conversa/caixa-de-entrada"
+          sliceSlug="crm/inbox"
         />
       )}
     </div>
