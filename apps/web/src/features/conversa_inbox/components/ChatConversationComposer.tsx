@@ -390,16 +390,35 @@ export const ChatConversationComposer = forwardRef<
       const totalInitial = queue.length;
       const remaining = [...queue];
       try {
+        const imageQueue = remaining.filter((item) => item.mediaType === "image");
+        let batchAlbumId: string | undefined;
+        let sharedImageCaption = "";
+        if (imageQueue.length >= 2) {
+          batchAlbumId = `alb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+          const nonEmptyCaptions = Array.from(
+            new Set(imageQueue.map((item) => item.caption.trim()).filter(Boolean))
+          );
+          if (nonEmptyCaptions.length === 1) {
+            sharedImageCaption = nonEmptyCaptions[0];
+          }
+        }
+
         while (remaining.length > 0) {
           const att = remaining[0];
+          const isBatchImage = Boolean(batchAlbumId) && att.mediaType === "image";
+          const effectiveBody =
+            att.caption.trim() || (isBatchImage ? sharedImageCaption : "");
           const payload: Record<string, unknown> = {
-            body: att.caption.trim(),
+            body: effectiveBody,
             message_type: att.mediaType,
             media_data: att.base64,
             stored_file_id: att.storedFileId,
             media_filename: att.name,
             media_mime_type: att.mimeType,
           };
+          if (isBatchImage && batchAlbumId) {
+            payload.album_id = batchAlbumId;
+          }
           if (activeSender) {
             payload.sender_name = activeSender;
           }

@@ -714,7 +714,12 @@ async def ingest_or_link_module_file(
         merged_meta = dict(stored_file.metadata_json or {})
         if metadata_json:
             for k, v in metadata_json.items():
-                if v is not None and k not in merged_meta:
+                if k == "album_by_ref" and isinstance(v, dict):
+                    existing_map = merged_meta.get("album_by_ref")
+                    combined_map = dict(existing_map) if isinstance(existing_map, dict) else {}
+                    combined_map.update(v)
+                    merged_meta["album_by_ref"] = combined_map
+                elif v is not None and k not in merged_meta:
                     merged_meta[k] = v
             gw_fn = str(metadata_json.get("gateway_filename") or "").strip()
             if gw_fn:

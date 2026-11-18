@@ -1421,13 +1421,337 @@ def _normalize_gateway_media_url(instance_id: uuid.UUID | None, media_url: str |
     return media_url
 
 
+_MEDIA_CAPTION_PLACEHOLDERS = frozenset(
+    {
+        "[document]",
+        "[audio]",
+        "[image]",
+        "[video]",
+        "[sticker]",
+        "[media]",
+        "[imagem]",
+        "[foto]",
+        "[áudio]",
+        "[figurinha]",
+    }
+)
+
+
 def _extract_filename_from_url(media_url: str | None) -> str | None:
-    if not media_url:
+    if not media_url or "/api/v1/storage/files/" in media_url:
         return None
-    tail = media_url.rstrip("/").split("/")[-1]
-    if not tail:
+    tail = media_url.split("?", 1)[0].rstrip("/").split("/")[-1]
+    if not tail or tail.lower() == "download":
         return None
     return urllib.parse.unquote(tail).strip() or None
+
+
+def _ensure_utc_dt(dt: datetime | None) -> datetime:
+    if dt is None:
+        return datetime.now(UTC)
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _resolve_inbound_media_caption(
+    media_type: str,
+    payload: dict[str, Any],
+    media_filename: str | None,
+) -> str | None:
+    """Resolve legenda explícita de mídia recebida sem jamais confundir `filename` ou placeholders com legenda."""
+    mtype = (media_type or "").strip().lower()
+    if not mtype or mtype == "text":
+        return None
+    fname = (media_filename or "").strip()
+    if "caption" in payload:
+        explicit = str(payload.get("caption") or "").strip()
+        if not explicit or explicit.lower() in _MEDIA_CAPTION_PLACEHOLDERS:
+            return None
+        if mtype == "document" and fname and explicit == fname:
+            raw_c = str(payload.get("content") or "").strip()
+            if raw_c == fname and payload.get("caption") is None:
+                return None
+        return explicit
+    raw_content = str(payload.get("content") or "").strip()
+    if not raw_content or raw_content.lower() in _MEDIA_CAPTION_PLACEHOLDERS:
+        return None
+    if mtype == "document" and fname and raw_content == fname:
+        return None
+    return raw_content
+
+
+def _propagate_album_captions_in_batch(
+    items: list[dict[str, Any]],
+    *,
+    is_group: bool,
+) -> None:
+    """Propaga legenda do conjunto entre mensagens `image` do mesmo álbum sem absorver textos avulsos."""
+    if len(items) < 2:
+        return
+
+    def _eff_cap(it: dict[str, Any]) -> str | None:
+        mt = str(it.get("media_type") or "text").strip().lower()
+        return _resolve_inbound_media_caption(mt, it, it.get("media_filename"))
+
+    # 1. Álbuns explícitos por `album_id`
+    by_album: dict[str, list[dict[str, Any]]] = {}
+    for it in items:
+        mt = str(it.get("media_type") or "text").strip().lower()
+        aid = str(it.get("album_id") or "").strip()
+        if mt == "image" and aid:
+            by_album.setdefault(aid, []).append(it)
+
+    for group_items in by_album.values():
+        caps = [c for c in (_eff_cap(g) for g in group_items) if c]
+        if not caps:
+            continue
+        shared = caps[0]
+        for g in group_items:
+            if not _eff_cap(g):
+                g["caption"] = shared
+                g["content"] = shared
+
+    # 2. Lotes contíguos de imagens sem `album_id` enviados juntos pelo mesmo autor (<= 15s)
+    run: list[dict[str, Any]] = []
+
+    def _flush_run() -> None:
+        if len(run) < 2:
+            return
+        distinct = []
+        for r in run:
+            c = _eff_cap(r)
+            if c and c not in distinct:
+                distinct.append(c)
+        if len(distinct) == 1:
+            shared_cap = distinct[0]
+            for r in run:
+                if not _eff_cap(r):
+                    r["caption"] = shared_cap
+                    r["content"] = shared_cap
+
+    prev_sender_key = ""
+    prev_ts: datetime | None = None
+    for it in items:
+        mt = str(it.get("media_type") or "text").strip().lower()
+        aid = str(it.get("album_id") or "").strip()
+        if mt != "image" or aid:
+            _flush_run()
+            run = []
+            prev_ts = None
+            prev_sender_key = ""
+            continue
+        cur_ts = _parse_iso_timestamp(it.get("timestamp"))
+        sender_id = (
+            f"{bool(it.get('is_from_me'))}:"
+            f"{str(it.get('sender_phone') or it.get('sender_jid') or '') if is_group else ''}"
+        )
+        if run and (
+            sender_id != prev_sender_key
+            or (prev_ts is not None and abs((cur_ts - prev_ts).total_seconds()) > 15.0)
+        ):
+            _flush_run()
+            run = []
+        run.append(it)
+        prev_sender_key = sender_id
+        prev_ts = cur_ts
+    _flush_run()
+
+
+async def _resolve_and_propagate_realtime_album_caption(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    conv: WhatsAppConversation,
+    *,
+    is_group: bool,
+    direction: str,
+    sender_key: str,
+    media_type: str,
+    current_caption: str | None,
+    current_album_id: str | None,
+    current_ext_id: str | None,
+) -> str | None:
+    """Herda ou propaga legenda entre imagens irmãs do mesmo álbum recebidas em tempo real (sem absorver texto avulso)."""
+    if (media_type or "").strip().lower() != "image":
+        return current_caption
+
+    from src.slices.storage.models import StorageFileModuleLink, StoredFile
+    from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
+
+    recent_rows = list(
+        (
+            await session.execute(
+                select(WhatsAppMessage)
+                .where(
+                    WhatsAppMessage.workspace_id == workspace_id,
+                    WhatsAppMessage.conversation_id == conv.id,
+                )
+                .order_by(WhatsAppMessage.created_at.desc())
+                .limit(30)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not recent_rows:
+        return current_caption
+
+    fid_by_msg: dict[uuid.UUID, uuid.UUID] = {}
+    for row in recent_rows:
+        fid = extract_stored_file_id_from_url(row.media_url)
+        if fid is not None:
+            fid_by_msg[row.id] = fid
+
+    files_by_id: dict[uuid.UUID, StoredFile] = {}
+    if fid_by_msg:
+        f_res = await session.execute(
+            select(StoredFile).where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.id.in_(list(set(fid_by_msg.values()))),
+            )
+        )
+        files_by_id = {f.id: f for f in f_res.scalars().all()}
+
+    def _sib_album(sib: WhatsAppMessage) -> str | None:
+        fid = fid_by_msg.get(sib.id)
+        st_f = files_by_id.get(fid) if fid is not None else None
+        if st_f is None or not isinstance(st_f.metadata_json, dict):
+            return None
+        by_ref = st_f.metadata_json.get("album_by_ref")
+        if isinstance(by_ref, dict) and sib.external_id and sib.external_id in by_ref:
+            val = str(by_ref[sib.external_id] or "").strip()
+            if val:
+                return val
+        top = str(st_f.metadata_json.get("album_id") or "").strip()
+        return top or None
+
+    def _sib_cap(sib: WhatsAppMessage) -> str | None:
+        c = (sib.caption or "").strip()
+        if c and c.lower() not in _MEDIA_CAPTION_PLACEHOLDERS:
+            return c
+        raw = (sib.content or "").strip()
+        if raw and raw.lower() not in _MEDIA_CAPTION_PLACEHOLDERS:
+            return raw
+        return None
+
+    now_utc = datetime.now(UTC)
+    siblings: list[WhatsAppMessage] = []
+    clean_album = (current_album_id or "").strip() or None
+
+    if clean_album:
+        for row in recent_rows:
+            if current_ext_id and row.external_id == current_ext_id:
+                continue
+            if (now_utc - _ensure_utc_dt(row.created_at)).total_seconds() > 120.0:
+                continue
+            if (row.media_type or "").strip().lower() != "image":
+                continue
+            if row.direction != direction:
+                continue
+            if is_group and (row.from_phone or "") != sender_key:
+                continue
+            if _sib_album(row) == clean_album:
+                siblings.append(row)
+    else:
+        last_dt = now_utc
+        for row in recent_rows:
+            if current_ext_id and row.external_id == current_ext_id:
+                continue
+            row_dt = _ensure_utc_dt(row.created_at)
+            if abs((last_dt - row_dt).total_seconds()) > 15.0:
+                break
+            if (row.media_type or "").strip().lower() != "image":
+                break
+            if row.direction != direction:
+                break
+            if is_group and (row.from_phone or "") != sender_key:
+                break
+            if _sib_album(row):
+                break
+            siblings.append(row)
+            last_dt = row_dt
+
+    if not siblings:
+        return current_caption
+
+    if not current_caption:
+        sib_caps: list[str] = []
+        for s in siblings:
+            sc = _sib_cap(s)
+            if sc and sc not in sib_caps:
+                sib_caps.append(sc)
+        if clean_album and sib_caps:
+            return sib_caps[0]
+        if not clean_album and len(sib_caps) == 1:
+            return sib_caps[0]
+        return None
+
+    # A imagem atual trouxe a legenda e irmãs anteriores do álbum vieram sem legenda: propaga retroativamente
+    captionless = [s for s in siblings if not _sib_cap(s)]
+    if not captionless:
+        return current_caption
+
+    cap_500 = current_caption[:500]
+    sib_fids: list[uuid.UUID] = []
+    sib_ext_ids: list[str] = []
+    for sib in captionless:
+        sib.caption = current_caption
+        sib.content = current_caption
+        session.add(sib)
+        if sib.external_id:
+            sib_ext_ids.append(sib.external_id)
+        fid = fid_by_msg.get(sib.id)
+        if fid is not None:
+            sib_fids.append(fid)
+            st_f = files_by_id.get(fid)
+            if st_f is not None and not st_f.description:
+                st_f.description = cap_500
+                session.add(st_f)
+
+    if sib_fids:
+        links_stmt = select(StorageFileModuleLink).where(
+            StorageFileModuleLink.workspace_id == workspace_id,
+            StorageFileModuleLink.file_id.in_(sib_fids),
+        )
+        for lk in (await session.execute(links_stmt)).scalars().all():
+            if not lk.caption and (not lk.external_ref or not sib_ext_ids or lk.external_ref in sib_ext_ids):
+                lk.caption = cap_500
+                session.add(lk)
+
+    if sib_ext_ids:
+        try:
+            if is_group:
+                from src.slices.conversa.models import ConversaWhatsAppGroupMessage
+
+                grp_rows = (
+                    await session.execute(
+                        select(ConversaWhatsAppGroupMessage).where(
+                            ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                            ConversaWhatsAppGroupMessage.external_id.in_(sib_ext_ids),
+                        )
+                    )
+                ).scalars().all()
+                for gm in grp_rows:
+                    if (gm.body or "").strip().lower() in _MEDIA_CAPTION_PLACEHOLDERS or not (gm.body or "").strip():
+                        gm.body = current_caption
+                        session.add(gm)
+            else:
+                from src.slices.conversa.models import ConversaThreadMessage
+
+                th_rows = (
+                    await session.execute(
+                        select(ConversaThreadMessage).where(
+                            ConversaThreadMessage.workspace_id == workspace_id,
+                            ConversaThreadMessage.external_id.in_(sib_ext_ids),
+                        )
+                    )
+                ).scalars().all()
+                for tm in th_rows:
+                    if (tm.body or "").strip().lower() in _MEDIA_CAPTION_PLACEHOLDERS or not (tm.body or "").strip():
+                        tm.body = current_caption
+                        session.add(tm)
+        except ImportError:
+            pass
+
+    return current_caption
 
 
 def _parse_iso_timestamp(ts_raw: Any) -> datetime:
@@ -1527,6 +1851,8 @@ async def _bridge_direct_message_to_conversa(
     instance_id: uuid.UUID | None = None,
     resolved_url_out: list[str] | None = None,
     is_historical: bool = False,
+    caption: str | None = None,
+    album_id: str | None = None,
 ) -> bool:
     """Sincroniza mensagens 1:1 (recebidas ou enviadas pelo aparelho) na Caixa de Entrada e Contatos do Conversa."""
     try:
@@ -1551,11 +1877,22 @@ async def _bridge_direct_message_to_conversa(
         else "text"
     )
     resolved_doc_name = (media_filename or "").strip() or _extract_filename_from_url(normalized_url)
+    explicit_cap = (caption or "").strip() or None
     raw_body = (content or "").strip()
-    if msg_type == "document" and (not raw_body or raw_body == "[document]"):
-        body_text = resolved_doc_name or "[document]"
+    if msg_type == "document":
+        bridge_caption = explicit_cap or (
+            raw_body
+            if raw_body
+            and raw_body.lower() not in _MEDIA_CAPTION_PLACEHOLDERS
+            and raw_body != resolved_doc_name
+            else None
+        )
+        body_text = bridge_caption or resolved_doc_name or "[document]"
     else:
-        body_text = raw_body or f"[{msg_type}]"
+        bridge_caption = explicit_cap or (
+            raw_body if msg_type != "text" and raw_body.lower() not in _MEDIA_CAPTION_PLACEHOLDERS and raw_body else None
+        )
+        body_text = bridge_caption or raw_body or f"[{msg_type}]"
 
     inferred_mime = media_mimetype
     if not inferred_mime and (resolved_doc_name or normalized_url):
@@ -1665,10 +2002,11 @@ async def _bridge_direct_message_to_conversa(
                 target_route=f"/crm/inbox?thread={thread.id}",
                 external_ref=external_id,
                 sender_name="WhatsApp" if is_from_me else contact.name,
-                caption=raw_body if msg_type != "text" and raw_body else None,
+                caption=bridge_caption,
                 occurred_at=ts,
                 whatsapp_contact_id=contact.id,
                 contact_phone=contact.phone or phone,
+                album_id=album_id,
             )
             if storage_dl_url:
                 normalized_url = storage_dl_url
@@ -1802,14 +2140,16 @@ async def _bridge_group_to_conversa(
         m_type = str(m.get("media_type") or "text").strip().lower() or "text"
         m_url = _normalize_gateway_media_url(instance_id, m.get("media_url"))
         m_filename = str(m.get("media_filename") or "").strip() or _extract_filename_from_url(m_url)
+        m_album_id = str(m.get("album_id") or "").strip() or None
+        grp_caption_val = _resolve_inbound_media_caption(m_type, m, m_filename)
 
         if not raw_txt and not m_url and not m_filename:
             continue
 
-        if m_type == "document" and (not raw_txt or raw_txt == "[document]"):
-            body_val = m_filename or "[document]"
+        if m_type == "document":
+            body_val = grp_caption_val or m_filename or "[document]"
         else:
-            body_val = raw_txt or f"[{m_type}]"
+            body_val = grp_caption_val or raw_txt or f"[{m_type}]"
 
         is_from_me = bool(m.get("is_from_me", False))
         sender_name = str(m.get("sender_name") or ("Você" if is_from_me else "Participante")).strip()
@@ -1834,9 +2174,6 @@ async def _bridge_group_to_conversa(
             try:
                 from src.slices.whatsapp.media_storage_bridge import bridge_whatsapp_media_to_storage
 
-                grp_caption_val = str(m.get("caption") or "").strip() or (
-                    raw_txt if m_type != "text" and raw_txt else None
-                )
                 _, storage_dl_url, _ = await bridge_whatsapp_media_to_storage(
                     session=session,
                     workspace_id=workspace_id,
@@ -1855,6 +2192,7 @@ async def _bridge_group_to_conversa(
                     caption=grp_caption_val,
                     occurred_at=ts,
                     contact_phone=sender_phone,
+                    album_id=m_album_id,
                 )
                 if storage_dl_url:
                     m_url = storage_dl_url
@@ -2081,6 +2419,7 @@ async def sync_instance_data(
                 grp_item_dict: dict[str, Any] = {
                     "message_id": ext_key,
                     "content": w_msg.content or w_msg.caption or "",
+                    "caption": w_msg.caption,
                     "media_type": w_msg.media_type or "text",
                     "media_url": normalized_url,
                     "media_filename": w_msg.media_filename,
@@ -2122,6 +2461,7 @@ async def sync_instance_data(
                     instance_id=instance.id,
                     resolved_url_out=sync_resolved,
                     is_historical=True,
+                    caption=w_msg.caption,
                 )
                 if sync_resolved and w_msg.media_url != sync_resolved[0]:
                     w_msg.media_url = sync_resolved[0]
@@ -2323,9 +2663,8 @@ async def handle_webhook_event(
         media_type = (data.get("media_type") or "").strip().lower() or "text"
         media_url = _normalize_gateway_media_url(instance.id, data.get("media_url"))
         media_filename = str(data.get("media_filename") or "").strip() or _extract_filename_from_url(media_url)
-        caption = data.get("caption")
-        if caption:
-            caption = str(caption).strip() or None
+        album_id = str(data.get("album_id") or "").strip() or None
+        caption = _resolve_inbound_media_caption(media_type, data, media_filename)
 
         # Ignora mensagens sem texto e sem mídia para evitar criar balões fantasmas vazios
         if media_type == "text" and not raw_content and not media_url:
@@ -2336,15 +2675,29 @@ async def handle_webhook_event(
             session, instance.workspace_id, instance.id, clean_phone, contact_name
         )
 
+        direction = "outbound" if is_from_me else "inbound"
+        if media_type == "image":
+            caption = await _resolve_and_propagate_realtime_album_caption(
+                session,
+                instance.workspace_id,
+                conv,
+                is_group=False,
+                direction=direction,
+                sender_key=clean_phone,
+                media_type=media_type,
+                current_caption=caption,
+                current_album_id=album_id,
+                current_ext_id=ext_msg_id,
+            )
+
         if media_type == "text":
             content = raw_content
         elif media_type == "document":
-            content = caption or raw_content or media_filename or ""
+            content = caption or media_filename or raw_content or ""
         else:
-            content = caption or raw_content or ""
+            content = caption or (raw_content if raw_content.lower() not in _MEDIA_CAPTION_PLACEHOLDERS else "") or ""
 
         raw_media_dict = _extract_valid_raw_media_info(data.get("raw_media_info"))
-        direction = "outbound" if is_from_me else "inbound"
         msg = WhatsAppMessage(
             workspace_id=instance.workspace_id,
             instance_id=instance.id,
@@ -2389,6 +2742,8 @@ async def handle_webhook_event(
                 increment_unread=not is_from_me,
                 instance_id=instance.id,
                 resolved_url_out=resolved_storage_urls,
+                caption=caption,
+                album_id=album_id,
             )
         if resolved_storage_urls and msg.media_url != resolved_storage_urls[0]:
             msg.media_url = resolved_storage_urls[0]
@@ -2415,6 +2770,7 @@ async def handle_webhook_event(
                     caption=caption,
                     occurred_at=_parse_iso_timestamp(data.get("timestamp")),
                     contact_phone=clean_phone,
+                    album_id=album_id,
                 )
                 if direct_dl_url:
                     msg.media_url = direct_dl_url
@@ -2539,19 +2895,50 @@ async def handle_webhook_event(
         raw_grp_media_dict = _extract_valid_raw_media_info(data.get("raw_media_info"))
         grp_media_type = str(data.get("media_type") or "text").strip().lower() or "text"
         grp_content_raw = str(data.get("content") or "").strip()
-        grp_caption_raw = str(data.get("caption") or "").strip()
-        grp_caption = grp_caption_raw or (
-            grp_content_raw if grp_media_type != "text" and grp_content_raw else None
-        )
+        grp_media_filename = str(data.get("media_filename") or "").strip() or _extract_filename_from_url(media_url)
+        grp_album_id = str(data.get("album_id") or "").strip() or None
+        grp_caption = _resolve_inbound_media_caption(grp_media_type, data, grp_media_filename)
+        grp_sender_key = str(data.get("sender_phone") or data.get("sender_jid") or "group")[:80]
+
+        g_conv: WhatsAppConversation | None = None
+        if group_jid:
+            g_conv = await get_or_create_conversation(
+                session, instance.workspace_id, instance.id, group_jid, group_name
+            )
+            if grp_media_type == "image":
+                grp_caption = await _resolve_and_propagate_realtime_album_caption(
+                    session,
+                    instance.workspace_id,
+                    g_conv,
+                    is_group=True,
+                    direction="outbound" if is_from_me else "inbound",
+                    sender_key=grp_sender_key,
+                    media_type=grp_media_type,
+                    current_caption=grp_caption,
+                    current_album_id=grp_album_id,
+                    current_ext_id=ext_msg_id,
+                )
+
+        if grp_media_type == "text":
+            eff_grp_content = grp_content_raw
+        elif grp_media_type == "document":
+            eff_grp_content = grp_caption or grp_media_filename or grp_content_raw or ""
+        else:
+            eff_grp_content = (
+                grp_caption
+                or (grp_content_raw if grp_content_raw.lower() not in _MEDIA_CAPTION_PLACEHOLDERS else "")
+                or ""
+            )
 
         msg_item = {
             "message_id": ext_msg_id,
-            "content": grp_content_raw or grp_caption_raw or "",
+            "content": eff_grp_content,
             "caption": grp_caption,
+            "album_id": grp_album_id,
             "media_type": grp_media_type,
             "media_url": media_url,
             "media_data": data.get("media_data"),
-            "media_filename": data.get("media_filename"),
+            "media_filename": grp_media_filename,
             "media_mimetype": data.get("media_mimetype"),
             "is_from_me": is_from_me,
             "sender_jid": data.get("sender_jid"),
@@ -2589,7 +2976,7 @@ async def handle_webhook_event(
                     media_type=grp_media_type,
                     raw_media_url=data.get("media_url") or resolved_grp_url,
                     media_data_b64=data.get("media_data"),
-                    media_filename=data.get("media_filename"),
+                    media_filename=grp_media_filename,
                     media_mimetype=data.get("media_mimetype"),
                     context_group="groups",
                     context_id=group_jid or str(instance.id),
@@ -2600,6 +2987,7 @@ async def handle_webhook_event(
                     caption=grp_caption,
                     occurred_at=_parse_iso_timestamp(data.get("timestamp")),
                     contact_phone=str(data.get("sender_phone") or "").strip() or None,
+                    album_id=grp_album_id,
                 )
                 if direct_grp_dl:
                     resolved_grp_url = direct_grp_dl
@@ -2607,10 +2995,7 @@ async def handle_webhook_event(
                 logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante no arquivamento de grupo: {exc}")
 
         pending_grp_msg_id: uuid.UUID | None = None
-        if group_jid:
-            g_conv = await get_or_create_conversation(
-                session, instance.workspace_id, instance.id, group_jid, group_name
-            )
+        if group_jid and g_conv is not None:
             is_grp_archived = bool(resolved_grp_url and resolved_grp_url.startswith("/api/v1/storage/files/"))
             g_msg = WhatsAppMessage(
                 workspace_id=instance.workspace_id,
@@ -2619,12 +3004,12 @@ async def handle_webhook_event(
                 external_id=ext_msg_id,
                 direction="outbound" if is_from_me else "inbound",
                 to_phone=group_jid[:80],
-                from_phone=str(data.get("sender_phone") or data.get("sender_jid") or "group")[:80],
-                content=grp_content_raw or (grp_caption or ""),
+                from_phone=grp_sender_key,
+                content=eff_grp_content,
                 caption=grp_caption,
                 media_type=grp_media_type,
                 media_url=resolved_grp_url,
-                media_filename=data.get("media_filename"),
+                media_filename=grp_media_filename,
                 media_mimetype=data.get("media_mimetype"),
                 media_size_bytes=data.get("media_size_bytes"),
                 raw_media_info=None if is_grp_archived else raw_grp_media_dict,
@@ -3034,7 +3419,9 @@ async def handle_webhook_event(
                 except ImportError:
                     conversa_installed = False
 
-            for m_item in conv_item.get("messages") or []:
+            hist_msgs: list[dict[str, Any]] = list(conv_item.get("messages") or [])
+            _propagate_album_captions_in_batch(hist_msgs, is_group=False)
+            for m_item in hist_msgs:
                 ext_id = str(m_item.get("message_id") or "").strip() or None
                 if ext_id and ext_id in seen_batch_ext:
                     continue
@@ -3046,6 +3433,8 @@ async def handle_webhook_event(
                 raw_m_url = _normalize_gateway_media_url(instance.id, m_item.get("media_url"))
                 m_filename = m_item.get("media_filename")
                 m_mime = m_item.get("media_mimetype")
+                m_album_id = str(m_item.get("album_id") or "").strip() or None
+                m_caption = _resolve_inbound_media_caption(m_type, m_item, m_filename)
                 raw_hist_media = _extract_valid_raw_media_info(m_item.get("raw_media_info"))
 
                 hist_resolved_urls: list[str] = []
@@ -3055,7 +3444,7 @@ async def handle_webhook_event(
                         workspace_id=instance.workspace_id,
                         phone=c_phone,
                         contact_name=conv_contact_name,
-                        content=m_content,
+                        content=m_caption or m_content,
                         media_type=m_type,
                         media_url=raw_m_url,
                         media_mimetype=m_mime,
@@ -3067,6 +3456,8 @@ async def handle_webhook_event(
                         instance_id=instance.id,
                         resolved_url_out=hist_resolved_urls,
                         is_historical=True,
+                        caption=m_caption,
+                        album_id=m_album_id,
                     )
 
                 final_m_url = hist_resolved_urls[0] if hist_resolved_urls else raw_m_url
@@ -3094,9 +3485,10 @@ async def handle_webhook_event(
                             target_route="/crm/wpp/whatsapp",
                             external_ref=ext_id,
                             sender_name="WhatsApp" if is_from_me else (conv_contact_name or clean_c_phone),
-                            caption=m_content if m_type != "text" and m_content else None,
+                            caption=m_caption,
                             occurred_at=msg_ts,
                             contact_phone=clean_c_phone,
+                            album_id=m_album_id,
                         )
                         if fb_dl_url:
                             final_m_url = fb_dl_url
@@ -3143,14 +3535,14 @@ async def handle_webhook_event(
                         if is_from_me
                         else clean_c_phone
                     ),
-                    content=m_content,
+                    content=m_caption or m_content,
                     media_type=m_type,
                     media_url=final_m_url,
                     media_filename=m_filename,
                     media_mimetype=m_mime,
                     media_size_bytes=m_item.get("media_size_bytes"),
                     raw_media_info=None if is_archived_1to1 else raw_hist_media,
-                    caption=m_content if m_type != "text" and m_content else None,
+                    caption=m_caption,
                     quoted_message_id=str(m_item.get("quoted_message_id") or "").strip() or None,
                     quoted_text=str(m_item.get("quoted_text") or "").strip() or None,
                     mentioned_jids=[
@@ -3181,6 +3573,7 @@ async def handle_webhook_event(
                 continue
             g_subject = str(grp_item.get("subject") or g_jid)
             g_msgs_list: list[dict[str, Any]] = list(grp_item.get("messages") or [])
+            _propagate_album_captions_in_batch(g_msgs_list, is_group=True)
             if conversa_enabled_hist:
                 await _bridge_group_to_conversa(
                     session=session,
@@ -3217,6 +3610,8 @@ async def handle_webhook_event(
                 g_from_me = bool(gm_item.get("is_from_me", False))
                 g_mtype = str(gm_item.get("media_type") or "text").strip().lower() or "text"
                 g_content = str(gm_item.get("content") or "")
+                g_caption = _resolve_inbound_media_caption(g_mtype, gm_item, gm_item.get("media_filename"))
+                g_album_id = str(gm_item.get("album_id") or "").strip() or None
                 raw_ghist_media = _extract_valid_raw_media_info(gm_item.get("raw_media_info"))
                 g_final_url = (
                     str(gm_item.get("resolved_media_url") or "").strip()
@@ -3249,8 +3644,10 @@ async def handle_webhook_event(
                             target_route="/crm/wpp/whatsapp",
                             external_ref=g_ext_id,
                             sender_name=str(gm_item.get("sender_name") or "Participante"),
+                            caption=g_caption,
                             occurred_at=g_ts,
                             contact_phone=str(gm_item.get("sender_phone") or "").strip() or None,
+                            album_id=g_album_id,
                         )
                         if g_fb_dl:
                             g_final_url = g_fb_dl
@@ -3292,7 +3689,8 @@ async def handle_webhook_event(
                     from_phone=str(
                         gm_item.get("sender_phone") or gm_item.get("sender_jid") or "group"
                     )[:80],
-                    content=g_content,
+                    content=g_caption or g_content,
+                    caption=g_caption,
                     media_type=g_mtype,
                     media_url=g_final_url,
                     media_filename=gm_item.get("media_filename"),

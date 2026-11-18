@@ -409,4 +409,55 @@ func TestHandleGetAvatarFullAndFallback(t *testing.T) {
 	if dmKey == nil || dmKey.Participant != nil {
 		t.Fatalf("buildMarkReadLastKey de DM não deve preencher Participant: %+v", dmKey)
 	}
+
+	// 8. extractMediaCaption não confunde nome de arquivo com legenda, e extractAlbumID lê MessageAssociation_MEDIA_ALBUM
+	docSemLegenda := &waE2E.Message{
+		DocumentMessage: &waE2E.DocumentMessage{
+			FileName: proto.String("orcamento_obra.pdf"),
+		},
+	}
+	if capDocEmpty := extractMediaCaption(docSemLegenda); capDocEmpty != "" {
+		t.Fatalf("documento sem legenda deve retornar caption vazia, obteve %q", capDocEmpty)
+	}
+	txtDoc, typeDoc := extractPlainText(docSemLegenda)
+	if txtDoc != "orcamento_obra.pdf" || typeDoc != "document" {
+		t.Fatalf("extractPlainText esperado filename 'orcamento_obra.pdf', obteve %q (%s)", txtDoc, typeDoc)
+	}
+
+	docComLegenda := &waE2E.Message{
+		DocumentMessage: &waE2E.DocumentMessage{
+			FileName: proto.String("orcamento_obra.pdf"),
+			Caption:  proto.String("  Segue contrato assinado  "),
+		},
+	}
+	if capDoc := extractMediaCaption(docComLegenda); capDoc != "Segue contrato assinado" {
+		t.Fatalf("esperado caption 'Segue contrato assinado', obteve %q", capDoc)
+	}
+
+	assocType := waE2E.MessageAssociation_MEDIA_ALBUM
+	imgChild := &waE2E.Message{
+		ImageMessage: &waE2E.ImageMessage{
+			Caption: proto.String("Fotos da obra"),
+		},
+	}
+	rawAlbumWrapped := &waE2E.Message{
+		MessageContextInfo: &waE2E.MessageContextInfo{
+			MessageAssociation: &waE2E.MessageAssociation{
+				AssociationType: &assocType,
+				ParentMessageKey: &waCommon.MessageKey{
+					ID: proto.String("ALBUM_PARENT_123"),
+				},
+			},
+		},
+		AssociatedChildMessage: &waE2E.FutureProofMessage{
+			Message: imgChild,
+		},
+	}
+	unwrappedImg := unwrapMessage(rawAlbumWrapped)
+	if aid := extractAlbumID(rawAlbumWrapped, unwrappedImg); aid != "ALBUM_PARENT_123" {
+		t.Fatalf("esperado album_id 'ALBUM_PARENT_123', obteve %q", aid)
+	}
+	if capImg := extractMediaCaption(unwrappedImg); capImg != "Fotos da obra" {
+		t.Fatalf("esperado caption 'Fotos da obra' na imagem do álbum, obteve %q", capImg)
+	}
 }

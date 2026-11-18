@@ -11,12 +11,6 @@ import {
   IconDownload,
   IconEdit,
   IconExternalLink,
-  IconFileCode,
-  IconFileDescription,
-  IconFileSpreadsheet,
-  IconFileText,
-  IconFileTypePdf,
-  IconFileZip,
   IconFilter,
   IconFolders,
   IconHistory,
@@ -43,8 +37,15 @@ import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
+  renderChatDocumentIcon,
+  resolveChatDocumentMeta,
   type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
+import {
+  ChatImageMosaic,
+  groupTimelineMessages,
+  resolveChatMediaCaption,
+} from "@/components/ui/chat-media-mosaic";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
@@ -106,8 +107,11 @@ interface ConversaThreadMessageItem {
   sender_name?: string | null;
   message_type: string;
   body: string;
+  caption?: string | null;
+  album_id?: string | null;
   media_url?: string | null;
   media_mime_type?: string | null;
+  media_filename?: string | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -194,59 +198,6 @@ function formatShortTime(iso?: string | null): string {
 function formatThreadCodeLabel(thread: { id: string; code?: string }): string {
   if (thread.code && thread.code.trim()) return thread.code.trim().toUpperCase();
   return `CNV-${thread.id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
-}
-
-function extractFilenameFromUrl(mediaUrl?: string | null): string | null {
-  if (!mediaUrl) return null;
-  const raw = mediaUrl.split("?")[0].replace(/\/+$/, "").split("/").pop();
-  if (!raw || raw.toLowerCase() === "download") return null;
-  try {
-    return decodeURIComponent(raw).trim() || null;
-  } catch {
-    return raw.trim() || null;
-  }
-}
-
-function resolveDocumentMeta(body: string, mediaUrl?: string | null, mimeType?: string | null) {
-  const urlName = extractFilenameFromUrl(mediaUrl);
-  const cleanBody = (body || "").trim();
-  const isPlaceholder = !cleanBody || cleanBody === "[document]";
-  const fileName = !isPlaceholder ? cleanBody : urlName || "Documento anexo";
-  const displayTitle =
-    urlName && cleanBody !== urlName && !isPlaceholder && !cleanBody.includes(".")
-      ? urlName
-      : fileName;
-  const caption = !isPlaceholder && displayTitle !== cleanBody ? cleanBody : null;
-
-  const dotIdx = displayTitle.lastIndexOf(".");
-  const ext =
-    dotIdx > 0 && dotIdx < displayTitle.length - 1
-      ? displayTitle.slice(dotIdx + 1).toUpperCase().slice(0, 8)
-      : mimeType?.split("/").pop()?.toUpperCase().slice(0, 8) || "DOC";
-
-  return { displayTitle, caption, ext };
-}
-
-function renderDocumentIcon(ext: string, isOutbound: boolean) {
-  const upper = ext.toUpperCase();
-  const iconClass = cn(
-    "h-5 w-5 shrink-0",
-    isOutbound ? "text-primary-foreground" : "text-primary"
-  );
-  if (upper === "PDF") return <IconFileTypePdf className={iconClass} />;
-  if (["XLS", "XLSX", "CSV", "ODS"].includes(upper)) {
-    return <IconFileSpreadsheet className={iconClass} />;
-  }
-  if (["XML", "JSON", "KML", "KMZ", "HTML"].includes(upper)) {
-    return <IconFileCode className={iconClass} />;
-  }
-  if (["ZIP", "RAR", "7Z", "TAR", "GZ"].includes(upper)) {
-    return <IconFileZip className={iconClass} />;
-  }
-  if (["DOC", "DOCX", "TXT", "RTF", "ODT"].includes(upper)) {
-    return <IconFileText className={iconClass} />;
-  }
-  return <IconFileDescription className={iconClass} />;
 }
 
 function buildThreadsSignature(items: ConversaThreadItem[]): string {
@@ -468,29 +419,130 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           </div>
         )}
 
-        {visibleMessages.map((m, idx) => {
+        {groupTimelineMessages(visibleMessages, getMessageLocalDayKey).map((entry) => {
+          if (entry.kind === "image_album") {
+            const primary = entry.primaryMessage;
+            const isOutbound = primary.direction === "outbound";
+            const isAlbumHighlighted = entry.messages.some(
+              (child) => child.id === highlightedMsgId
+            );
+            const studioChildren = entry.messages.filter(
+              (child) => child.stored_file_id && !child.media_deleted
+            );
+
+            return (
+              <React.Fragment key={primary.id}>
+                {entry.showDateDivider && <ChatDateDivider isoDate={primary.created_at} />}
+                <div
+                  id={`chat-msg-${primary.id}`}
+                  className={cn(
+                    "flex rounded-2xl transition-all duration-300",
+                    isOutbound ? "justify-end" : "justify-start",
+                    isAlbumHighlighted && "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
+                  )}
+                >
+                  {entry.messages.slice(1).map((child) => (
+                    <span key={child.id} id={`chat-msg-${child.id}`} className="sr-only" aria-hidden="true" />
+                  ))}
+                  <div
+                    className={cn(
+                      "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                      isOutbound
+                        ? "bg-primary text-primary-foreground rounded-tr-xs"
+                        : "bg-card border border-border text-foreground rounded-tl-xs"
+                    )}
+                  >
+                    <ChatImageMosaic
+                      items={entry.messages.map((child, childIdx) => ({
+                        id: child.id,
+                        mediaUrl: child.media_url!,
+                        alt:
+                          entry.sharedCaption ||
+                          child.media_filename ||
+                          `Imagem ${childIdx + 1} do álbum`,
+                        storedFileCode: child.stored_file_code,
+                      }))}
+                      isOutbound={isOutbound}
+                      onSelectMessage={(clickedMsgId) => {
+                        const targetMsg = entry.messages.find((x) => x.id === clickedMsgId);
+                        const lbIdx = mediaIndexByMessageId.get(clickedMsgId);
+                        if (typeof lbIdx === "number") {
+                          onOpenLightbox(lbIdx);
+                        } else if (targetMsg?.media_url) {
+                          window.open(
+                            withAuthMediaUrl(targetMsg.media_url),
+                            "_blank",
+                            "noopener,noreferrer"
+                          );
+                        }
+                      }}
+                    />
+                    {studioChildren.length > 0 && (
+                      <div className="flex flex-wrap justify-end gap-1 pt-0.5">
+                        {studioChildren.map((child) => (
+                          <button
+                            key={child.id}
+                            type="button"
+                            onClick={() =>
+                              onOpenStoredFileStudio(
+                                child.stored_file_code || child.stored_file_id!
+                              )
+                            }
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
+                              isOutbound
+                                ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
+                                : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                            )}
+                            title="Abrir no Estúdio de Arquivos (ARQ-XXXX, Link Externo, Pastas, Pessoas)"
+                          >
+                            <IconFolders size={11} />
+                            <span>{child.stored_file_code || "Arquivos"}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {entry.sharedCaption && (
+                      <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
+                        {entry.sharedCaption}
+                      </p>
+                    )}
+                    <div className="text-[10px] opacity-75 text-right font-mono">
+                      {new Date(entry.lastMessage.created_at).toLocaleTimeString("pt-BR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </React.Fragment>
+            );
+          }
+
+          const m = entry.message;
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
           const docMeta = isDoc
-            ? resolveDocumentMeta(m.body, m.media_url, m.media_mime_type)
+            ? resolveChatDocumentMeta(
+                m.body,
+                m.media_url,
+                m.media_mime_type,
+                m.media_filename,
+                m.caption
+              )
             : null;
-          const cleanBody = (m.body || "").trim();
-          const isGenericMediaPlaceholder = [
-            "[document]",
-            "[audio]",
-            "[image]",
-            "[video]",
-          ].includes(cleanBody);
+          const singleMediaCaption = !isDoc
+            ? m.message_type === "text" || m.message_type === "template"
+              ? (m.body || "").trim()
+              : resolveChatMediaCaption(m)
+            : null;
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
-            : !isGenericMediaPlaceholder && Boolean(cleanBody);
-          const dayKey = getMessageLocalDayKey(m.created_at);
-          const prevDayKey = idx > 0 ? getMessageLocalDayKey(visibleMessages[idx - 1].created_at) : "";
-          const showDateDivider = Boolean(dayKey) && (idx === 0 || dayKey !== prevDayKey);
+            : Boolean(singleMediaCaption);
 
           return (
             <React.Fragment key={m.id}>
-              {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+              {entry.showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
               <div
                 id={`chat-msg-${m.id}`}
                 className={cn(
@@ -548,7 +600,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                       >
                         <img
                           src={withAuthMediaUrl(m.media_url)}
-                          alt={m.body}
+                          alt={singleMediaCaption || m.media_filename || "Imagem"}
                           loading="lazy"
                           className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
                         />
@@ -581,7 +633,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                             : "bg-background border-border"
                         )}
                       >
-                        {renderDocumentIcon(docMeta.ext, isOutbound)}
+                        {renderChatDocumentIcon(docMeta.ext, isOutbound)}
                       </div>
                       <div className="min-w-0 flex-1">
                         <div
@@ -658,7 +710,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                 )}
                 {shouldRenderBodyText && (
                   <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                    {isDoc ? docMeta?.caption : m.body}
+                    {isDoc ? docMeta?.caption : singleMediaCaption}
                   </p>
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
