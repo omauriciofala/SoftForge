@@ -3,19 +3,25 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { MaskedInput } from "@/components/ui/masked-input";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   IconArrowUpRight,
   IconBoxMultiple,
   IconCheck,
+  IconChevronDown,
+  IconChevronUp,
   IconClipboard,
+  IconCode,
   IconCopy,
   IconCrop,
   IconDeviceFloppy,
   IconDownload,
+  IconExternalLink,
+  IconEye,
   IconFileSpreadsheet,
   IconFileText,
   IconLink,
@@ -45,6 +51,7 @@ import {
   PERSON_DOCUMENT_ROLE_OPTIONS,
   type StorageFileModuleLinkItem,
   type StorageFilePersonLinkInput,
+  type StorageShareLinkItem,
   type StorageSpreadsheetPreviewResponse,
   type StoredFileItem,
   toExcelColumnLabel,
@@ -112,10 +119,30 @@ interface EditablePersonLinkRow {
   notes: string;
 }
 
+interface StorageQuickShareApiResult {
+  file: StoredFileItem;
+  share: StorageShareLinkItem;
+  folder_id?: string;
+  folder_name?: string;
+}
+
+const QUICK_SHARE_EXPIRATION_OPTIONS: SearchableOption[] = [
+  { value: "", label: "Sem expiração" },
+  { value: "24", label: "Expira em 24 horas" },
+  { value: "168", label: "Expira em 7 dias" },
+  { value: "720", label: "Expira em 30 dias" },
+];
+
+const QUICK_SHARE_TEXT_FORMAT_OPTIONS: SearchableOption[] = [
+  { value: "md", label: "Markdown (.md)" },
+  { value: "txt", label: "Texto puro (.txt)" },
+];
+
 interface AttachmentModalProps {
   open: boolean;
   onClose: () => void;
   workspaceId: string;
+  quickShareMode?: boolean;
   initialFile?: StoredFileItem | null;
   initialPastedFile?: globalThis.File | null;
   defaultEntityType?: string;
@@ -145,6 +172,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   open,
   onClose,
   workspaceId,
+  quickShareMode = false,
   initialFile = null,
   initialPastedFile = null,
   defaultEntityType = "",
@@ -162,8 +190,25 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const { navigate } = useRouter();
   const { activeWorkspace } = useWorkspaces();
   const isOwnerRole = activeWorkspace?.role === "owner";
-  const isEditExisting = Boolean(initialFile);
-  const isRepoMode = Boolean(repoFilePath) || repoUploadFolderPath !== null;
+
+  // Estado exclusivo do modo Quick Share (Topbar -> Envios Rápidos + Link Curto /s/{token})
+  const [quickShareData, setQuickShareData] = useState<{
+    file: StoredFileItem;
+    share: StorageShareLinkItem;
+  } | null>(null);
+  const [quickShareExpiresHours, setQuickShareExpiresHours] = useState<string>("");
+  const [quickSharePassword, setQuickSharePassword] = useState<string>("");
+  const [quickShareClearPassword, setQuickShareClearPassword] = useState<boolean>(false);
+  const [quickShareShowAdvanced, setQuickShareShowAdvanced] = useState<boolean>(false);
+  const [quickShareLinkCopied, setQuickShareLinkCopied] = useState<boolean>(false);
+  const [textStageMode, setTextStageMode] = useState<boolean>(false);
+  const [textStageContent, setTextStageContent] = useState<string>("");
+  const [textStageFormat, setTextStageFormat] = useState<"md" | "txt">("md");
+  const [textStagePreviewMd, setTextStagePreviewMd] = useState<boolean>(false);
+
+  const targetFile = quickShareData?.file ?? initialFile;
+  const isEditExisting = Boolean(targetFile);
+  const isRepoMode = !quickShareMode && (Boolean(repoFilePath) || repoUploadFolderPath !== null);
 
   // Fila de arquivos quando em modo de novo arquivo
   const [selectedFile, setSelectedFile] = useState<globalThis.File | null>(null);
@@ -231,8 +276,51 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     startRect: { x: 10, y: 10, w: 80, h: 80 },
   });
 
+  const copyQuickShareUrl = useCallback(async (url: string) => {
+    if (!url) return false;
+    try {
+      await navigator.clipboard?.writeText(url);
+      setQuickShareLinkCopied(true);
+      window.setTimeout(() => setQuickShareLinkCopied(false), 2500);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const resetQuickShareStage = useCallback(() => {
+    setQuickShareData(null);
+    setQuickSharePassword("");
+    setQuickShareClearPassword(false);
+    setQuickShareLinkCopied(false);
+    setTextStageMode(false);
+    setTextStageContent("");
+    setTextStagePreviewMd(false);
+    setSelectedFile(null);
+    setOriginalBlobBackup(null);
+    setEditedBlobForExisting(null);
+    setFileQueue([]);
+    setFilename("");
+    setDescription("");
+    setTagsInput("");
+    setZoom(1);
+    setPanOffset({ x: 0, y: 0 });
+    setRotation(0);
+    setCropMode(false);
+    setWasCroppedOrEdited(false);
+    setPreviewUrl((prev) => {
+      if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return "";
+    });
+    setStatusMessage("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }, []);
+
   const loadNewFileIntoStage = useCallback(
     (file: globalThis.File) => {
+      setTextStageMode(false);
       setSelectedFile(file);
       setOriginalBlobBackup(file);
       setFilename(file.name);
@@ -253,6 +341,75 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       });
     },
     [isEditExisting]
+  );
+
+  const performQuickShareFileUpload = useCallback(
+    async (fileToUpload: globalThis.File) => {
+      if (!workspaceId) return;
+      setTextStageMode(false);
+      setTextStageContent("");
+      setQuickSharePassword("");
+      setQuickShareClearPassword(false);
+      setQuickShareLinkCopied(false);
+      setSelectedFile(null);
+      setEditedBlobForExisting(null);
+      setOriginalBlobBackup(fileToUpload);
+      setFilename(fileToUpload.name);
+      setZoom(1);
+      setPanOffset({ x: 0, y: 0 });
+      setRotation(0);
+      setCropMode(false);
+      setWasCroppedOrEdited(false);
+      const localUrl = isImageContentType(fileToUpload.type)
+        ? URL.createObjectURL(fileToUpload)
+        : "";
+      setPreviewUrl((prev) => {
+        if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return localUrl;
+      });
+
+      setSaving(true);
+      setStatusMessage("Enviando arquivo e gerando link curto...");
+      try {
+        const formData = new FormData();
+        formData.append("file", fileToUpload, fileToUpload.name);
+        if (description.trim()) {
+          formData.append("title", description.trim());
+        }
+        if (quickShareExpiresHours) {
+          formData.append("expires_in_hours", quickShareExpiresHours);
+        }
+        if (quickSharePassword.trim()) {
+          formData.append("password", quickSharePassword.trim());
+        }
+        const res = await AXIOS_INSTANCE.post<StorageQuickShareApiResult>(
+          `/api/v1/workspaces/${workspaceId}/storage/quick-share/file`,
+          formData,
+          { headers: { "Content-Type": "multipart/form-data" } }
+        );
+        setQuickShareData({ file: res.data.file, share: res.data.share });
+        setFilename(res.data.file.filename);
+        setQuickSharePassword("");
+        setLocalModuleLinks(res.data.file.module_links || []);
+        setLocalProtectedVault(Boolean(res.data.file.is_protected_vault));
+        await copyQuickShareUrl(res.data.share.share_url);
+        setStatusMessage("Link curto gerado e copiado para a área de transferência!");
+        onSaved?.(res.data.file);
+      } catch (err: unknown) {
+        const apiErr = err as { response?: { data?: { detail?: string; message?: string } } };
+        setSelectedFile(fileToUpload);
+        setStatusMessage(
+          String(
+            apiErr.response?.data?.detail ||
+              apiErr.response?.data?.message ||
+              "Falha ao enviar arquivo rápido. Clique em 'Gerar e Copiar Link' para tentar novamente."
+          )
+        );
+      } finally {
+        setSaving(false);
+      }
+    },
+    [workspaceId, description, quickShareExpiresHours, quickSharePassword, copyQuickShareUrl, onSaved]
   );
 
   // Carrega lista de Pessoas do Workspace para vínculo N:N
@@ -285,7 +442,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       lastInitKeyRef.current = "";
       return;
     }
-    const sessionKey = `${initialFile?.id || "new"}:${
+    const sessionKey = `${initialFile?.id || (quickShareMode ? "quick-share" : "new")}:${
       initialPastedFile ? `${initialPastedFile.name}_${initialPastedFile.size}` : "none"
     }`;
     if (lastInitKeyRef.current === sessionKey) {
@@ -306,6 +463,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setActiveSheetIndex(0);
     setSheetSearchQuery("");
     setStageExpanded(false);
+    setQuickShareData(null);
+    setQuickShareExpiresHours("");
+    setQuickSharePassword("");
+    setQuickShareClearPassword(false);
+    setQuickShareShowAdvanced(false);
+    setQuickShareLinkCopied(false);
+    setTextStageMode(false);
+    setTextStageContent("");
+    setTextStageFormat("md");
+    setTextStagePreviewMd(false);
 
     if (initialFile) {
       setSelectedFile(null);
@@ -362,6 +529,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     }
   }, [
     open,
+    quickShareMode,
     initialFile,
     initialPastedFile,
     defaultPersonLinks,
@@ -373,34 +541,85 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     if (!open) return;
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item.type.startsWith("image/") || item.kind === "file") {
-          const blob = item.getAsFile();
-          if (blob) {
-            e.preventDefault();
-            const ext = blob.type.split("/")[1] || "png";
-            const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-            const namedFile = new globalThis.File([blob], `clipboard_${ts}.${ext}`, {
-              type: blob.type || "image/png",
-            });
-            if (isEditExisting) {
-              setEditedBlobForExisting(namedFile);
-              setWasCroppedOrEdited(true);
-              setPreviewUrl(URL.createObjectURL(namedFile));
-            } else {
-              loadNewFileIntoStage(namedFile);
+      let pastedBlob: globalThis.File | Blob | null = null;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.type.startsWith("image/") || item.kind === "file") {
+            const blob = item.getAsFile();
+            if (blob) {
+              pastedBlob = blob;
+              break;
             }
-            setStatusMessage("Imagem colada da área de transferência (Ctrl+V)!");
-            break;
+          }
+        }
+      }
+      if (!pastedBlob && e.clipboardData?.files && e.clipboardData.files.length > 0) {
+        pastedBlob = e.clipboardData.files[0];
+      }
+
+      if (pastedBlob) {
+        e.preventDefault();
+        const ext = (pastedBlob.type.split("/")[1] || "png").split(";")[0];
+        const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        const namedFile =
+          pastedBlob instanceof globalThis.File && pastedBlob.name
+            ? pastedBlob
+            : new globalThis.File([pastedBlob], `clipboard_${ts}.${ext}`, {
+                type: pastedBlob.type || "image/png",
+              });
+
+        if (quickShareMode) {
+          void performQuickShareFileUpload(namedFile);
+          return;
+        }
+        if (isEditExisting) {
+          setEditedBlobForExisting(namedFile);
+          setWasCroppedOrEdited(true);
+          setPreviewUrl(URL.createObjectURL(namedFile));
+        } else {
+          loadNewFileIntoStage(namedFile);
+        }
+        setStatusMessage("Imagem colada da área de transferência (Ctrl+V)!");
+        return;
+      }
+
+      if (quickShareMode && !targetFile && !selectedFile && !textStageMode) {
+        const el = e.target as HTMLElement | null;
+        const tag = el?.tagName?.toUpperCase();
+        const isInputFocused =
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          Boolean(el?.isContentEditable);
+        if (!isInputFocused) {
+          const pastedText = e.clipboardData?.getData("text/plain") || "";
+          if (pastedText.trim().length > 0) {
+            e.preventDefault();
+            setTextStageMode(true);
+            setTextStageContent(pastedText);
+            setTextStagePreviewMd(false);
+            setFilename((prev) => prev || (textStageFormat === "md" ? "nota.md" : "nota.txt"));
+            setStatusMessage(
+              "Texto colado no Palco! Revise e pressione Ctrl+Enter para gerar e copiar o link."
+            );
           }
         }
       }
     };
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [open, isEditExisting, loadNewFileIntoStage]);
+  }, [
+    open,
+    quickShareMode,
+    isEditExisting,
+    targetFile,
+    selectedFile,
+    textStageMode,
+    textStageFormat,
+    loadNewFileIntoStage,
+    performQuickShareFileUpload,
+  ]);
 
   const handleRestoreOriginal = useCallback(() => {
     setCropMode(false);
@@ -409,14 +628,24 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setPanOffset({ x: 0, y: 0 });
     setWasCroppedOrEdited(false);
     setEditedBlobForExisting(null);
-    if (isEditExisting && initialFile) {
-      setPreviewUrl(withAuthMediaUrl(initialFile.download_url));
+    if (isEditExisting && targetFile) {
+      if (originalBlobBackup && isImageContentType(originalBlobBackup.type)) {
+        setPreviewUrl((prev) => {
+          if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(originalBlobBackup);
+        });
+      } else {
+        setPreviewUrl(withAuthMediaUrl(targetFile.download_url));
+      }
     } else if (originalBlobBackup) {
       setSelectedFile(originalBlobBackup);
-      setPreviewUrl(URL.createObjectURL(originalBlobBackup));
+      setPreviewUrl((prev) => {
+        if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(originalBlobBackup);
+      });
     }
     setStatusMessage("Imagem original restaurada.");
-  }, [isEditExisting, initialFile, originalBlobBackup]);
+  }, [isEditExisting, targetFile, originalBlobBackup]);
 
   // Atalhos de teclado no Palco: Ctrl+S (salvar) e ESC (cancelar recorte/rotação/edição)
   useEffect(() => {
@@ -426,7 +655,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         e.preventDefault();
         e.stopPropagation();
         if (saving) return;
-        if (isEditExisting) {
+        if (
+          isEditExisting ||
+          (quickShareMode && textStageMode && textStageContent.trim().length > 0)
+        ) {
           void handleSaveRef.current(false);
         } else if (selectedFile) {
           void handleSaveRef.current(Boolean(e.shiftKey));
@@ -522,13 +754,19 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     };
   }, [cropMode]);
 
-  const activeFilename = selectedFile?.name || filename || initialFile?.filename || "";
-  const activeContentType = selectedFile?.type || initialFile?.content_type || "";
-  const isSpreadsheet = isSpreadsheetFile(
-    activeFilename,
-    activeContentType,
-    !selectedFile ? initialFile?.is_spreadsheet_previewable : undefined
-  );
+  const activeFilename =
+    selectedFile?.name ||
+    filename ||
+    targetFile?.filename ||
+    (textStageMode ? (textStageFormat === "md" ? "nota.md" : "nota.txt") : "");
+  const activeContentType = selectedFile?.type || targetFile?.content_type || "";
+  const isSpreadsheet =
+    !textStageMode &&
+    isSpreadsheetFile(
+      activeFilename,
+      activeContentType,
+      !selectedFile ? targetFile?.is_spreadsheet_previewable : undefined
+    );
 
   // Carrega preview interativo quando o arquivo no palco é uma planilha (.xlsx, .xlsm, .ods, .xls)
   useEffect(() => {
@@ -557,10 +795,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           setSpreadsheetData(res.data);
           setActiveSheetIndex(0);
           setSheetSearchQuery("");
-        } else if (isEditExisting && initialFile) {
+        } else if (isEditExisting && targetFile) {
           const endpointUrl = repoFilePath
             ? `/api/v1/workspaces/${workspaceId}/storage/repo/spreadsheet?path=${encodeURIComponent(repoFilePath)}&max_rows=500`
-            : `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/spreadsheet?max_rows=500`;
+            : `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/spreadsheet?max_rows=500`;
           const res = await AXIOS_INSTANCE.get<StorageSpreadsheetPreviewResponse>(endpointUrl);
           if (!active) return;
           setSpreadsheetData(res.data);
@@ -584,14 +822,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     return () => {
       active = false;
     };
-  }, [open, workspaceId, isSpreadsheet, selectedFile, isEditExisting, initialFile, repoFilePath]);
+  }, [open, workspaceId, isSpreadsheet, selectedFile, isEditExisting, targetFile, repoFilePath]);
 
   if (!open) return null;
 
   const currentContentType = isEditExisting
-    ? initialFile?.content_type || ""
+    ? targetFile?.content_type || ""
     : selectedFile?.type || "";
-  const isImage = !isSpreadsheet && (isImageContentType(currentContentType) || Boolean(previewUrl));
+  const isImage =
+    !textStageMode && !isSpreadsheet && (isImageContentType(currentContentType) || Boolean(previewUrl));
 
   const activeSheet =
     spreadsheetData?.sheets?.[activeSheetIndex] || spreadsheetData?.sheets?.[0] || null;
@@ -629,17 +868,21 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     if (!filesList || filesList.length === 0) return;
     const arr = Array.from(filesList);
     const chosen = arr[0];
-    const wasMissingPhysicalBinary = Boolean(isEditExisting && initialFile && spreadsheetError);
+    if (quickShareMode && !isEditExisting) {
+      void performQuickShareFileUpload(chosen);
+      return;
+    }
+    const wasMissingPhysicalBinary = Boolean(isEditExisting && targetFile && spreadsheetError);
     loadNewFileIntoStage(chosen);
     if (arr.length > 1) {
       setFileQueue(arr.slice(1));
       setStatusMessage(`${arr.length} arquivos selecionados (1/${arr.length} no palco).`);
-    } else if (wasMissingPhysicalBinary && initialFile && workspaceId) {
+    } else if (wasMissingPhysicalBinary && targetFile && workspaceId) {
       const contentForm = new FormData();
-      contentForm.append("file", chosen, chosen.name || initialFile.filename);
+      contentForm.append("file", chosen, chosen.name || targetFile.filename);
       setStatusMessage("Restaurando binário físico da planilha no servidor...");
       AXIOS_INSTANCE.put<StoredFileItem>(
-        `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/content`,
+        `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/content`,
         contentForm,
         { headers: { "Content-Type": "multipart/form-data" } }
       )
@@ -648,7 +891,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           setEditedBlobForExisting(null);
           onSaved?.(res.data);
           setStatusMessage(
-            `Binário físico de ${getFileCode(initialFile)} restaurado e salvo permanentemente em /var/repo/!`
+            `Binário físico de ${getFileCode(targetFile)} restaurado e salvo permanentemente em /var/repo/!`
           );
         })
         .catch(() => {
@@ -656,6 +899,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             "Planilha carregada no preview! Clique em 'Salvar' para persistir no servidor."
           );
         });
+    } else if (quickShareMode && isEditExisting) {
+      setStatusMessage("Novo arquivo carregado no Palco! Clique em Salvar Alterações para substituir mantendo o mesmo link.");
     }
   };
 
@@ -690,7 +935,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     ctx.drawImage(imgEl, sx, sy, sw, sh, -sw / 2, -sh / 2, sw, sh);
     ctx.restore();
 
-    const rawMime = (selectedFile?.type || initialFile?.content_type || "").toLowerCase();
+    const rawMime = (selectedFile?.type || targetFile?.content_type || "").toLowerCase();
     const outputMime =
       rawMime === "image/jpeg" || rawMime === "image/jpg"
         ? "image/jpeg"
@@ -785,6 +1030,37 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setStatusMessage("");
 
     try {
+      // Modo Quick Share: Criação inicial de Texto / Markdown no Palco
+      if (quickShareMode && textStageMode && !quickShareData) {
+        const trimmedText = textStageContent.trim();
+        if (!trimmedText) {
+          setStatusMessage("Cole ou digite algum conteúdo antes de gerar o link.");
+          return;
+        }
+        const qsTextRes = await AXIOS_INSTANCE.post<StorageQuickShareApiResult>(
+          `/api/v1/workspaces/${workspaceId}/storage/quick-share/text`,
+          {
+            content: textStageContent,
+            format: textStageFormat,
+            filename: filename.trim() || undefined,
+            title: description.trim() || undefined,
+            password: quickSharePassword.trim() || undefined,
+            expires_in_hours: quickShareExpiresHours
+              ? Number(quickShareExpiresHours)
+              : undefined,
+          }
+        );
+        setQuickShareData({ file: qsTextRes.data.file, share: qsTextRes.data.share });
+        setFilename(qsTextRes.data.file.filename);
+        setQuickSharePassword("");
+        setLocalModuleLinks(qsTextRes.data.file.module_links || []);
+        setLocalProtectedVault(Boolean(qsTextRes.data.file.is_protected_vault));
+        await copyQuickShareUrl(qsTextRes.data.share.share_url);
+        setStatusMessage("Link curto gerado e copiado para a área de transferência!");
+        onSaved?.(qsTextRes.data.file);
+        return;
+      }
+
       // Se a caixa de recorte (cropMode) estiver ativa ou a imagem tiver sido girada sem clicar em "Aplicar",
       // renderiza no canvas (com recorte e/ou rotação) e persiste em um único passo
       let finalBlobToUpload: Blob | globalThis.File | null = isEditExisting
@@ -796,7 +1072,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         if (processedBlob) {
           finalBlobToUpload = new globalThis.File(
             [processedBlob],
-            filename || initialFile?.filename || "imagem_editada.png",
+            filename || targetFile?.filename || "imagem_editada.png",
             { type: processedBlob.type || "image/png" }
           );
           if (cropMode) {
@@ -805,14 +1081,14 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         }
       }
 
-      if (isEditExisting && initialFile) {
+      if (isEditExisting && targetFile) {
         if (isRepoMode && repoFilePath) {
-          let updatedDownloadUrl = initialFile.download_url;
+          let updatedDownloadUrl = targetFile.download_url;
           if (finalBlobToUpload) {
             const contentForm = new FormData();
-            contentForm.append("file", finalBlobToUpload, initialFile.filename);
+            contentForm.append("file", finalBlobToUpload, targetFile.filename);
             contentForm.append("path", repoFilePath);
-            contentForm.append("filename", initialFile.filename);
+            contentForm.append("filename", targetFile.filename);
             const repoPutRes = await AXIOS_INSTANCE.put<{ download_url?: string }>(
               `/api/v1/workspaces/${workspaceId}/storage/repo/content`,
               contentForm,
@@ -823,25 +1099,47 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             }
           }
           onSaved?.({
-            ...initialFile,
+            ...targetFile,
             download_url: updatedDownloadUrl,
           });
           onClose();
           return;
         }
 
-        let latestFile: StoredFileItem = initialFile;
+        let latestFile: StoredFileItem = targetFile;
 
-        // 1. Se a imagem foi recortada/girada/substituída, envia PUT .../content
+        if (quickShareMode && textStageMode && !finalBlobToUpload) {
+          finalBlobToUpload = new globalThis.File([textStageContent], targetFile.filename, {
+            type:
+              textStageFormat === "md"
+                ? "text/markdown; charset=utf-8"
+                : "text/plain; charset=utf-8",
+          });
+        }
+
+        // 1. Se a imagem foi recortada/girada/substituída (ou texto editado em Quick Share), envia PUT .../content
         if (finalBlobToUpload) {
           const contentForm = new FormData();
-          contentForm.append("file", finalBlobToUpload, initialFile.filename);
+          contentForm.append("file", finalBlobToUpload, targetFile.filename);
           const contentRes = await AXIOS_INSTANCE.put<StoredFileItem>(
-            `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/content`,
+            `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/content`,
             contentForm,
             { headers: { "Content-Type": "multipart/form-data" } }
           );
           latestFile = contentRes.data;
+          if (quickShareMode && !textStageMode && isImageContentType(finalBlobToUpload.type || targetFile.content_type)) {
+            const refreshedBlobFile =
+              finalBlobToUpload instanceof globalThis.File
+                ? finalBlobToUpload
+                : new globalThis.File([finalBlobToUpload], targetFile.filename, {
+                    type: finalBlobToUpload.type || targetFile.content_type,
+                  });
+            setOriginalBlobBackup(refreshedBlobFile);
+            setPreviewUrl((prev) => {
+              if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+              return URL.createObjectURL(refreshedBlobFile);
+            });
+          }
         }
 
         // 2. Atualiza metadados via PATCH (sem renomear pelo palco)
@@ -856,7 +1154,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           notes: pl.notes.trim() || null,
         }));
         const patchRes = await AXIOS_INSTANCE.patch<StoredFileItem>(
-          `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`,
+          `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}`,
           {
             is_public: isPublic,
             description: description.trim() || null,
@@ -865,12 +1163,44 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           }
         );
         latestFile = patchRes.data;
+
+        if (quickShareMode && quickShareData) {
+          const sharePatchRes = await AXIOS_INSTANCE.patch<StorageShareLinkItem>(
+            `/api/v1/workspaces/${workspaceId}/storage/shares/${quickShareData.share.id}`,
+            {
+              title: description.trim() || "",
+              expires_in_hours: quickShareExpiresHours
+                ? Number(quickShareExpiresHours)
+                : undefined,
+              clear_expiration: quickShareExpiresHours === "",
+              password: quickSharePassword.trim() || undefined,
+              clear_password: quickShareClearPassword,
+            }
+          );
+          setQuickShareData({ file: latestFile, share: sharePatchRes.data });
+          setQuickSharePassword("");
+          setQuickShareClearPassword(false);
+          setWasCroppedOrEdited(false);
+          setEditedBlobForExisting(null);
+          setRotation(0);
+          await copyQuickShareUrl(sharePatchRes.data.share_url);
+          setStatusMessage("Alterações salvas no mesmo link curto!");
+          onSaved?.(latestFile);
+          return;
+        }
+
         onSaved?.(latestFile);
         onClose();
         return;
       }
 
-      // Modo Novo Upload
+      // Modo Quick Share caso falhou o upload instantâneo inicial e o usuário clicou em tentar novamente
+      if (quickShareMode && finalBlobToUpload instanceof globalThis.File) {
+        await performQuickShareFileUpload(finalBlobToUpload);
+        return;
+      }
+
+      // Modo Novo Upload padrão
       if (!finalBlobToUpload) return;
 
       if (isRepoMode && repoUploadFolderPath !== null) {
@@ -988,20 +1318,20 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   handleSaveRef.current = handleSave;
 
   const handleCopyDownloadUrl = () => {
-    if (!initialFile) return;
-    const absoluteUrl = `${window.location.origin}${initialFile.download_url}`;
+    if (!targetFile) return;
+    const absoluteUrl = `${window.location.origin}${targetFile.download_url}`;
     navigator.clipboard.writeText(absoluteUrl);
     setCopiedUrl(true);
     setTimeout(() => setCopiedUrl(false), 2000);
   };
 
   const handleCopyFileCode = () => {
-    if (!initialFile) return;
-    const code = getFileCode(initialFile);
+    if (!targetFile) return;
+    const code = getFileCode(targetFile);
     const formatted = formatFileAgentReference({
-      ...initialFile,
+      ...targetFile,
       host_file_path:
-        initialFile.host_file_path ||
+        targetFile.host_file_path ||
         (isRepoMode && repoFilePath ? `/var/repo/${repoFilePath}` : null),
     });
     navigator.clipboard.writeText(formatted);
@@ -1011,14 +1341,14 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   };
 
   const handleAddOmniChannelLink = async () => {
-    if (!initialFile || !workspaceId || !omniContextId.trim()) return;
+    if (!targetFile || !workspaceId || !omniContextId.trim()) return;
     const preset =
       OMNICHANNEL_MODULE_PRESETS.find((p) => p.value === omniPreset) ||
       OMNICHANNEL_MODULE_PRESETS[0];
     setLinkingModule(true);
     try {
       const res = await AXIOS_INSTANCE.post<StoredFileItem>(
-        `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}/module-links`,
+        `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/module-links`,
         {
           module_key: preset.moduleKey,
           context_group: preset.contextGroup,
@@ -1045,7 +1375,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   };
 
   const handleDeleteCurrent = async () => {
-    if (!initialFile || !workspaceId) return;
+    if (!targetFile || !workspaceId) return;
     if (!window.confirm("Tem certeza que deseja excluir permanentemente este arquivo?")) return;
     try {
       if (isRepoMode && repoFilePath) {
@@ -1054,10 +1384,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         });
       } else {
         await AXIOS_INSTANCE.delete(
-          `/api/v1/workspaces/${workspaceId}/storage/files/${initialFile.id}`
+          `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}`
         );
       }
-      onDeleted?.(initialFile.id);
+      onDeleted?.(targetFile.id);
       onClose();
     } catch (err) {
       console.error("Erro ao excluir arquivo:", err);
@@ -1088,11 +1418,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             <div className="flex items-center gap-2 truncate min-w-0">
               {isSpreadsheet ? (
                 <IconFileSpreadsheet className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : textStageMode ? (
+                <IconFileText className="h-4 w-4 text-primary shrink-0" />
               ) : (
                 <IconPhoto className="h-4 w-4 text-primary shrink-0" />
               )}
               <span className="font-medium text-foreground truncate">
-                {filename || "Novo Arquivo (Ctrl+V ou Arrastar e Soltar)"}
+                {activeFilename ||
+                  (quickShareMode
+                    ? "Envio Rápido (Ctrl+V Imagem/Texto ou Arrastar)"
+                    : "Novo Arquivo (Ctrl+V ou Arrastar e Soltar)")}
               </span>
               {isSpreadsheet && spreadsheetData && (
                 <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -1100,9 +1435,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   {spreadsheetData.sheets.length === 1 ? "aba" : "abas"}
                 </span>
               )}
-              {initialFile?.width && initialFile?.height && (
+              {targetFile?.width && targetFile?.height && (
                 <Badge variant="outline" className="border-border text-muted-foreground font-mono text-[10px]">
-                  {initialFile.width}×{initialFile.height}px
+                  {targetFile.width}×{targetFile.height}px
                 </Badge>
               )}
               {wasCroppedOrEdited && (
@@ -1111,6 +1446,81 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 </Badge>
               )}
             </div>
+
+            {/* Ferramentas de Texto / Markdown no Palco (Quick Share) */}
+            {textStageMode && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {!quickShareData && (
+                  <select
+                    aria-label="Formato do texto"
+                    value={textStageFormat}
+                    onChange={(e) => {
+                      const nextFmt = e.target.value === "txt" ? "txt" : "md";
+                      setTextStageFormat(nextFmt);
+                      setFilename(nextFmt === "md" ? "nota.md" : "nota.txt");
+                      if (nextFmt === "txt") {
+                        setTextStagePreviewMd(false);
+                      }
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  >
+                    {QUICK_SHARE_TEXT_FORMAT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {textStageFormat === "md" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setTextStagePreviewMd((prev) => !prev)}
+                    className="h-7 px-2.5 gap-1.5 text-xs"
+                  >
+                    {textStagePreviewMd ? (
+                      <>
+                        <IconCode className="h-3.5 w-3.5" />
+                        <span>Código</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconEye className="h-3.5 w-3.5" />
+                        <span>Visualizar</span>
+                      </>
+                    )}
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setStageExpanded((prev) => !prev)}
+                  className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  title={stageExpanded ? "Restaurar tamanho padrão" : "Tela cheia"}
+                  aria-label={stageExpanded ? "Restaurar tamanho padrão" : "Tela cheia"}
+                >
+                  {stageExpanded ? (
+                    <IconMinimize className="h-4 w-4 text-primary" />
+                  ) : (
+                    <IconMaximize className="h-4 w-4" />
+                  )}
+                </Button>
+                {stageExpanded && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={onClose}
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    title="Fechar modal"
+                  >
+                    <IconX className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            )}
 
             {/* Ferramentas de Planilha (.xlsx, .xlsm, .ods, .xls) */}
             {(selectedFile || isEditExisting) && isSpreadsheet && (
@@ -1155,9 +1565,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     </Button>
                   </>
                 )}
-                {isEditExisting && initialFile && (
+                {isEditExisting && targetFile && (
                   <a
-                    href={withAuthMediaUrl(initialFile.download_url)}
+                    href={withAuthMediaUrl(targetFile.download_url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background text-foreground hover:bg-muted text-xs font-medium transition-colors"
@@ -1362,7 +1772,32 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               handleFilesSelected(e.dataTransfer.files);
             }}
           >
-            {!selectedFile && !isEditExisting ? (
+            {textStageMode ? (
+              textStagePreviewMd ? (
+                <div className="w-full h-full overflow-y-auto rounded-lg border border-border bg-card p-5">
+                  <MarkdownRenderer
+                    content={textStageContent || "_Nenhum conteúdo digitado ainda._"}
+                  />
+                </div>
+              ) : (
+                <div className="w-full h-full flex flex-col">
+                  <textarea
+                    aria-label="Conteúdo para compartilhar"
+                    value={textStageContent}
+                    onChange={(e) => setTextStageContent(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void handleSaveRef.current(false);
+                      }
+                    }}
+                    placeholder="Cole ou digite texto, Markdown, código ou logs aqui... (Ctrl+Enter gera e copia o link)"
+                    autoFocus
+                    className="w-full flex-1 min-h-[340px] rounded-lg border border-input bg-card p-4 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary resize-none"
+                  />
+                </div>
+              )
+            ) : !selectedFile && !isEditExisting ? (
               /* Dropzone Ctrl+V */
               <div className="w-full max-w-xl border-2 border-dashed border-border hover:border-primary/70 transition-colors rounded-xl p-8 text-center bg-card space-y-4 shadow-sm">
                 <div className="mx-auto w-14 h-14 rounded-full bg-primary/15 flex items-center justify-center text-primary">
@@ -1370,16 +1805,18 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   <h3 className="text-base font-semibold text-foreground">
-                    Cole uma imagem com{" "}
+                    {quickShareMode ? "Cole imagem ou texto com " : "Cole uma imagem com "}
                     <kbd className="px-2 py-0.5 text-xs font-mono bg-muted border border-border rounded text-primary">
                       Ctrl + V
                     </kbd>
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Ou arraste e solte arquivos aqui, ou pesquise diretamente no seu computador (suporta múltiplos arquivos).
+                    {quickShareMode
+                      ? "Imagens e arquivos sobem na hora com link curto /s/ copiado automaticamente para você editar ou recortar no palco."
+                      : "Ou arraste e solte arquivos aqui, ou pesquise diretamente no seu computador (suporta múltiplos arquivos)."}
                   </p>
                 </div>
-                <div className="pt-2">
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -1389,6 +1826,21 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     <IconUpload className="h-4 w-4" />
                     Selecionar
                   </Button>
+                  {quickShareMode && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setTextStageMode(true);
+                        setTextStagePreviewMd(false);
+                        setFilename(textStageFormat === "md" ? "nota.md" : "nota.txt");
+                      }}
+                      className="gap-2"
+                    >
+                      <IconFileText className="h-4 w-4" />
+                      Texto / Markdown
+                    </Button>
+                  )}
                 </div>
               </div>
             ) : isSpreadsheet ? (
@@ -1519,7 +1971,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     <div className="space-y-1.5 text-xs">
                       <p className="text-amber-600 dark:text-amber-300 font-medium">
                         Arquivo físico original ausente no disco do servidor (
-                        {initialFile ? getFileCode(initialFile) : "Storage"}).
+                        {targetFile ? getFileCode(targetFile) : "Storage"}).
                       </p>
                       <p className="text-muted-foreground leading-relaxed">
                         Este registro foi salvo antes da montagem persistente de{" "}
@@ -1551,10 +2003,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                         : "Selecionar"}
                     </Button>
                     {isEditExisting &&
-                      initialFile &&
+                      targetFile &&
                       !spreadsheetError.toLowerCase().includes("físico") && (
                         <a
-                          href={withAuthMediaUrl(initialFile.download_url)}
+                          href={withAuthMediaUrl(targetFile.download_url)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-muted text-foreground text-xs font-medium hover:bg-muted/80"
@@ -1656,12 +2108,12 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 <p className="text-xs text-muted-foreground">
                   {currentContentType || "Documento binário"} •{" "}
                   {formatFileSize(
-                    isEditExisting ? initialFile?.file_size_bytes || 0 : selectedFile?.size || 0
+                    isEditExisting ? targetFile?.file_size_bytes || 0 : selectedFile?.size || 0
                   )}
                 </p>
-                {isEditExisting && initialFile && (
+                {isEditExisting && targetFile && (
                   <a
-                    href={withAuthMediaUrl(initialFile.download_url)}
+                    href={withAuthMediaUrl(targetFile.download_url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:bg-primary/90"
@@ -1676,40 +2128,49 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             <input
               ref={fileInputRef}
               type="file"
-              multiple={!isEditExisting}
+              multiple={!isEditExisting && !quickShareMode}
               onChange={(e) => handleFilesSelected(e.target.files)}
               className="hidden"
             />
           </div>
 
           {/* Barra Inferior do Palco */}
-          {(selectedFile || isEditExisting) && (
+          {(selectedFile || isEditExisting || textStageMode) && (
             <div className="flex items-center justify-between px-4 py-2 bg-muted/40 border-t border-border text-xs text-muted-foreground">
               <div className="flex items-center gap-3">
                 <span>
                   Tamanho:{" "}
                   <strong className="text-foreground">
                     {formatFileSize(
-                      selectedFile?.size || (isEditExisting ? initialFile?.file_size_bytes || 0 : 0)
+                      textStageMode
+                        ? new Blob([textStageContent]).size
+                        : selectedFile?.size || (isEditExisting ? targetFile?.file_size_bytes || 0 : 0)
                     )}
                   </strong>
                 </span>
-                {initialFile?.checksum_sha256 && !selectedFile && (
+                {textStageMode && (
                   <span className="font-mono text-[11px]">
-                    SHA-256: {initialFile.checksum_sha256.slice(0, 12)}…
+                    {textStageContent.length.toLocaleString("pt-BR")} caracteres
+                  </span>
+                )}
+                {!textStageMode && targetFile?.checksum_sha256 && !selectedFile && (
+                  <span className="font-mono text-[11px]">
+                    SHA-256: {targetFile.checksum_sha256.slice(0, 12)}…
                   </span>
                 )}
               </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-                className="h-7 text-xs text-muted-foreground hover:text-foreground hover:bg-muted gap-1.5"
-              >
-                <IconUpload className="h-3.5 w-3.5" />
-                Substituir
-              </Button>
+              {!textStageMode && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="h-7 text-xs text-muted-foreground hover:text-foreground hover:bg-muted gap-1.5"
+                >
+                  <IconUpload className="h-3.5 w-3.5" />
+                  Substituir
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -1724,10 +2185,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
           <div className="flex items-center justify-between px-5 py-3.5 border-b border-border">
             <div>
               <h3 className="text-sm font-bold">
-                {isEditExisting ? "Detalhes do Arquivo" : "Novo Arquivo"}
+                {quickShareMode
+                  ? "Envio Rápido · Estúdio"
+                  : isEditExisting
+                    ? "Detalhes do Arquivo"
+                    : "Novo Arquivo"}
               </h3>
               <p className="text-[11px] text-muted-foreground">
-                Propriedades, vínculos e permissões de compartilhamento
+                {quickShareMode
+                  ? "Compartilhados › Envios Rápidos"
+                  : "Propriedades, vínculos e permissões de compartilhamento"}
               </p>
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 p-0">
@@ -1737,7 +2204,156 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
           {/* Formulário de Metadados */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-            {isEditExisting && initialFile && (
+            {quickShareMode && (
+              <div className="space-y-3">
+                {quickShareData && (
+                  <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                        <IconLink className="h-3.5 w-3.5" />
+                        Link Curto Público (/s)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopyFileCode}
+                        className="font-mono text-[11px] font-bold text-primary hover:underline"
+                        title="Copiar referência do arquivo para Agentes (ARQ-XXXX)"
+                      >
+                        {copiedCode ? "Copiado" : getFileCode(quickShareData.file)}
+                      </button>
+                    </div>
+
+                    <Input
+                      value={quickShareData.share.share_url}
+                      readOnly
+                      aria-label="Link curto gerado"
+                      className="h-8 bg-background font-mono text-xs"
+                    />
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void copyQuickShareUrl(quickShareData.share.share_url)}
+                        className="h-7 px-2.5 text-xs gap-1.5 flex-1 bg-background"
+                      >
+                        {quickShareLinkCopied ? (
+                          <IconCheck className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <IconCopy className="h-3.5 w-3.5" />
+                        )}
+                        {quickShareLinkCopied ? "Copiado" : "Copiar"}
+                      </Button>
+                      <a
+                        href={quickShareData.share.share_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1 h-7 px-2.5 rounded-md border border-border bg-background text-xs font-medium text-foreground hover:bg-muted"
+                      >
+                        <IconExternalLink className="h-3.5 w-3.5" />
+                        Abrir
+                      </a>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          onClose();
+                          navigate("/arq/links");
+                        }}
+                        className="h-7 px-2 text-xs text-primary hover:bg-primary/10"
+                      >
+                        Ver em Links
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Validade do Link</label>
+                  <SearchableSelect
+                    value={quickShareExpiresHours}
+                    onChange={(v) => setQuickShareExpiresHours(v)}
+                    options={QUICK_SHARE_EXPIRATION_OPTIONS}
+                    placeholder="Sem expiração"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Senha Opcional</label>
+                  <Input
+                    type="password"
+                    value={quickSharePassword}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setQuickSharePassword(nextVal);
+                      if (nextVal) {
+                        setQuickShareClearPassword(false);
+                      }
+                    }}
+                    placeholder={
+                      quickShareData?.share.has_password
+                        ? "Link protegido · digite para alterar"
+                        : "Em branco = acesso livre"
+                    }
+                    className="h-8 text-xs"
+                  />
+                  {quickShareData?.share.has_password && (
+                    <label className="flex items-center gap-2 pt-0.5 text-[11px] text-muted-foreground cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={quickShareClearPassword}
+                        onChange={(e) => {
+                          setQuickShareClearPassword(e.target.checked);
+                          if (e.target.checked) {
+                            setQuickSharePassword("");
+                          }
+                        }}
+                        className="rounded border-input text-primary focus:ring-primary"
+                      />
+                      <span>Remover proteção por senha ao salvar</span>
+                    </label>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Descrição / Legenda</label>
+                  <textarea
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    rows={2}
+                    placeholder="Título ou legenda exibida ao compartilhar..."
+                    className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
+                  />
+                </div>
+
+                <div className="pt-1 border-t border-border/60">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setQuickShareShowAdvanced((prev) => !prev)}
+                    className="w-full justify-between h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <span>
+                      {quickShareShowAdvanced
+                        ? "Ocultar metadados completos"
+                        : "Expandir metadados completos"}
+                    </span>
+                    {quickShareShowAdvanced ? (
+                      <IconChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <IconChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {(!quickShareMode || quickShareShowAdvanced) && (
+              <>
+            {isEditExisting && targetFile && (
               <div className="rounded-md border border-border bg-muted/30 p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -1745,7 +2361,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                       Código para o Agente (MCP)
                     </div>
                     <div className="font-mono text-xs font-bold text-primary">
-                      {getFileCode(initialFile)}
+                      {getFileCode(targetFile)}
                     </div>
                   </div>
                   <Button
@@ -1764,9 +2380,9 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     {copiedCode ? "Copiado" : "Copiar"}
                   </Button>
                 </div>
-                {(initialFile.host_file_path || (isRepoMode && repoFilePath)) && (
+                {(targetFile.host_file_path || (isRepoMode && repoFilePath)) && (
                   <div className="pt-1 border-t border-border/60 font-mono text-[10px] text-muted-foreground break-all">
-                    {initialFile.host_file_path || `/var/repo/${repoFilePath}`}
+                    {targetFile.host_file_path || `/var/repo/${repoFilePath}`}
                   </div>
                 )}
               </div>
@@ -1784,8 +2400,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             ) : (
               <>
                 {isEditExisting &&
-                  initialFile &&
-                  initialFile.scope !== "personal" && (
+                  targetFile &&
+                  targetFile.scope !== "personal" && (
                     <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -2011,16 +2627,18 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   )}
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-normal text-muted-foreground">Descrição / Observação Técnica</label>
-                  <textarea
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    rows={3}
-                    placeholder="Descreva o contexto deste arquivo, planilha ou documento..."
-                    className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
-                  />
-                </div>
+                {!quickShareMode && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-normal text-muted-foreground">Descrição / Observação Técnica</label>
+                    <textarea
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      rows={3}
+                      placeholder="Descreva o contexto deste arquivo, planilha ou documento..."
+                      className="w-full rounded-md border border-input bg-background p-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary resize-none"
+                    />
+                  </div>
+                )}
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-normal text-muted-foreground">Tags (separadas por vírgula)</label>
@@ -2046,7 +2664,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
               </>
             )}
 
-            {isEditExisting && initialFile && (
+            {isEditExisting && targetFile && (
               <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
                 <Button
                   type="button"
@@ -2081,6 +2699,8 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 </Button>
               </div>
             )}
+              </>
+            )}
 
             {statusMessage && (
               <div className="p-2.5 rounded-md bg-primary/10 border border-primary/30 text-primary text-xs font-medium">
@@ -2091,60 +2711,125 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
 
           {/* Rodapé Estruturado em Duas Faixas (Zero Transbordo) */}
           <div className="p-4 border-t border-border bg-muted/30 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <Badge
-                variant="outline"
-                className={`text-[10px] font-mono uppercase ${
-                  selectedFile || isEditExisting
-                    ? "border-emerald-500/40 text-emerald-500 bg-emerald-500/10"
-                    : "border-amber-500/40 text-amber-500 bg-amber-500/10"
-                }`}
-              >
-                {wasCroppedOrEdited
-                  ? "IMAGEM RECORTADA / EDITADA"
-                  : selectedFile || isEditExisting
-                  ? "ARQUIVO CARREGADO"
-                  : "AGUARDANDO ARQUIVO (CTRL+V)"}
-              </Badge>
-              <Button type="button" variant="ghost" size="sm" onClick={onClose} className="h-7 text-xs">
-                Cancelar
-              </Button>
-            </div>
+            {quickShareMode ? (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] font-mono uppercase ${
+                      quickShareData
+                        ? "border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                        : textStageMode || selectedFile
+                          ? "border-primary/40 text-primary bg-primary/10"
+                          : "border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10"
+                    }`}
+                  >
+                    {wasCroppedOrEdited
+                      ? "EDITADO · SALVAR NO MESMO LINK"
+                      : quickShareData
+                        ? `LINK ATIVO · /s/${quickShareData.share.token}`
+                        : textStageMode
+                          ? "EDITOR DE TEXTO / MARKDOWN"
+                          : "AGUARDANDO CTRL+V"}
+                  </span>
+                  <Button type="button" variant="ghost" size="sm" onClick={onClose} className="h-7 text-xs">
+                    Fechar
+                  </Button>
+                </div>
 
-            {isEditExisting ? (
-              <Button
-                type="button"
-                disabled={saving}
-                onClick={() => handleSave(false)}
-                title="Salvar (Ctrl + S)"
-                className="w-full h-9 text-xs font-semibold gap-2"
-              >
-                <IconDeviceFloppy className="h-3.5 w-3.5" />
-                <span>{saving ? "Salvando..." : "Salvar"}</span>
-              </Button>
+                {quickShareData ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={resetQuickShareStage}
+                      className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
+                    >
+                      <IconPlus className="h-3.5 w-3.5" />
+                      <span>+ Novo Envio</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleSave(false)}
+                      title="Salvar alterações mantendo o mesmo link curto (Ctrl + S)"
+                      className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
+                    >
+                      <IconDeviceFloppy className="h-3.5 w-3.5" />
+                      <span>{saving ? "Salvando..." : "Salvar"}</span>
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    disabled={saving || (textStageMode ? !textStageContent.trim() : !selectedFile)}
+                    onClick={() => void handleSave(false)}
+                    title="Gerar e copiar link curto (Ctrl + Enter / Ctrl + S)"
+                    className="w-full h-9 text-xs font-semibold gap-1.5"
+                  >
+                    <IconLink className="h-3.5 w-3.5" />
+                    <span>{saving ? "Gerando..." : "Gerar e Copiar Link"}</span>
+                  </Button>
+                )}
+              </>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={!selectedFile || saving}
-                  onClick={() => handleSave(true)}
-                  title="Salvar e continuar no palco (Atalho: Ctrl + Shift + S)"
-                  className="h-9 text-xs font-semibold whitespace-nowrap border-primary/40 text-primary hover:bg-primary/10"
-                >
-                  + Continuar
-                </Button>
-                <Button
-                  type="button"
-                  disabled={!selectedFile || saving}
-                  onClick={() => handleSave(false)}
-                  title="Salvar (Ctrl + S)"
-                  className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
-                >
-                  <IconDeviceFloppy className="h-3.5 w-3.5" />
-                  <span>{saving ? "Salvando..." : "Salvar"}</span>
-                </Button>
-              </div>
+              <>
+                <div className="flex items-center justify-between">
+                  <Badge
+                    variant="outline"
+                    className={`text-[10px] font-mono uppercase ${
+                      selectedFile || isEditExisting
+                        ? "border-emerald-500/40 text-emerald-500 bg-emerald-500/10"
+                        : "border-amber-500/40 text-amber-500 bg-amber-500/10"
+                    }`}
+                  >
+                    {wasCroppedOrEdited
+                      ? "IMAGEM RECORTADA / EDITADA"
+                      : selectedFile || isEditExisting
+                      ? "ARQUIVO CARREGADO"
+                      : "AGUARDANDO ARQUIVO (CTRL+V)"}
+                  </Badge>
+                  <Button type="button" variant="ghost" size="sm" onClick={onClose} className="h-7 text-xs">
+                    Cancelar
+                  </Button>
+                </div>
+
+                {isEditExisting ? (
+                  <Button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSave(false)}
+                    title="Salvar (Ctrl + S)"
+                    className="w-full h-9 text-xs font-semibold gap-2"
+                  >
+                    <IconDeviceFloppy className="h-3.5 w-3.5" />
+                    <span>{saving ? "Salvando..." : "Salvar"}</span>
+                  </Button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!selectedFile || saving}
+                      onClick={() => handleSave(true)}
+                      title="Salvar e continuar no palco (Atalho: Ctrl + Shift + S)"
+                      className="h-9 text-xs font-semibold whitespace-nowrap border-primary/40 text-primary hover:bg-primary/10"
+                    >
+                      + Continuar
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={!selectedFile || saving}
+                      onClick={() => handleSave(false)}
+                      title="Salvar (Ctrl + S)"
+                      className="h-9 text-xs font-semibold whitespace-nowrap gap-1.5"
+                    >
+                      <IconDeviceFloppy className="h-3.5 w-3.5" />
+                      <span>{saving ? "Salvando..." : "Salvar"}</span>
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

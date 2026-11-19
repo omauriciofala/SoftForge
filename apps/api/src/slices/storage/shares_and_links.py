@@ -38,6 +38,7 @@ from src.slices.storage.schemas import (
     StorageQuickShareTextRequest,
     StorageShareLinkCreateRequest,
     StorageShareLinkResponse,
+    StorageShareLinkUpdateRequest,
     StorageTextFileCreateRequest,
     StoredFileResponse,
 )
@@ -764,6 +765,39 @@ async def list_share_links(
     res = await session.execute(stmt)
     links = list(res.scalars().all())
     return [_serialize_share_link(lk, base_url=base_url) for lk in links]
+
+
+async def update_share_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    share_id: uuid.UUID,
+    req: StorageShareLinkUpdateRequest,
+    base_url: str = "",
+) -> StorageShareLinkResponse:
+    stmt = select(StorageShareLink).where(
+        StorageShareLink.id == share_id,
+        StorageShareLink.workspace_id == workspace_id,
+    )
+    res = await session.execute(stmt)
+    link = res.scalar_one_or_none()
+    if not link:
+        raise NotFoundException(message="Link de compartilhamento não encontrado.")
+
+    if req.title is not None:
+        link.title = req.title.strip() or None
+    if req.clear_expiration:
+        link.expires_at = None
+    elif req.expires_in_hours is not None:
+        link.expires_at = _utcnow() + timedelta(hours=req.expires_in_hours)
+
+    if req.clear_password:
+        link.password_hash = None
+    elif req.password is not None and req.password.strip():
+        link.password_hash = _hash_share_password(req.password)
+
+    await session.commit()
+    await session.refresh(link)
+    return _serialize_share_link(link, base_url=base_url)
 
 
 async def revoke_share_link(

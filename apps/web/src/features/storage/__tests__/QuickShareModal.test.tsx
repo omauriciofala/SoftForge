@@ -3,7 +3,7 @@ import path from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QuickShareModal } from "@/features/storage/components/QuickShareModal";
+import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 const mockWs = {
@@ -37,7 +37,7 @@ vi.mock("@/core/router", () => ({
   }),
 }));
 
-describe("Tarefa #156 — Envio Rápido na Topbar (Ctrl+V imagem e texto -> link curto /s/...)", () => {
+describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + Links Curtos /s/...", () => {
   let writeTextSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -48,48 +48,92 @@ describe("Tarefa #156 — Envio Rápido na Topbar (Ctrl+V imagem e texto -> link
       configurable: true,
       value: { writeText: writeTextSpy },
     });
+    if (typeof URL.createObjectURL !== "function") {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        writable: true,
+        value: vi.fn(() => "blob:mock-preview-url"),
+      });
+    } else {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-preview-url");
+    }
+    if (typeof URL.revokeObjectURL !== "function") {
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        writable: true,
+        value: vi.fn(),
+      });
+    } else {
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    }
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
   });
 
-  it("faz upload imediato ao colar imagem via Ctrl+V e copia o link /s/TOKEN automaticamente", async () => {
+  it("faz upload imediato no Ctrl+V mantendo a imagem no Palco (Girar/Recortar) e salva edição ao vivo no mesmo link /s/TOKEN", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: writeTextSpy },
+    });
     const onClose = vi.fn();
+    const initialFilePayload = {
+      id: "file-img-1",
+      code: "ARQ-0101",
+      uploaded_by_user_id: "u-1",
+      folder_id: "fld-envios-1",
+      scope: "shared",
+      filename: "captura_20261119_080000.png",
+      content_type: "image/png",
+      file_size_bytes: 2048,
+      storage_backend: "local",
+      is_public: false,
+      tags: [],
+      metadata_json: {},
+      download_url: "/api/v1/storage/files/file-img-1/download",
+      created_at: "2026-11-19T08:00:00Z",
+    };
+    const initialSharePayload = {
+      id: "sh-1",
+      workspace_id: mockWs.id,
+      token: "aB3xY9",
+      share_url: "https://dev-softforge.redepronta.com/s/aB3xY9",
+      file_id: "file-img-1",
+      target_name: "captura_20261119_080000.png",
+      target_type: "file",
+      has_password: false,
+      download_count: 0,
+      is_active: true,
+      is_expired: false,
+      created_at: "2026-11-19T08:00:00Z",
+    };
+
     const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
       data: {
         folder_id: "fld-envios-1",
         folder_name: "Envios Rápidos",
-        file: {
-          id: "file-img-1",
-          code: "ARQ-0101",
-          uploaded_by_user_id: "u-1",
-          folder_id: "fld-envios-1",
-          scope: "shared",
-          filename: "captura_20261119_080000.png",
-          content_type: "image/png",
-          file_size_bytes: 2048,
-          storage_backend: "local",
-          is_public: false,
-          tags: [],
-          metadata_json: {},
-          download_url: "/api/v1/storage/files/file-img-1/download",
-          created_at: "2026-11-19T08:00:00Z",
-        },
-        share: {
-          id: "sh-1",
-          workspace_id: mockWs.id,
-          token: "aB3xY9",
-          share_url: "https://dev-softforge.redepronta.com/s/aB3xY9",
-          file_id: "file-img-1",
-          target_name: "captura_20261119_080000.png",
-          target_type: "file",
-          has_password: false,
-          download_count: 0,
-          is_active: true,
-          is_expired: false,
-          created_at: "2026-11-19T08:00:00Z",
-        },
+        file: initialFilePayload,
+        share: initialSharePayload,
       },
     } as never);
 
-    render(<QuickShareModal open={true} onClose={onClose} />);
+    const patchSpy = vi
+      .spyOn(AXIOS_INSTANCE, "patch")
+      .mockResolvedValueOnce({ data: initialFilePayload } as never)
+      .mockResolvedValueOnce({
+        data: {
+          ...initialSharePayload,
+          has_password: true,
+        },
+      } as never);
+
+    render(
+      <AttachmentModal
+        open={true}
+        onClose={onClose}
+        workspaceId={mockWs.id}
+        quickShareMode={true}
+      />
+    );
 
     const pngFile = new File(["png-bytes"], "image.png", { type: "image/png" });
     fireEvent.paste(window, {
@@ -113,12 +157,41 @@ describe("Tarefa #156 — Envio Rápido na Topbar (Ctrl+V imagem e texto -> link
     expect(writeTextSpy).toHaveBeenCalledWith(
       "https://dev-softforge.redepronta.com/s/aB3xY9"
     );
+
+    // Mantém a imagem aberta no Palco com ferramentas Girar e Recortar
+    expect(screen.getByRole("button", { name: /^Girar$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Recortar$/i })).toBeInTheDocument();
+
+    // Esconde metadados avançados por padrão, expandindo sob demanda
+    expect(screen.queryByText(/Pessoas Vinculadas/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Expandir metadados completos/i }));
+    expect(await screen.findByText(/Pessoas Vinculadas/i)).toBeInTheDocument();
+
+    // Edita senha ao vivo e salva mantendo o mesmo link curto /s/aB3xY9 (sem fechar o modal)
+    const pwdInput = screen.getByPlaceholderText(/Em branco = acesso livre/i);
+    await user.type(pwdInput, "segredo123");
+    await user.click(screen.getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/${mockWs.id}/storage/files/file-img-1`,
+        expect.any(Object)
+      );
+      expect(patchSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/${mockWs.id}/storage/shares/sh-1`,
+        expect.objectContaining({
+          password: "segredo123",
+          clear_password: false,
+        })
+      );
+    });
+    expect(onClose).not.toHaveBeenCalled();
     expect(
-      screen.getByText(/Link curto gerado e copiado para a área de transferência/i)
+      screen.getByDisplayValue("https://dev-softforge.redepronta.com/s/aB3xY9")
     ).toBeInTheDocument();
   });
 
-  it("gera link /s/TOKEN e copia para clipboard ao enviar texto/Markdown via Ctrl+Enter", async () => {
+  it("abre editor de Texto/Markdown no Palco ao colar texto (Ctrl+V), gera /s/TOKEN no Ctrl+Enter e navega para /arq/links", async () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -162,11 +235,27 @@ describe("Tarefa #156 — Envio Rápido na Topbar (Ctrl+V imagem e texto -> link
       },
     } as never);
 
-    render(<QuickShareModal open={true} onClose={onClose} />);
+    render(
+      <AttachmentModal
+        open={true}
+        onClose={onClose}
+        workspaceId={mockWs.id}
+        quickShareMode={true}
+      />
+    );
 
-    await user.click(screen.getByRole("tab", { name: /Texto \/ Markdown/i }));
-    const textarea = screen.getByLabelText(/Conteúdo para compartilhar/i);
-    await user.type(textarea, "# Resumo do dia");
+    // Ctrl+V de texto no Palco vazio detecta e abre o editor Markdown no próprio Palco
+    fireEvent.paste(window, {
+      clipboardData: {
+        items: [],
+        files: [],
+        getData: (type: string) => (type === "text/plain" ? "# Resumo do dia" : ""),
+      },
+    });
+
+    const textarea = await screen.findByLabelText(/Conteúdo para compartilhar/i);
+    expect(textarea).toHaveValue("# Resumo do dia");
+
     fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
 
     await waitFor(() => {

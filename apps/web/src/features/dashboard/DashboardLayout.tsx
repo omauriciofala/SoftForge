@@ -49,9 +49,9 @@ import {
   IconX,
 } from "@tabler/icons-react";
 
-const LazyQuickShareModal = React.lazy(() =>
-  import("@/features/storage/components/QuickShareModal").then((m) => ({
-    default: m.QuickShareModal,
+const LazyAttachmentModal = React.lazy(() =>
+  import("@/features/storage/AttachmentModal").then((m) => ({
+    default: m.AttachmentModal,
   }))
 );
 
@@ -1120,9 +1120,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
       {activeWorkspace && (hasOpenedQuickShare || isQuickShareOpen) && (
         <React.Suspense fallback={null}>
-          <LazyQuickShareModal
+          <LazyAttachmentModal
             open={isQuickShareOpen}
             onClose={() => setIsQuickShareOpen(false)}
+            workspaceId={activeWorkspace.id}
+            quickShareMode={true}
           />
         </React.Suspense>
       )}

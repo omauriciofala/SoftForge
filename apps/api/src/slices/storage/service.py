@@ -86,6 +86,7 @@ from src.slices.storage.shares_and_links import (
     resolve_storage_public_origin,
     revoke_share_link,
     set_workspace_file_persons,
+    update_share_link,
     upsert_workspace_file_person_link,
 )
 from src.slices.storage.spreadsheet_parser import parse_spreadsheet_bytes
@@ -164,6 +165,7 @@ __all__ = [
     "save_server_repo_text",
     "set_workspace_file_persons",
     "update_storage_folder",
+    "update_share_link",
     "update_text_file_content",
     "update_workspace_file_metadata",
     "upload_server_repo_file",
