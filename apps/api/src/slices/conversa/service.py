@@ -1097,17 +1097,17 @@ async def auto_resolve_inactive_conversations(
                 max_msg_by_thread[tid] = utc_dt
 
     resolved_threads = 0
+    dirty_threads = False
     for thread in open_threads:
-        primary_candidates = [
-            dt
-            for dt in (
-                max_msg_by_thread.get(thread.id),
-                _ensure_utc(thread.last_message_at),
-            )
-            if dt is not None
-        ]
-        if primary_candidates:
-            effective_last: datetime | None = max(primary_candidates)
+        stored_last = _ensure_utc(thread.last_message_at)
+        max_t_msg_at = max_msg_by_thread.get(thread.id)
+        if stored_last is not None:
+            effective_last: datetime | None = stored_last
+        elif max_t_msg_at is not None:
+            thread.last_message_at = max_t_msg_at
+            session.add(thread)
+            dirty_threads = True
+            effective_last = max_t_msg_at
         else:
             fallback_candidates = [
                 dt
@@ -1153,20 +1153,17 @@ async def auto_resolve_inactive_conversations(
     resolved_group_jids: list[str] = []
     dirty_groups = False
     for grp in monitored_groups:
+        stored_grp_last = _ensure_utc(grp.last_message_at)
         max_grp_msg_at = max_msg_by_group.get(grp.id)
-        if max_grp_msg_at is not None and grp.last_message_at is None:
+        if stored_grp_last is not None:
+            effective_grp_last: datetime | None = stored_grp_last
+        elif max_grp_msg_at is not None:
             grp.last_message_at = max_grp_msg_at
+            session.add(grp)
             dirty_groups = True
-
-        grp_candidates = [
-            dt
-            for dt in (
-                max_grp_msg_at,
-                _ensure_utc(grp.last_message_at),
-            )
-            if dt is not None
-        ]
-        effective_grp_last: datetime | None = max(grp_candidates) if grp_candidates else None
+            effective_grp_last = max_grp_msg_at
+        else:
+            effective_grp_last = None
         if effective_grp_last is None or effective_grp_last <= cutoff:
             grp.is_monitored = False
             grp.unread_count = 0
@@ -1196,7 +1193,7 @@ async def auto_resolve_inactive_conversations(
         except ImportError:
             pass
 
-    if resolved_threads > 0 or dirty_groups:
+    if resolved_threads > 0 or dirty_threads or dirty_groups:
         if commit:
             await session.commit()
         else:
@@ -1535,8 +1532,15 @@ async def update_thread(
             await _mark_all_contact_messages_as_read_internal(session, workspace_id, thread)
             should_sync_wa_gateway = True
         elif req.status == "open":
+            was_closed = thread.status != "open" or thread.closed_at is not None
             thread.status = "open"
             thread.closed_at = None
+            if was_closed:
+                reopen_now = datetime.now(UTC)
+                cutoff_reopen = reopen_now - timedelta(hours=INACTIVITY_AUTO_RESOLVE_HOURS)
+                last_msg_utc = _ensure_utc(thread.last_message_at)
+                if last_msg_utc is None or last_msg_utc <= cutoff_reopen:
+                    thread.last_message_at = reopen_now
         else:
             thread.status = req.status
     if req.ai_paused is not None:
