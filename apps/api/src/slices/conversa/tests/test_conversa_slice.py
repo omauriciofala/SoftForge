@@ -2993,6 +2993,176 @@ async def test_auto_resolve_inactive_threads_and_groups_after_72h(client: AsyncC
     assert open_after_on_read == []
 
 
+@pytest.mark.asyncio
+async def test_auto_resolve_authoritative_last_message_reopen_and_sync_timestamp_repair(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante last_message_at autoritativo (>72h mesmo com created_at recente em lote), reabertura manual e reparo no sync."""
+    from datetime import UTC, datetime, timedelta
+
+    import httpx
+    from sqlalchemy import select
+
+    from src.core import database as core_db
+    from src.slices.conversa.models import ConversaThread, ConversaThreadMessage
+    from src.slices.whatsapp.models import WhatsAppConversation, WhatsAppMessage
+
+    ws_id, headers = await _setup_workspace(client, "bulk72h")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "inst-bulk-72h", "phone_number": "5531900007299"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = uuid.UUID(inst_resp.json()["id"])
+
+    now = datetime.now(UTC)
+    old_msg_ts = now - timedelta(hours=78)
+    bulk_insert_ts = now - timedelta(hours=5)
+
+    # 1. Thread aberta com last_message_at > 72h, mas mensagem com created_at de carga recente em lote
+    in_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531911118888",
+            "phone": "5531911118888",
+            "profile_name": "Contato Carga Lote",
+            "message_type": "text",
+            "body": "Mensagem histórica de 78h atrás",
+        },
+        headers=headers,
+    )
+    assert in_resp.status_code == 201
+    thread_id = uuid.UUID(in_resp.json()["thread_id"])
+
+    async with core_db.AsyncSessionLocal() as db:
+        th = (
+            await db.execute(select(ConversaThread).where(ConversaThread.id == thread_id))
+        ).scalar_one()
+        th.last_message_at = old_msg_ts
+        th.started_at = old_msg_ts
+        db.add(th)
+
+        tm = (
+            await db.execute(
+                select(ConversaThreadMessage).where(ConversaThreadMessage.thread_id == thread_id)
+            )
+        ).scalar_one()
+        tm.created_at = bulk_insert_ts
+
+        # Prepara WhatsAppMessage original (created_at = old_msg_ts) vinculada via wamsg_<id>
+        wa_conv = WhatsAppConversation(
+            workspace_id=uuid.UUID(ws_id),
+            instance_id=inst_id,
+            contact_phone="5531911118888",
+            contact_name="Contato Carga Lote",
+            code="#BULK",
+            status="active",
+        )
+        db.add(wa_conv)
+        await db.flush()
+
+        wa_msg = WhatsAppMessage(
+            workspace_id=uuid.UUID(ws_id),
+            instance_id=inst_id,
+            conversation_id=wa_conv.id,
+            direction="inbound",
+            from_phone="5531911118888",
+            to_phone="5531900007299",
+            content="Mensagem histórica de 78h atrás",
+            media_type="text",
+            status="delivered",
+            created_at=old_msg_ts,
+            updated_at=old_msg_ts,
+        )
+        db.add(wa_msg)
+        await db.flush()
+
+        tm.external_id = f"wamsg_{wa_msg.id}"
+        db.add(tm)
+        await db.commit()
+        tm_id = tm.id
+
+    # Deve resolver imediatamente pela data autoritativa last_message_at (78h atrás), ignorando bulk_insert_ts (5h)
+    maint_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/maintenance/auto-resolve-inactive",
+        headers=headers,
+    )
+    assert maint_resp.status_code == 200
+    assert maint_resp.json()["resolved_threads"] == 1
+
+    resolved_list = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/threads?status=resolved",
+            headers=headers,
+        )
+    ).json()
+    assert [t["id"] for t in resolved_list] == [str(thread_id)]
+
+    # 2. Reabertura manual renova janela de 72h (last_message_at) e impede re-fechamento imediato
+    reopen_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}",
+        json={"status": "open"},
+        headers=headers,
+    )
+    assert reopen_resp.status_code == 200
+    assert reopen_resp.json()["status"] == "open"
+
+    maint_after_reopen = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/maintenance/auto-resolve-inactive",
+        headers=headers,
+    )
+    assert maint_after_reopen.status_code == 200
+    assert maint_after_reopen.json()["resolved_threads"] == 0
+
+    open_after_reopen = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/threads?status=open",
+            headers=headers,
+        )
+    ).json()
+    assert [t["id"] for t in open_after_reopen] == [str(thread_id)]
+
+    # 3. Sync da instância WhatsApp corrige created_at divergente da mensagem wamsg_<id>
+    real_async_client = httpx.AsyncClient
+
+    def gw_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and str(request.url).endswith("/sync"):
+            return httpx.Response(
+                200,
+                json={"status": "synced", "groups": [], "contacts": [], "groups_count": 0, "contacts_count": 0},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(gw_handler)
+
+    class PatchedAsyncClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            if "transport" not in kwargs:
+                kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", PatchedAsyncClient)
+
+    sync_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{inst_id}/sync",
+        headers=headers,
+    )
+    assert sync_resp.status_code == 200
+
+    async with core_db.AsyncSessionLocal() as db:
+        repaired_tm = (
+            await db.execute(select(ConversaThreadMessage).where(ConversaThreadMessage.id == tm_id))
+        ).scalar_one()
+        repaired_dt = repaired_tm.created_at
+        if repaired_dt.tzinfo is None:
+            repaired_dt = repaired_dt.replace(tzinfo=UTC)
+        assert abs((repaired_dt - old_msg_ts).total_seconds()) < 2
+
+
+
 
 
 
