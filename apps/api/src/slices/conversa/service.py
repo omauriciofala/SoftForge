@@ -3,6 +3,7 @@ import hashlib
 import mimetypes
 import re
 import secrets
+import time
 import urllib.parse
 import uuid
 from collections.abc import Sequence
@@ -73,6 +74,18 @@ from src.slices.conversa.schemas import (
 # Apenas conexões da API Oficial da Meta (WhatsApp Cloud API) exigem Janela de 24h e Modelo HSM.
 # Sessões via QR Code (whatsmeow / whatsapp) têm envio livre a qualquer momento.
 META_24H_WINDOW_CHANNELS = {"whatsapp_cloud"}
+
+INACTIVITY_AUTO_RESOLVE_HOURS = 72
+_INACTIVITY_SWEEP_INTERVAL_SECONDS = 60.0
+_LAST_INACTIVITY_SWEEP_BY_WS: dict[uuid.UUID, float] = {}
+
+
+def clear_inactivity_sweep_cache(workspace_id: uuid.UUID | None = None) -> None:
+    """Limpa o throttle em memória da varredura automática de inatividade."""
+    if workspace_id is None:
+        _LAST_INACTIVITY_SWEEP_BY_WS.clear()
+    else:
+        _LAST_INACTIVITY_SWEEP_BY_WS.pop(workspace_id, None)
 
 
 def _encrypt_token(raw_token: str | None) -> tuple[str | None, str | None]:
@@ -1044,6 +1057,171 @@ async def _count_messages_by_threads(
     return {tid: int(cnt) for tid, cnt in rows}
 
 
+async def auto_resolve_inactive_conversations(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | None = None,
+    inactivity_hours: int = INACTIVITY_AUTO_RESOLVE_HOURS,
+    now: datetime | None = None,
+    commit: bool = True,
+) -> dict[str, int]:
+    """
+    Resolve automaticamente sessões 1:1 (`/crm/inbox`) e grupos (`/crm/grupos`)
+    que permaneceram sem interações por mais de `inactivity_hours` (padrão 72h).
+    """
+    ref_now = _ensure_utc(now) or datetime.now(UTC)
+    cutoff = ref_now - timedelta(hours=inactivity_hours)
+
+    # 1. Sessões 1:1 abertas na Caixa de Entrada
+    thread_stmt = select(ConversaThread).where(
+        ConversaThread.status == "open",
+        ConversaThread.closed_at.is_(None),
+    )
+    if workspace_id is not None:
+        thread_stmt = thread_stmt.where(ConversaThread.workspace_id == workspace_id)
+    open_threads = list((await session.execute(thread_stmt)).scalars().all())
+
+    max_msg_by_thread: dict[uuid.UUID, datetime] = {}
+    if open_threads:
+        open_thread_ids = [t.id for t in open_threads]
+        t_agg = await session.execute(
+            select(
+                ConversaThreadMessage.thread_id,
+                func.max(ConversaThreadMessage.created_at),
+            )
+            .where(ConversaThreadMessage.thread_id.in_(open_thread_ids))
+            .group_by(ConversaThreadMessage.thread_id)
+        )
+        for tid, max_dt in t_agg.all():
+            utc_dt = _ensure_utc(max_dt)
+            if utc_dt is not None:
+                max_msg_by_thread[tid] = utc_dt
+
+    resolved_threads = 0
+    for thread in open_threads:
+        primary_candidates = [
+            dt
+            for dt in (
+                max_msg_by_thread.get(thread.id),
+                _ensure_utc(thread.last_message_at),
+            )
+            if dt is not None
+        ]
+        if primary_candidates:
+            effective_last: datetime | None = max(primary_candidates)
+        else:
+            fallback_candidates = [
+                dt
+                for dt in (
+                    _ensure_utc(thread.started_at),
+                    _ensure_utc(thread.created_at),
+                )
+                if dt is not None
+            ]
+            effective_last = max(fallback_candidates) if fallback_candidates else None
+
+        if effective_last is not None and effective_last <= cutoff:
+            thread.status = "resolved"
+            thread.closed_at = ref_now
+            thread.unread_count = 0
+            await _mark_all_contact_messages_as_read_internal(session, thread.workspace_id, thread)
+            session.add(thread)
+            resolved_threads += 1
+
+    # 2. Grupos monitorados em /crm/grupos
+    group_stmt = select(ConversaWhatsAppGroup).where(ConversaWhatsAppGroup.is_monitored.is_(True))
+    if workspace_id is not None:
+        group_stmt = group_stmt.where(ConversaWhatsAppGroup.workspace_id == workspace_id)
+    monitored_groups = list((await session.execute(group_stmt)).scalars().all())
+
+    max_msg_by_group: dict[uuid.UUID, datetime] = {}
+    if monitored_groups:
+        monitored_group_ids = [g.id for g in monitored_groups]
+        g_agg = await session.execute(
+            select(
+                ConversaWhatsAppGroupMessage.group_id,
+                func.max(ConversaWhatsAppGroupMessage.created_at),
+            )
+            .where(ConversaWhatsAppGroupMessage.group_id.in_(monitored_group_ids))
+            .group_by(ConversaWhatsAppGroupMessage.group_id)
+        )
+        for gid, max_dt in g_agg.all():
+            utc_dt = _ensure_utc(max_dt)
+            if utc_dt is not None:
+                max_msg_by_group[gid] = utc_dt
+
+    resolved_groups = 0
+    resolved_group_jids: list[str] = []
+    dirty_groups = False
+    for grp in monitored_groups:
+        max_grp_msg_at = max_msg_by_group.get(grp.id)
+        if max_grp_msg_at is not None and grp.last_message_at is None:
+            grp.last_message_at = max_grp_msg_at
+            dirty_groups = True
+
+        grp_candidates = [
+            dt
+            for dt in (
+                max_grp_msg_at,
+                _ensure_utc(grp.last_message_at),
+            )
+            if dt is not None
+        ]
+        effective_grp_last: datetime | None = max(grp_candidates) if grp_candidates else None
+        if effective_grp_last is None or effective_grp_last <= cutoff:
+            grp.is_monitored = False
+            grp.unread_count = 0
+            session.add(grp)
+            resolved_groups += 1
+            if grp.group_jid:
+                resolved_group_jids.append(grp.group_jid)
+            dirty_groups = True
+
+    if resolved_group_jids:
+        try:
+            from src.slices.whatsapp.models import WhatsAppMessage
+
+            wa_grp_stmt = (
+                update(WhatsAppMessage)
+                .where(
+                    WhatsAppMessage.direction == "inbound",
+                    WhatsAppMessage.status.notin_(("read", "played", "revoked", "failed")),
+                    WhatsAppMessage.to_phone.in_(resolved_group_jids),
+                )
+                .values(status="read")
+                .execution_options(synchronize_session=False)
+            )
+            if workspace_id is not None:
+                wa_grp_stmt = wa_grp_stmt.where(WhatsAppMessage.workspace_id == workspace_id)
+            await session.execute(wa_grp_stmt)
+        except ImportError:
+            pass
+
+    if resolved_threads > 0 or dirty_groups:
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
+
+    return {
+        "resolved_threads": resolved_threads,
+        "resolved_groups": resolved_groups,
+        "inactivity_hours": inactivity_hours,
+    }
+
+
+async def _maybe_sweep_workspace_inactivity(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> None:
+    """Executa varredura de inatividade (>72h) sob demanda com throttle de 60s por workspace."""
+    now_mono = time.monotonic()
+    last_mono = _LAST_INACTIVITY_SWEEP_BY_WS.get(workspace_id)
+    if last_mono is not None and (now_mono - last_mono) < _INACTIVITY_SWEEP_INTERVAL_SECONDS:
+        return
+    _LAST_INACTIVITY_SWEEP_BY_WS[workspace_id] = now_mono
+    await auto_resolve_inactive_conversations(session, workspace_id=workspace_id, commit=True)
+
+
 async def list_threads(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1052,6 +1230,8 @@ async def list_threads(
     include_tests: bool = False,
     contact_id: uuid.UUID | None = None,
 ) -> list[ConversaThreadResponse]:
+    if status_filter == "open" and contact_id is None:
+        await _maybe_sweep_workspace_inactivity(session, workspace_id)
     stmt = select(ConversaThread).where(ConversaThread.workspace_id == workspace_id)
     if not include_tests:
         stmt = stmt.where(ConversaThread.is_test.is_(False))
@@ -2161,6 +2341,7 @@ async def list_groups(
     instance_name: str | None = None,
     monitored_only: bool = False,
 ) -> list[ConversaWhatsAppGroup]:
+    await _maybe_sweep_workspace_inactivity(session, workspace_id)
     stmt = select(ConversaWhatsAppGroup).where(
         ConversaWhatsAppGroup.workspace_id == workspace_id
     )
@@ -2268,7 +2449,14 @@ async def update_group(
     if req.participant_count is not None:
         item.participant_count = req.participant_count
     if req.is_monitored is not None:
+        was_archived = not item.is_monitored
         item.is_monitored = req.is_monitored
+        if req.is_monitored and was_archived:
+            reopen_now = datetime.now(UTC)
+            cutoff_reopen = reopen_now - timedelta(hours=INACTIVITY_AUTO_RESOLVE_HOURS)
+            last_msg_utc = _ensure_utc(item.last_message_at)
+            if last_msg_utc is None or last_msg_utc <= cutoff_reopen:
+                item.last_message_at = reopen_now
     if req.mark_as_read or req.is_monitored is False:
         item.unread_count = 0
         try:

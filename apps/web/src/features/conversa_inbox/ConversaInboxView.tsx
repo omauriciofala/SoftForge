@@ -60,6 +60,7 @@ import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
+import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import {
   buildMessageReplyPreviewText,
   ChatBubbleHoverMenu,
@@ -547,9 +548,10 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                       </div>
                     )}
                     {entry.sharedCaption && (
-                      <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                        {entry.sharedCaption}
-                      </p>
+                      <ChatFormattedBody
+                        text={entry.sharedCaption}
+                        isOutbound={isOutbound}
+                      />
                     )}
                     <div className="text-[10px] opacity-75 text-right font-mono">
                       {new Date(entry.lastMessage.created_at).toLocaleTimeString("pt-BR", {
@@ -769,9 +771,10 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   </div>
                 )}
                 {shouldRenderBodyText && (
-                  <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                    {isDoc ? docMeta?.caption : singleMediaCaption}
-                  </p>
+                  <ChatFormattedBody
+                    text={(isDoc ? docMeta?.caption : singleMediaCaption) || ""}
+                    isOutbound={isOutbound}
+                  />
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
                   {new Date(m.created_at).toLocaleTimeString("pt-BR", {

@@ -9,6 +9,7 @@ import React, {
   useState,
 } from "react";
 import {
+  IconAddressBook,
   IconFolders,
   IconMicrophone,
   IconPaperclip,
@@ -25,6 +26,7 @@ import {
 
 export interface ChatMessageComposerHandle {
   focus: () => void;
+  insertText: (snippet: string) => void;
 }
 
 export interface ChatMessageComposerProps {
@@ -40,6 +42,7 @@ export interface ChatMessageComposerProps {
   onSend: (text: string) => Promise<boolean>;
   onOpenLocalFilePicker: () => void;
   onOpenStoragePicker: () => void;
+  onOpenContactStampPicker?: () => void;
   onStartVoiceRecording?: () => void;
   /** Colar imagem/arquivo da área de transferência (Ctrl+V / PrintScreen) estilo WhatsApp Web */
   onPasteFiles?: (files: File[], currentDraft: string) => void;
@@ -104,6 +107,7 @@ export const ChatMessageComposer = React.memo(
         onSend,
         onOpenLocalFilePicker,
         onOpenStoragePicker,
+        onOpenContactStampPicker,
         onStartVoiceRecording,
         onPasteFiles,
       },
@@ -112,12 +116,6 @@ export const ChatMessageComposer = React.memo(
       const prevKeyRef = useRef<string>(entityKey);
       const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-      useImperativeHandle(ref, () => ({
-        focus: () => {
-          textareaRef.current?.focus();
-        },
-      }));
-
       const [text, setText] = useState<string>(
         () => sessionDraftsMap.get(entityKey) || ""
       );
@@ -125,12 +123,19 @@ export const ChatMessageComposer = React.memo(
       const [mentionIdx, setMentionIdx] = useState<number>(0);
       const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
 
+      const textRef = useRef<string>(text);
+      textRef.current = text;
+      const caretPosRef = useRef<number>(caretPos);
+      caretPosRef.current = caretPos;
+
       // Restaura rascunho ao alternar entre conversas A <-> B ou ao fechar palco de anexo
       useEffect(() => {
         prevKeyRef.current = entityKey;
         const saved = sessionDraftsMap.get(entityKey) || "";
         setText(saved);
+        textRef.current = saved;
         setCaretPos(saved.length);
+        caretPosRef.current = saved.length;
         setMentionIdx(0);
         setDismissedMentionStart(null);
       }, [entityKey]);
@@ -147,6 +152,7 @@ export const ChatMessageComposer = React.memo(
 
       const updateText = useCallback(
         (val: string) => {
+          textRef.current = val;
           setText(val);
           if (val) {
             sessionDraftsMap.set(entityKey, val);
@@ -155,6 +161,53 @@ export const ChatMessageComposer = React.memo(
           }
         },
         [entityKey]
+      );
+
+      useImperativeHandle(
+        ref,
+        () => ({
+          focus: () => {
+            textareaRef.current?.focus();
+          },
+          insertText: (snippet: string) => {
+            const cleanSnippet = snippet.trim();
+            if (!cleanSnippet) return;
+            const curr = textRef.current;
+            let nextText: string;
+            let nextCaret: number;
+            if (!curr.trim()) {
+              nextText = cleanSnippet;
+              nextCaret = cleanSnippet.length;
+            } else {
+              const pos = Math.max(0, Math.min(caretPosRef.current, curr.length));
+              const before = curr.slice(0, pos);
+              const after = curr.slice(pos);
+              const prefixSep =
+                before.length === 0
+                  ? ""
+                  : before.endsWith("\n\n")
+                    ? ""
+                    : before.endsWith("\n")
+                      ? "\n"
+                      : "\n\n";
+              const suffixSep = after.length === 0 ? "" : after.startsWith("\n") ? "" : "\n";
+              nextText = `${before}${prefixSep}${cleanSnippet}${suffixSep}${after}`;
+              nextCaret = before.length + prefixSep.length + cleanSnippet.length;
+            }
+            updateText(nextText);
+            caretPosRef.current = nextCaret;
+            setCaretPos(nextCaret);
+            setDismissedMentionStart(null);
+            requestAnimationFrame(() => {
+              const el = textareaRef.current;
+              if (el) {
+                el.focus();
+                el.setSelectionRange(nextCaret, nextCaret);
+              }
+            });
+          },
+        }),
+        [updateText]
       );
 
       const activeMention = useMemo(() => {
@@ -317,6 +370,22 @@ export const ChatMessageComposer = React.memo(
         >
           <IconFolders size={16} />
         </Button>
+
+        {onOpenContactStampPicker ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onOpenContactStampPicker}
+            disabled={sending}
+            title="Compartilhar contato (Carimbo)"
+            aria-label="Compartilhar contato"
+            data-testid="composer-share-contact-btn"
+            className="h-9 w-9 p-0 shrink-0"
+          >
+            <IconAddressBook size={16} />
+          </Button>
+        ) : null}
 
         {onStartVoiceRecording ? (
           <Button

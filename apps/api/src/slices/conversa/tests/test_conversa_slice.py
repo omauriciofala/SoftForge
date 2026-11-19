@@ -2715,6 +2715,285 @@ async def test_responder_mensagens_inbox_e_grupos_protocolo_whatsapp_e_webhooks(
     assert by_ext["3EB0GRPIN2"]["quoted_text"] == "Relatório enviado!"
 
 
+@pytest.mark.asyncio
+async def test_auto_resolve_inactive_threads_and_groups_after_72h(client: AsyncClient) -> None:
+    """Valida resolução automática (>72h sem interação) no Inbox, Grupos, HistorySync e worker cron."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from src.core import database as core_db
+    from src.core.queue.tasks import sweep_inactive_conversa_sessions
+    from src.slices.conversa.models import (
+        ConversaThread,
+        ConversaThreadMessage,
+        ConversaWhatsAppGroup,
+        ConversaWhatsAppGroupMessage,
+    )
+    from src.slices.conversa.service import clear_inactivity_sweep_cache
+
+    ws_id, headers = await _setup_workspace(client, "auto72h")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "inst-72h", "phone_number": "5531900007200"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+
+    now = datetime.now(UTC)
+    old_ts = now - timedelta(hours=74)
+    recent_ts = now - timedelta(hours=12)
+
+    # 1. Cria 2 conversas 1:1 (antiga >72h e recente <72h) via ingestão
+    in_old = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531911110001",
+            "phone": "5531911110001",
+            "profile_name": "Contato Antigo 72h",
+            "message_type": "text",
+            "body": "Mensagem de 74h atrás",
+        },
+        headers=headers,
+    )
+    assert in_old.status_code == 201
+    old_thread_id = uuid.UUID(in_old.json()["thread_id"])
+
+    in_recent = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531911110002",
+            "phone": "5531911110002",
+            "profile_name": "Contato Recente",
+            "message_type": "text",
+            "body": "Mensagem de 12h atrás",
+        },
+        headers=headers,
+    )
+    assert in_recent.status_code == 201
+    recent_thread_id = uuid.UUID(in_recent.json()["thread_id"])
+
+    # 2. Cria 2 grupos via webhook em tempo real (1 antigo >72h e 1 recente <72h)
+    for g_jid, g_sub, g_ext in (
+        ("12036300007201@g.us", "Grupo Antigo 72h", "GRP_OLD_74H"),
+        ("12036300007202@g.us", "Grupo Recente 12h", "GRP_REC_12H"),
+    ):
+        wh = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.group_message.received",
+                "payload": {
+                    "instance_id": inst_id,
+                    "message_id": g_ext,
+                    "group_jid": g_jid,
+                    "group_name": g_sub,
+                    "sender_jid": "5531988880001@s.whatsapp.net",
+                    "sender_phone": "5531988880001",
+                    "sender_name": "Equipe",
+                    "is_from_me": False,
+                    "content": f"Msg em {g_sub}",
+                },
+            },
+        )
+        assert wh.status_code == 200
+
+    # 3. HistorySync com grupo vazio, grupo de 90h atrás e conversa 1:1 de 90h atrás -> já nascem resolvidos/arquivados
+    hist_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": inst_id,
+                "conversations": [
+                    {
+                        "phone": "5531911110099",
+                        "contact_name": "Contato Sync 90h",
+                        "messages": [
+                            {
+                                "message_id": "DM_HIST_90H",
+                                "content": "Oi de 90h atrás",
+                                "media_type": "text",
+                                "is_from_me": False,
+                                "timestamp": (now - timedelta(hours=90)).isoformat(),
+                            }
+                        ],
+                    }
+                ],
+                "groups": [
+                    {
+                        "group_jid": "12036300007203@g.us",
+                        "subject": "Grupo Vazio Sync",
+                        "participant_count": 4,
+                        "messages": [],
+                    },
+                    {
+                        "group_jid": "12036300007204@g.us",
+                        "subject": "Grupo Histórico 90h",
+                        "participant_count": 6,
+                        "messages": [
+                            {
+                                "message_id": "GRP_HIST_90H",
+                                "content": "Aviso antigo de 90h",
+                                "media_type": "text",
+                                "is_from_me": False,
+                                "sender_phone": "5531977770001",
+                                "sender_name": "Fulano",
+                                "timestamp": (now - timedelta(hours=90)).isoformat(),
+                            }
+                        ],
+                    },
+                ],
+            },
+        },
+    )
+    assert hist_resp.status_code == 200
+
+    # Retroage timestamps da thread antiga e do grupo antigo para >72h atrás após o HistorySync
+    async with core_db.AsyncSessionLocal() as db:
+        t_old = (
+            await db.execute(select(ConversaThread).where(ConversaThread.id == old_thread_id))
+        ).scalar_one()
+        t_old.last_message_at = old_ts
+        t_old.started_at = old_ts
+        db.add(t_old)
+
+        for tm in (
+            await db.execute(
+                select(ConversaThreadMessage).where(ConversaThreadMessage.thread_id == old_thread_id)
+            )
+        ).scalars().all():
+            tm.created_at = old_ts
+            db.add(tm)
+
+        g_old = (
+            await db.execute(
+                select(ConversaWhatsAppGroup).where(
+                    ConversaWhatsAppGroup.workspace_id == uuid.UUID(ws_id),
+                    ConversaWhatsAppGroup.group_jid == "12036300007201@g.us",
+                )
+            )
+        ).scalar_one()
+        g_old.last_message_at = old_ts
+        old_group_id = g_old.id
+        db.add(g_old)
+
+        for gm in (
+            await db.execute(
+                select(ConversaWhatsAppGroupMessage).where(
+                    ConversaWhatsAppGroupMessage.group_id == old_group_id
+                )
+            )
+        ).scalars().all():
+            gm.created_at = old_ts
+            db.add(gm)
+
+        g_rec = (
+            await db.execute(
+                select(ConversaWhatsAppGroup).where(
+                    ConversaWhatsAppGroup.workspace_id == uuid.UUID(ws_id),
+                    ConversaWhatsAppGroup.group_jid == "12036300007202@g.us",
+                )
+            )
+        ).scalar_one()
+        g_rec.last_message_at = recent_ts
+        db.add(g_rec)
+        await db.commit()
+
+    # 4. Dispara endpoint de manutenção -> resolve exatamente 1 thread antiga e 1 grupo antigo
+    maint_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/maintenance/auto-resolve-inactive",
+        headers=headers,
+    )
+    assert maint_resp.status_code == 200
+    assert maint_resp.json() == {
+        "resolved_threads": 1,
+        "resolved_groups": 1,
+        "inactivity_hours": 72,
+    }
+
+    open_threads = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/threads?status=open",
+            headers=headers,
+        )
+    ).json()
+    assert [uuid.UUID(t["id"]) for t in open_threads] == [recent_thread_id]
+
+    resolved_threads = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/threads?status=resolved",
+            headers=headers,
+        )
+    ).json()
+    assert len(resolved_threads) == 2
+    old_resolved = next(t for t in resolved_threads if t["id"] == str(old_thread_id))
+    assert old_resolved["unread_count"] == 0
+    assert old_resolved["closed_at"] is not None
+
+    monitored_groups = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/groups?monitored_only=true",
+            headers=headers,
+        )
+    ).json()
+    assert [g["group_jid"] for g in monitored_groups] == ["12036300007202@g.us"]
+
+    all_groups = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/groups",
+            headers=headers,
+        )
+    ).json()
+    by_jid = {g["group_jid"]: g for g in all_groups}
+    assert by_jid["12036300007201@g.us"]["is_monitored"] is False
+    assert by_jid["12036300007201@g.us"]["unread_count"] == 0
+    assert by_jid["12036300007203@g.us"]["is_monitored"] is False
+    assert by_jid["12036300007203@g.us"]["last_message_at"] is None
+    assert by_jid["12036300007204@g.us"]["is_monitored"] is False
+
+    # 5. Reabertura manual de grupo arquivado renova last_message_at e evita re-fechamento imediato
+    reopen_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{old_group_id}",
+        json={"is_monitored": True},
+        headers=headers,
+    )
+    assert reopen_resp.status_code == 200
+    assert reopen_resp.json()["is_monitored"] is True
+
+    cron_res = await sweep_inactive_conversa_sessions({"session_maker": core_db.AsyncSessionLocal})
+    assert cron_res["resolved_threads"] == 0
+    assert cron_res["resolved_groups"] == 0
+
+    # 6. Retroage a thread recente para >72h e valida varredura on-read em GET /threads?status=open
+    async with core_db.AsyncSessionLocal() as db:
+        t_rec = (
+            await db.execute(select(ConversaThread).where(ConversaThread.id == recent_thread_id))
+        ).scalar_one()
+        t_rec.last_message_at = now - timedelta(hours=80)
+        db.add(t_rec)
+        for tm in (
+            await db.execute(
+                select(ConversaThreadMessage).where(ConversaThreadMessage.thread_id == recent_thread_id)
+            )
+        ).scalars().all():
+            tm.created_at = now - timedelta(hours=80)
+            db.add(tm)
+        await db.commit()
+
+    clear_inactivity_sweep_cache(uuid.UUID(ws_id))
+    open_after_on_read = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/threads?status=open",
+            headers=headers,
+        )
+    ).json()
+    assert open_after_on_read == []
+
+
+
 
 
 

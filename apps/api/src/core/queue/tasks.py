@@ -271,4 +271,26 @@ async def rescue_pending_whatsapp_media_sweep(ctx: dict[str, Any]) -> dict[str, 
         return await sweep_pending_whatsapp_media(session=session)
 
 
+async def sweep_inactive_conversa_sessions(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron periódico para resolver sessões 1:1 e grupos do Conversa com >72h sem interações."""
+    try:
+        from src.slices.conversa.service import auto_resolve_inactive_conversations
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await auto_resolve_inactive_conversations(
+            session=session,
+            workspace_id=None,
+            commit=True,
+        )
+        logger.info(
+            "[Task:sweep_inactive_conversa_sessions] Auto-resolução >72h concluída "
+            f"[threads={result['resolved_threads']}, groups={result['resolved_groups']}]"
+        )
+        return result
+
+
+
 
