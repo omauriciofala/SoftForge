@@ -1929,6 +1929,14 @@ async def _bridge_direct_message_to_conversa(
         )
         dup_res = await session.execute(dup_stmt)
         existing_msg = dup_res.scalars().first()
+        if existing_msg is not None and msg_time is not None:
+            cur_em_dt = existing_msg.created_at
+            if cur_em_dt is not None and cur_em_dt.tzinfo is None:
+                cur_em_dt = cur_em_dt.replace(tzinfo=UTC)
+            if cur_em_dt is None or abs((cur_em_dt - ts).total_seconds()) > 60:
+                existing_msg.created_at = ts
+                existing_msg.updated_at = ts
+                session.add(existing_msg)
         if existing_msg and existing_msg.media_url and existing_msg.media_url.startswith("/api/v1/storage/files/"):
             if resolved_url_out is not None:
                 resolved_url_out.append(existing_msg.media_url)
@@ -2276,6 +2284,14 @@ async def _bridge_group_to_conversa(
             )
             dup_res = await session.execute(dup_stmt)
             existing_gmsg = dup_res.scalars().first()
+            if existing_gmsg is not None and m.get("timestamp"):
+                cur_gm_dt = existing_gmsg.created_at
+                if cur_gm_dt is not None and cur_gm_dt.tzinfo is None:
+                    cur_gm_dt = cur_gm_dt.replace(tzinfo=UTC)
+                if cur_gm_dt is None or abs((cur_gm_dt - ts).total_seconds()) > 60:
+                    existing_gmsg.created_at = ts
+                    existing_gmsg.updated_at = ts
+                    session.add(existing_gmsg)
             if existing_gmsg and (existing_gmsg.media_url or "").startswith("/api/v1/storage/files/"):
                 m["resolved_media_url"] = existing_gmsg.media_url
                 continue
