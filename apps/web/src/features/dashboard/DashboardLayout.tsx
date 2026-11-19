@@ -44,9 +44,16 @@ import {
   IconMoon,
   IconPlus,
   IconSun,
+  IconUpload,
   IconUserEdit,
   IconX,
 } from "@tabler/icons-react";
+
+const LazyAttachmentModal = React.lazy(() =>
+  import("@/features/storage/AttachmentModal").then((m) => ({
+    default: m.AttachmentModal,
+  }))
+);
 
 const STORAGE_PRIMARY_COLLAPSED_KEY = "softforge_primary_sidebar_collapsed";
 
@@ -350,6 +357,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
 
   const [isCreatingWs, setIsCreatingWs] = useState(false);
   const [newWsName, setNewWsName] = useState("");
+  const [isQuickShareOpen, setIsQuickShareOpen] = useState(false);
+  const [hasOpenedQuickShare, setHasOpenedQuickShare] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem(STORAGE_PRIMARY_COLLAPSED_KEY) === "1";
@@ -892,8 +901,30 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
             </div>
           )}
 
-          {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Alternador de Tema, Idioma e Notificações */}
+          {/* Menu de Apps (Ladrilho estilo Google + Busca Ctrl+K), Envio Rápido, Alternador de Tema, Idioma e Notificações */}
           <div className="flex items-center gap-2 shrink-0">
+            {activeWorkspace && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="topbar-quick-share-btn"
+                onClick={() => {
+                  setHasOpenedQuickShare(true);
+                  setIsQuickShareOpen(true);
+                }}
+                title="Enviar imagem ou texto e gerar link rápido (Arquivos)"
+                aria-label="Enviar imagem ou texto e gerar link"
+                className={`h-8 w-8 p-0 bg-transparent ${
+                  isDevEnv
+                    ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconUpload size={17} stroke={1.6} />
+              </Button>
+            )}
+
             <AppLauncher
               apps={registeredApps}
               features={accessibleFeatures}
@@ -1086,6 +1117,17 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
           )}
         </div>
       </div>
+
+      {activeWorkspace && (hasOpenedQuickShare || isQuickShareOpen) && (
+        <React.Suspense fallback={null}>
+          <LazyAttachmentModal
+            open={isQuickShareOpen}
+            onClose={() => setIsQuickShareOpen(false)}
+            workspaceId={activeWorkspace.id}
+            quickShareMode={true}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

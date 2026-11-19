@@ -1224,6 +1224,131 @@ async def test_personal_scope_isolated_from_module_dedup_and_member_listing(
     assert dl_priv.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_quick_share_file_and_text_and_short_s_route(client: AsyncClient) -> None:
+    """Valida quick-share (imagem e Markdown/texto), pasta Envios Rápidos, /s/{token}, /raw e proteção por senha."""
+    email = f"qs_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "QuickShare User"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "QuickShare WS", "slug": f"qs-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Envio rápido de imagem PNG vinda do clipboard ("image.png") -> captura_*.png + /s/<token> inline
+    png_bytes = _make_png(4, 4, (16, 185, 129))
+    qs_file = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/quick-share/file",
+        files={"file": ("image.png", png_bytes, "image/png")},
+        data={"title": "Print do erro"},
+        headers=headers,
+    )
+    assert qs_file.status_code == 201
+    qf_data = qs_file.json()
+    assert qf_data["folder_name"] == "Envios Rápidos"
+    assert qf_data["file"]["scope"] == "shared"
+    assert qf_data["file"]["filename"].startswith("captura_")
+    assert qf_data["file"]["filename"].endswith(".png")
+    img_token = qf_data["share"]["token"]
+    assert len(img_token) == 6
+    assert qf_data["share"]["share_url"].endswith(f"/s/{img_token}")
+
+    # Rota pública /s/{token} serve a imagem diretamente inline (suportando preview WhatsApp / <img src>)
+    pub_img = await client.get(f"/s/{img_token}")
+    assert pub_img.status_code == 200
+    assert pub_img.headers["content-type"] == "image/png"
+    assert "inline;" in pub_img.headers["content-disposition"]
+    assert pub_img.content == png_bytes
+
+    # 2. Envio rápido de Markdown com tag <script> -> reaproveita a mesma pasta Envios Rápidos + leitor HTML seguro + /raw
+    md_payload = "# Relatório Técnico\n\nTexto com <script>alert(1)</script> e `codigo`."
+    qs_text = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/quick-share/text",
+        json={"content": md_payload, "format": "md", "title": "Nota de Teste"},
+        headers=headers,
+    )
+    assert qs_text.status_code == 201
+    qt_data = qs_text.json()
+    assert qt_data["folder_id"] == qf_data["folder_id"]
+    assert qt_data["file"]["filename"].endswith(".md")
+    md_token = qt_data["share"]["token"]
+
+    pub_md = await client.get(f"/s/{md_token}")
+    assert pub_md.status_code == 200
+    assert "text/html" in pub_md.headers["content-type"]
+    assert "<h1>Relatório Técnico</h1>" in pub_md.text
+    assert "<script>alert(1)</script>" not in pub_md.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in pub_md.text
+    assert "Copiar Texto" in pub_md.text
+
+    pub_raw = await client.get(f"/s/{md_token}/raw")
+    assert pub_raw.status_code == 200
+    assert "text/plain" in pub_raw.headers["content-type"]
+    assert pub_raw.text == md_payload
+
+    # 3. Envio protegido por senha em /s/{token} -> GET pede senha (200 HTML form) e POST com senha entrega o texto
+    qs_locked = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/quick-share/text",
+        json={"content": "Conteúdo secreto", "format": "txt", "password": "chave123"},
+        headers=headers,
+    )
+    assert qs_locked.status_code == 201
+    locked_token = qs_locked.json()["share"]["token"]
+
+    locked_get = await client.get(f"/s/{locked_token}")
+    assert locked_get.status_code == 200
+    assert "Acesso protegido por senha" in locked_get.text
+    assert "Conteúdo secreto" not in locked_get.text
+
+    locked_wrong = await client.post(f"/s/{locked_token}", data={"password": "errada"})
+    assert locked_wrong.status_code == 401
+    assert "Senha incorreta" in locked_wrong.text
+
+    locked_ok = await client.post(f"/s/{locked_token}", data={"password": "chave123"})
+    assert locked_ok.status_code == 200
+    assert "Conteúdo secreto" in locked_ok.text
+
+    # 4. PATCH /shares/{share_id} atualiza senha e validade de um link existente SEM mudar token nem share_url
+    img_share_id = qf_data["share"]["id"]
+    patched_share = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/storage/shares/{img_share_id}",
+        json={"title": "Print atualizado", "expires_in_hours": 24, "password": "nova-senha"},
+        headers=headers,
+    )
+    assert patched_share.status_code == 200
+    ps_data = patched_share.json()
+    assert ps_data["token"] == img_token
+    assert ps_data["share_url"] == qf_data["share"]["share_url"]
+    assert ps_data["has_password"] is True
+    assert ps_data["expires_at"] is not None
+
+    # Agora o GET /s/{img_token} exige senha, POST errado dá 401 e POST correto retorna a imagem inline
+    img_locked_get = await client.get(f"/s/{img_token}")
+    assert img_locked_get.status_code == 200
+    assert "Acesso protegido por senha" in img_locked_get.text
+
+    img_locked_bad = await client.post(f"/s/{img_token}", data={"password": "errada"})
+    assert img_locked_bad.status_code == 401
+
+    img_locked_ok = await client.post(f"/s/{img_token}", data={"password": "nova-senha"})
+    assert img_locked_ok.status_code == 200
+    assert img_locked_ok.headers["content-type"] == "image/png"
+    assert img_locked_ok.content == png_bytes
+
+
+
 
 
 

@@ -67,6 +67,16 @@ export default defineConfig(({ mode }) => {
           xfwd: true,
           ws: true,
         },
+        "^/health$": {
+          target: targetApi,
+          changeOrigin: true,
+          xfwd: true,
+        },
+        "^/s/[^/?#]+": {
+          target: targetApi,
+          changeOrigin: true,
+          xfwd: true,
+        },
       },
     },
   };

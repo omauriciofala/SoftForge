@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   IconFileCode,
   IconFileDescription,
@@ -15,6 +22,14 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { applySeamlessAutoGrow } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import {
+  ChatMentionAutocompletePopover,
+  ChatReplyComposerBanner,
+  detectActiveMentionQuery,
+  filterMentionParticipants,
+  type GroupMentionParticipant,
+  type QuotedReplyDraft,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
 
@@ -186,9 +201,13 @@ function renderDocTypeIcon(ext: string, sizeClass = "h-8 w-8") {
 }
 
 export interface ChatAttachmentPreviewStageProps {
+  workspaceId?: string;
   items: QueuedChatAttachment[];
   activeIndex: number;
   sending: boolean;
+  mentionParticipants?: GroupMentionParticipant[];
+  replyTarget?: QuotedReplyDraft | null;
+  onCancelReply?: () => void;
   onSelectIndex: (index: number) => void;
   onUpdateCaption: (id: string, caption: string) => void;
   onRemoveItem: (id: string) => void;
@@ -208,9 +227,13 @@ export interface ChatAttachmentPreviewStageProps {
 export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProps> =
   React.memo(
     ({
+      workspaceId,
       items,
       activeIndex,
       sending,
+      mentionParticipants,
+      replyTarget,
+      onCancelReply,
       onSelectIndex,
       onUpdateCaption,
       onRemoveItem,
@@ -224,6 +247,9 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
       const activeItem = items[safeIndex] || null;
       const captionRef = useRef<HTMLTextAreaElement | null>(null);
       const [imgDims, setImgDims] = useState<Record<string, string>>({});
+      const [caretPos, setCaretPos] = useState<number>(0);
+      const [mentionIdx, setMentionIdx] = useState<number>(0);
+      const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
 
       useLayoutEffect(() => {
         applySeamlessAutoGrow(captionRef.current);
@@ -231,7 +257,51 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
 
       useEffect(() => {
         captionRef.current?.focus();
+        setCaretPos((activeItem?.caption || "").length);
+        setMentionIdx(0);
+        setDismissedMentionStart(null);
       }, [activeItem?.id]);
+
+      const activeCaptionText = activeItem?.caption || "";
+      const activeMention = useMemo(() => {
+        if (!mentionParticipants?.length || !activeItem) return null;
+        return detectActiveMentionQuery(activeCaptionText, caretPos);
+      }, [mentionParticipants, activeItem, activeCaptionText, caretPos]);
+
+      const filteredMentions = useMemo(() => {
+        if (!activeMention || !mentionParticipants?.length) return [];
+        if (dismissedMentionStart === activeMention.start) return [];
+        return filterMentionParticipants(mentionParticipants, activeMention.query);
+      }, [activeMention, mentionParticipants, dismissedMentionStart]);
+
+      const showMentionPopover = filteredMentions.length > 0;
+
+      useEffect(() => {
+        setMentionIdx(0);
+      }, [activeMention?.start, activeMention?.query, filteredMentions.length]);
+
+      const handleSelectCaptionMention = useCallback(
+        (participant: GroupMentionParticipant) => {
+          if (!activeItem || !activeMention) return;
+          const inserted = `@${participant.display_name} `;
+          const curr = activeItem.caption || "";
+          const nextCaption =
+            curr.slice(0, activeMention.start) + inserted + curr.slice(activeMention.end);
+          const nextCaret = activeMention.start + inserted.length;
+          onUpdateCaption(activeItem.id, nextCaption);
+          setCaretPos(nextCaret);
+          setMentionIdx(0);
+          setDismissedMentionStart(null);
+          requestAnimationFrame(() => {
+            const el = captionRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(nextCaret, nextCaret);
+            }
+          });
+        },
+        [activeItem, activeMention, onUpdateCaption]
+      );
 
       useEffect(() => {
         const onResize = () => applySeamlessAutoGrow(captionRef.current);
@@ -252,6 +322,36 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
       }, [onCancelAll, sending]);
 
       const handleCaptionKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (showMentionPopover) {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setMentionIdx((prev) => (prev + 1) % filteredMentions.length);
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setMentionIdx(
+              (prev) => (prev - 1 + filteredMentions.length) % filteredMentions.length
+            );
+            return;
+          }
+          if (
+            (e.key === "Enter" || e.key === "Tab") &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing
+          ) {
+            e.preventDefault();
+            const chosen = filteredMentions[Math.min(mentionIdx, filteredMentions.length - 1)];
+            if (chosen) handleSelectCaptionMention(chosen);
+            return;
+          }
+          if (e.key === "Escape" && activeMention) {
+            e.preventDefault();
+            e.nativeEvent.stopImmediatePropagation();
+            setDismissedMentionStart(activeMention.start);
+            return;
+          }
+        }
         if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault();
           if (!sending) {
@@ -407,14 +507,45 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
           </div>
 
           {/* Barra de Legenda Individual (Auto-expansível SEM barra/setinhas de rolagem) */}
-          <div className="px-4 pt-2.5 pb-2 border-t border-border/60 bg-card/80 shrink-0">
+          <div className="px-4 pt-2.5 pb-2 border-t border-border/60 bg-card/80 shrink-0 space-y-2">
+            {replyTarget && onCancelReply ? (
+              <div className="max-w-3xl mx-auto">
+                <ChatReplyComposerBanner reply={replyTarget} onCancel={onCancelReply} />
+              </div>
+            ) : null}
             <div className="max-w-3xl mx-auto flex items-end gap-2">
               <div className="relative flex-1 min-w-0 flex items-center">
+                {showMentionPopover && (
+                  <ChatMentionAutocompletePopover
+                    workspaceId={workspaceId}
+                    participants={filteredMentions}
+                    activeIndex={Math.min(mentionIdx, filteredMentions.length - 1)}
+                    onSelect={handleSelectCaptionMention}
+                    onHoverIndex={setMentionIdx}
+                  />
+                )}
                 <textarea
                   ref={captionRef}
                   rows={1}
                   value={activeItem.caption}
-                  onChange={(e) => onUpdateCaption(activeItem.id, e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const nextCaret = e.target.selectionStart ?? nextVal.length;
+                    setDismissedMentionStart(null);
+                    setCaretPos(nextCaret);
+                    onUpdateCaption(activeItem.id, nextVal);
+                  }}
+                  onClick={(e) => {
+                    const el = e.currentTarget;
+                    setCaretPos(el.selectionStart ?? el.value.length);
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
+                      return;
+                    }
+                    const el = e.currentTarget;
+                    setCaretPos(el.selectionStart ?? el.value.length);
+                  }}
                   onKeyDown={handleCaptionKeyDown}
                   onPaste={handleCaptionPaste}
                   disabled={sending}
@@ -427,6 +558,8 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
                     type="button"
                     onClick={() => {
                       onUpdateCaption(activeItem.id, "");
+                      setCaretPos(0);
+                      setDismissedMentionStart(null);
                       captionRef.current?.focus();
                     }}
                     title="Limpar legenda"

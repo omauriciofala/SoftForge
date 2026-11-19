@@ -691,7 +691,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "ConversaAgentView",
     category: "addon",
     order: 70,
-    showInSidebar: true,
+    showInSidebar: false,
   },
   conversa_results: {
     id: "conversa_results",
@@ -715,7 +715,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "WhatsAppView",
     category: "addon",
     order: 90,
-    showInSidebar: true,
+    showInSidebar: false,
   },
 
   // =========================================================================

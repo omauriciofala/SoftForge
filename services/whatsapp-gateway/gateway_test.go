@@ -99,7 +99,7 @@ func TestBuildContextInfoAndMentionNormalization(t *testing.T) {
 		"MSG_ORIG_99",
 		"",
 		"Texto anterior",
-		[]string{"wpp:5511911112222", "5511911112222@s.whatsapp.net", "12345@lid"},
+		[]string{"wpp:5511911112222", "5511911112222@s.whatsapp.net", "113624114811014:2@lid"},
 		false,
 	)
 	if ci == nil {
@@ -113,6 +113,9 @@ func TestBuildContextInfoAndMentionNormalization(t *testing.T) {
 	}
 	if len(ci.GetMentionedJID()) != 2 {
 		t.Fatalf("deduplicação de menções falhou: %v", ci.GetMentionedJID())
+	}
+	if got := normalizeMentionJIDString("113624114811014:2@lid"); got != "113624114811014@lid" {
+		t.Fatalf("normalização @lid com device falhou: %q", got)
 	}
 }
 
@@ -459,5 +462,65 @@ func TestHandleGetAvatarFullAndFallback(t *testing.T) {
 	}
 	if capImg := extractMediaCaption(unwrappedImg); capImg != "Fotos da obra" {
 		t.Fatalf("esperado caption 'Fotos da obra' na imagem do álbum, obteve %q", capImg)
+	}
+}
+
+func TestSelfQuoteParticipantAndGroupRenameValidation(t *testing.T) {
+	gw := newTestGateway(t)
+	groupJID := types.NewJID("120363049581111", types.GroupServer)
+
+	ciSelf := gw.buildContextInfo(
+		context.Background(),
+		nil,
+		groupJID,
+		"3EB0SELFQUOTE",
+		"self",
+		"Minha mensagem anterior",
+		nil,
+		false,
+	)
+	if ciSelf == nil || ciSelf.GetStanzaID() != "3EB0SELFQUOTE" {
+		t.Fatalf("esperado ContextInfo válido para citação própria")
+	}
+	if ciSelf.GetParticipant() != "" {
+		t.Fatalf("não deve emitir participante sintético quando cliente não tem Store.ID, obteve %q", ciSelf.GetParticipant())
+	}
+
+	ciSoftforge := gw.buildContextInfo(
+		context.Background(),
+		nil,
+		groupJID,
+		"3EB0SFQUOTE",
+		"operator@softforge",
+		"Outra mensagem",
+		nil,
+		false,
+	)
+	if ciSoftforge == nil || ciSoftforge.GetParticipant() != "" {
+		t.Fatalf("não deve emitir operator@softforge no ContextInfo, obteve %v", ciSoftforge)
+	}
+
+	mux := gw.buildMux()
+
+	reqBadJID := httptest.NewRequest(
+		http.MethodPatch,
+		"/api/sessions/inst-abc/groups/5511999998888@s.whatsapp.net",
+		strings.NewReader(`{"subject":"Novo Nome"}`),
+	)
+	recBadJID := httptest.NewRecorder()
+	mux.ServeHTTP(recBadJID, reqBadJID)
+	if recBadJID.Code != http.StatusBadRequest {
+		t.Fatalf("esperado 400 para JID não-grupo, obteve %d", recBadJID.Code)
+	}
+
+	reqEmptySubject := httptest.NewRequest(
+		http.MethodPatch,
+		"/api/sessions/inst-abc/groups/120363049581111@g.us",
+		strings.NewReader(`{"subject":"   "}`),
+	)
+	recEmptySubject := httptest.NewRecorder()
+	mux.ServeHTTP(recEmptySubject, reqEmptySubject)
+	if recEmptySubject.Code != http.StatusBadRequest {
+		t.Fatalf("esperado 400 para nome vazio do grupo, obteve %d", recEmptySubject.Code)
 	}
 }

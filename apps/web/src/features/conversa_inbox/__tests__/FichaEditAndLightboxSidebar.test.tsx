@@ -129,7 +129,17 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
       await screen.findByRole("button", { name: /Abrir Ficha de 5599912345678/i })
     );
 
-    const editContactBtn = await screen.findByTestId("inbox-ficha-edit-contact-btn");
+    const headerGalleryBtn = screen.getByTestId("inbox-header-gallery-btn");
+    expect(headerGalleryBtn.textContent).toBe("");
+
+    const toolbar = screen.getByRole("toolbar", { name: "Ações rápidas do contato" });
+    const editContactBtn = within(toolbar).getByTestId("inbox-ficha-edit-contact-btn");
+    const historyBtn = within(toolbar).getByTestId("inbox-ficha-history-btn");
+    const fichaGalleryBtn = within(toolbar).getByTestId("inbox-ficha-gallery-btn");
+    expect(screen.queryByRole("button", { name: "Histórico de Conversas do Contato" })).toBe(
+      historyBtn
+    );
+
     await user.click(editContactBtn);
 
     const modal = await screen.findByRole("dialog");
@@ -159,6 +169,14 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
     expect(headerPerson.textContent).toBe("CONSTRUTORA PARAU LTDA");
     const fichaPerson = await screen.findByTestId("inbox-ficha-person-name");
     expect(fichaPerson.textContent).toBe("CONSTRUTORA PARAU LTDA");
+
+    await user.click(historyBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/crm/contatos/ct-edit-1/historico");
+
+    await user.click(fichaGalleryBtn);
+    expect(
+      await screen.findByRole("heading", { name: "Galeria da conversa" })
+    ).toBeTruthy();
   });
 
   it("abre a sidebar direita no Lightbox ao clicar em uma imagem, herda a legenda da mensagem e salva edição + atributos via PATCH", async () => {

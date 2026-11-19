@@ -6,7 +6,9 @@ import {
   IconChevronRight,
   IconLayoutKanban,
   IconListDetails,
+  IconPlugConnected,
   IconPlus,
+  IconRobot,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
@@ -14,9 +16,29 @@ import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import {
   slugifyIdentifier,
+  type AuxiliaryPageRouteLink,
   type SliceSettingsContribution,
   type SliceSettingsRenderContext,
 } from "@/features/settings-registry";
+
+const CONVERSA_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
+  {
+    id: "whatsapp",
+    title: "Canais & Conexões",
+    description:
+      "Instâncias de WhatsApp, Instagram, Messenger, Google Meu Negócio e modelos HSM",
+    href: "/crm/wpp",
+    icon: IconPlugConnected,
+  },
+  {
+    id: "conversa_agent",
+    title: "Agente de IA & Lab",
+    description:
+      "Perfil, prompts de qualificação, cérebros externos (Webhook) e laboratório",
+    href: "/crm/agente",
+    icon: IconRobot,
+  },
+];
 
 export interface PipelineStageConfigItem {
   id: string;
@@ -437,6 +459,26 @@ const LeadSourcesModal: React.FC<{ ctx: SliceSettingsRenderContext }> = ({ ctx }
 
 export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
+    matchSlice: (sliceId) =>
+      sliceId.startsWith("conversa_") || sliceId === "whatsapp",
+    auxiliaryRoutes: CONVERSA_AUXILIARY_ROUTES,
+  },
+  {
+    sliceIds: ["whatsapp", "conversa_agent"],
+    relatedLinks: [
+      {
+        title: "Caixa de Entrada (Atendimento 1:1)",
+        description: "Voltar para as conversas ativas do Omnichannel.",
+        href: "/crm/inbox",
+      },
+      {
+        title: "Grupos de WhatsApp",
+        description: "Abrir atendimento e monitoramento de grupos (@g.us).",
+        href: "/crm/grupos",
+      },
+    ],
+  },
+  {
     sliceIds: ["conversa_pipeline"],
     auxiliaryLists: [
       {
@@ -563,11 +605,6 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
     ],
     relatedLinks: [
       {
-        title: "Canais & Motor WhatsApp API",
-        description: "Gerenciar instâncias OmniChannel, 3 objetivos, API Hub e templates HSM.",
-        href: "/crm/wpp/whatsapp",
-      },
-      {
         title: "Acervo de Mídias (Arquivos)",
         description: "Repositório único deduplicado (ARQ-XXXX) e anexos de módulos.",
         href: "/arq/modulos",
@@ -587,11 +624,6 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
     sliceIds: ["conversa_groups"],
     relatedLinks: [
-      {
-        title: "Canais & Instâncias de WhatsApp",
-        description: "Sincronizar grupos (@g.us), objetivos do motor e verificar QR Code.",
-        href: "/crm/wpp/whatsapp",
-      },
       {
         title: "Caixa de Entrada 1:1",
         description: "Ir para o atendimento individual omnichannel.",
@@ -625,11 +657,6 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
         title: "Pipeline de Vendas (Kanban)",
         description: "Acompanhar oportunidades agendadas no funil comercial.",
         href: "/crm/funil",
-      },
-      {
-        title: "Agente de IA & Qualificação",
-        description: "Configurar instruções de agendamento automático.",
-        href: "/crm/agente",
       },
     ],
   },

@@ -42,7 +42,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   icon: IconRobot,
   category: "addon",
   order: 70,
-  showInSidebar: true,
+  showInSidebar: false,
   subNavSearchPlaceholder: "Filtrar seção do agente...",
   subNav: AGENT_SUB_NAV,
 };

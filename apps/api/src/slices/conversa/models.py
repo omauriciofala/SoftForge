@@ -239,6 +239,9 @@ class ConversaThreadMessage(Base):
     template_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     media_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     media_mime_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    quoted_message_id: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    quoted_sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    quoted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     external_id: Mapped[str | None] = mapped_column(String(140), index=True, nullable=True)
     status: Mapped[str] = mapped_column(
         String(30),
@@ -310,6 +313,10 @@ class ConversaWhatsAppGroupMessage(Base):
     message_type: Mapped[str] = mapped_column(String(30), default="text", nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     media_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    quoted_message_id: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    quoted_participant: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    quoted_sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    quoted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     external_id: Mapped[str | None] = mapped_column(String(140), nullable=True)
 
     group: Mapped[ConversaWhatsAppGroup] = relationship(

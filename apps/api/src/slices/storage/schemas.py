@@ -396,6 +396,14 @@ class StorageShareLinkCreateRequest(BaseModel):
     max_downloads: int | None = Field(default=None, ge=1, le=100000)
 
 
+class StorageShareLinkUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    expires_in_hours: int | None = Field(default=None, ge=1, le=8760)
+    clear_expiration: bool = Field(default=False)
+    password: str | None = Field(default=None, max_length=128)
+    clear_password: bool = Field(default=False)
+
+
 class StorageShareLinkResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -529,5 +537,23 @@ class StorageRepoTextResponse(BaseModel):
 class StorageRepoZipRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
     archive_name: str | None = Field(default="servidor-repo.zip")
+
+
+class StorageQuickShareTextRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=500_000)
+    format: str = Field(default="md", description="'md' ou 'txt'")
+    filename: str | None = Field(default=None, max_length=255)
+    title: str | None = Field(default=None, max_length=255)
+    password: str | None = Field(default=None, max_length=128)
+    expires_in_hours: int | None = Field(default=None, ge=1, le=8760)
+    max_downloads: int | None = Field(default=None, ge=1, le=100000)
+
+
+class StorageQuickShareResponse(BaseModel):
+    file: StoredFileResponse
+    share: StorageShareLinkResponse
+    folder_id: uuid.UUID
+    folder_name: str
+
 
 

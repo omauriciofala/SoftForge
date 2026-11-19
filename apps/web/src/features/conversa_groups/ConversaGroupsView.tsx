@@ -5,6 +5,7 @@ import {
   IconChevronLeft,
   IconChevronUp,
   IconDownload,
+  IconEdit,
   IconExternalLink,
   IconFilter,
   IconFolders,
@@ -37,6 +38,7 @@ import {
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
+import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
@@ -46,6 +48,14 @@ import {
   ChatConversationComposer,
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
+import {
+  buildMessageReplyPreviewText,
+  ChatBubbleHoverMenu,
+  ChatBubbleQuotedCard,
+  type GroupMentionParticipant,
+  type QuotedReplyDraft,
+  renderTextWithGroupMentions,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
@@ -91,6 +101,10 @@ interface ConversaGroupMessageItem {
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
+  quoted_message_id?: string | null;
+  quoted_participant?: string | null;
+  quoted_sender_name?: string | null;
+  quoted_text?: string | null;
   external_id?: string | null;
   metadata_json?: Record<string, unknown> | null;
   created_at: string;
@@ -134,7 +148,7 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
+        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
     )
     .join(",");
   return `${items.length}|${first.id}|${last.id}|${tail}`;
@@ -263,12 +277,16 @@ interface GroupMessageTimelineProps {
   loadingMessages: boolean;
   totalCount: number;
   hiddenCount: number;
+  allMessages: ConversaGroupMessageItem[];
   visibleMessages: ConversaGroupMessageItem[];
+  participants: GroupMentionParticipant[];
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+  onReplyMessage: (msg: ConversaGroupMessageItem) => void;
+  onJumpToMessage: (messageId: string) => void;
 }
 
 const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
@@ -276,13 +294,28 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     loadingMessages,
     totalCount,
     hiddenCount,
+    allMessages,
     visibleMessages,
+    participants,
     highlightedMsgId,
     mediaIndexByMessageId,
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
+    onReplyMessage,
+    onJumpToMessage,
   }) => {
+    const msgIdByRef = useMemo(() => {
+      const map = new Map<string, string>();
+      for (const item of allMessages) {
+        map.set(item.id, item.id);
+        if (item.external_id) {
+          map.set(item.external_id, item.id);
+        }
+      }
+      return map;
+    }, [allMessages]);
+
     if (loadingMessages && totalCount === 0) {
       return (
         <div className="text-center text-xs text-muted-foreground py-12">
@@ -345,15 +378,34 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   ))}
                   <div
                     className={cn(
-                      "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                      "group/bubble relative max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                       isOutbound
                         ? "bg-primary text-primary-foreground rounded-tr-xs"
                         : "bg-card border border-border text-foreground rounded-tl-xs"
                     )}
                   >
-                    <div className="font-semibold text-[11px] opacity-85">
+                    <ChatBubbleHoverMenu
+                      onReply={() => onReplyMessage(primary)}
+                      isOutbound={isOutbound}
+                    />
+                    <div className="font-semibold text-[11px] opacity-85 pr-5">
                       {primary.sender_name}
                     </div>
+                    {(primary.quoted_message_id || primary.quoted_text) && (
+                      <ChatBubbleQuotedCard
+                        quotedSenderName={primary.quoted_sender_name}
+                        quotedText={primary.quoted_text}
+                        isOutbound={isOutbound}
+                        onClick={
+                          primary.quoted_message_id && msgIdByRef.get(primary.quoted_message_id)
+                            ? () =>
+                                onJumpToMessage(
+                                  msgIdByRef.get(primary.quoted_message_id!)!
+                                )
+                            : undefined
+                        }
+                      />
+                    )}
                     <ChatImageMosaic
                       items={entry.messages.map((child, childIdx) => ({
                         id: child.id,
@@ -406,7 +458,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                     )}
                     {entry.sharedCaption && (
                       <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                        {entry.sharedCaption}
+                        {renderTextWithGroupMentions(
+                          entry.sharedCaption,
+                          participants,
+                          isOutbound
+                        )}
                       </p>
                     )}
                     <div className="text-[10px] opacity-75 text-right font-mono">
@@ -456,15 +512,31 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
               >
               <div
                 className={cn(
-                  "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                  "group/bubble relative max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                   isOutbound
                     ? "bg-primary text-primary-foreground rounded-tr-xs"
                     : "bg-card border border-border text-foreground rounded-tl-xs"
                 )}
               >
-                <div className="font-semibold text-[11px] opacity-85">
+                <ChatBubbleHoverMenu
+                  onReply={() => onReplyMessage(m)}
+                  isOutbound={isOutbound}
+                />
+                <div className="font-semibold text-[11px] opacity-85 pr-5">
                   {m.sender_name}
                 </div>
+                {(m.quoted_message_id || m.quoted_text) && (
+                  <ChatBubbleQuotedCard
+                    quotedSenderName={m.quoted_sender_name}
+                    quotedText={m.quoted_text}
+                    isOutbound={isOutbound}
+                    onClick={
+                      m.quoted_message_id && msgIdByRef.get(m.quoted_message_id)
+                        ? () => onJumpToMessage(msgIdByRef.get(m.quoted_message_id!)!)
+                        : undefined
+                    }
+                  />
+                )}
                 {m.media_deleted ? (
                   <div className="rounded-lg border border-dashed border-border/60 bg-muted/30 px-2.5 py-1.5 text-[11px] italic opacity-80 my-1">
                     Arquivo removido da biblioteca de Arquivos
@@ -609,7 +681,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 )}
                 {shouldRenderBodyText && (
                   <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                    {isDoc ? docMeta?.caption : singleMediaCaption}
+                    {renderTextWithGroupMentions(
+                      (isDoc ? docMeta?.caption : singleMediaCaption) || "",
+                      participants,
+                      isOutbound
+                    )}
                   </p>
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
@@ -695,6 +771,13 @@ export const ConversaGroupsView: React.FC = () => {
   );
 
   const [messages, setMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const [participants, setParticipants] = useState<GroupMentionParticipant[]>([]);
+  const [loadingParticipants, setLoadingParticipants] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
+  const [isRenameGroupOpen, setIsRenameGroupOpen] = useState(false);
+  const [renameSubject, setRenameSubject] = useState("");
+  const [renamingGroup, setRenamingGroup] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [visibleMessageCount, setVisibleMessageCount] = useState<number>(MESSAGE_WINDOW_STEP);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -871,20 +954,57 @@ export const ConversaGroupsView: React.FC = () => {
     [activeWorkspace]
   );
 
+  const fetchGroupParticipants = useCallback(
+    async (groupId: string) => {
+      if (!activeWorkspace) return;
+      setLoadingParticipants(true);
+      try {
+        const res = await AXIOS_INSTANCE.get<GroupMentionParticipant[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${groupId}/participants`
+        );
+        if (selectedGroupIdRef.current !== groupId) return;
+        const validParticipants = Array.isArray(res.data)
+          ? res.data.filter(
+              (p): p is GroupMentionParticipant =>
+                Boolean(p) &&
+                typeof p.jid === "string" &&
+                typeof p.mention_token === "string" &&
+                typeof p.display_name === "string"
+            )
+          : [];
+        setParticipants(validParticipants);
+      } catch {
+        if (selectedGroupIdRef.current === groupId) {
+          setParticipants([]);
+        }
+      } finally {
+        if (selectedGroupIdRef.current === groupId) {
+          setLoadingParticipants(false);
+        }
+      }
+    },
+    [activeWorkspace]
+  );
+
   // Reseta a timeline APENAS quando selectedGroupId muda (nunca em polling de groups!)
   useEffect(() => {
     setIsGalleryOpen(false);
     setLightboxIndex(null);
     setHighlightedMsgId(null);
     setIsDraggingOverChat(false);
+    setReplyTarget(null);
+    setIsRenameGroupOpen(false);
+    setRenameError(null);
+    setParticipants([]);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
     setMessages([]);
     if (selectedGroupId) {
       void fetchGroupMessages(selectedGroupId, { force: true });
+      void fetchGroupParticipants(selectedGroupId);
     }
-  }, [selectedGroupId, fetchGroupMessages]);
+  }, [selectedGroupId, fetchGroupMessages, fetchGroupParticipants]);
 
   const hiddenMessagesCount = Math.max(0, messages.length - visibleMessageCount);
   const visibleMessages = useMemo(
@@ -1106,6 +1226,61 @@ export const ConversaGroupsView: React.FC = () => {
     },
     [messages]
   );
+
+  const handleSelectReplyMessage = useCallback((msg: ConversaGroupMessageItem) => {
+    const targetAuthor =
+      msg.direction === "outbound" ? msg.sender_name || "Você" : msg.sender_name;
+    setReplyTarget({
+      messageId: msg.id,
+      externalId: msg.external_id || msg.id,
+      senderName: targetAuthor,
+      quotedParticipant: msg.direction === "outbound" ? "self" : msg.sender_jid,
+      previewText: buildMessageReplyPreviewText(msg),
+      mediaType: msg.message_type,
+    });
+    composerRef.current?.focusInput();
+  }, []);
+
+  const handleOpenRenameGroup = useCallback(() => {
+    const target = groupsRef.current.find((g) => g.id === selectedGroupIdRef.current);
+    if (!target) return;
+    setRenameSubject(target.subject);
+    setRenameError(null);
+    setIsRenameGroupOpen(true);
+  }, []);
+
+  const handleSaveRenameGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetId = selectedGroupIdRef.current;
+    const clean = renameSubject.trim();
+    if (!activeWorkspace || !targetId || !clean) return;
+    setRenamingGroup(true);
+    setRenameError(null);
+    try {
+      const res = await AXIOS_INSTANCE.patch<ConversaGroupItem>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${targetId}`,
+        { subject: clean }
+      );
+      setGroups((prev) => {
+        const next = prev.map((g) => (g.id === targetId ? res.data : g));
+        groupsSigRef.current = buildGroupsSignature(next);
+        return next;
+      });
+      setIsRenameGroupOpen(false);
+    } catch (err: unknown) {
+      const respData = (
+        err as { response?: { data?: { message?: unknown; error?: { message?: unknown } } } }
+      )?.response?.data;
+      const apiMsg = respData?.message ?? respData?.error?.message;
+      setRenameError(
+        typeof apiMsg === "string" && apiMsg.trim()
+          ? apiMsg.trim()
+          : "Não foi possível renomear o grupo."
+      );
+    } finally {
+      setRenamingGroup(false);
+    }
+  };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1511,17 +1686,17 @@ export const ConversaGroupsView: React.FC = () => {
                   type="button"
                   variant="outline"
                   size="sm"
+                  data-testid="group-header-gallery-btn"
                   onClick={() => setIsGalleryOpen(true)}
-                  title="Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
-                  className="h-8 px-2.5 text-xs gap-1.5"
+                  title={
+                    gallery.totalCount > 0
+                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
+                      : "Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
+                  }
+                  aria-label="Abrir galeria do grupo"
+                  className="h-8 w-8 p-0 shrink-0"
                 >
-                  <IconPhoto size={15} className="text-primary" />
-                  <span className="hidden md:inline">Galeria</span>
-                  {gallery.totalCount > 0 && (
-                    <span className="font-mono text-[10px] font-bold text-primary">
-                      ({gallery.totalCount})
-                    </span>
-                  )}
+                  <IconPhoto size={16} className="text-primary" />
                 </Button>
 
                 <Button
@@ -1599,12 +1774,16 @@ export const ConversaGroupsView: React.FC = () => {
                   loadingMessages={loadingMessages}
                   totalCount={messages.length}
                   hiddenCount={hiddenMessagesCount}
+                  allMessages={messages}
                   visibleMessages={visibleMessages}
+                  participants={participants}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                  onReplyMessage={handleSelectReplyMessage}
+                  onJumpToMessage={handleJumpToMessage}
                 />
                 <div ref={messagesEndRef} />
               </div>
@@ -1615,6 +1794,9 @@ export const ConversaGroupsView: React.FC = () => {
                 entityKey={activeGroup.id}
                 postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
                 senderName={operatorName}
+                mentionParticipants={participants}
+                replyTarget={replyTarget}
+                onCancelReply={() => setReplyTarget(null)}
                 onMessageSent={handleAfterGroupMessageSent}
               />
             </div>
@@ -1707,6 +1889,43 @@ export const ConversaGroupsView: React.FC = () => {
               <p className="mt-0.5 text-[11px] font-mono text-muted-foreground/80 break-all">
                 {activeGroup.group_jid}
               </p>
+
+              <div
+                role="toolbar"
+                aria-label="Ações rápidas do grupo"
+                data-testid="group-ficha-toolbar"
+                className="mt-3 inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 shadow-2xs"
+              >
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="group-ficha-rename-btn"
+                  onClick={handleOpenRenameGroup}
+                  title="Renomear Grupo"
+                  aria-label="Renomear Grupo"
+                  className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                >
+                  <IconEdit size={16} />
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="group-ficha-gallery-btn"
+                  onClick={() => setIsGalleryOpen(true)}
+                  title={
+                    gallery.totalCount > 0
+                      ? `Galeria deste grupo (${gallery.totalCount})`
+                      : "Galeria deste grupo"
+                  }
+                  aria-label="Abrir galeria pela Ficha"
+                  className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                >
+                  <IconPhoto size={16} />
+                </Button>
+              </div>
             </div>
 
             {activeGroup.description && activeGroup.description.trim() && (
@@ -1762,10 +1981,134 @@ export const ConversaGroupsView: React.FC = () => {
                   aria-label="Monitorar grupo na sub-sidebar ativa"
                 />
               </div>
+
+              <div
+                data-testid="group-ficha-participants"
+                className="pt-3 border-t border-border/60 space-y-2"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                  <span>Participantes</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    ({participants.length})
+                  </span>
+                </div>
+
+                {loadingParticipants && participants.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground py-2">
+                    Carregando participantes...
+                  </p>
+                ) : participants.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground py-1">
+                    Nenhum participante sincronizado ainda.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-card max-h-72 overflow-y-auto">
+                    {participants.map((p) => (
+                      <div
+                        key={`${p.jid}-${p.mention_token}`}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <ContactAvatar
+                            workspaceId={activeWorkspace.id}
+                            name={p.display_name}
+                            seed={p.jid || p.mention_token}
+                            avatarTarget={p.phone || p.jid}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-foreground truncate">
+                              {p.display_name}
+                            </div>
+                            {p.phone ? (
+                              <div className="text-[10px] font-mono text-muted-foreground truncate">
+                                {p.phone}
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {p.is_me && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary">
+                              Você
+                            </span>
+                          )}
+                          {(p.is_super_admin || p.is_admin) && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                              {p.is_super_admin ? "Super Admin" : "Admin"}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </aside>
       )}
+
+      <Modal
+        open={isRenameGroupOpen}
+        onClose={() => setIsRenameGroupOpen(false)}
+        title="Renomear Grupo"
+        size="sm"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsRenameGroupOpen(false)}
+              disabled={renamingGroup}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="rename-conversa-group-form"
+              size="sm"
+              disabled={renamingGroup || !renameSubject.trim()}
+            >
+              {renamingGroup ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="rename-conversa-group-form"
+          onSubmit={handleSaveRenameGroup}
+          className="space-y-3"
+        >
+          {renameError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {renameError}
+            </div>
+          ) : null}
+
+          <div className="space-y-1">
+            <label
+              htmlFor="rename-group-subject-input"
+              className="text-xs font-normal text-muted-foreground"
+            >
+              Nome do grupo no WhatsApp *
+            </label>
+            <ClearableInput
+              id="rename-group-subject-input"
+              placeholder="Ex: Equipe Comercial"
+              value={renameSubject}
+              onChange={(e) => setRenameSubject(e.target.value)}
+              onClear={() => setRenameSubject("")}
+              maxLength={100}
+              required
+            />
+          </div>
+        </form>
+      </Modal>
 
       <AttachmentModal
         open={studioOpen}
@@ -1792,7 +2135,7 @@ export const ConversaGroupsView: React.FC = () => {
           onClose={() => setIsSliceDrawerOpen(false)}
           sliceId="conversa_groups"
           sliceLabel="Grupos de WhatsApp"
-          sliceSlug="app/conversa/grupos"
+          sliceSlug="crm/grupos"
         />
       )}
     </div>
