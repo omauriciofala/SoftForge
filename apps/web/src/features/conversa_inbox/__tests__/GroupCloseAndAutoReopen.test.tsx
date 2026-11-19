@@ -184,14 +184,13 @@ describe("Tarefa #150 — Encerrar conversa em /crm/grupos, 2 abas paritárias e
     expect(screen.queryByText(/Arquiv\./i)).toBeNull();
     expect(screen.queryByText(/Todos \(/i)).toBeNull();
 
-    // Grupo 1 selecionado no cabeçalho central com botão "Encerrar" e botão Galeria somente ícone
-    expect(
-      await screen.findByRole("button", {
-        name: "Abrir Ficha do grupo Grupo Obra Norte",
-      })
-    ).toBeTruthy();
-    const groupGalleryBtn = screen.getByTestId("group-header-gallery-btn");
-    expect(groupGalleryBtn.textContent).toBe("");
+    // Grupo 1 selecionado no cabeçalho central com botão "Encerrar", sem botão Galeria no cabeçalho, e com botão Galeria apenas no Drawer da Ficha
+    const openGroupFichaBtn = await screen.findByRole("button", {
+      name: "Abrir Ficha do grupo Grupo Obra Norte",
+    });
+    expect(screen.queryByTestId("group-header-gallery-btn")).toBeNull();
+    await user.click(openGroupFichaBtn);
+    expect(await screen.findByTestId("group-ficha-gallery-btn")).toBeTruthy();
     const closeBtn = await screen.findByRole("button", { name: "Encerrar" });
 
     // Clicar em Encerrar envia PATCH { is_monitored: false, mark_as_read: true } e avança para Grupo 2

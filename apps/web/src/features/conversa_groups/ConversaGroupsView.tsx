@@ -1679,23 +1679,6 @@ export const ConversaGroupsView: React.FC = () => {
 
               <div className="flex items-center gap-2 shrink-0">
                 <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="group-header-gallery-btn"
-                  onClick={() => setIsGalleryOpen(true)}
-                  title={
-                    gallery.totalCount > 0
-                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
-                      : "Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
-                  }
-                  aria-label="Abrir galeria do grupo"
-                  className="h-8 w-8 p-0 shrink-0"
-                >
-                  <IconPhoto size={16} className="text-primary" />
-                </Button>
-
-                <Button
                   variant="outline"
                   size="sm"
                   onClick={() =>

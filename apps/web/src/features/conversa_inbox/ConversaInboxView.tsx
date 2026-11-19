@@ -1783,23 +1783,6 @@ export const ConversaInboxView: React.FC = () => {
                 </div>
 
                 <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="inbox-header-gallery-btn"
-                  onClick={() => setIsGalleryOpen(true)}
-                  title={
-                    gallery.totalCount > 0
-                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
-                      : "Galeria de fotos, vídeos, áudios, documentos e links desta conversa"
-                  }
-                  aria-label="Abrir galeria da conversa"
-                  className="h-8 w-8 p-0 shrink-0"
-                >
-                  <IconPhoto size={16} className="text-primary" />
-                </Button>
-
-                <Button
                   variant="outline"
                   size="sm"
                   onClick={handleCloseThread}
