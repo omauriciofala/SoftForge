@@ -67,6 +67,11 @@ export default defineConfig(({ mode }) => {
           xfwd: true,
           ws: true,
         },
+        "/s": {
+          target: targetApi,
+          changeOrigin: true,
+          xfwd: true,
+        },
       },
     },
   };
