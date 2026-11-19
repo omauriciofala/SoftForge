@@ -25,6 +25,7 @@ from src.slices.conversa.schemas import (
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
     ConversaGroupMessageResponse,
+    ConversaGroupParticipantResponse,
     ConversaGroupResponse,
     ConversaGroupUpdate,
     ConversaInboundMessageIngest,
@@ -81,6 +82,7 @@ from src.slices.conversa.service import (
     list_contact_threads,
     list_contacts,
     list_group_messages,
+    list_group_participants,
     list_groups,
     list_lab_runs,
     list_leads,
@@ -613,6 +615,21 @@ async def update_group_endpoint(
     _ = membership
     item = await update_group(session, workspace_id, group_id, req)
     return ConversaGroupResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/participants",
+    response_model=list[ConversaGroupParticipantResponse],
+    summary="Listar participantes de um grupo de WhatsApp para menções (@) e Ficha",
+)
+async def get_group_participants_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaGroupParticipantResponse]:
+    _ = membership
+    return await list_group_participants(session, workspace_id, group_id)
 
 
 @router.get(

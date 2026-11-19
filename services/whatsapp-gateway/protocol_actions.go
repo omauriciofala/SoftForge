@@ -66,7 +66,12 @@ func normalizeMentionJIDString(raw string) string {
 		return ""
 	}
 	if strings.HasSuffix(strings.ToLower(clean), "@lid") {
-		return clean
+		userPart := strings.Split(strings.Split(clean, "@")[0], ":")[0]
+		userPart = strings.TrimSpace(userPart)
+		if userPart != "" {
+			return userPart + "@lid"
+		}
+		return ""
 	}
 	if strings.Contains(clean, "@") {
 		userPart := strings.Split(strings.Split(clean, "@")[0], ":")[0]
@@ -135,7 +140,12 @@ func (s *GatewayServer) buildContextInfo(
 	}
 	if qID != "" {
 		ci.StanzaID = proto.String(qID)
-		if qPart != "" {
+		lowerPart := strings.ToLower(qPart)
+		if lowerPart == "self" || lowerPart == "me" || strings.HasSuffix(lowerPart, "@softforge") {
+			if client != nil && client.Store != nil && client.Store.ID != nil {
+				ci.Participant = proto.String(client.Store.ID.ToNonAD().String())
+			}
+		} else if qPart != "" {
 			normPart := normalizeMentionJIDString(qPart)
 			if normPart == "" && strings.Contains(qPart, "@") {
 				normPart = qPart
@@ -249,6 +259,189 @@ func (s *GatewayServer) handleListGroups(w http.ResponseWriter, r *http.Request)
 	respondJSON(w, http.StatusOK, map[string]any{
 		"data":   groups,
 		"groups": groups,
+	})
+}
+
+// GET /api/sessions/{id}/groups/{group_jid} — Retorna metadados e participantes reais de um grupo
+func (s *GatewayServer) handleGetGroupInfo(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	rawGroupJID, _ := url.PathUnescape(r.PathValue("group_jid"))
+	cleanGroup := strings.TrimSpace(rawGroupJID)
+	if cleanGroup == "" {
+		respondError(w, http.StatusBadRequest, "group_jid é obrigatório")
+		return
+	}
+	if !strings.Contains(cleanGroup, "@") {
+		cleanGroup = cleanGroup + "@g.us"
+	}
+	groupJID, err := types.ParseJID(cleanGroup)
+	if err != nil || groupJID.Server != types.GroupServer {
+		respondError(w, http.StatusBadRequest, "JID de grupo inválido")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	sess := s.getOrRestoreSession(instanceID)
+
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+
+	gInfo, err := client.GetGroupInfo(ctx, groupJID)
+	if err != nil || gInfo == nil {
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao consultar participantes do grupo: %v", err))
+		return
+	}
+
+	ownUser := ""
+	ownLID := ""
+	ownPhone := ""
+	if client.Store != nil {
+		if client.Store.ID != nil {
+			ownUser = client.Store.ID.User
+			ownPhone = s.resolvePhoneFromJID(*client.Store.ID)
+		}
+		if client.Store.LID.User != "" {
+			ownLID = client.Store.LID.User
+		}
+	}
+
+	subject := strings.TrimSpace(gInfo.GroupName.Name)
+	if subject == "" {
+		subject = groupJID.String()
+	}
+	pCount := len(gInfo.Participants)
+	s.groupCache.Store(groupJID.String(), groupMeta{
+		Subject:          subject,
+		ParticipantCount: pCount,
+	})
+
+	participants := make([]map[string]any, 0, pCount)
+	for _, p := range gInfo.Participants {
+		pJID := p.JID.ToNonAD()
+		pStr := pJID.String()
+		if pStr == "" {
+			continue
+		}
+
+		lidStr := ""
+		if p.LID.User != "" {
+			lidStr = p.LID.ToNonAD().String()
+		} else if pJID.Server == types.HiddenUserServer {
+			lidStr = pStr
+		}
+
+		phone := s.resolvePhoneFromJID(pJID)
+		if phone == "" && p.PhoneNumber.User != "" {
+			phone = cleanPhoneNumber(p.PhoneNumber.User)
+		}
+
+		name := s.resolveContactName(sess, pJID, "")
+		if name == "" && p.PhoneNumber.User != "" {
+			name = s.resolveContactName(sess, p.PhoneNumber, "")
+		}
+		if name == "" && p.LID.User != "" {
+			name = s.resolveContactName(sess, p.LID, "")
+		}
+		if name == "" {
+			name = strings.TrimSpace(p.DisplayName)
+		}
+
+		isMe := (ownUser != "" && (pJID.User == ownUser || p.PhoneNumber.User == ownUser)) ||
+			(ownLID != "" && (pJID.User == ownLID || p.LID.User == ownLID)) ||
+			(phone != "" && ownPhone != "" && phone == ownPhone)
+
+		participants = append(participants, map[string]any{
+			"jid":            pStr,
+			"lid":            lidStr,
+			"phone":          phone,
+			"name":           name,
+			"is_admin":       p.IsAdmin,
+			"is_super_admin": p.IsSuperAdmin,
+			"is_me":          isMe,
+		})
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"jid":               groupJID.String(),
+		"subject":           subject,
+		"description":       gInfo.GroupTopic.Topic,
+		"participant_count": pCount,
+		"participants":      participants,
+	})
+}
+
+type UpdateGroupSubjectRequest struct {
+	Subject string `json:"subject"`
+}
+
+// PATCH /api/sessions/{id}/groups/{group_jid} — Altera o assunto oficial do grupo no WhatsApp via SetGroupName
+func (s *GatewayServer) handleUpdateGroupSubject(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	rawGroupJID, _ := url.PathUnescape(r.PathValue("group_jid"))
+	cleanGroup := strings.TrimSpace(rawGroupJID)
+	if cleanGroup == "" {
+		respondError(w, http.StatusBadRequest, "group_jid é obrigatório")
+		return
+	}
+	if !strings.Contains(cleanGroup, "@") {
+		cleanGroup = cleanGroup + "@g.us"
+	}
+	groupJID, err := types.ParseJID(cleanGroup)
+	if err != nil || groupJID.Server != types.GroupServer {
+		respondError(w, http.StatusBadRequest, "JID de grupo inválido")
+		return
+	}
+
+	var req UpdateGroupSubjectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "Payload JSON inválido")
+		return
+	}
+	subject := strings.TrimSpace(req.Subject)
+	subjectRunes := len([]rune(subject))
+	if subjectRunes == 0 || subjectRunes > 100 {
+		respondError(w, http.StatusBadRequest, "O nome do grupo deve ter entre 1 e 100 caracteres")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	if err := client.SetGroupName(ctx, groupJID, subject); err != nil {
+		lowerErr := strings.ToLower(err.Error())
+		if strings.Contains(lowerErr, "403") || strings.Contains(lowerErr, "forbidden") || strings.Contains(lowerErr, "not-authorized") {
+			respondError(w, http.StatusForbidden, "Sem permissão no WhatsApp para renomear este grupo (apenas administradores).")
+			return
+		}
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao renomear grupo no WhatsApp: %v", err))
+		return
+	}
+
+	pCount := 0
+	if cached, ok := s.groupCache.Load(groupJID.String()); ok {
+		if gm, okMeta := cached.(groupMeta); okMeta {
+			pCount = gm.ParticipantCount
+		}
+	}
+	s.groupCache.Store(groupJID.String(), groupMeta{
+		Subject:          subject,
+		ParticipantCount: pCount,
+	})
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"jid":     groupJID.String(),
+		"subject": subject,
 	})
 }
 

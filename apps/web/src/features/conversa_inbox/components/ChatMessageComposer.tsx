@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   IconFolders,
   IconMicrophone,
@@ -7,13 +16,27 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import {
+  ChatMentionAutocompletePopover,
+  detectActiveMentionQuery,
+  filterMentionParticipants,
+  type GroupMentionParticipant,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+
+export interface ChatMessageComposerHandle {
+  focus: () => void;
+}
 
 export interface ChatMessageComposerProps {
+  workspaceId?: string;
   /** Identificador da conversa/grupo ativo para preservar rascunho ao alternar chats */
   entityKey: string;
   sending: boolean;
   hasPendingAttachment?: boolean;
   placeholder: string;
+  mentionParticipants?: GroupMentionParticipant[];
+  hasActiveReply?: boolean;
+  onCancelReply?: () => void;
   onSend: (text: string) => Promise<boolean>;
   onOpenLocalFilePicker: () => void;
   onOpenStoragePicker: () => void;
@@ -66,82 +89,177 @@ export function applySeamlessAutoGrow(el: HTMLTextAreaElement | null): void {
  * - <textarea> auto-expansível estilo WhatsApp Web SEM barra/setinhas de scroll: Enter envia, Shift+Enter quebra linha
  * - Suporta Ctrl+V de imagens/arquivos da área de transferência
  */
-export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.memo(
-  ({
-    entityKey,
-    sending,
-    hasPendingAttachment = false,
-    placeholder,
-    onSend,
-    onOpenLocalFilePicker,
-    onOpenStoragePicker,
-    onStartVoiceRecording,
-    onPasteFiles,
-  }) => {
-    const prevKeyRef = useRef<string>(entityKey);
-    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-    const [text, setText] = useState<string>(
-      () => sessionDraftsMap.get(entityKey) || ""
-    );
-
-    // Restaura rascunho ao alternar entre conversas A <-> B ou ao fechar palco de anexo
-    useEffect(() => {
-      prevKeyRef.current = entityKey;
-      const saved = sessionDraftsMap.get(entityKey) || "";
-      setText(saved);
-    }, [entityKey]);
-
-    useLayoutEffect(() => {
-      applySeamlessAutoGrow(textareaRef.current);
-    }, [text, entityKey]);
-
-    useEffect(() => {
-      const onResize = () => applySeamlessAutoGrow(textareaRef.current);
-      window.addEventListener("resize", onResize);
-      return () => window.removeEventListener("resize", onResize);
-    }, []);
-
-    const updateText = useCallback(
-      (val: string) => {
-        setText(val);
-        if (val) {
-          sessionDraftsMap.set(entityKey, val);
-        } else {
-          sessionDraftsMap.delete(entityKey);
-        }
+export const ChatMessageComposer = React.memo(
+  forwardRef<ChatMessageComposerHandle, ChatMessageComposerProps>(
+    (
+      {
+        workspaceId,
+        entityKey,
+        sending,
+        hasPendingAttachment = false,
+        placeholder,
+        mentionParticipants,
+        hasActiveReply = false,
+        onCancelReply,
+        onSend,
+        onOpenLocalFilePicker,
+        onOpenStoragePicker,
+        onStartVoiceRecording,
+        onPasteFiles,
       },
-      [entityKey]
-    );
+      ref
+    ) => {
+      const prevKeyRef = useRef<string>(entityKey);
+      const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-    const submitCurrentDraft = async () => {
-      const trimmed = text.trim();
-      if ((!trimmed && !hasPendingAttachment) || sending) return;
-      const targetKey = entityKey;
-      const ok = await onSend(trimmed);
-      if (ok) {
-        sessionDraftsMap.delete(targetKey);
-        if (prevKeyRef.current === targetKey) {
-          setText("");
+      useImperativeHandle(ref, () => ({
+        focus: () => {
+          textareaRef.current?.focus();
+        },
+      }));
+
+      const [text, setText] = useState<string>(
+        () => sessionDraftsMap.get(entityKey) || ""
+      );
+      const [caretPos, setCaretPos] = useState<number>(0);
+      const [mentionIdx, setMentionIdx] = useState<number>(0);
+      const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
+
+      // Restaura rascunho ao alternar entre conversas A <-> B ou ao fechar palco de anexo
+      useEffect(() => {
+        prevKeyRef.current = entityKey;
+        const saved = sessionDraftsMap.get(entityKey) || "";
+        setText(saved);
+        setCaretPos(saved.length);
+        setMentionIdx(0);
+        setDismissedMentionStart(null);
+      }, [entityKey]);
+
+      useLayoutEffect(() => {
+        applySeamlessAutoGrow(textareaRef.current);
+      }, [text, entityKey]);
+
+      useEffect(() => {
+        const onResize = () => applySeamlessAutoGrow(textareaRef.current);
+        window.addEventListener("resize", onResize);
+        return () => window.removeEventListener("resize", onResize);
+      }, []);
+
+      const updateText = useCallback(
+        (val: string) => {
+          setText(val);
+          if (val) {
+            sessionDraftsMap.set(entityKey, val);
+          } else {
+            sessionDraftsMap.delete(entityKey);
+          }
+        },
+        [entityKey]
+      );
+
+      const activeMention = useMemo(() => {
+        if (!mentionParticipants?.length) return null;
+        return detectActiveMentionQuery(text, caretPos);
+      }, [mentionParticipants, text, caretPos]);
+
+      const filteredMentions = useMemo(() => {
+        if (!activeMention || !mentionParticipants?.length) return [];
+        if (dismissedMentionStart === activeMention.start) return [];
+        return filterMentionParticipants(mentionParticipants, activeMention.query);
+      }, [activeMention, mentionParticipants, dismissedMentionStart]);
+
+      const showMentionPopover = filteredMentions.length > 0;
+
+      useEffect(() => {
+        setMentionIdx(0);
+      }, [activeMention?.start, activeMention?.query, filteredMentions.length]);
+
+      const handleSelectMention = useCallback(
+        (participant: GroupMentionParticipant) => {
+          if (!activeMention) return;
+          const inserted = `@${participant.display_name} `;
+          const nextText =
+            text.slice(0, activeMention.start) + inserted + text.slice(activeMention.end);
+          const nextCaret = activeMention.start + inserted.length;
+          updateText(nextText);
+          setCaretPos(nextCaret);
+          setMentionIdx(0);
+          setDismissedMentionStart(null);
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(nextCaret, nextCaret);
+            }
+          });
+        },
+        [activeMention, text, updateText]
+      );
+
+      const submitCurrentDraft = async () => {
+        const trimmed = text.trim();
+        if ((!trimmed && !hasPendingAttachment) || sending) return;
+        const targetKey = entityKey;
+        const ok = await onSend(trimmed);
+        if (ok) {
+          sessionDraftsMap.delete(targetKey);
+          if (prevKeyRef.current === targetKey) {
+            setText("");
+            setCaretPos(0);
+            setDismissedMentionStart(null);
+          }
         }
-      }
-    };
+      };
 
-    const handleFormSubmit = (e: React.FormEvent) => {
-      e.preventDefault();
-      void submitCurrentDraft();
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (
-        e.key === "Enter" &&
-        !e.shiftKey &&
-        !e.nativeEvent.isComposing
-      ) {
+      const handleFormSubmit = (e: React.FormEvent) => {
         e.preventDefault();
         void submitCurrentDraft();
-      }
-    };
+      };
+
+      const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+        if (showMentionPopover) {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setMentionIdx((prev) => (prev + 1) % filteredMentions.length);
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setMentionIdx(
+              (prev) => (prev - 1 + filteredMentions.length) % filteredMentions.length
+            );
+            return;
+          }
+          if (
+            (e.key === "Enter" || e.key === "Tab") &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing
+          ) {
+            e.preventDefault();
+            const chosen = filteredMentions[Math.min(mentionIdx, filteredMentions.length - 1)];
+            if (chosen) handleSelectMention(chosen);
+            return;
+          }
+          if (e.key === "Escape" && activeMention) {
+            e.preventDefault();
+            setDismissedMentionStart(activeMention.start);
+            return;
+          }
+        } else if (e.key === "Escape" && hasActiveReply && onCancelReply) {
+          e.preventDefault();
+          onCancelReply();
+          return;
+        }
+
+        if (
+          e.key === "Enter" &&
+          !e.shiftKey &&
+          !e.nativeEvent.isComposing
+        ) {
+          e.preventDefault();
+          void submitCurrentDraft();
+        }
+      };
 
     const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
       if (!onPasteFiles) return;
@@ -216,11 +334,37 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
         ) : null}
 
         <div className="relative flex-1 min-w-0 flex items-center">
+          {showMentionPopover && (
+            <ChatMentionAutocompletePopover
+              workspaceId={workspaceId}
+              participants={filteredMentions}
+              activeIndex={Math.min(mentionIdx, filteredMentions.length - 1)}
+              onSelect={handleSelectMention}
+              onHoverIndex={setMentionIdx}
+            />
+          )}
           <textarea
             ref={textareaRef}
             rows={1}
             value={text}
-            onChange={(e) => updateText(e.target.value)}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              const nextCaret = e.target.selectionStart ?? nextVal.length;
+              setDismissedMentionStart(null);
+              setCaretPos(nextCaret);
+              updateText(nextVal);
+            }}
+            onClick={(e) => {
+              const el = e.currentTarget;
+              setCaretPos(el.selectionStart ?? el.value.length);
+            }}
+            onKeyUp={(e) => {
+              if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
+                return;
+              }
+              const el = e.currentTarget;
+              setCaretPos(el.selectionStart ?? el.value.length);
+            }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             disabled={sending}
@@ -233,6 +377,8 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
               type="button"
               onClick={() => {
                 updateText("");
+                setCaretPos(0);
+                setDismissedMentionStart(null);
                 textareaRef.current?.focus();
               }}
               title="Limpar campo"
@@ -255,6 +401,6 @@ export const ChatMessageComposer: React.FC<ChatMessageComposerProps> = React.mem
         </Button>
       </form>
     );
-  }
+  })
 );
 ChatMessageComposer.displayName = "ChatMessageComposer";

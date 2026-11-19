@@ -238,6 +238,9 @@ class ConversaThreadMessageCreate(BaseModel):
     )
     album_id: str | None = Field(default=None, max_length=120)
     is_voice_note: bool = False
+    quoted_message_id: str | None = Field(default=None, max_length=140)
+    quoted_sender_name: str | None = Field(default=None, max_length=160)
+    quoted_text: str | None = Field(default=None, max_length=2000)
     sender_type: MessageSenderLiteral = "operator"
     sender_name: str | None = Field(default=None, max_length=140)
 
@@ -276,6 +279,9 @@ class ConversaThreadMessageResponse(BaseModel):
     stored_file_code: str | None = None
     media_deleted: bool = False
     metadata_json: dict[str, Any] = Field(default_factory=dict)
+    quoted_message_id: str | None = None
+    quoted_sender_name: str | None = None
+    quoted_text: str | None = None
     external_id: str | None = None
     status: str
     created_at: datetime
@@ -328,6 +334,19 @@ class ConversaGroupResponse(BaseModel):
     updated_at: datetime
 
 
+class ConversaGroupParticipantResponse(BaseModel):
+    jid: str
+    mention_token: str
+    lid_token: str | None = None
+    phone: str | None = None
+    display_name: str
+    person_name: str | None = None
+    is_admin: bool = False
+    is_super_admin: bool = False
+    is_me: bool = False
+    can_mention: bool = True
+
+
 class ConversaGroupMessageCreate(BaseModel):
     sender_jid: str = Field(default="operator@softforge", max_length=140)
     sender_name: str | None = Field(default=None, max_length=160)
@@ -345,6 +364,11 @@ class ConversaGroupMessageCreate(BaseModel):
     )
     album_id: str | None = Field(default=None, max_length=120)
     is_voice_note: bool = False
+    mentioned_jids: list[str] = Field(default_factory=list)
+    quoted_message_id: str | None = Field(default=None, max_length=140)
+    quoted_participant: str | None = Field(default=None, max_length=140)
+    quoted_sender_name: str | None = Field(default=None, max_length=160)
+    quoted_text: str | None = Field(default=None, max_length=2000)
 
 
 class ConversaGroupMessageResponse(BaseModel):
@@ -368,6 +392,10 @@ class ConversaGroupMessageResponse(BaseModel):
     stored_file_code: str | None = None
     media_deleted: bool = False
     metadata_json: dict[str, Any] = Field(default_factory=dict)
+    quoted_message_id: str | None = None
+    quoted_participant: str | None = None
+    quoted_sender_name: str | None = None
+    quoted_text: str | None = None
     external_id: str | None = None
     created_at: datetime
 

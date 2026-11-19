@@ -46,6 +46,7 @@ from src.slices.conversa.schemas import (
     ConversaContactUpdate,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
+    ConversaGroupParticipantResponse,
     ConversaGroupUpdate,
     ConversaInboundMessageIngest,
     ConversaLabSimulationRequest,
@@ -1429,7 +1430,8 @@ async def list_thread_messages(
         ConversaThread.id == thread_id,
     )
     t_res = await session.execute(t_stmt)
-    if not t_res.scalar_one_or_none():
+    thread_obj = t_res.scalar_one_or_none()
+    if not thread_obj:
         raise NotFoundException(message="Conversa não encontrada.")
 
     stmt = (
@@ -1476,7 +1478,176 @@ async def list_thread_messages(
     except Exception:
         pass
 
+    thread_contact_name = (
+        thread_obj.contact.name
+        if "thread_obj" in locals() and getattr(thread_obj, "contact", None)
+        else None
+    )
+    await _enrich_messages_with_quoted_siblings(
+        session,
+        workspace_id,
+        items,
+        default_inbound_sender=thread_contact_name,
+    )
     return items
+
+
+def _is_synthetic_message_external_id(raw_id: str | None) -> bool:
+    clean = (raw_id or "").strip()
+    if not clean:
+        return True
+    if clean.startswith(("wamsg_", "wa_", "grp_", "out_", "in_", "mock_", "call:", "call_reply:")):
+        return True
+    try:
+        uuid.UUID(clean)
+        return True
+    except ValueError:
+        return False
+
+
+def _summarize_message_for_quote(msg: Any) -> str:
+    mtype = str(getattr(msg, "message_type", "text") or "text").lower()
+    body = str(getattr(msg, "body", "") or "").strip()
+    if mtype == "image":
+        return f"📷 {body}" if body and body != "[image]" else "📷 Foto"
+    if mtype == "video":
+        return f"🎥 {body}" if body and body != "[video]" else "🎥 Vídeo"
+    if mtype == "audio":
+        return "🎵 Áudio"
+    if mtype == "document":
+        return f"📄 {body}" if body and body != "[document]" else "📄 Documento"
+    return body[:500]
+
+
+async def _find_target_message_by_quote_ref(
+    session: AsyncSession,
+    model_cls: Any,
+    scope_field: Any,
+    scope_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    quote_ref: str | None,
+) -> Any | None:
+    clean_ref = (quote_ref or "").strip()
+    if not clean_ref:
+        return None
+    conditions = [model_cls.external_id == clean_ref]
+    try:
+        parsed_uuid = uuid.UUID(clean_ref)
+        conditions.append(model_cls.id == parsed_uuid)
+    except ValueError:
+        pass
+    stmt = (
+        select(model_cls)
+        .where(
+            model_cls.workspace_id == workspace_id,
+            scope_field == scope_id,
+            or_(*conditions),
+        )
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalars().first()
+
+
+async def _enrich_messages_with_quoted_siblings(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    items: Sequence[Any],
+    *,
+    default_inbound_sender: str | None = None,
+) -> None:
+    if not items:
+        return
+
+    # 1. Backfill em memória a partir de WhatsAppMessage histórico quando migrado antes da col. 0048
+    ext_missing = [
+        str(m.external_id).strip()
+        for m in items
+        if getattr(m, "external_id", None) and not getattr(m, "quoted_message_id", None)
+    ]
+    if ext_missing:
+        try:
+            from src.slices.whatsapp.models import WhatsAppMessage
+
+            wa_stmt = select(
+                WhatsAppMessage.external_id,
+                WhatsAppMessage.quoted_message_id,
+                WhatsAppMessage.quoted_text,
+            ).where(
+                WhatsAppMessage.workspace_id == workspace_id,
+                WhatsAppMessage.external_id.in_(ext_missing),
+                WhatsAppMessage.quoted_message_id.is_not(None),
+            )
+            wa_rows = (await session.execute(wa_stmt)).all()
+            wa_by_ext = {str(r[0]): (r[1], r[2]) for r in wa_rows if r[0]}
+            for m in items:
+                ext = str(getattr(m, "external_id", "") or "").strip()
+                if ext and not getattr(m, "quoted_message_id", None) and ext in wa_by_ext:
+                    qid, qtxt = wa_by_ext[ext]
+                    m.quoted_message_id = qid
+                    if qtxt and not getattr(m, "quoted_text", None):
+                        m.quoted_text = qtxt
+        except ImportError:
+            pass
+        except Exception:
+            pass
+
+    # 2. Enriquecer autor e snippet da mensagem original quando ausentes
+    by_ext: dict[str, Any] = {}
+    by_id: dict[str, Any] = {}
+    for m in items:
+        by_id[str(m.id)] = m
+        ext = str(getattr(m, "external_id", "") or "").strip()
+        if ext:
+            by_ext[ext] = m
+
+    for m in items:
+        qref = str(getattr(m, "quoted_message_id", "") or "").strip()
+        if not qref:
+            continue
+        orig = by_ext.get(qref) or by_id.get(qref)
+        if orig is not None:
+            if not getattr(m, "quoted_sender_name", None):
+                orig_sender = str(getattr(orig, "sender_name", "") or "").strip()
+                if not orig_sender:
+                    orig_sender = (
+                        "Você"
+                        if getattr(orig, "direction", "") == "outbound"
+                        else (default_inbound_sender or "Contato")
+                    )
+                m.quoted_sender_name = orig_sender
+            if not getattr(m, "quoted_text", None):
+                m.quoted_text = _summarize_message_for_quote(orig)
+
+
+async def _resolve_connected_whatsapp_instance(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    preferred_instance_name: str | None = None,
+) -> Any | None:
+    try:
+        from src.slices.whatsapp.models import WhatsAppInstance
+    except ImportError:
+        return None
+
+    inst_stmt = (
+        select(WhatsAppInstance)
+        .where(
+            WhatsAppInstance.workspace_id == workspace_id,
+            WhatsAppInstance.is_active.is_(True),
+            WhatsAppInstance.status == "connected",
+        )
+        .order_by(WhatsAppInstance.updated_at.desc())
+    )
+    instances = list((await session.execute(inst_stmt)).scalars().all())
+    if not instances:
+        return None
+
+    if preferred_instance_name:
+        pref = preferred_instance_name.strip().lower()
+        for cand in instances:
+            if cand.name.strip().lower() == pref:
+                return cand
+    return instances[0]
 
 
 async def _dispatch_via_whatsapp_gateway(
@@ -1489,34 +1660,19 @@ async def _dispatch_via_whatsapp_gateway(
     media_data: str | None = None,
     media_filename: str | None = None,
     is_voice_note: bool = False,
+    mentioned_jids: list[str] | None = None,
+    quoted_message_id: str | None = None,
+    quoted_participant: str | None = None,
+    quoted_text: str | None = None,
 ) -> tuple[str | None, str, str | None]:
     """Despacha mensagem de saída (texto ou mídia/documento/áudio PTT) pelo WhatsApp Gateway."""
-    try:
-        from src.slices.whatsapp.models import WhatsAppInstance
-    except ImportError:
-        return None, "sent", None
-
-    inst_stmt = (
-        select(WhatsAppInstance)
-        .where(
-            WhatsAppInstance.workspace_id == workspace_id,
-            WhatsAppInstance.is_active.is_(True),
-            WhatsAppInstance.status == "connected",
-        )
-        .order_by(WhatsAppInstance.updated_at.desc())
+    chosen = await _resolve_connected_whatsapp_instance(
+        session, workspace_id, preferred_instance_name=preferred_instance_name
     )
-    inst_res = await session.execute(inst_stmt)
-    instances = list(inst_res.scalars().all())
-    if not instances:
+    if not chosen:
         return None, "sent", None
 
-    chosen = instances[0]
-    if preferred_instance_name:
-        for cand in instances:
-            if cand.name.strip().lower() == preferred_instance_name.strip().lower():
-                chosen = cand
-                break
-
+    clean_mentions = [str(m).strip() for m in (mentioned_jids or []) if str(m or "").strip()]
     payload: dict[str, Any]
     if media_data and media_type in ("image", "video", "audio", "document"):
         payload = {
@@ -1532,6 +1688,15 @@ async def _dispatch_via_whatsapp_gateway(
             "to": to_target.strip(),
             "message": text_body.strip(),
         }
+    if clean_mentions:
+        payload["mentioned_jids"] = clean_mentions
+    clean_qid = (quoted_message_id or "").strip()
+    if clean_qid and not _is_synthetic_message_external_id(clean_qid):
+        payload["quoted_message_id"] = clean_qid
+        if quoted_participant and quoted_participant.strip():
+            payload["quoted_participant"] = quoted_participant.strip()
+        if quoted_text is not None:
+            payload["quoted_text"] = quoted_text.strip()[:500]
 
     try:
         async with httpx.AsyncClient(timeout=30.0 if media_data else 10.0) as client:
@@ -1722,6 +1887,45 @@ async def send_thread_message(
         except Exception as exc:
             logger.warning(f"[Conversa->Storage] Falha não-bloqueante ao unificar mídia na thread: {exc}")
 
+    quote_ref = (req.quoted_message_id or "").strip() or None
+    orig_quoted = (
+        await _find_target_message_by_quote_ref(
+            session,
+            ConversaThreadMessage,
+            ConversaThreadMessage.thread_id,
+            thread.id,
+            workspace_id,
+            quote_ref,
+        )
+        if quote_ref
+        else None
+    )
+    stored_quoted_id = (
+        (orig_quoted.external_id or str(orig_quoted.id))
+        if orig_quoted is not None
+        else quote_ref
+    )
+    resolved_quoted_sender = (req.quoted_sender_name or "").strip() or (
+        (
+            orig_quoted.sender_name
+            or ("Você" if orig_quoted.direction == "outbound" else (contact.name if contact else "Contato"))
+        )
+        if orig_quoted is not None
+        else None
+    )
+    resolved_quoted_text = (req.quoted_text or "").strip() or (
+        _summarize_message_for_quote(orig_quoted) if orig_quoted is not None else None
+    )
+    gw_quote_candidate = orig_quoted.external_id if orig_quoted is not None else quote_ref
+    gw_quoted_id = (
+        gw_quote_candidate
+        if gw_quote_candidate and not _is_synthetic_message_external_id(gw_quote_candidate)
+        else None
+    )
+    gw_quoted_participant = (
+        "self" if (gw_quoted_id and orig_quoted is not None and orig_quoted.direction == "outbound") else None
+    )
+
     if thread.channel == "whatsapp" and not thread.is_test:
         target_phone = (contact.phone or contact.wa_identity) if contact else None
         if target_phone:
@@ -1734,6 +1938,9 @@ async def send_thread_message(
                 media_data=effective_b64,
                 media_filename=clean_filename or None,
                 is_voice_note=req.is_voice_note,
+                quoted_message_id=gw_quoted_id,
+                quoted_participant=gw_quoted_participant,
+                quoted_text=resolved_quoted_text,
             )
             if gw_msg_id:
                 ext_id = str(gw_msg_id)
@@ -1761,6 +1968,9 @@ async def send_thread_message(
         template_name=req.template_name,
         media_url=resolved_media_url,
         media_mime_type=inferred_mime,
+        quoted_message_id=stored_quoted_id[:140] if stored_quoted_id else None,
+        quoted_sender_name=resolved_quoted_sender[:160] if resolved_quoted_sender else None,
+        quoted_text=resolved_quoted_text[:2000] if resolved_quoted_text else None,
         external_id=ext_id,
         status=msg_status,
     )
@@ -2014,7 +2224,45 @@ async def update_group(
         raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
 
     if req.subject is not None:
-        item.subject = req.subject.strip()
+        clean_subject = req.subject.strip()
+        if clean_subject and clean_subject != item.subject:
+            if not item.group_jid.startswith(("mock_", "test_")):
+                chosen = await _resolve_connected_whatsapp_instance(
+                    session,
+                    workspace_id,
+                    preferred_instance_name=item.instance_name,
+                )
+                if chosen is not None:
+                    encoded_gjid = urllib.parse.quote(item.group_jid.strip(), safe="")
+                    try:
+                        async with httpx.AsyncClient(timeout=10.0) as gw_client:
+                            gw_resp = await gw_client.patch(
+                                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/groups/{encoded_gjid}",
+                                json={"subject": clean_subject},
+                            )
+                    except Exception as exc:
+                        logger.warning(f"[Conversa->WhatsApp] Erro ao renomear grupo {item.group_jid}: {exc}")
+                        raise AppException(
+                            message="Não foi possível renomear o grupo no WhatsApp no momento.",
+                            status_code=502,
+                            code="GROUP_RENAME_GATEWAY_ERROR",
+                        ) from exc
+                    if gw_resp.status_code == 403:
+                        raise AppException(
+                            message="Você precisa ser administrador deste grupo no WhatsApp para alterar o nome.",
+                            status_code=403,
+                            code="GROUP_RENAME_FORBIDDEN",
+                        )
+                    if gw_resp.status_code not in (200, 201):
+                        logger.warning(
+                            f"[Conversa->WhatsApp] HTTP {gw_resp.status_code} ao renomear grupo {item.group_jid}: {gw_resp.text}"
+                        )
+                        raise AppException(
+                            message="Não foi possível renomear o grupo no WhatsApp no momento.",
+                            status_code=502,
+                            code="GROUP_RENAME_GATEWAY_ERROR",
+                        )
+            item.subject = clean_subject
     if req.description is not None:
         item.description = req.description
     if req.participant_count is not None:
@@ -2039,6 +2287,263 @@ async def update_group(
     await session.commit()
     await session.refresh(item)
     return item
+
+
+def _extract_jid_user_token(raw_jid: str | None) -> str:
+    clean = (raw_jid or "").strip()
+    if not clean:
+        return ""
+    return clean.split("@", 1)[0].split(":", 1)[0].strip()
+
+
+def _is_generic_group_sender_name(raw_name: str | None, fallback_digits: str = "") -> bool:
+    clean = (raw_name or "").strip()
+    if not clean:
+        return True
+    if clean.lower() in ("participante", "operador", "você", "voce", "system"):
+        return True
+    digits = re.sub(r"\D+", "", clean)
+    return bool(digits and (digits == clean or digits == fallback_digits))
+
+
+async def list_group_participants(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+) -> list[ConversaGroupParticipantResponse]:
+    """Lista participantes do grupo (via Gateway ao vivo + enriquecimento Pessoa/Contato + fallback histórico)."""
+    g_stmt = select(ConversaWhatsAppGroup).where(
+        ConversaWhatsAppGroup.workspace_id == workspace_id,
+        ConversaWhatsAppGroup.id == group_id,
+    )
+    group = (await session.execute(g_stmt)).scalar_one_or_none()
+    if not group:
+        raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    contacts_res = await session.execute(
+        select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+    )
+    contacts = list(contacts_res.scalars().all())
+    await _attach_person_metadata_to_contacts(session, workspace_id, contacts)
+
+    contact_by_identity: dict[str, ConversaContact] = {}
+    contact_by_user: dict[str, ConversaContact] = {}
+    contact_by_phone: dict[str, ConversaContact] = {}
+    for c in contacts:
+        ident = (c.wa_identity or "").strip().lower()
+        if ident:
+            contact_by_identity[ident] = c
+            ident_user = _extract_jid_user_token(ident).lower()
+            if ident_user:
+                contact_by_user[ident_user] = c
+        uid = (c.wa_user_id or "").strip().lower()
+        if uid:
+            contact_by_identity[uid] = c
+            uid_user = _extract_jid_user_token(uid).lower()
+            if uid_user:
+                contact_by_user[uid_user] = c
+        c_phone = re.sub(r"\D+", "", str(c.phone or ""))
+        if len(c_phone) >= 8:
+            contact_by_phone[c_phone] = c
+            contact_by_phone[c_phone[-10:]] = c
+            contact_by_phone[c_phone[-8:]] = c
+
+    def _match_contact(jid: str, lid: str, phone: str | None) -> ConversaContact | None:
+        for cand_jid in (jid, lid):
+            low = cand_jid.strip().lower()
+            if not low:
+                continue
+            if low in contact_by_identity:
+                return contact_by_identity[low]
+            user_tok = _extract_jid_user_token(low)
+            if user_tok and user_tok in contact_by_user:
+                return contact_by_user[user_tok]
+        p_digits = re.sub(r"\D+", "", str(phone or ""))
+        if len(p_digits) >= 8:
+            return (
+                contact_by_phone.get(p_digits)
+                or contact_by_phone.get(p_digits[-10:])
+                or contact_by_phone.get(p_digits[-8:])
+            )
+        return None
+
+    hist_rows = (
+        await session.execute(
+            select(
+                ConversaWhatsAppGroupMessage.sender_jid,
+                ConversaWhatsAppGroupMessage.sender_phone,
+                ConversaWhatsAppGroupMessage.sender_name,
+            )
+            .where(
+                ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                ConversaWhatsAppGroupMessage.group_id == group.id,
+                ConversaWhatsAppGroupMessage.direction == "inbound",
+            )
+            .order_by(ConversaWhatsAppGroupMessage.created_at.desc())
+        )
+    ).all()
+
+    hist_by_token: dict[str, tuple[str, str | None, str | None]] = {}
+    for row_jid, row_phone, row_name in hist_rows:
+        s_jid = str(row_jid or "").strip()
+        s_phone = re.sub(r"\D+", "", str(row_phone or "")) or None
+        s_tok = _extract_jid_user_token(s_jid) or (s_phone or "")
+        if not s_tok or s_tok in ("operator", "unknown", "system"):
+            continue
+        clean_rname = str(row_name or "").strip() or None
+        if clean_rname and _is_generic_group_sender_name(clean_rname, s_tok):
+            clean_rname = None
+        if s_tok not in hist_by_token:
+            hist_by_token[s_tok] = (s_jid or f"{s_tok}@s.whatsapp.net", s_phone, clean_rname)
+        elif hist_by_token[s_tok][2] is None and clean_rname:
+            prev_jid, prev_phone, _ = hist_by_token[s_tok]
+            hist_by_token[s_tok] = (prev_jid, prev_phone or s_phone, clean_rname)
+        if s_phone and s_phone not in hist_by_token:
+            hist_by_token[s_phone] = hist_by_token[s_tok]
+
+    live_participants: list[dict[str, Any]] | None = None
+    try:
+        chosen = await _resolve_connected_whatsapp_instance(
+            session,
+            workspace_id,
+            preferred_instance_name=group.instance_name,
+        )
+        if chosen is not None:
+            encoded_gjid = urllib.parse.quote(group.group_jid.strip(), safe="")
+            async with httpx.AsyncClient(timeout=5.0) as gw_client:
+                gw_resp = await gw_client.get(
+                    f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/groups/{encoded_gjid}"
+                )
+                if gw_resp.status_code == 200:
+                    gw_payload = gw_resp.json()
+                    raw_parts = gw_payload.get("participants")
+                    if isinstance(raw_parts, list):
+                        live_participants = raw_parts
+    except Exception as exc:
+        logger.debug(f"[Conversa->WhatsApp] Fallback ao listar participantes do grupo {group.group_jid}: {exc}")
+
+    results: list[ConversaGroupParticipantResponse] = []
+    seen_tokens: set[str] = set()
+
+    if live_participants is not None:
+        if len(live_participants) > 0 and group.participant_count != len(live_participants):
+            group.participant_count = len(live_participants)
+            session.add(group)
+            await session.commit()
+
+        for gp in live_participants:
+            jid = str(gp.get("jid") or "").strip()
+            lid = str(gp.get("lid") or "").strip()
+            raw_phone = re.sub(r"\D+", "", str(gp.get("phone") or "")) or None
+            gw_name = str(gp.get("name") or "").strip()
+            is_me = bool(gp.get("is_me", False))
+
+            mention_token = _extract_jid_user_token(jid) or (raw_phone or "")
+            if not jid and not mention_token:
+                continue
+            lid_token = _extract_jid_user_token(lid) or (
+                mention_token if jid.lower().endswith("@lid") else None
+            )
+
+            matched_contact = _match_contact(jid, lid, raw_phone)
+            person_name = (
+                str(matched_contact.person_name).strip()
+                if matched_contact and getattr(matched_contact, "person_name", None)
+                else None
+            )
+            contact_name = (
+                matched_contact.name.strip()
+                if matched_contact
+                and matched_contact.name
+                and not _is_generic_group_sender_name(matched_contact.name, mention_token)
+                else None
+            )
+            if not raw_phone and matched_contact and matched_contact.phone:
+                raw_phone = re.sub(r"\D+", "", matched_contact.phone) or None
+
+            hist_entry = (
+                hist_by_token.get(mention_token)
+                or (hist_by_token.get(lid_token) if lid_token else None)
+                or (hist_by_token.get(raw_phone) if raw_phone else None)
+            )
+            hist_name = hist_entry[2] if hist_entry else None
+            if gw_name and _is_generic_group_sender_name(gw_name, mention_token):
+                gw_name = ""
+
+            display_name = person_name or contact_name or gw_name or hist_name or raw_phone or mention_token
+            results.append(
+                ConversaGroupParticipantResponse(
+                    jid=jid or f"{mention_token}@s.whatsapp.net",
+                    mention_token=mention_token,
+                    lid_token=lid_token,
+                    phone=raw_phone,
+                    display_name=display_name,
+                    person_name=person_name,
+                    is_admin=bool(gp.get("is_admin", False)),
+                    is_super_admin=bool(gp.get("is_super_admin", False)),
+                    is_me=is_me,
+                    can_mention=not is_me,
+                )
+            )
+            if mention_token:
+                seen_tokens.add(mention_token)
+            if lid_token:
+                seen_tokens.add(lid_token)
+            if raw_phone:
+                seen_tokens.add(raw_phone)
+
+    # Adiciona remetentes históricos ausentes na lista ao vivo (permite traduzir @<lid> antigo na timeline;
+    # se o gateway não retornou participantes ao vivo, ficam liberados como fallback para menção)
+    gateway_returned_live = live_participants is not None and len(live_participants) > 0
+    for s_tok, (s_jid, s_phone, hist_name) in hist_by_token.items():
+        if s_tok in seen_tokens or (s_phone and s_phone in seen_tokens):
+            continue
+        lid_tok = s_tok if s_jid.lower().endswith("@lid") else None
+        matched_contact = _match_contact(s_jid, s_jid if lid_tok else "", s_phone)
+        person_name = (
+            str(matched_contact.person_name).strip()
+            if matched_contact and getattr(matched_contact, "person_name", None)
+            else None
+        )
+        contact_name = (
+            matched_contact.name.strip()
+            if matched_contact
+            and matched_contact.name
+            and not _is_generic_group_sender_name(matched_contact.name, s_tok)
+            else None
+        )
+        eff_phone = s_phone or (
+            re.sub(r"\D+", "", matched_contact.phone)
+            if matched_contact and matched_contact.phone
+            else None
+        )
+        display_name = person_name or contact_name or hist_name or eff_phone or s_tok
+        results.append(
+            ConversaGroupParticipantResponse(
+                jid=s_jid,
+                mention_token=s_tok,
+                lid_token=lid_tok,
+                phone=eff_phone,
+                display_name=display_name,
+                person_name=person_name,
+                is_admin=False,
+                is_super_admin=False,
+                is_me=False,
+                can_mention=not gateway_returned_live,
+            )
+        )
+        seen_tokens.add(s_tok)
+        if eff_phone:
+            seen_tokens.add(eff_phone)
+
+    results.sort(
+        key=lambda p: (
+            0 if p.can_mention else 1 if p.is_me else 2,
+            0 if (p.is_super_admin or p.is_admin) else 1,
+            p.display_name.lower(),
+        )
+    )
+    return results
 
 
 async def list_group_messages(
@@ -2092,6 +2597,7 @@ async def list_group_messages(
     except Exception:
         pass
 
+    await _enrich_messages_with_quoted_siblings(session, workspace_id, items)
     return items
 
 
@@ -2176,6 +2682,43 @@ async def create_group_message(
         except Exception as exc:
             logger.warning(f"[Conversa->Storage] Falha não-bloqueante ao unificar mídia no grupo: {exc}")
 
+    quote_ref = (req.quoted_message_id or "").strip() or None
+    orig_quoted = (
+        await _find_target_message_by_quote_ref(
+            session,
+            ConversaWhatsAppGroupMessage,
+            ConversaWhatsAppGroupMessage.group_id,
+            group.id,
+            workspace_id,
+            quote_ref,
+        )
+        if quote_ref
+        else None
+    )
+    stored_quoted_id = (
+        (orig_quoted.external_id or str(orig_quoted.id))
+        if orig_quoted is not None
+        else quote_ref
+    )
+    resolved_quoted_sender = (req.quoted_sender_name or "").strip() or (
+        orig_quoted.sender_name if orig_quoted is not None else None
+    )
+    resolved_quoted_participant = (req.quoted_participant or "").strip() or (
+        ("self" if orig_quoted.direction == "outbound" else orig_quoted.sender_jid)
+        if orig_quoted is not None
+        else None
+    )
+    resolved_quoted_text = (req.quoted_text or "").strip() or (
+        _summarize_message_for_quote(orig_quoted) if orig_quoted is not None else None
+    )
+    gw_quote_candidate = orig_quoted.external_id if orig_quoted is not None else quote_ref
+    gw_quoted_id = (
+        gw_quote_candidate
+        if gw_quote_candidate and not _is_synthetic_message_external_id(gw_quote_candidate)
+        else None
+    )
+    gw_quoted_participant = resolved_quoted_participant if gw_quoted_id else None
+
     if req.direction == "outbound":
         gw_msg_id, _, gw_media_url = await _dispatch_via_whatsapp_gateway(
             session=session,
@@ -2187,6 +2730,10 @@ async def create_group_message(
             media_data=effective_b64,
             media_filename=clean_filename or None,
             is_voice_note=req.is_voice_note,
+            mentioned_jids=req.mentioned_jids,
+            quoted_message_id=gw_quoted_id,
+            quoted_participant=gw_quoted_participant,
+            quoted_text=resolved_quoted_text,
         )
         if gw_msg_id:
             ext_id = str(gw_msg_id)
@@ -2209,6 +2756,10 @@ async def create_group_message(
         message_type=req.message_type,
         body=effective_body,
         media_url=resolved_media_url,
+        quoted_message_id=stored_quoted_id[:140] if stored_quoted_id else None,
+        quoted_participant=resolved_quoted_participant[:140] if resolved_quoted_participant else None,
+        quoted_sender_name=resolved_quoted_sender[:160] if resolved_quoted_sender else None,
+        quoted_text=resolved_quoted_text[:2000] if resolved_quoted_text else None,
         external_id=ext_id,
     )
     group.last_message_preview = f"{effective_sender_name}: {effective_body}"[:480]

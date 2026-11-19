@@ -61,6 +61,12 @@ import {
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import {
+  buildMessageReplyPreviewText,
+  ChatBubbleHoverMenu,
+  ChatBubbleQuotedCard,
+  type QuotedReplyDraft,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import {
   ConversaContactEditModal,
   type ConversaContactItem,
 } from "@/features/conversa_contacts/components/ConversaContactEditModal";
@@ -114,6 +120,9 @@ interface ConversaThreadMessageItem {
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
+  quoted_message_id?: string | null;
+  quoted_sender_name?: string | null;
+  quoted_text?: string | null;
   external_id?: string | null;
   metadata_json?: Record<string, unknown> | null;
   template_name?: string | null;
@@ -217,7 +226,7 @@ function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
+        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
     )
     .join(",");
   return `${items.length}|${first.id}|${last.id}|${tail}`;
@@ -363,12 +372,15 @@ interface InboxMessageTimelineProps {
   loadingMessages: boolean;
   totalCount: number;
   hiddenCount: number;
+  allMessages: ConversaThreadMessageItem[];
   visibleMessages: ConversaThreadMessageItem[];
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+  onReplyMessage: (msg: ConversaThreadMessageItem) => void;
+  onJumpToMessage: (messageId: string) => void;
 }
 
 const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
@@ -376,13 +388,27 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     loadingMessages,
     totalCount,
     hiddenCount,
+    allMessages,
     visibleMessages,
     highlightedMsgId,
     mediaIndexByMessageId,
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
+    onReplyMessage,
+    onJumpToMessage,
   }) => {
+    const msgIdByRef = useMemo(() => {
+      const map = new Map<string, string>();
+      for (const item of allMessages) {
+        map.set(item.id, item.id);
+        if (item.external_id) {
+          map.set(item.external_id, item.id);
+        }
+      }
+      return map;
+    }, [allMessages]);
+
     if (loadingMessages && totalCount === 0) {
       return (
         <div className="text-center text-xs text-muted-foreground py-12">
@@ -445,12 +471,31 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   ))}
                   <div
                     className={cn(
-                      "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                      "group/bubble relative max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                       isOutbound
                         ? "bg-primary text-primary-foreground rounded-tr-xs"
                         : "bg-card border border-border text-foreground rounded-tl-xs"
                     )}
                   >
+                    <ChatBubbleHoverMenu
+                      onReply={() => onReplyMessage(primary)}
+                      isOutbound={isOutbound}
+                    />
+                    {(primary.quoted_message_id || primary.quoted_text) && (
+                      <ChatBubbleQuotedCard
+                        quotedSenderName={primary.quoted_sender_name}
+                        quotedText={primary.quoted_text}
+                        isOutbound={isOutbound}
+                        onClick={
+                          primary.quoted_message_id && msgIdByRef.get(primary.quoted_message_id)
+                            ? () =>
+                                onJumpToMessage(
+                                  msgIdByRef.get(primary.quoted_message_id!)!
+                                )
+                            : undefined
+                        }
+                      />
+                    )}
                     <ChatImageMosaic
                       items={entry.messages.map((child, childIdx) => ({
                         id: child.id,
@@ -553,12 +598,28 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
               >
               <div
                 className={cn(
-                  "max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                  "group/bubble relative max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                   isOutbound
                     ? "bg-primary text-primary-foreground rounded-tr-xs"
                     : "bg-card border border-border text-foreground rounded-tl-xs"
                 )}
               >
+                <ChatBubbleHoverMenu
+                  onReply={() => onReplyMessage(m)}
+                  isOutbound={isOutbound}
+                />
+                {(m.quoted_message_id || m.quoted_text) && (
+                  <ChatBubbleQuotedCard
+                    quotedSenderName={m.quoted_sender_name}
+                    quotedText={m.quoted_text}
+                    isOutbound={isOutbound}
+                    onClick={
+                      m.quoted_message_id && msgIdByRef.get(m.quoted_message_id)
+                        ? () => onJumpToMessage(msgIdByRef.get(m.quoted_message_id!)!)
+                        : undefined
+                    }
+                  />
+                )}
                 {m.message_type === "template" && (
                   <div className="flex items-center gap-1 text-[10px] opacity-85 font-semibold">
                     <IconTemplate className="h-3 w-3" />
@@ -792,6 +853,8 @@ export const ConversaInboxView: React.FC = () => {
   // Message composer + HSM 24h template state
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
+  const activeThreadContactNameRef = useRef<string>("Contato");
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
   const composerRef = useRef<ChatConversationComposerHandle>(null);
@@ -976,6 +1039,7 @@ export const ConversaInboxView: React.FC = () => {
     setHighlightedMsgId(null);
     setIsDraggingOverChat(false);
     setTemplateError(null);
+    setReplyTarget(null);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
@@ -990,6 +1054,7 @@ export const ConversaInboxView: React.FC = () => {
     [threads, selectedThreadId]
   );
   activeContactIdRef.current = activeThread?.contact_id ?? null;
+  activeThreadContactNameRef.current = activeThread?.contact_name || "Contato";
 
   // Marca conversa como lida no Inbox (e limpa balão verde no celular) após o tempo configurado de visualização
   useEffect(() => {
@@ -1188,6 +1253,22 @@ export const ConversaInboxView: React.FC = () => {
     },
     [messages]
   );
+
+  const handleSelectReplyMessage = useCallback((msg: ConversaThreadMessageItem) => {
+    const targetAuthor =
+      msg.direction === "outbound"
+        ? msg.sender_name || "Você"
+        : activeThreadContactNameRef.current || msg.sender_name || "Contato";
+    setReplyTarget({
+      messageId: msg.id,
+      externalId: msg.external_id || msg.id,
+      senderName: targetAuthor,
+      quotedParticipant: msg.direction === "outbound" ? "self" : undefined,
+      previewText: buildMessageReplyPreviewText(msg),
+      mediaType: msg.message_type,
+    });
+    composerRef.current?.focusInput();
+  }, []);
 
   const templateOptions: SearchableOption[] = useMemo(
     () =>
@@ -1783,12 +1864,15 @@ export const ConversaInboxView: React.FC = () => {
                   loadingMessages={loadingMessages}
                   totalCount={messages.length}
                   hiddenCount={hiddenMessagesCount}
+                  allMessages={messages}
                   visibleMessages={visibleMessages}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                  onReplyMessage={handleSelectReplyMessage}
+                  onJumpToMessage={handleJumpToMessage}
                 />
                 <div ref={messagesEndRef} />
               </div>
@@ -1798,6 +1882,8 @@ export const ConversaInboxView: React.FC = () => {
                 workspaceId={activeWorkspace.id}
                 entityKey={activeThread.id}
                 postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`}
+                replyTarget={replyTarget}
+                onCancelReply={() => setReplyTarget(null)}
                 onMessageSent={handleAfterThreadMessageSent}
                 externalError={templateError}
                 onClearExternalError={() => setTemplateError(null)}
