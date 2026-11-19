@@ -25,6 +25,8 @@ from src.slices.storage.schemas import (
     StorageFolderResponse,
     StorageFolderUpdateRequest,
     StoragePublicShareInfoResponse,
+    StorageQuickShareResponse,
+    StorageQuickShareTextRequest,
     StorageRepoCreateFolderRequest,
     StorageRepoExplorerResponse,
     StorageRepoFileItem,
@@ -70,16 +72,20 @@ from src.slices.storage.service import (
     list_workspace_files,
     map_file_to_response,
     parse_spreadsheet_bytes,
+    quick_share_text_snippet,
+    quick_share_uploaded_file,
     read_server_repo_spreadsheet,
     read_server_repo_text,
     read_spreadsheet_preview,
     read_text_file_content,
     remove_workspace_file_person_link,
     rename_server_repo_item,
+    render_public_short_share,
     replace_server_repo_file_content,
     replace_workspace_file_content,
     resolve_public_share_download,
     resolve_server_repo_target,
+    resolve_storage_public_origin,
     revoke_share_link,
     save_server_repo_text,
     set_workspace_file_persons,
@@ -676,7 +682,7 @@ async def list_shares_endpoint(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[StorageShareLinkResponse]:
     _ = membership
-    base_url = str(request.base_url).rstrip("/")
+    base_url = resolve_storage_public_origin(request)
     return await list_share_links(session=session, workspace_id=workspace_id, base_url=base_url)
 
 
@@ -696,7 +702,7 @@ async def create_share_endpoint(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> StorageShareLinkResponse:
     _ = membership
-    base_url = str(request.base_url).rstrip("/")
+    base_url = resolve_storage_public_origin(request)
     share = await create_share_link(
         session=session,
         workspace_id=workspace_id,
@@ -1532,4 +1538,155 @@ async def download_repo_zip_endpoint(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{archive_name}"'},
     )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/quick-share/file",
+    response_model=StorageQuickShareResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Envio rápido de imagem ou arquivo para gerar link curto /s/{token}",
+    description="Salva o arquivo em Compartilhados > Envios Rápidos e cria um link curto /s/{token} pronto para cópia.",
+)
+async def quick_share_file_endpoint(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+    file: UploadFile = File(...),
+    title: str | None = Form(default=None),
+    password: str | None = Form(default=None),
+    expires_in_hours: int | None = Form(default=None, ge=1, le=8760),
+    max_downloads: int | None = Form(default=None, ge=1, le=100000),
+) -> StorageQuickShareResponse:
+    content = await file.read()
+    base_url = resolve_storage_public_origin(request)
+    res = await quick_share_uploaded_file(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+        filename=file.filename,
+        content_type=file.content_type or "application/octet-stream",
+        data=content,
+        title=title,
+        password=password,
+        expires_in_hours=expires_in_hours,
+        max_downloads=max_downloads,
+        base_url=base_url,
+    )
+    await log_audit_event(
+        action="storage.quick_share_file_created",
+        resource_type="storage_share_link",
+        resource_id=str(res.share.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return res
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/quick-share/text",
+    response_model=StorageQuickShareResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Envio rápido de texto ou Markdown para gerar link curto /s/{token}",
+    description="Salva o texto/Markdown em Compartilhados > Envios Rápidos e cria um link curto /s/{token}.",
+)
+async def quick_share_text_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageQuickShareTextRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> StorageQuickShareResponse:
+    base_url = resolve_storage_public_origin(request)
+    res = await quick_share_text_snippet(
+        session=session,
+        workspace_id=workspace_id,
+        user=current_user,
+        membership=membership,
+        req=req,
+        base_url=base_url,
+    )
+    await log_audit_event(
+        action="storage.quick_share_text_created",
+        resource_type="storage_share_link",
+        resource_id=str(res.share.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return res
+
+
+public_short_share_router = APIRouter(tags=["Compartilhamento Rápido Público (/s)"])
+
+
+@public_short_share_router.get(
+    "/s/{token}",
+    summary="Servir link curto público (/s/{token}) inline, como leitor Markdown/texto ou download",
+)
+async def get_public_short_share_endpoint(
+    token: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    password: str | None = Query(default=None),
+    raw: bool = Query(default=False),
+    download: bool = Query(default=False),
+    thumb: bool = Query(default=False),
+) -> Response:
+    return await render_public_short_share(
+        session=session,
+        token=token,
+        request=request,
+        password=password,
+        raw=raw,
+        download=download,
+        thumb=thumb,
+    )
+
+
+@public_short_share_router.post(
+    "/s/{token}",
+    summary="Validar senha via formulário HTML do link curto público (/s/{token})",
+)
+async def post_public_short_share_password_endpoint(
+    token: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    password: str | None = Form(default=None),
+) -> Response:
+    return await render_public_short_share(
+        session=session,
+        token=token,
+        request=request,
+        password=password,
+    )
+
+
+@public_short_share_router.get(
+    "/s/{token}/raw",
+    summary="Servir texto/Markdown puro (text/plain) de um link curto público",
+)
+async def get_public_short_share_raw_endpoint(
+    token: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    password: str | None = Query(default=None),
+) -> Response:
+    return await render_public_short_share(
+        session=session,
+        token=token,
+        request=request,
+        password=password,
+        raw=True,
+    )
+
+
+extra_routers: list[tuple[str, APIRouter]] = [("", public_short_share_router)]
+
 
