@@ -32,6 +32,7 @@ import {
   type GroupMentionParticipant,
   type QuotedReplyDraft,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import { ContactStampPickerModal } from "@/features/conversa_inbox/components/ContactStampPickerModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 
 export interface ChatConversationComposerHandle {
@@ -114,6 +115,7 @@ export const ChatConversationComposer = forwardRef<
     const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
     const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
     const [pickerOpen, setPickerOpen] = useState(false);
+    const [contactStampOpen, setContactStampOpen] = useState(false);
     const [isRecordingVoice, setIsRecordingVoice] = useState(false);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
 
@@ -172,6 +174,7 @@ export const ChatConversationComposer = forwardRef<
       setActiveAttachmentIdx(0);
       setComposerError(null);
       setPickerOpen(false);
+      setContactStampOpen(false);
     }, [entityKey, stopRecordingCleanup]);
 
     useEffect(() => {
@@ -186,6 +189,10 @@ export const ChatConversationComposer = forwardRef<
 
     const handleOpenStoragePicker = useCallback(() => {
       setPickerOpen(true);
+    }, []);
+
+    const handleOpenContactStampPicker = useCallback(() => {
+      setContactStampOpen(true);
     }, []);
 
     const enqueueLocalFiles = useCallback(
@@ -605,6 +612,7 @@ export const ChatConversationComposer = forwardRef<
                   onSend={handleSendTextMessage}
                   onOpenLocalFilePicker={handleOpenLocalFilePicker}
                   onOpenStoragePicker={handleOpenStoragePicker}
+                  onOpenContactStampPicker={handleOpenContactStampPicker}
                   onStartVoiceRecording={handleStartVoiceRecording}
                   onPasteFiles={handlePasteComposerFiles}
                 />
@@ -668,6 +676,24 @@ export const ChatConversationComposer = forwardRef<
             const att = storedFileToAttachment(f, initialCaption);
             setQueuedAttachments((prev) => [...prev, att]);
             setActiveAttachmentIdx(currentLen);
+          }}
+        />
+
+        <ContactStampPickerModal
+          open={contactStampOpen}
+          workspaceId={workspaceId}
+          extraParticipants={mentionParticipants}
+          sending={sending}
+          onClose={() => setContactStampOpen(false)}
+          onInsert={(stamp) => {
+            setContactStampOpen(false);
+            messageComposerRef.current?.insertText(stamp);
+          }}
+          onSendNow={async (stamp) => {
+            const ok = await handleSendTextMessage(stamp);
+            if (ok) {
+              setContactStampOpen(false);
+            }
           }}
         />
       </>

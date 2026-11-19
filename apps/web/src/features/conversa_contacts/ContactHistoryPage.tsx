@@ -35,6 +35,7 @@ import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
+import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
@@ -670,9 +671,10 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                   </div>
                                 )}
                                 {entry.sharedCaption && (
-                                  <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                                    {entry.sharedCaption}
-                                  </p>
+                                  <ChatFormattedBody
+                                    text={entry.sharedCaption}
+                                    isOutbound={isOutbound}
+                                  />
                                 )}
                                 <div className="text-[10px] opacity-75 text-right font-mono">
                                   {formatDateTimeStamp(entry.lastMessage.created_at)}
@@ -867,9 +869,10 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             )}
 
                             {shouldRenderBody && (
-                              <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                                {isDoc ? docMeta?.caption : singleMediaCaption}
-                              </p>
+                              <ChatFormattedBody
+                                text={(isDoc ? docMeta?.caption : singleMediaCaption) || ""}
+                                isOutbound={isOutbound}
+                              />
                             )}
 
                             <div className="text-[10px] opacity-75 text-right font-mono">

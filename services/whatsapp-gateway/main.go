@@ -1250,8 +1250,8 @@ func extractPlainText(msg *waE2E.Message) (string, string) {
 	if text == "" && msg.ExtendedTextMessage != nil {
 		text = msg.ExtendedTextMessage.GetText()
 	}
-	if text == "" && msg.GetContactMessage() != nil {
-		text = fmt.Sprintf("👤 Contato: %s", msg.GetContactMessage().GetDisplayName())
+	if text == "" && (msg.GetContactMessage() != nil || msg.GetContactsArrayMessage() != nil) {
+		text = formatWhatsAppContactMessage(msg)
 	}
 	if text == "" && msg.GetLocationMessage() != nil {
 		loc := msg.GetLocationMessage()
@@ -1698,8 +1698,8 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			if text == "" && msg.ExtendedTextMessage != nil {
 				text = msg.ExtendedTextMessage.GetText()
 			}
-			if text == "" && msg.GetContactMessage() != nil {
-				text = fmt.Sprintf("👤 Contato: %s", msg.GetContactMessage().GetDisplayName())
+			if text == "" && (msg.GetContactMessage() != nil || msg.GetContactsArrayMessage() != nil) {
+				text = formatWhatsAppContactMessage(msg)
 			}
 			if text == "" && msg.GetLocationMessage() != nil {
 				loc := msg.GetLocationMessage()
@@ -2491,6 +2491,110 @@ func (s *GatewayServer) getOrCreateSession(instanceID string) *InstanceSession {
 	}
 	actual, _ := s.sessions.LoadOrStore(instanceID, sess)
 	return actual.(*InstanceSession)
+}
+
+func formatStampPhoneNumber(raw string) string {
+	digits := cleanPhoneNumber(raw)
+	if digits == "" {
+		return ""
+	}
+	local := digits
+	if strings.HasPrefix(digits, "55") && (len(digits) == 12 || len(digits) == 13) {
+		local = digits[2:]
+	}
+	if len(local) == 11 {
+		return fmt.Sprintf("%s %s %s-%s", local[0:2], local[2:3], local[3:7], local[7:11])
+	}
+	if len(local) == 10 {
+		return fmt.Sprintf("%s %s-%s", local[0:2], local[2:6], local[6:10])
+	}
+	return "+" + digits
+}
+
+func extractPhoneAndNameFromVCard(vcard string) (string, string) {
+	if strings.TrimSpace(vcard) == "" {
+		return "", ""
+	}
+	var fallbackName string
+	var phoneDigits string
+	for _, rawLine := range strings.Split(vcard, "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
+		if line == "" {
+			continue
+		}
+		upper := strings.ToUpper(line)
+		if fallbackName == "" && strings.HasPrefix(upper, "FN:") {
+			fallbackName = strings.TrimSpace(line[3:])
+			continue
+		}
+		colonIdx := strings.IndexByte(line, ':')
+		if colonIdx < 0 {
+			continue
+		}
+		propHead := strings.ToUpper(line[:colonIdx])
+		isTelProp := propHead == "TEL" ||
+			strings.HasPrefix(propHead, "TEL;") ||
+			strings.HasSuffix(propHead, ".TEL") ||
+			strings.Contains(propHead, ".TEL;")
+		if !isTelProp || phoneDigits != "" {
+			continue
+		}
+		if waIdx := strings.Index(propHead, "WAID="); waIdx >= 0 {
+			rest := line[waIdx+5 : colonIdx]
+			if semiIdx := strings.IndexByte(rest, ';'); semiIdx >= 0 {
+				rest = rest[:semiIdx]
+			}
+			if d := cleanPhoneNumber(rest); len(d) >= 8 {
+				phoneDigits = d
+				continue
+			}
+		}
+		if d := cleanPhoneNumber(line[colonIdx+1:]); len(d) >= 8 {
+			phoneDigits = d
+		}
+	}
+	return phoneDigits, fallbackName
+}
+
+func formatSingleContactStamp(c *waE2E.ContactMessage) string {
+	if c == nil {
+		return ""
+	}
+	name := strings.TrimSpace(c.GetDisplayName())
+	rawPhone, vcardName := extractPhoneAndNameFromVCard(c.GetVcard())
+	if name == "" {
+		name = vcardName
+	}
+	formattedPhone := formatStampPhoneNumber(rawPhone)
+	if name == "" && formattedPhone == "" {
+		return ""
+	}
+	if name == "" {
+		name = formattedPhone
+	}
+	if formattedPhone != "" {
+		return fmt.Sprintf("*Nome:* %s\n*Tel.:* %s", name, formattedPhone)
+	}
+	return fmt.Sprintf("*Nome:* %s", name)
+}
+
+func formatWhatsAppContactMessage(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if cm := msg.GetContactMessage(); cm != nil {
+		return formatSingleContactStamp(cm)
+	}
+	if cam := msg.GetContactsArrayMessage(); cam != nil {
+		var blocks []string
+		for _, item := range cam.GetContacts() {
+			if formatted := formatSingleContactStamp(item); formatted != "" {
+				blocks = append(blocks, formatted)
+			}
+		}
+		return strings.Join(blocks, "\n\n")
+	}
+	return ""
 }
 
 func cleanPhoneNumber(phone string) string {

@@ -706,3 +706,10 @@ class ConversaResultsSummaryResponse(BaseModel):
     capi_events_count: int
     ctwa_attributed_leads: int
 
+
+class ConversaAutoResolveResponse(BaseModel):
+    resolved_threads: int
+    resolved_groups: int
+    inactivity_hours: int
+
+

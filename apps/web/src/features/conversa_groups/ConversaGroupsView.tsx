@@ -54,8 +54,8 @@ import {
   ChatBubbleQuotedCard,
   type GroupMentionParticipant,
   type QuotedReplyDraft,
-  renderTextWithGroupMentions,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
@@ -457,13 +457,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       </div>
                     )}
                     {entry.sharedCaption && (
-                      <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                        {renderTextWithGroupMentions(
-                          entry.sharedCaption,
-                          participants,
-                          isOutbound
-                        )}
-                      </p>
+                      <ChatFormattedBody
+                        text={entry.sharedCaption}
+                        isOutbound={isOutbound}
+                        participants={participants}
+                      />
                     )}
                     <div className="text-[10px] opacity-75 text-right font-mono">
                       {new Date(entry.lastMessage.created_at).toLocaleTimeString("pt-BR", {
@@ -680,13 +678,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   </div>
                 )}
                 {shouldRenderBodyText && (
-                  <p className="whitespace-pre-wrap leading-relaxed break-words text-[13px]">
-                    {renderTextWithGroupMentions(
-                      (isDoc ? docMeta?.caption : singleMediaCaption) || "",
-                      participants,
-                      isOutbound
-                    )}
-                  </p>
+                  <ChatFormattedBody
+                    text={(isDoc ? docMeta?.caption : singleMediaCaption) || ""}
+                    isOutbound={isOutbound}
+                    participants={participants}
+                  />
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
                   {new Date(m.created_at).toLocaleTimeString("pt-BR", {

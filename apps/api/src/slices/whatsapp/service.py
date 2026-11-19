@@ -6,7 +6,7 @@ import re
 import secrets
 import urllib.parse
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -2170,7 +2170,9 @@ async def _bridge_group_to_conversa(
     group = g_res.scalars().first()
 
     clean_subject = (subject or "").strip()
+    created_new_group = False
     if not group:
+        created_new_group = True
         group = ConversaWhatsAppGroup(
             workspace_id=workspace_id,
             group_jid=clean_jid,
@@ -2178,9 +2180,9 @@ async def _bridge_group_to_conversa(
             subject=clean_subject or clean_jid,
             description=description,
             participant_count=max(0, int(participant_count or 0)),
-            is_monitored=True,
+            is_monitored=bool(reopen_on_activity),
             unread_count=0,
-            last_message_at=datetime.now(UTC),
+            last_message_at=None,
         )
         session.add(group)
         await session.flush()
@@ -2372,6 +2374,16 @@ async def _bridge_group_to_conversa(
             group.is_monitored = True
             group.unread_count = (group.unread_count or 0) + 1
         session.add(group)
+
+    if created_new_group and not reopen_on_activity and group.last_message_at is not None:
+        from src.slices.conversa.service import INACTIVITY_AUTO_RESOLVE_HOURS, _ensure_utc
+
+        grp_last = _ensure_utc(group.last_message_at)
+        if grp_last is not None and grp_last > (
+            datetime.now(UTC) - timedelta(hours=INACTIVITY_AUTO_RESOLVE_HOURS)
+        ):
+            group.is_monitored = True
+            session.add(group)
 
     return group
 
@@ -2596,6 +2608,18 @@ async def sync_instance_data(
                     session.add(w_msg)
                 if added:
                     backfilled_messages += 1
+
+    if conversa_enabled_sync:
+        try:
+            from src.slices.conversa.service import auto_resolve_inactive_conversations
+
+            await auto_resolve_inactive_conversations(
+                session,
+                workspace_id=workspace_id,
+                commit=False,
+            )
+        except ImportError:
+            pass
 
     await session.flush()
 
@@ -3857,6 +3881,18 @@ async def handle_webhook_event(
                 synced_messages += 1
 
             synced_groups += 1
+
+        if conversa_enabled_hist:
+            try:
+                from src.slices.conversa.service import auto_resolve_inactive_conversations
+
+                await auto_resolve_inactive_conversations(
+                    session,
+                    workspace_id=instance.workspace_id,
+                    commit=False,
+                )
+            except ImportError:
+                pass
 
         await session.flush()
         await fanout_instance_event(session, instance, event_type, data)

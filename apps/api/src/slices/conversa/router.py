@@ -10,6 +10,7 @@ from src.slices.auth.models import User
 from src.slices.conversa.schemas import (
     ConversaAgentConfigResponse,
     ConversaAgentConfigUpdate,
+    ConversaAutoResolveResponse,
     ConversaBookingCreate,
     ConversaBookingResponse,
     ConversaBookingUpdate,
@@ -54,6 +55,8 @@ from src.slices.conversa.schemas import (
     ConversaThreadUpdate,
 )
 from src.slices.conversa.service import (
+    auto_resolve_inactive_conversations,
+    clear_inactivity_sweep_cache,
     create_booking,
     create_capi_event,
     create_channel,
@@ -1083,4 +1086,27 @@ async def create_capi_event_endpoint(
     _ = membership
     item = await create_capi_event(session, workspace_id, req)
     return ConversaCapiEventResponse.model_validate(item)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/maintenance/auto-resolve-inactive",
+    response_model=ConversaAutoResolveResponse,
+    summary="Resolver automaticamente conversas e grupos sem interações além da janela de inatividade",
+)
+async def auto_resolve_inactive_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    inactivity_hours: int = Query(default=72, ge=1, le=8760),
+) -> ConversaAutoResolveResponse:
+    _ = membership
+    clear_inactivity_sweep_cache(workspace_id)
+    summary = await auto_resolve_inactive_conversations(
+        session,
+        workspace_id=workspace_id,
+        inactivity_hours=inactivity_hours,
+        commit=True,
+    )
+    return ConversaAutoResolveResponse(**summary)
+
 
