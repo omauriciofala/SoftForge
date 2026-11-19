@@ -1825,19 +1825,19 @@ async def test_whatsapp_live_reconciliation_dual_history_sync_and_archive_merger
     assert len(wa_msgs.json()) == 2
     assert all(m["created_at"].startswith("2026-09-15") for m in wa_msgs.json())
 
-    # 4. Encerrar conversa na Caixa de Entrada e receber HistorySync AINDA MAIS ANTIGO (agosto)
-    # -> NÃO deve reabrir conversa ativa na Caixa de Entrada!
+    # 4. Conversa histórica antiga (> 72h) já nasce resolvida automaticamente (`closed_at` preenchido)
+    # e HistorySync AINDA MAIS ANTIGO (agosto) NÃO deve reabrir conversa ativa na Caixa de Entrada!
     open_threads = await client.get(
         f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=open",
         headers=headers,
     )
-    assert len(open_threads.json()) == 1
-    closed_tid = open_threads.json()[0]["id"]
-    await client.patch(
-        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{closed_tid}",
-        json={"status": "resolved", "mark_as_read": True},
+    assert open_threads.json() == []
+    resolved_threads = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads?status=resolved",
         headers=headers,
     )
+    assert len(resolved_threads.json()) == 1
+    assert resolved_threads.json()[0]["closed_at"] is not None
 
     older_hist = await client.post(
         "/api/v1/whatsapp/webhook",

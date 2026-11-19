@@ -524,3 +524,48 @@ func TestSelfQuoteParticipantAndGroupRenameValidation(t *testing.T) {
 		t.Fatalf("esperado 400 para nome vazio do grupo, obteve %d", recEmptySubject.Code)
 	}
 }
+
+func TestFormatWhatsAppContactMessageVCard(t *testing.T) {
+	singleMobile := &waE2E.Message{
+		ContactMessage: &waE2E.ContactMessage{
+			DisplayName: proto.String("Maria Silva"),
+			Vcard: proto.String(
+				"BEGIN:VCARD\nVERSION:3.0\nFN:Maria Silva\nTEL;type=CELL;waid=5531999887766:+55 31 99988-7766\nEND:VCARD",
+			),
+		},
+	}
+	gotMobile := formatWhatsAppContactMessage(singleMobile)
+	wantMobile := "*Nome:* Maria Silva\n*Tel.:* 31 9 9988-7766"
+	if gotMobile != wantMobile {
+		t.Fatalf("carimbo celular divergente:\nwant: %q\ngot:  %q", wantMobile, gotMobile)
+	}
+
+	landlineNoWaid := &waE2E.Message{
+		ContactMessage: &waE2E.ContactMessage{
+			DisplayName: proto.String("Matriz BH"),
+			Vcard: proto.String(
+				"BEGIN:VCARD\nVERSION:3.0\nitem1.TEL:+55 (31) 3344-5566\nEND:VCARD",
+			),
+		},
+	}
+	gotLandline := formatWhatsAppContactMessage(landlineNoWaid)
+	wantLandline := "*Nome:* Matriz BH\n*Tel.:* 31 3344-5566"
+	if gotLandline != wantLandline {
+		t.Fatalf("carimbo fixo divergente:\nwant: %q\ngot:  %q", wantLandline, gotLandline)
+	}
+
+	multiContacts := &waE2E.Message{
+		ContactsArrayMessage: &waE2E.ContactsArrayMessage{
+			Contacts: []*waE2E.ContactMessage{
+				singleMobile.GetContactMessage(),
+				landlineNoWaid.GetContactMessage(),
+			},
+		},
+	}
+	gotMulti := formatWhatsAppContactMessage(multiContacts)
+	wantMulti := wantMobile + "\n\n" + wantLandline
+	if gotMulti != wantMulti {
+		t.Fatalf("carimbo múltiplo divergente:\nwant: %q\ngot:  %q", wantMulti, gotMulti)
+	}
+}
+

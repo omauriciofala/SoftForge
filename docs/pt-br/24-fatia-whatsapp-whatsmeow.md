@@ -69,8 +69,10 @@ flowchart LR
     2. **Repositório Único em `Arquivos` (`enable_storage_vault = True` — Sempre Ativo):** 100% das conexões persistem mensagens no Motor e deduplicam mídias (`SHA-256`) como `ARQ-XXXX`, inclusive com resgate assíncrono no `Arq` (`rescue_whatsapp_pending_media_task`) para vídeos `> 15 MB` antes que os links E2E da Meta expirem, e **Trava de Acervo Protegido (`is_protected_vault`)** que impede exclusão física por operadores comuns.
     3. **Agêntico pelo WhatsApp (`enable_agentic`):** Slot estruturado reservado para operação autônoma futura de agentes IA.
   * **Consumo Externo Controlado (`enable_external_api`):** Permite ativar/suspender o consumo M2M via `apikey` e o disparo de Multi-Webhooks por instância.
-* **Ciclo de Vida de Sessões em `/crm/inbox` e Histórico em `/crm/contatos`:**
+* **Ciclo de Vida de Sessões em `/crm/inbox`, Auto-Resolução > 72h, Formatação Híbrida e Carimbo de Contato (`/crm/inbox` & `/crm/grupos`):**
   * Cada atendimento 1:1 (`ConversaThread`) registra carimbo de **Início (`started_at`)** e **Fim (`closed_at`)**. O botão **Encerrar** em `/crm/inbox` encerra silenciosamente o atendimento e retira o contato da sub-sidebar ativa; novos contatos futuros abrem uma nova sessão independente, enquanto todas as sessões encerradas e em andamento são auditáveis via menu kebab **Histórico** (`/crm/contatos/<id>/historico`).
+  * **Auto-Resolução por Inatividade (> 72h):** Tanto sessões 1:1 abertas quanto grupos monitorados sem interações há mais de **72 horas** são resolvidos/arquivados automaticamente pelo job periódico `Arq` (`sweep_inactive_conversa_sessions`), na listagem sob demanda (`GET /conversa/threads?status=open` / `GET /conversa/groups`), na importação de `HistorySync` e via endpoint `POST /conversa/maintenance/auto-resolve-inactive`.
+  * **Carimbo de Contato & Formatação WhatsApp + Markdown:** O compositor único (`<ChatConversationComposer />`) em `/crm/inbox` e `/crm/grupos` oferece o seletor **Compartilhar Contato (Carimbo)** (unificando `Contatos`, `Pessoas`, participantes do grupo e contato avulso no formato `*Nome:* ...\n*Tel.:* XX X XXXX-XXXX`), além de o gateway Go converter cartões `vCard` recebidos (`ContactMessage` / `ContactsArrayMessage`) para o mesmo padrão e `<ChatFormattedBody />` renderizar simultaneamente sintaxe WhatsApp e Markdown.
 
 ---
 
