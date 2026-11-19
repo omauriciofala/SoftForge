@@ -22,13 +22,21 @@ import {
 } from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
 import {
   ChatMessageComposer,
+  type ChatMessageComposerHandle,
   consumeComposerDraft,
   restoreComposerDraft,
 } from "@/features/conversa_inbox/components/ChatMessageComposer";
+import {
+  ChatReplyComposerBanner,
+  compileGroupMentionsForSend,
+  type GroupMentionParticipant,
+  type QuotedReplyDraft,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 
 export interface ChatConversationComposerHandle {
   enqueueDroppedFiles: (files: File[]) => void;
+  focusInput: () => void;
 }
 
 export interface ChatConversationComposerProps {
@@ -40,6 +48,11 @@ export interface ChatConversationComposerProps {
   /** Nome opcional do remetente autenticado (enviado quando preenchido, ex.: /crm/grupos) */
   senderName?: string;
   placeholder?: string;
+  /** Participantes do grupo disponíveis para menção com `@` (/crm/grupos) */
+  mentionParticipants?: GroupMentionParticipant[];
+  /** Mensagem sendo respondida/citada estilo WhatsApp Web */
+  replyTarget?: QuotedReplyDraft | null;
+  onCancelReply?: () => void;
   /** Slot opcional para substituir a caixa de digitação em estados bloqueados (ex.: janela 24h HSM no Inbox) */
   blockedSlot?: React.ReactNode;
   externalError?: string | null;
@@ -86,6 +99,9 @@ export const ChatConversationComposer = forwardRef<
       postMessagesUrl,
       senderName,
       placeholder = "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)...",
+      mentionParticipants,
+      replyTarget,
+      onCancelReply,
       blockedSlot,
       externalError,
       onClearExternalError,
@@ -102,6 +118,7 @@ export const ChatConversationComposer = forwardRef<
     const [recordingSeconds, setRecordingSeconds] = useState(0);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const messageComposerRef = useRef<ChatMessageComposerHandle>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const recordedChunksRef = useRef<Blob[]>([]);
     const recordingTimerRef = useRef<number | null>(null);
@@ -112,6 +129,12 @@ export const ChatConversationComposer = forwardRef<
     postMessagesUrlRef.current = postMessagesUrl;
     const senderNameRef = useRef<string | undefined>(senderName);
     senderNameRef.current = senderName;
+    const mentionParticipantsRef = useRef<GroupMentionParticipant[] | undefined>(mentionParticipants);
+    mentionParticipantsRef.current = mentionParticipants;
+    const replyTargetRef = useRef<QuotedReplyDraft | null | undefined>(replyTarget);
+    replyTargetRef.current = replyTarget;
+    const onCancelReplyRef = useRef(onCancelReply);
+    onCancelReplyRef.current = onCancelReply;
     const queuedAttachmentsRef = useRef<QueuedChatAttachment[]>([]);
     queuedAttachmentsRef.current = queuedAttachments;
     const onMessageSentRef = useRef(onMessageSent);
@@ -213,6 +236,9 @@ export const ChatConversationComposer = forwardRef<
         enqueueDroppedFiles: (files: File[]) => {
           void enqueueLocalFiles(files);
         },
+        focusInput: () => {
+          messageComposerRef.current?.focus();
+        },
       }),
       [enqueueLocalFiles]
     );
@@ -299,6 +325,29 @@ export const ChatConversationComposer = forwardRef<
       stopRecordingCleanup();
     }, [stopRecordingCleanup]);
 
+    const enrichPayloadWithReplyAndMentions = useCallback(
+      (payload: Record<string, unknown>, rawBody: string, attachReply: boolean) => {
+        const activeParticipants = mentionParticipantsRef.current;
+        if (activeParticipants?.length && rawBody) {
+          const compiled = compileGroupMentionsForSend(rawBody, activeParticipants);
+          payload.body = compiled.body;
+          if (compiled.mentionedJids.length > 0) {
+            payload.mentioned_jids = compiled.mentionedJids;
+          }
+        }
+        const activeReply = attachReply ? replyTargetRef.current : null;
+        if (activeReply) {
+          payload.quoted_message_id = activeReply.externalId || activeReply.messageId;
+          payload.quoted_sender_name = activeReply.senderName;
+          payload.quoted_text = activeReply.previewText;
+          if (activeReply.quotedParticipant) {
+            payload.quoted_participant = activeReply.quotedParticipant;
+          }
+        }
+      },
+      []
+    );
+
     const handleFinishAndSendVoice = useCallback(async () => {
       const recorder = mediaRecorderRef.current;
       const targetKey = entityKeyRef.current;
@@ -336,7 +385,9 @@ export const ChatConversationComposer = forwardRef<
             if (activeSender) {
               payload.sender_name = activeSender;
             }
+            enrichPayloadWithReplyAndMentions(payload, "", true);
             await AXIOS_INSTANCE.post(targetUrl, payload);
+            onCancelReplyRef.current?.();
             await onMessageSentRef.current?.();
           } catch (err: unknown) {
             setComposerError(extractApiErrorMessage(err, "Falha ao enviar nota de voz."));
@@ -349,34 +400,39 @@ export const ChatConversationComposer = forwardRef<
       if (recorder.state !== "inactive") {
         recorder.stop();
       }
-    }, [stopRecordingCleanup]);
+    }, [stopRecordingCleanup, enrichPayloadWithReplyAndMentions]);
 
-    const handleSendTextMessage = useCallback(async (text: string): Promise<boolean> => {
-      const targetUrl = postMessagesUrlRef.current;
-      const activeSender = senderNameRef.current?.trim();
-      if (!targetUrl || !text.trim()) return false;
-      setSending(true);
-      setComposerError(null);
-      try {
-        const payload: Record<string, unknown> = {
-          body: text.trim(),
-          message_type: "text",
-        };
-        if (activeSender) {
-          payload.sender_name = activeSender;
+    const handleSendTextMessage = useCallback(
+      async (text: string): Promise<boolean> => {
+        const targetUrl = postMessagesUrlRef.current;
+        const activeSender = senderNameRef.current?.trim();
+        if (!targetUrl || !text.trim()) return false;
+        setSending(true);
+        setComposerError(null);
+        try {
+          const payload: Record<string, unknown> = {
+            body: text.trim(),
+            message_type: "text",
+          };
+          if (activeSender) {
+            payload.sender_name = activeSender;
+          }
+          enrichPayloadWithReplyAndMentions(payload, text.trim(), true);
+          await AXIOS_INSTANCE.post(targetUrl, payload);
+          onCancelReplyRef.current?.();
+          await onMessageSentRef.current?.();
+          return true;
+        } catch (err: unknown) {
+          setComposerError(
+            extractApiErrorMessage(err, "Não foi possível enviar a mensagem.")
+          );
+          return false;
+        } finally {
+          setSending(false);
         }
-        await AXIOS_INSTANCE.post(targetUrl, payload);
-        await onMessageSentRef.current?.();
-        return true;
-      } catch (err: unknown) {
-        setComposerError(
-          extractApiErrorMessage(err, "Não foi possível enviar a mensagem.")
-        );
-        return false;
-      } finally {
-        setSending(false);
-      }
-    }, []);
+      },
+      [enrichPayloadWithReplyAndMentions]
+    );
 
     const handleSendQueuedAttachments = useCallback(async () => {
       const targetKey = entityKeyRef.current;
@@ -403,6 +459,7 @@ export const ChatConversationComposer = forwardRef<
           }
         }
 
+        let isFirstAttachment = true;
         while (remaining.length > 0) {
           const att = remaining[0];
           const isBatchImage = Boolean(batchAlbumId) && att.mediaType === "image";
@@ -422,9 +479,12 @@ export const ChatConversationComposer = forwardRef<
           if (activeSender) {
             payload.sender_name = activeSender;
           }
+          enrichPayloadWithReplyAndMentions(payload, effectiveBody, isFirstAttachment);
           await AXIOS_INSTANCE.post(targetUrl, payload);
+          isFirstAttachment = false;
           remaining.shift();
         }
+        onCancelReplyRef.current?.();
         await onMessageSentRef.current?.();
         if (entityKeyRef.current === targetKey) {
           setQueuedAttachments([]);
@@ -444,7 +504,7 @@ export const ChatConversationComposer = forwardRef<
       } finally {
         setSending(false);
       }
-    }, []);
+    }, [enrichPayloadWithReplyAndMentions]);
 
     const activeError = composerError || externalError || null;
     const clearActiveError = () => {
@@ -488,52 +548,67 @@ export const ChatConversationComposer = forwardRef<
             {blockedSlot ? (
               blockedSlot
             ) : isRecordingVoice ? (
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
-                <div className="flex items-center gap-2 text-xs font-medium text-destructive">
-                  <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
-                  <span>
-                    Gravando nota de voz (PTT)...{" "}
-                    <span className="font-mono">
-                      {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
-                      {String(recordingSeconds % 60).padStart(2, "0")}
+              <>
+                {replyTarget && onCancelReply ? (
+                  <ChatReplyComposerBanner reply={replyTarget} onCancel={onCancelReply} />
+                ) : null}
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
+                  <div className="flex items-center gap-2 text-xs font-medium text-destructive">
+                    <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+                    <span>
+                      Gravando nota de voz (PTT)...{" "}
+                      <span className="font-mono">
+                        {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
+                        {String(recordingSeconds % 60).padStart(2, "0")}
+                      </span>
                     </span>
-                  </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCancelVoiceRecording}
+                      disabled={sending}
+                      className="h-8 px-2.5 text-xs gap-1"
+                    >
+                      <IconTrash size={14} />
+                      <span>Cancelar</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void handleFinishAndSendVoice()}
+                      disabled={sending}
+                      className="h-8 px-3 text-xs gap-1.5"
+                    >
+                      <IconPlayerStopFilled size={13} />
+                      <span>Enviar Áudio</span>
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleCancelVoiceRecording}
-                    disabled={sending}
-                    className="h-8 px-2.5 text-xs gap-1"
-                  >
-                    <IconTrash size={14} />
-                    <span>Cancelar</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => void handleFinishAndSendVoice()}
-                    disabled={sending}
-                    className="h-8 px-3 text-xs gap-1.5"
-                  >
-                    <IconPlayerStopFilled size={13} />
-                    <span>Enviar Áudio</span>
-                  </Button>
-                </div>
-              </div>
+              </>
             ) : (
-              <ChatMessageComposer
-                entityKey={entityKey}
-                sending={sending}
-                placeholder={placeholder}
-                onSend={handleSendTextMessage}
-                onOpenLocalFilePicker={handleOpenLocalFilePicker}
-                onOpenStoragePicker={handleOpenStoragePicker}
-                onStartVoiceRecording={handleStartVoiceRecording}
-                onPasteFiles={handlePasteComposerFiles}
-              />
+              <>
+                {replyTarget && onCancelReply ? (
+                  <ChatReplyComposerBanner reply={replyTarget} onCancel={onCancelReply} />
+                ) : null}
+                <ChatMessageComposer
+                  ref={messageComposerRef}
+                  workspaceId={workspaceId}
+                  entityKey={entityKey}
+                  sending={sending}
+                  placeholder={placeholder}
+                  mentionParticipants={mentionParticipants}
+                  hasActiveReply={Boolean(replyTarget)}
+                  onCancelReply={onCancelReply}
+                  onSend={handleSendTextMessage}
+                  onOpenLocalFilePicker={handleOpenLocalFilePicker}
+                  onOpenStoragePicker={handleOpenStoragePicker}
+                  onStartVoiceRecording={handleStartVoiceRecording}
+                  onPasteFiles={handlePasteComposerFiles}
+                />
+              </>
             )}
           </div>
         )}
@@ -561,9 +636,13 @@ export const ChatConversationComposer = forwardRef<
             )}
 
             <ChatAttachmentPreviewStage
+              workspaceId={workspaceId}
               items={queuedAttachments}
               activeIndex={activeAttachmentIdx}
               sending={sending}
+              mentionParticipants={mentionParticipants}
+              replyTarget={replyTarget}
+              onCancelReply={onCancelReply}
               onSelectIndex={setActiveAttachmentIdx}
               onUpdateCaption={handleUpdateAttachmentCaption}
               onRemoveItem={handleRemoveQueuedAttachment}

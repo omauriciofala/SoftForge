@@ -252,6 +252,8 @@ func (s *GatewayServer) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/sessions/{id}/read", s.handleMarkRead)
 	mux.HandleFunc("POST /api/sessions/{id}/config", s.handleUpdateSessionConfig)
 	mux.HandleFunc("GET /api/sessions/{id}/groups", s.handleListGroups)
+	mux.HandleFunc("GET /api/sessions/{id}/groups/{group_jid}", s.handleGetGroupInfo)
+	mux.HandleFunc("PATCH /api/sessions/{id}/groups/{group_jid}", s.handleUpdateGroupSubject)
 	mux.HandleFunc("POST /api/sessions/{id}/sync", s.handleSyncSession)
 	mux.HandleFunc("POST /api/sessions/{id}/history-sync", s.handleHistorySyncOnDemand)
 	mux.HandleFunc("POST /api/sessions/{id}/download-media", s.handleDownloadRawMedia)

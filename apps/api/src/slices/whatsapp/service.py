@@ -1075,6 +1075,8 @@ async def send_message(
                         "message_id": ext_msg_id,
                         "content": req.content,
                         "media_type": "text",
+                        "quoted_message_id": req.quoted_message_id,
+                        "quoted_text": req.quoted_text,
                         "is_from_me": True,
                         "sender_jid": instance.jid or (f"{instance.phone_number}@s.whatsapp.net" if instance.phone_number else None),
                         "sender_phone": instance.phone_number,
@@ -1307,6 +1309,8 @@ async def send_media_message(
                         "media_url": media_url,
                         "media_filename": eff_filename,
                         "media_mimetype": eff_mimetype,
+                        "quoted_message_id": req.quoted_message_id,
+                        "quoted_text": req.quoted_text,
                         "is_from_me": True,
                         "sender_jid": instance.jid or (f"{instance.phone_number}@s.whatsapp.net" if instance.phone_number else None),
                         "sender_phone": instance.phone_number,
@@ -1853,6 +1857,9 @@ async def _bridge_direct_message_to_conversa(
     is_historical: bool = False,
     caption: str | None = None,
     album_id: str | None = None,
+    quoted_message_id: str | None = None,
+    quoted_participant: str | None = None,
+    quoted_text: str | None = None,
 ) -> bool:
     """Sincroniza mensagens 1:1 (recebidas ou enviadas pelo aparelho) na Caixa de Entrada e Contatos do Conversa."""
     try:
@@ -2017,6 +2024,46 @@ async def _bridge_direct_message_to_conversa(
         except Exception as exc:
             logger.warning(f"[WhatsApp->Storage] Falha não-bloqueante ao arquivar mídia 1:1: {exc}")
 
+    clean_qid = (quoted_message_id or "").strip()[:140] or None
+    clean_qtxt = (quoted_text or "").strip()[:2000] or None
+    clean_qpart = (quoted_participant or "").strip() or None
+    resolved_q_sender: str | None = None
+    if clean_qid or clean_qtxt:
+        if clean_qid and thread is not None:
+            q_orig_res = await session.execute(
+                select(ConversaThreadMessage)
+                .where(
+                    ConversaThreadMessage.workspace_id == workspace_id,
+                    ConversaThreadMessage.thread_id == thread.id,
+                    ConversaThreadMessage.external_id == clean_qid,
+                )
+                .limit(1)
+            )
+            q_orig = q_orig_res.scalars().first()
+            if q_orig is not None:
+                resolved_q_sender = (
+                    q_orig.sender_name
+                    or ("Você" if q_orig.direction == "outbound" else contact.name)
+                )
+                if not clean_qtxt and q_orig.body:
+                    clean_qtxt = q_orig.body[:500]
+        if not resolved_q_sender:
+            if clean_qpart:
+                qpart_tok = clean_qpart.split("@", 1)[0].split(":", 1)[0]
+                peer_digits = re.sub(r"\D+", "", phone or "")
+                contact_id_tok = (contact.wa_identity or "").split("@", 1)[0].split(":", 1)[0]
+                is_peer = bool(
+                    qpart_tok
+                    and (
+                        qpart_tok == peer_digits
+                        or qpart_tok == contact_id_tok
+                        or (len(qpart_tok) >= 8 and peer_digits.endswith(qpart_tok[-8:]))
+                    )
+                )
+                resolved_q_sender = contact.name if is_peer else "Você"
+            else:
+                resolved_q_sender = contact.name
+
     if not created_new_thread:
         if existing_msg:
             updated = False
@@ -2028,6 +2075,15 @@ async def _bridge_direct_message_to_conversa(
                 updated = True
             if existing_msg.body in ("[document]", "") and body_text != "[document]":
                 existing_msg.body = body_text
+                updated = True
+            if clean_qid and not existing_msg.quoted_message_id:
+                existing_msg.quoted_message_id = clean_qid
+                updated = True
+            if resolved_q_sender and not existing_msg.quoted_sender_name:
+                existing_msg.quoted_sender_name = resolved_q_sender[:160]
+                updated = True
+            if clean_qtxt and not existing_msg.quoted_text:
+                existing_msg.quoted_text = clean_qtxt
                 updated = True
             if updated:
                 session.add(existing_msg)
@@ -2067,6 +2123,9 @@ async def _bridge_direct_message_to_conversa(
         body=body_text,
         media_url=normalized_url,
         media_mime_type=inferred_mime,
+        quoted_message_id=clean_qid,
+        quoted_sender_name=resolved_q_sender[:160] if resolved_q_sender else None,
+        quoted_text=clean_qtxt,
         external_id=external_id or f"wa_{uuid.uuid4().hex[:12]}",
         status="delivered",
         created_at=ts,
@@ -2092,6 +2151,7 @@ async def _bridge_group_to_conversa(
     """Sincroniza um grupo (@g.us) e suas mensagens na aba Grupos do App Conversa."""
     try:
         from src.slices.conversa.models import (
+            ConversaContact,
             ConversaWhatsAppGroup,
             ConversaWhatsAppGroupMessage,
         )
@@ -2134,6 +2194,7 @@ async def _bridge_group_to_conversa(
         group.instance_name = instance_name
         session.add(group)
 
+    batch_sender_by_ext: dict[str, tuple[str, str]] = {}
     for m in messages or []:
         ext_id = m.get("message_id")
         raw_txt = str(m.get("content") or "").strip()
@@ -2156,6 +2217,53 @@ async def _bridge_group_to_conversa(
         sender_phone = str(m.get("sender_phone") or "").strip() or None
         sender_jid = str(m.get("sender_jid") or sender_phone or "unknown@s.whatsapp.net").strip()
         ts = _parse_iso_timestamp(m.get("timestamp"))
+        if ext_id:
+            batch_sender_by_ext[str(ext_id)] = (sender_name, body_val)
+
+        q_id = str(m.get("quoted_message_id") or "").strip()[:140] or None
+        q_part = str(m.get("quoted_participant") or "").strip()[:140] or None
+        q_txt = str(m.get("quoted_text") or "").strip()[:2000] or None
+        q_sender = str(m.get("quoted_sender_name") or "").strip()[:160] or None
+        if (q_id or q_txt) and not q_sender:
+            if q_id and q_id in batch_sender_by_ext:
+                q_sender = batch_sender_by_ext[q_id][0]
+                if not q_txt:
+                    q_txt = batch_sender_by_ext[q_id][1][:500]
+            elif q_id:
+                orig_g_res = await session.execute(
+                    select(ConversaWhatsAppGroupMessage)
+                    .where(
+                        ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                        ConversaWhatsAppGroupMessage.group_id == group.id,
+                        ConversaWhatsAppGroupMessage.external_id == q_id,
+                    )
+                    .limit(1)
+                )
+                orig_g = orig_g_res.scalars().first()
+                if orig_g is not None:
+                    q_sender = orig_g.sender_name
+                    if not q_txt and orig_g.body:
+                        q_txt = orig_g.body[:500]
+            if not q_sender and q_part:
+                q_tok = q_part.split("@", 1)[0].split(":", 1)[0].strip()
+                if q_tok:
+                    q_contact_res = await session.execute(
+                        select(ConversaContact)
+                        .where(
+                            ConversaContact.workspace_id == workspace_id,
+                            or_(
+                                ConversaContact.wa_identity == q_part,
+                                ConversaContact.wa_user_id == q_tok,
+                                ConversaContact.phone == q_tok,
+                            ),
+                        )
+                        .limit(1)
+                    )
+                    q_contact = q_contact_res.scalars().first()
+                    if q_contact and q_contact.name:
+                        q_sender = q_contact.name[:160]
+                    else:
+                        q_sender = q_tok[:160]
 
         existing_gmsg = None
         if ext_id:
@@ -2208,6 +2316,18 @@ async def _bridge_group_to_conversa(
             if existing_gmsg.body in ("[document]", "") and body_val != "[document]":
                 existing_gmsg.body = body_val
                 updated = True
+            if q_id and not existing_gmsg.quoted_message_id:
+                existing_gmsg.quoted_message_id = q_id
+                updated = True
+            if q_part and not existing_gmsg.quoted_participant:
+                existing_gmsg.quoted_participant = q_part
+                updated = True
+            if q_sender and not existing_gmsg.quoted_sender_name:
+                existing_gmsg.quoted_sender_name = q_sender
+                updated = True
+            if q_txt and not existing_gmsg.quoted_text:
+                existing_gmsg.quoted_text = q_txt
+                updated = True
             if updated:
                 session.add(existing_gmsg)
             continue
@@ -2229,6 +2349,10 @@ async def _bridge_group_to_conversa(
             message_type=normalized_grp_mtype,
             body=body_val,
             media_url=m_url,
+            quoted_message_id=q_id,
+            quoted_participant=q_part,
+            quoted_sender_name=q_sender,
+            quoted_text=q_txt,
             external_id=str(ext_id) if ext_id else f"grp_{uuid.uuid4().hex[:12]}",
             created_at=ts,
             updated_at=ts,
@@ -2424,6 +2548,8 @@ async def sync_instance_data(
                     "media_url": normalized_url,
                     "media_filename": w_msg.media_filename,
                     "media_mimetype": w_msg.media_mimetype,
+                    "quoted_message_id": w_msg.quoted_message_id,
+                    "quoted_text": w_msg.quoted_text,
                     "is_from_me": (w_msg.direction == "outbound"),
                     "sender_name": conv.contact_name or "Participante",
                     "timestamp": w_msg.created_at.isoformat() if w_msg.created_at else None,
@@ -2462,6 +2588,8 @@ async def sync_instance_data(
                     resolved_url_out=sync_resolved,
                     is_historical=True,
                     caption=w_msg.caption,
+                    quoted_message_id=w_msg.quoted_message_id,
+                    quoted_text=w_msg.quoted_text,
                 )
                 if sync_resolved and w_msg.media_url != sync_resolved[0]:
                     w_msg.media_url = sync_resolved[0]
@@ -2744,6 +2872,9 @@ async def handle_webhook_event(
                 resolved_url_out=resolved_storage_urls,
                 caption=caption,
                 album_id=album_id,
+                quoted_message_id=quoted_id,
+                quoted_participant=str(data.get("quoted_participant") or "").strip() or None,
+                quoted_text=quoted_txt,
             )
         if resolved_storage_urls and msg.media_url != resolved_storage_urls[0]:
             msg.media_url = resolved_storage_urls[0]
@@ -2940,6 +3071,9 @@ async def handle_webhook_event(
             "media_data": data.get("media_data"),
             "media_filename": grp_media_filename,
             "media_mimetype": data.get("media_mimetype"),
+            "quoted_message_id": str(data.get("quoted_message_id") or "").strip() or None,
+            "quoted_participant": str(data.get("quoted_participant") or "").strip() or None,
+            "quoted_text": str(data.get("quoted_text") or "").strip() or None,
             "is_from_me": is_from_me,
             "sender_jid": data.get("sender_jid"),
             "sender_phone": data.get("sender_phone"),
@@ -3458,6 +3592,9 @@ async def handle_webhook_event(
                         is_historical=True,
                         caption=m_caption,
                         album_id=m_album_id,
+                        quoted_message_id=str(m_item.get("quoted_message_id") or "").strip() or None,
+                        quoted_participant=str(m_item.get("quoted_participant") or "").strip() or None,
+                        quoted_text=str(m_item.get("quoted_text") or "").strip() or None,
                     )
 
                 final_m_url = hist_resolved_urls[0] if hist_resolved_urls else raw_m_url

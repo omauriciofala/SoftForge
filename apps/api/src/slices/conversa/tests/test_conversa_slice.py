@@ -1,4 +1,5 @@
 import base64
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -2201,6 +2202,519 @@ async def test_whatsapp_album_caption_inheritance_and_doc_separation(
     by_ext_grp_after = {m["external_id"]: m for m in grp_msgs_after}
     assert by_ext_grp_after["WA_ALB_GRP_1"]["caption"] == "Laudo fundação"
     assert by_ext_grp_after["WA_ALB_GRP_2"]["caption"] == "Detalhe pilar P4"
+
+
+@pytest.mark.asyncio
+async def test_grupo_participantes_e_mencoes_protocolares_arroba(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida Tarefa #159:
+    1. GET /conversa/groups/{id}/participants consulta o Gateway ao vivo, enriquece com Contato/Pessoa,
+       marca is_me com can_mention=False e preserva ex-remetentes históricos para resolução na timeline.
+    2. POST /conversa/groups/{id}/messages repassa `mentioned_jids` protocolares ao Gateway.
+    3. Fallback automático para remetentes históricos quando o Gateway está offline.
+    """
+    import httpx
+
+    gw_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    gateway_online = True
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        body_json = (
+            json.loads(request.content.decode("utf-8"))
+            if request.content
+            else None
+        )
+        gw_calls.append((request.method, url_str, body_json))
+        if not gateway_online:
+            return httpx.Response(503, json={"error": "offline"})
+        if request.method == "GET" and "/groups/" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "jid": "120363999111222@g.us",
+                    "subject": "Equipe Campo",
+                    "participant_count": 3,
+                    "participants": [
+                        {
+                            "jid": "5531900000001@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "5531900000001",
+                            "name": "Nossa Empresa",
+                            "is_admin": True,
+                            "is_super_admin": True,
+                            "is_me": True,
+                        },
+                        {
+                            "jid": "113624114811014@lid",
+                            "lid": "113624114811014@lid",
+                            "phone": "5531988887777",
+                            "name": "Valber Wpp",
+                            "is_admin": True,
+                            "is_super_admin": False,
+                            "is_me": False,
+                        },
+                        {
+                            "jid": "5531977776666@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "5531977776666",
+                            "name": "Carlos Tecnico",
+                            "is_admin": False,
+                            "is_super_admin": False,
+                            "is_me": False,
+                        },
+                    ],
+                },
+            )
+        if request.method == "POST" and "/messages" in url_str:
+            return httpx.Response(201, json={"message_id": "WA_MENTION_OUT_1"})
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "mentions-grp")
+
+    # Cria instância conectada, contato salvo com nome amigável, grupo e mensagem histórica de ex-membro
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "mol", "phone_number": "5531900000001"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5531900000001",
+                "jid": "5531900000001:2@s.whatsapp.net",
+            },
+        },
+    )
+
+    contact_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531988887777@s.whatsapp.net",
+            "phone": "5531988887777",
+            "name": "Valber Silva CRM",
+            "name_source": "manual",
+        },
+        headers=headers,
+    )
+    assert contact_resp.status_code == 201
+
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "120363999111222@g.us",
+            "instance_name": "mol",
+            "subject": "Equipe Campo",
+            "participant_count": 1,
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201
+    group_id = grp_resp.json()["id"]
+
+    hist_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={
+            "sender_jid": "998877665544332@lid",
+            "sender_name": "Ex Membro Obra",
+            "direction": "inbound",
+            "message_type": "text",
+            "body": "Antiga interação no grupo",
+        },
+        headers=headers,
+    )
+    assert hist_resp.status_code == 201
+
+    parts_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        headers=headers,
+    )
+    assert parts_resp.status_code == 200
+    parts = parts_resp.json()
+    by_tok = {p["mention_token"]: p for p in parts}
+
+    assert by_tok["113624114811014"]["display_name"] == "Valber Silva CRM"
+    assert by_tok["113624114811014"]["can_mention"] is True
+    assert by_tok["113624114811014"]["is_admin"] is True
+    assert by_tok["5531977776666"]["display_name"] == "Carlos Tecnico"
+    assert by_tok["5531977776666"]["can_mention"] is True
+    # Própria instância aparece na Ficha com is_me=True e can_mention=False
+    assert by_tok["5531900000001"]["is_me"] is True
+    assert by_tok["5531900000001"]["can_mention"] is False
+    # Ex-membro histórico continua mapeado para resolução na timeline (can_mention=False)
+    assert by_tok["998877665544332"]["display_name"] == "Ex Membro Obra"
+    assert by_tok["998877665544332"]["can_mention"] is False
+
+    # Envio de menção protocolar repassa mentioned_jids para o Gateway
+    gw_calls.clear()
+    send_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={
+            "direction": "outbound",
+            "message_type": "text",
+            "body": "@113624114811014 pode confirmar?",
+            "mentioned_jids": ["113624114811014@lid"],
+        },
+        headers=headers,
+    )
+    assert send_resp.status_code == 201
+    msg_dispatches = [c for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert len(msg_dispatches) == 1
+    assert msg_dispatches[0][2] == {
+        "to": "120363999111222@g.us",
+        "message": "@113624114811014 pode confirmar?",
+        "mentioned_jids": ["113624114811014@lid"],
+    }
+
+    # Fallback quando Gateway está offline mantém remetentes históricos utilizáveis
+    gateway_online = False
+    offline_parts = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+            headers=headers,
+        )
+    ).json()
+    assert any(p["mention_token"] == "998877665544332" and p["can_mention"] is True for p in offline_parts)
+
+
+@pytest.mark.asyncio
+async def test_renomear_grupo_sincroniza_whatsapp_gateway_e_propaga_403(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida Tarefa #160:
+    1. PATCH /conversa/groups/{id} com novo `subject` aciona PATCH /api/sessions/{id}/groups/{group_jid}
+       no Gateway WhatsApp quando há instância conectada e persiste o novo nome no banco.
+    2. Quando o WhatsApp rejeita com 403 (sem permissão de administrador), propaga HTTP 403 claro sem alterar o nome no CRM.
+    """
+    import httpx
+
+    gw_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    deny_rename = False
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        body_json = json.loads(request.content.decode("utf-8")) if request.content else None
+        gw_calls.append((request.method, url_str, body_json))
+        if request.method == "PATCH" and "/groups/" in url_str:
+            if deny_rename:
+                return httpx.Response(403, json={"error": "forbidden"})
+            return httpx.Response(200, json={"ok": True, "subject": (body_json or {}).get("subject")})
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "rename-grp")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "mol", "phone_number": "5531900000001"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5531900000001",
+                "jid": "5531900000001:2@s.whatsapp.net",
+            },
+        },
+    )
+
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "120363888111000@g.us",
+            "instance_name": "mol",
+            "subject": "Grupo Original",
+            "participant_count": 5,
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201
+    group_id = grp_resp.json()["id"]
+
+    rename_ok = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}",
+        json={"subject": "Grupo Renomeado Oficial"},
+        headers=headers,
+    )
+    assert rename_ok.status_code == 200
+    assert rename_ok.json()["subject"] == "Grupo Renomeado Oficial"
+
+    patch_dispatches = [c for c in gw_calls if c[0] == "PATCH" and f"/api/sessions/{inst_id}/groups/" in c[1]]
+    assert len(patch_dispatches) == 1
+    assert patch_dispatches[0][2] == {"subject": "Grupo Renomeado Oficial"}
+
+    deny_rename = True
+    rename_forbidden = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}",
+        json={"subject": "Tentativa Bloqueada"},
+        headers=headers,
+    )
+    assert rename_forbidden.status_code == 403
+
+    groups_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups", headers=headers)
+    ).json()
+    assert groups_after[0]["subject"] == "Grupo Renomeado Oficial"
+
+
+@pytest.mark.asyncio
+async def test_responder_mensagens_inbox_e_grupos_protocolo_whatsapp_e_webhooks(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida Tarefa #161:
+    1. Responder mensagem no Inbox 1:1 (mensagem do cliente e própria mensagem) envia
+       quoted_message_id/quoted_participant='self'/quoted_text ao Gateway e persiste na thread.
+    2. Responder mensagem em Grupo envia quoted_message_id/quoted_participant/quoted_text e persiste no grupo.
+    3. Webhooks inbound (1:1 e grupo) com citação persistem campos quoted_* para exibição imediata.
+    """
+    import httpx
+
+    gw_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    sent_seq = 0
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal sent_seq
+        url_str = str(request.url)
+        body_json = json.loads(request.content.decode("utf-8")) if request.content else None
+        gw_calls.append((request.method, url_str, body_json))
+        if request.method == "POST" and "/messages" in url_str:
+            sent_seq += 1
+            return httpx.Response(201, json={"message_id": f"3EB0OUTREPLY{sent_seq}"})
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "reply-quotes")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "mol", "phone_number": "5531900000001"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5531900000001",
+                "jid": "5531900000001:2@s.whatsapp.net",
+            },
+        },
+    )
+
+    # 1. Mensagem inbound 1:1 via webhook (para obter external_id real e responder depois)
+    wh_dm_in = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "3EB0DMIN1",
+                "from_phone": "5531988881111",
+                "contact_name": "Cliente Reply",
+                "is_from_me": False,
+                "content": "Qual o prazo de entrega?",
+            },
+        },
+    )
+    assert wh_dm_in.status_code == 200
+
+    threads = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)
+    ).json()
+    thread_id = threads[0]["id"]
+    dm_msgs_1 = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    inbound_dm_id = dm_msgs_1[0]["id"]
+
+    # Responder à mensagem inbound do cliente
+    gw_calls.clear()
+    dm_reply_1 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "text",
+            "body": "Entregamos em 2 dias úteis!",
+            "quoted_message_id": "3EB0DMIN1",
+            "quoted_sender_name": "Cliente Reply",
+            "quoted_text": "Qual o prazo de entrega?",
+        },
+        headers=headers,
+    )
+    assert dm_reply_1.status_code == 201
+    r1_data = dm_reply_1.json()
+    assert r1_data["quoted_message_id"] == "3EB0DMIN1"
+    assert r1_data["quoted_sender_name"] == "Cliente Reply"
+    assert r1_data["quoted_text"] == "Qual o prazo de entrega?"
+    dm_dispatches = [c for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert len(dm_dispatches) == 1
+    assert dm_dispatches[0][2]["quoted_message_id"] == "3EB0DMIN1"
+
+    # Responder à própria mensagem outbound recém-enviada -> envia quoted_participant='self'
+    gw_calls.clear()
+    dm_reply_self = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "text",
+            "body": "Confirmando o prazo acima.",
+            "quoted_message_id": r1_data["id"],
+        },
+        headers=headers,
+    )
+    assert dm_reply_self.status_code == 201
+    assert dm_reply_self.json()["quoted_message_id"] == "3EB0OUTREPLY1"
+    self_dispatches = [c for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert self_dispatches[0][2]["quoted_message_id"] == "3EB0OUTREPLY1"
+    assert self_dispatches[0][2]["quoted_participant"] == "self"
+
+    # Webhook inbound com citação à mensagem outbound anterior
+    wh_dm_quote = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "3EB0DMIN2",
+                "from_phone": "5531988881111",
+                "contact_name": "Cliente Reply",
+                "is_from_me": False,
+                "content": "Combinado!",
+                "quoted_message_id": "3EB0OUTREPLY1",
+                "quoted_participant": "5531900000001@s.whatsapp.net",
+                "quoted_text": "Entregamos em 2 dias úteis!",
+            },
+        },
+    )
+    assert wh_dm_quote.status_code == 200
+    assert inbound_dm_id  # silencia lint de variável não usada
+
+    # 2. Grupo: inbound com citação + resposta outbound citando participante do grupo
+    wh_grp_1 = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "3EB0GRPIN1",
+                "group_jid": "120363777111000@g.us",
+                "group_name": "Grupo Citações",
+                "sender_jid": "5531977775555@s.whatsapp.net",
+                "sender_phone": "5531977775555",
+                "sender_name": "Ana Campo",
+                "is_from_me": False,
+                "content": "Relatório enviado!",
+            },
+        },
+    )
+    assert wh_grp_1.status_code == 200
+    groups = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups", headers=headers)
+    ).json()
+    grp_id = groups[0]["id"]
+
+    gw_calls.clear()
+    grp_reply = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp_id}/messages",
+        json={
+            "direction": "outbound",
+            "message_type": "text",
+            "body": "Recebido, obrigado!",
+            "quoted_message_id": "3EB0GRPIN1",
+        },
+        headers=headers,
+    )
+    assert grp_reply.status_code == 201
+    gr_json = grp_reply.json()
+    assert gr_json["quoted_message_id"] == "3EB0GRPIN1"
+    assert gr_json["quoted_sender_name"] == "Ana Campo"
+    assert gr_json["quoted_participant"] == "5531977775555@s.whatsapp.net"
+    grp_dispatches = [c for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert grp_dispatches[0][2]["quoted_message_id"] == "3EB0GRPIN1"
+    assert grp_dispatches[0][2]["quoted_participant"] == "5531977775555@s.whatsapp.net"
+
+    # Webhook inbound de grupo respondendo a uma mensagem existente
+    wh_grp_quote = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group_message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "3EB0GRPIN2",
+                "group_jid": "120363777111000@g.us",
+                "group_name": "Grupo Citações",
+                "sender_jid": "5531966664444@s.whatsapp.net",
+                "sender_phone": "5531966664444",
+                "sender_name": "Bruno Obra",
+                "is_from_me": False,
+                "content": "Concordo com a Ana",
+                "quoted_message_id": "3EB0GRPIN1",
+                "quoted_participant": "5531977775555@s.whatsapp.net",
+                "quoted_text": "Relatório enviado!",
+            },
+        },
+    )
+    assert wh_grp_quote.status_code == 200
+    grp_msgs = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    by_ext = {m["external_id"]: m for m in grp_msgs}
+    assert by_ext["3EB0GRPIN2"]["quoted_message_id"] == "3EB0GRPIN1"
+    assert by_ext["3EB0GRPIN2"]["quoted_sender_name"] == "Ana Campo"
+    assert by_ext["3EB0GRPIN2"]["quoted_text"] == "Relatório enviado!"
+
+
 
 
 
