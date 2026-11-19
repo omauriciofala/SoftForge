@@ -396,6 +396,14 @@ class StorageShareLinkCreateRequest(BaseModel):
     max_downloads: int | None = Field(default=None, ge=1, le=100000)
 
 
+class StorageShareLinkUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    expires_in_hours: int | None = Field(default=None, ge=1, le=8760)
+    clear_expiration: bool = Field(default=False)
+    password: str | None = Field(default=None, max_length=128)
+    clear_password: bool = Field(default=False)
+
+
 class StorageShareLinkResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID

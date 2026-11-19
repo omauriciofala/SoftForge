@@ -1320,6 +1320,33 @@ async def test_quick_share_file_and_text_and_short_s_route(client: AsyncClient) 
     assert locked_ok.status_code == 200
     assert "Conteúdo secreto" in locked_ok.text
 
+    # 4. PATCH /shares/{share_id} atualiza senha e validade de um link existente SEM mudar token nem share_url
+    img_share_id = qf_data["share"]["id"]
+    patched_share = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/storage/shares/{img_share_id}",
+        json={"title": "Print atualizado", "expires_in_hours": 24, "password": "nova-senha"},
+        headers=headers,
+    )
+    assert patched_share.status_code == 200
+    ps_data = patched_share.json()
+    assert ps_data["token"] == img_token
+    assert ps_data["share_url"] == qf_data["share"]["share_url"]
+    assert ps_data["has_password"] is True
+    assert ps_data["expires_at"] is not None
+
+    # Agora o GET /s/{img_token} exige senha, POST errado dá 401 e POST correto retorna a imagem inline
+    img_locked_get = await client.get(f"/s/{img_token}")
+    assert img_locked_get.status_code == 200
+    assert "Acesso protegido por senha" in img_locked_get.text
+
+    img_locked_bad = await client.post(f"/s/{img_token}", data={"password": "errada"})
+    assert img_locked_bad.status_code == 401
+
+    img_locked_ok = await client.post(f"/s/{img_token}", data={"password": "nova-senha"})
+    assert img_locked_ok.status_code == 200
+    assert img_locked_ok.headers["content-type"] == "image/png"
+    assert img_locked_ok.content == png_bytes
+
 
 
 

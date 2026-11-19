@@ -38,6 +38,7 @@ from src.slices.storage.schemas import (
     StorageShareAccessRequest,
     StorageShareLinkCreateRequest,
     StorageShareLinkResponse,
+    StorageShareLinkUpdateRequest,
     StorageSpreadsheetPreviewResponse,
     StorageTextFileContentResponse,
     StorageTextFileCreateRequest,
@@ -89,6 +90,7 @@ from src.slices.storage.service import (
     revoke_share_link,
     save_server_repo_text,
     set_workspace_file_persons,
+    update_share_link,
     update_storage_folder,
     update_text_file_content,
     update_workspace_file_metadata,
@@ -712,6 +714,41 @@ async def create_share_endpoint(
     )
     await log_audit_event(
         action="storage.share_created",
+        resource_type="storage_share_link",
+        resource_id=str(share.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return share
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/storage/shares/{share_id}",
+    response_model=StorageShareLinkResponse,
+    summary="Atualizar título, validade ou senha de um link curto existente sem alterar o token",
+)
+async def update_share_endpoint(
+    workspace_id: uuid.UUID,
+    share_id: uuid.UUID,
+    req: StorageShareLinkUpdateRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StorageShareLinkResponse:
+    _ = membership
+    base_url = resolve_storage_public_origin(request)
+    share = await update_share_link(
+        session=session,
+        workspace_id=workspace_id,
+        share_id=share_id,
+        req=req,
+        base_url=base_url,
+    )
+    await log_audit_event(
+        action="storage.share_updated",
         resource_type="storage_share_link",
         resource_id=str(share.id),
         workspace_id=workspace_id,
