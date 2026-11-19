@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -187,5 +189,52 @@ describe("Tarefa #156 — Envio Rápido na Topbar (Ctrl+V imagem e texto -> link
     await user.click(screen.getByRole("button", { name: /Ver em Links/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith("/arq/links");
+  });
+
+  it("não intercepta /src/main.tsx nem rotas SPA /sup/* no server.proxy do Vite, mantendo /s/<token> e /health ativos", () => {
+    const viteConfigPath = path.resolve(process.cwd(), "vite.config.ts");
+    const rawConfig = fs.readFileSync(viteConfigPath, "utf8");
+    const proxyStart = rawConfig.indexOf("proxy:");
+    expect(proxyStart).toBeGreaterThan(-1);
+
+    const openBrace = rawConfig.indexOf("{", proxyStart);
+    let depth = 0;
+    let closeBrace = -1;
+    for (let i = openBrace; i < rawConfig.length; i += 1) {
+      if (rawConfig[i] === "{") depth += 1;
+      else if (rawConfig[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          closeBrace = i;
+          break;
+        }
+      }
+    }
+    expect(closeBrace).toBeGreaterThan(openBrace);
+
+    const proxyBlock = rawConfig.slice(openBrace + 1, closeBrace);
+    const proxyKeys = Array.from(proxyBlock.matchAll(/["']([^"']+)["']\s*:\s*\{/g)).map(
+      (match) => match[1]
+    );
+    expect(proxyKeys).toContain("/api");
+
+    const doesViteProxyMatch = (url: string): boolean =>
+      proxyKeys.some(
+        (ctx) => (ctx.startsWith("^") && new RegExp(ctx).test(url)) || url.startsWith(ctx)
+      );
+
+    expect(doesViteProxyMatch("/src/main.tsx")).toBe(false);
+    expect(doesViteProxyMatch("/src/App.tsx")).toBe(false);
+    expect(doesViteProxyMatch("/sup/saldos")).toBe(false);
+    expect(doesViteProxyMatch("/seg")).toBe(false);
+    expect(doesViteProxyMatch("/status")).toBe(false);
+    expect(doesViteProxyMatch("/s")).toBe(false);
+    expect(doesViteProxyMatch("/s/")).toBe(false);
+
+    expect(doesViteProxyMatch("/s/Ab12Cd")).toBe(true);
+    expect(doesViteProxyMatch("/s/Ab12Cd/raw")).toBe(true);
+    expect(doesViteProxyMatch("/s/Ab12Cd?download=1")).toBe(true);
+    expect(doesViteProxyMatch("/health")).toBe(true);
+    expect(doesViteProxyMatch("/api/v1/health")).toBe(true);
   });
 });
