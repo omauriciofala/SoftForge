@@ -63,6 +63,86 @@ export function extractAttachmentExt(filename: string, mimeType?: string): strin
   return mimeType?.split("/").pop()?.toUpperCase().slice(0, 8) || "DOC";
 }
 
+const ATTACHMENT_EXT_MIME_MAP: Record<string, string> = {
+  pdf: "application/pdf",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  csv: "text/csv",
+  txt: "text/plain",
+  md: "text/markdown",
+  rtf: "application/rtf",
+  json: "application/json",
+  xml: "application/xml",
+  html: "text/html",
+  htm: "text/html",
+  zip: "application/zip",
+  rar: "application/vnd.rar",
+  "7z": "application/x-7z-compressed",
+  tar: "application/x-tar",
+  gz: "application/gzip",
+  dwg: "application/acad",
+  dxf: "application/dxf",
+  kml: "application/vnd.google-earth.kml+xml",
+  kmz: "application/vnd.google-earth.kmz",
+  ofx: "application/x-ofx",
+  pfx: "application/x-pkcs12",
+  p12: "application/x-pkcs12",
+  cer: "application/pkix-cert",
+  crt: "application/x-x509-ca-cert",
+  apk: "application/vnd.android.package-archive",
+  sql: "application/sql",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+  heic: "image/heic",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  ogg: "audio/ogg",
+  opus: "audio/ogg",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+};
+
+export function inferMimeTypeFromFilename(
+  filename: string,
+  rawMime?: string | null
+): string {
+  const cleanMime = (rawMime || "").split(";")[0].trim();
+  const lowMime = cleanMime.toLowerCase();
+  if (
+    cleanMime &&
+    lowMime !== "application/octet-stream" &&
+    lowMime !== "binary/octet-stream" &&
+    lowMime !== "application/unknown" &&
+    lowMime !== "application/x-download"
+  ) {
+    return cleanMime;
+  }
+  const cleanName = (filename || "").split("?")[0].trim();
+  const dotIdx = cleanName.lastIndexOf(".");
+  if (dotIdx >= 0 && dotIdx < cleanName.length - 1) {
+    const ext = cleanName.slice(dotIdx + 1).toLowerCase();
+    if (ATTACHMENT_EXT_MIME_MAP[ext]) {
+      return ATTACHMENT_EXT_MIME_MAP[ext];
+    }
+  }
+  return "application/octet-stream";
+}
+
 export function inferChatMediaType(
   mimeType: string,
   filename: string
@@ -136,7 +216,7 @@ export async function readFilesToAttachments(
       displayName = `captura-${stamp}.${ext}`;
     }
 
-    const mime = file.type || "application/octet-stream";
+    const mime = inferMimeTypeFromFilename(displayName, file.type);
     const mediaType = inferChatMediaType(mime, displayName);
 
     items.push({
@@ -159,7 +239,7 @@ export function storedFileToAttachment(
   f: StoredFileItem,
   initialCaption = ""
 ): QueuedChatAttachment {
-  const mime = f.content_type || "application/octet-stream";
+  const mime = inferMimeTypeFromFilename(f.filename, f.content_type);
   const mediaType = inferChatMediaType(mime, f.filename);
   const authUrl = f.download_url ? withAuthMediaUrl(f.download_url) : undefined;
   const thumbUrl =

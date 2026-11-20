@@ -76,6 +76,12 @@ from src.slices.conversa.schemas import (
     ConversaThreadResponse,
     ConversaThreadUpdate,
 )
+from src.slices.whatsapp.media_storage_bridge import (
+    decode_base64_media_payload,
+    ensure_filename_with_extension,
+    guess_media_mime,
+    is_generic_mime,
+)
 
 # Apenas conexões da API Oficial da Meta (WhatsApp Cloud API) exigem Janela de 24h e Modelo HSM.
 # Sessões via QR Code (whatsmeow / whatsapp) têm envio livre a qualquer momento.
@@ -1849,6 +1855,7 @@ async def _dispatch_via_whatsapp_gateway(
     media_type: str = "text",
     media_data: str | None = None,
     media_filename: str | None = None,
+    media_mime_type: str | None = None,
     is_voice_note: bool = False,
     mentioned_jids: list[str] | None = None,
     quoted_message_id: str | None = None,
@@ -1865,11 +1872,33 @@ async def _dispatch_via_whatsapp_gateway(
     clean_mentions = [str(m).strip() for m in (mentioned_jids or []) if str(m or "").strip()]
     payload: dict[str, Any]
     if media_data and media_type in ("image", "video", "audio", "document"):
+        raw_bytes_for_probe: bytes | None = None
+        candidate_mime = media_mime_type
+        if not media_data.startswith(("http://", "https://")) and is_generic_mime(candidate_mime):
+            raw_bytes_for_probe, b64_mime = decode_base64_media_payload(media_data)
+            if b64_mime and not is_generic_mime(b64_mime):
+                candidate_mime = b64_mime
+        if media_type == "audio" and is_voice_note and (
+            not candidate_mime
+            or is_generic_mime(candidate_mime)
+            or "ogg" in candidate_mime.lower()
+            or "opus" in candidate_mime.lower()
+        ):
+            eff_mime = "audio/ogg; codecs=opus"
+        else:
+            eff_mime = guess_media_mime(
+                media_filename,
+                candidate_mime,
+                media_type,
+                raw_bytes=raw_bytes_for_probe,
+            )
+        eff_filename = ensure_filename_with_extension(media_filename, eff_mime, media_type)
         payload = {
             "to": to_target.strip(),
             "media_type": media_type,
             "media_data": media_data,
-            "filename": media_filename,
+            "filename": eff_filename,
+            "mimetype": eff_mime,
             "caption": text_body.strip(),
             "is_voice_note": is_voice_note,
         }
@@ -2116,6 +2145,36 @@ async def send_thread_message(
         "self" if (gw_quoted_id and orig_quoted is not None and orig_quoted.direction == "outbound") else None
     )
 
+    has_media_payload = req.message_type in ("image", "video", "audio", "document") or bool(
+        effective_b64 or resolved_media_url or stored_file_obj or clean_filename
+    )
+    inferred_mime: str | None = req.media_mime_type or (stored_file_obj.content_type if stored_file_obj else None)
+    if has_media_payload:
+        probe_bytes: bytes | None = None
+        if effective_b64 and not effective_b64.startswith(("http://", "https://")) and is_generic_mime(inferred_mime):
+            probe_bytes, b64_mime = decode_base64_media_payload(effective_b64)
+            if b64_mime and not is_generic_mime(b64_mime):
+                inferred_mime = b64_mime
+        candidate_fname = (
+            clean_filename
+            or (stored_file_obj.filename if stored_file_obj else None)
+            or resolved_media_url
+        )
+        inferred_mime = guess_media_mime(
+            candidate_fname,
+            inferred_mime,
+            req.message_type,
+            raw_bytes=probe_bytes,
+        )
+        if req.message_type in ("image", "video", "audio", "document") and (
+            effective_b64 or resolved_media_url or stored_file_obj or clean_filename
+        ):
+            clean_filename = ensure_filename_with_extension(
+                clean_filename or (stored_file_obj.filename if stored_file_obj else None),
+                inferred_mime,
+                req.message_type,
+            )
+
     if thread.channel == "whatsapp" and not thread.is_test:
         target_phone = (contact.phone or contact.wa_identity) if contact else None
         if target_phone:
@@ -2127,6 +2186,7 @@ async def send_thread_message(
                 media_type=req.message_type,
                 media_data=effective_b64,
                 media_filename=clean_filename or None,
+                media_mime_type=inferred_mime,
                 is_voice_note=req.is_voice_note,
                 quoted_message_id=gw_quoted_id,
                 quoted_participant=gw_quoted_participant,
@@ -2142,9 +2202,6 @@ async def send_thread_message(
         effective_body = clean_body or clean_filename or "[document]"
     else:
         effective_body = clean_body or f"[{req.message_type}]"
-    inferred_mime = req.media_mime_type or (stored_file_obj.content_type if stored_file_obj else None)
-    if not inferred_mime and (clean_filename or resolved_media_url):
-        inferred_mime = mimetypes.guess_type(clean_filename or resolved_media_url or "")[0]
 
     now = datetime.now(UTC)
     msg = ConversaThreadMessage(
@@ -2917,6 +2974,42 @@ async def create_group_message(
     )
     gw_quoted_participant = resolved_quoted_participant if gw_quoted_id else None
 
+    has_group_media = req.message_type in ("image", "video", "audio", "document") or bool(
+        effective_b64 or resolved_media_url or stored_file_obj or clean_filename
+    )
+    inferred_group_mime: str | None = req.media_mime_type or (
+        stored_file_obj.content_type if stored_file_obj else None
+    )
+    if has_group_media:
+        probe_group_bytes: bytes | None = None
+        if (
+            effective_b64
+            and not effective_b64.startswith(("http://", "https://"))
+            and is_generic_mime(inferred_group_mime)
+        ):
+            probe_group_bytes, b64_group_mime = decode_base64_media_payload(effective_b64)
+            if b64_group_mime and not is_generic_mime(b64_group_mime):
+                inferred_group_mime = b64_group_mime
+        candidate_group_fname = (
+            clean_filename
+            or (stored_file_obj.filename if stored_file_obj else None)
+            or resolved_media_url
+        )
+        inferred_group_mime = guess_media_mime(
+            candidate_group_fname,
+            inferred_group_mime,
+            req.message_type,
+            raw_bytes=probe_group_bytes,
+        )
+        if req.message_type in ("image", "video", "audio", "document") and (
+            effective_b64 or resolved_media_url or stored_file_obj or clean_filename
+        ):
+            clean_filename = ensure_filename_with_extension(
+                clean_filename or (stored_file_obj.filename if stored_file_obj else None),
+                inferred_group_mime,
+                req.message_type,
+            )
+
     if req.direction == "outbound":
         gw_msg_id, _, gw_media_url = await _dispatch_via_whatsapp_gateway(
             session=session,
@@ -2927,6 +3020,7 @@ async def create_group_message(
             media_type=req.message_type,
             media_data=effective_b64,
             media_filename=clean_filename or None,
+            media_mime_type=inferred_group_mime,
             is_voice_note=req.is_voice_note,
             mentioned_jids=req.mentioned_jids,
             quoted_message_id=gw_quoted_id,

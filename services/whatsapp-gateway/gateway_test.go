@@ -569,3 +569,48 @@ func TestFormatWhatsAppContactMessageVCard(t *testing.T) {
 	}
 }
 
+func TestResolveOutboundMediaMetaPreservesExtensionsAndPDF(t *testing.T) {
+	// 1. PDF com filename e sem mimetype (causa clássica de envio como BIN)
+	fname, mime := resolveOutboundMediaMeta("document", "contrato_obra.pdf", "", false, []byte("%PDF-1.7\n"))
+	if fname != "contrato_obra.pdf" || mime != "application/pdf" {
+		t.Fatalf("PDF sem mime esperava (contrato_obra.pdf, application/pdf), obteve (%q, %q)", fname, mime)
+	}
+
+	// 2. PDF enviado como application/octet-stream pelo remetente
+	fnameBinMime, mimeBinMime := resolveOutboundMediaMeta("document", "orcamento.pdf", "application/octet-stream", false, []byte("%PDF-1.4\n"))
+	if fnameBinMime != "orcamento.pdf" || mimeBinMime != "application/pdf" {
+		t.Fatalf("PDF octet-stream esperava (orcamento.pdf, application/pdf), obteve (%q, %q)", fnameBinMime, mimeBinMime)
+	}
+
+	// 3. PDF sem extensão no filename detectado por magic bytes %PDF-
+	fnameNoExt, mimeNoExt := resolveOutboundMediaMeta("document", "documento_anexo", "", false, []byte("%PDF-1.7\n1 0 obj"))
+	if fnameNoExt != "documento_anexo.pdf" || mimeNoExt != "application/pdf" {
+		t.Fatalf("PDF sem extensão esperava (documento_anexo.pdf, application/pdf), obteve (%q, %q)", fnameNoExt, mimeNoExt)
+	}
+
+	// 4. Arquivo terminado em .bin cujo conteúdo real é PDF -> corrige para .pdf
+	fnameDotBin, mimeDotBin := resolveOutboundMediaMeta("document", "relatorio.bin", "", false, []byte("%PDF-1.5\n"))
+	if fnameDotBin != "relatorio.pdf" || mimeDotBin != "application/pdf" {
+		t.Fatalf(".bin com PDF real esperava (relatorio.pdf, application/pdf), obteve (%q, %q)", fnameDotBin, mimeDotBin)
+	}
+
+	// 5. Demais formatos corporativos e engenharia (XLSX, DOCX, ZIP, RAR, CSV, DWG)
+	cases := []struct {
+		name     string
+		wantMime string
+	}{
+		{"medicao.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+		{"proposta.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+		{"projeto.zip", "application/zip"},
+		{"pacote.rar", "application/vnd.rar"},
+		{"planilha.csv", "text/csv"},
+		{"planta_baixa.dwg", "application/acad"},
+	}
+	for _, tc := range cases {
+		gotName, gotMime := resolveOutboundMediaMeta("document", tc.name, "", false, []byte{0x01, 0x02})
+		if gotName != tc.name || gotMime != tc.wantMime {
+			t.Fatalf("caso %s esperava (%q, %q), obteve (%q, %q)", tc.name, tc.name, tc.wantMime, gotName, gotMime)
+		}
+	}
+}
+

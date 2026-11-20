@@ -3162,6 +3162,196 @@ async def test_auto_resolve_authoritative_last_message_reopen_and_sync_timestamp
         assert abs((repaired_dt - old_msg_ts).total_seconds()) < 2
 
 
+@pytest.mark.asyncio
+async def test_envio_documentos_preserva_extensao_e_mimetype_real_sem_bin(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida Tarefa #182:
+    Enviar PDF, XLSX ou encaminhar documento em /crm/inbox e /crm/grupos sem MIME
+    ou com MIME genérico (`application/octet-stream`) deve despachar ao Gateway WhatsApp
+    `mimetype` específico e `filename` com extensão preservada (nunca `.bin`).
+    """
+    import httpx
+
+    gw_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    sent_seq = 0
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal sent_seq
+        url_str = str(request.url)
+        body_json = json.loads(request.content.decode("utf-8")) if request.content else None
+        gw_calls.append((request.method, url_str, body_json))
+        if request.method == "POST" and "/messages" in url_str:
+            sent_seq += 1
+            return httpx.Response(201, json={"message_id": f"3EB0DOC{sent_seq}"})
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "doc-mime")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "mol", "phone_number": "5531900000011"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5531900000011",
+                "jid": "5531900000011:2@s.whatsapp.net",
+            },
+        },
+    )
+
+    # Criar conversa 1:1 com janela aberta via webhook inbound
+    wh_in = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "3EB0DOCIN1",
+                "from_phone": "5531999990001",
+                "contact_name": "Cliente PDF",
+                "is_from_me": False,
+                "content": "Pode mandar os documentos",
+            },
+        },
+    )
+    assert wh_in.status_code == 200
+    threads = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)
+    ).json()
+    thread_id = threads[0]["id"]
+
+    pdf_b64 = base64.b64encode(b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n").decode("ascii")
+    xlsx_b64 = base64.b64encode(b"PK\x03\x04xl/workbook.xml").decode("ascii")
+
+    # 1. Envio no Inbox 1:1: PDF sem mimetype e XLSX com application/octet-stream
+    gw_calls.clear()
+    pdf_dm = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "",
+            "media_data": pdf_b64,
+            "media_filename": "orcamento.pdf",
+            "media_mime_type": None,
+        },
+        headers=headers,
+    )
+    assert pdf_dm.status_code == 201
+    pdf_dm_json = pdf_dm.json()
+    assert pdf_dm_json["media_mime_type"] == "application/pdf"
+    assert pdf_dm_json["media_filename"] == "orcamento.pdf"
+
+    xlsx_dm = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "",
+            "media_data": xlsx_b64,
+            "media_filename": "medicao.xlsx",
+            "media_mime_type": "application/octet-stream",
+        },
+        headers=headers,
+    )
+    assert xlsx_dm.status_code == 201
+    assert (
+        xlsx_dm.json()["media_mime_type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+    dm_dispatches = [c[2] for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert len(dm_dispatches) == 2
+    assert dm_dispatches[0] is not None
+    assert dm_dispatches[0]["filename"] == "orcamento.pdf"
+    assert dm_dispatches[0]["mimetype"] == "application/pdf"
+    assert dm_dispatches[1] is not None
+    assert dm_dispatches[1]["filename"] == "medicao.xlsx"
+    assert (
+        dm_dispatches[1]["mimetype"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+    # 2. Envio em Grupo sem mimetype
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "120363999000111222@g.us",
+            "instance_name": "mol",
+            "subject": "Grupo Obra PDF",
+            "participant_count": 3,
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201
+    group_id = grp_resp.json()["id"]
+
+    gw_calls.clear()
+    pdf_grp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "Segue proposta",
+            "media_data": pdf_b64,
+            "media_filename": "proposta_grupo.pdf",
+            "media_mime_type": None,
+        },
+        headers=headers,
+    )
+    assert pdf_grp.status_code == 201
+    grp_dispatches = [c[2] for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert len(grp_dispatches) == 1
+    assert grp_dispatches[0] is not None
+    assert grp_dispatches[0]["filename"] == "proposta_grupo.pdf"
+    assert grp_dispatches[0]["mimetype"] == "application/pdf"
+
+    # 3. Encaminhar PDF salvo em /arq (stored_file_id) informando octet-stream/None
+    stored_pdf_id = pdf_dm_json["stored_file_id"]
+    assert stored_pdf_id
+    gw_calls.clear()
+    fwd_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/messages/forward",
+        json={
+            "items": [
+                {
+                    "message_type": "document",
+                    "body": "orcamento.pdf",
+                    "stored_file_id": stored_pdf_id,
+                    "media_filename": "orcamento.pdf",
+                    "media_mime_type": "application/octet-stream",
+                }
+            ],
+            "targets": [{"kind": "group", "target_id": group_id}],
+        },
+        headers=headers,
+    )
+    assert fwd_resp.status_code in (200, 201)
+    assert fwd_resp.json()["succeeded_count"] == 1
+    fwd_dispatches = [c[2] for c in gw_calls if c[0] == "POST" and "/messages" in c[1]]
+    assert len(fwd_dispatches) == 1
+    assert fwd_dispatches[0] is not None
+    assert fwd_dispatches[0]["filename"] == "orcamento.pdf"
+    assert fwd_dispatches[0]["mimetype"] == "application/pdf"
+
+
+
 
 
 
