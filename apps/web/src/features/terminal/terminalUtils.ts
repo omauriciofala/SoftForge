@@ -55,6 +55,11 @@ export interface TerminalSessionItem {
   attached_clients: number;
   execution_target: "host" | "container";
   activity_state?: TerminalActivityState;
+  task_code?: string | null;
+  task_persisted?: boolean;
+  task_id?: string | null;
+  task_title?: string | null;
+  task_status?: string | null;
 }
 
 export interface TerminalSnippetItem {
@@ -76,6 +81,10 @@ export interface PendingCloseSessionInfo {
   label: string;
   state: TerminalActivityState;
   pid: number;
+  taskCode?: string | null;
+  taskPersisted?: boolean;
+  taskTitle?: string | null;
+  taskStatus?: string | null;
 }
 
 export const SNIPPET_CATEGORY_LABELS: Record<TerminalSnippetCategory, string> = {
@@ -260,6 +269,32 @@ export function isSameProfileGroup(a: TerminalProfileType, b: TerminalProfileTyp
   return a === b;
 }
 
+export const AGENT_TASK_CODE_RE = /^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$/;
+
+const TASK_STATUS_LABELS: Record<string, string> = {
+  todo: "Pendente",
+  in_progress: "Em Execução",
+  review: "Em Revisão",
+  completed: "Concluída",
+  blocked: "Bloqueada",
+  failed: "Falhou",
+  cancelled: "Cancelada",
+};
+
+export function isAgentSessionProfile(profile: TerminalProfileType): boolean {
+  return profile === "hermes" || profile === "agy";
+}
+
+export function extractTaskCode(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^#/, "").trim().toUpperCase();
+  return AGENT_TASK_CODE_RE.test(cleaned) ? cleaned : null;
+}
+
+export function isOpenDevTaskStatus(status?: string | null): boolean {
+  return Boolean(status && ["todo", "in_progress", "review", "blocked"].includes(status));
+}
+
 export function formatTabNumber(num: number): string {
   return `#${String(Math.max(1, num)).padStart(2, "0")}`;
 }
@@ -278,6 +313,18 @@ export function normalizeSessionsSequentialTitles(
   const counters: Record<string, number> = {};
   const sorted = [...rawList].sort((a, b) => a.created_at - b.created_at);
   return sorted.map((sess) => {
+    if (isAgentSessionProfile(sess.profile)) {
+      const resolvedCode =
+        extractTaskCode(sess.task_code) || extractTaskCode(sess.title);
+      if (resolvedCode) {
+        return {
+          ...sess,
+          title: resolvedCode,
+          task_code: sess.task_code || resolvedCode,
+        };
+      }
+      return sess;
+    }
     const groupKey =
       sess.profile === "host_bash" || sess.profile === "container_shell"
         ? "console"
@@ -322,8 +369,36 @@ export function formatDisplayTabLabel(
   sess: TerminalSessionItem,
   fallbackIndex: number
 ): string {
+  if (isAgentSessionProfile(sess.profile)) {
+    return (
+      extractTaskCode(sess.task_code) ||
+      extractTaskCode(sess.title) ||
+      sess.title ||
+      formatTabNumber(fallbackIndex + 1)
+    );
+  }
   const extracted = extractTabNumber(sess.title);
   return formatTabNumber(extracted ?? fallbackIndex + 1);
+}
+
+export function formatAgentTabTooltip(
+  sess: TerminalSessionItem,
+  statusTitle: string
+): string {
+  if (!isAgentSessionProfile(sess.profile)) {
+    return statusTitle;
+  }
+  const code =
+    extractTaskCode(sess.task_code) || extractTaskCode(sess.title) || sess.title;
+  if (sess.task_persisted) {
+    const statusLabel =
+      (sess.task_status && TASK_STATUS_LABELS[sess.task_status]) ||
+      sess.task_status ||
+      "Salva";
+    const titleSuffix = sess.task_title ? ` — ${sess.task_title}` : "";
+    return `Tarefa ${code} (${statusLabel})${titleSuffix} • ${statusTitle}`;
+  }
+  return `Prévia ${code} (não salva — será descartada ao fechar sem trabalho) • ${statusTitle}`;
 }
 
 // eslint-disable-next-line no-control-regex

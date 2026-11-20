@@ -41,6 +41,8 @@ class DevTaskCreate(BaseModel):
     verification_command: str | None = Field(default=None, max_length=500, description="Comando técnico a executar para verificar conclusão")
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
+    code: str | None = Field(default=None, max_length=16, description="Código XXX-XXX opcional (ex.: prévia provisória da aba do agente)")
+    terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente vinculada à tarefa")
 
     @model_validator(mode="after")
     def reconcile_instruction_and_description(self) -> "DevTaskCreate":
@@ -65,6 +67,7 @@ class DevTaskUpdate(BaseModel):
     verification_command: str | None = Field(default=None, max_length=500)
     git_branch: str | None = Field(default=None, max_length=100)
     assigned_agent: str | None = Field(default=None, max_length=100)
+    terminal_session_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def reconcile_instruction_and_description(self) -> "DevTaskUpdate":
@@ -77,6 +80,7 @@ class DevTaskUpdate(BaseModel):
 
 class DevTaskClaim(BaseModel):
     agent_name: str = Field(min_length=2, max_length=100, description="Nome ou identificador do agente que assume a tarefa")
+    terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente que assumiu a tarefa")
 
 
 class DevTaskComplete(BaseModel):
@@ -95,7 +99,9 @@ class DevTaskResponse(BaseModel):
 
     id: uuid.UUID
     task_number: int = 1
-    formatted_number: str = "#001"
+    code: str = ""
+    formatted_number: str = ""
+    terminal_session_id: str | None = None
     slice_name: str = "core"
     workspace_id: uuid.UUID
     project_id: uuid.UUID | None

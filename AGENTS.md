@@ -15,11 +15,11 @@
      1. **Ao iniciar:** Criar e assumir a tarefa em `/app/agentico/tarefas/todas` (ou via alias legado `/tarefas/todas`):
         ```bash
         python3 tools/scripts/dev_tasks.py create --slice "<slice>" --task-type "<feature|bugfix|refactor|doc|chore>" --priority "<medium|high|urgent>" --title "<título>" --instruction "<instrução>" --target-files "<arquivos>" --verify-cmd "./tools/sf-cli/target/release/sf audit-design"
-        python3 tools/scripts/dev_tasks.py claim <numero> --agent "antigravity"
+        python3 tools/scripts/dev_tasks.py claim <codigo> --agent "antigravity"
         ```
      2. **Ao concluir (junto com o commit e o registro no Obsidian):** Concluir a tarefa disparando a verificação:
         ```bash
-        python3 tools/scripts/dev_tasks.py complete <numero> --summary "<resumo da entrega>"
+        python3 tools/scripts/dev_tasks.py complete <codigo> --summary "<resumo da entrega>"
         ```
 3. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**
    - Mantenha sincronizados na pasta canônica do projeto no Obsidian: `Ficha-Tecnica.md`, `Glossario.md` (Linguagem Ubíqua), `ADRs/`, `Planos/`, `Relatórios/` e `Change-log.md`.

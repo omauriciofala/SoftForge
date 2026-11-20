@@ -11,7 +11,8 @@
 
 The **DevTasks** slice (`dev_tasks`) is an independent module within SoftForge designed for both human engineers and **Autonomous AI Agents** (Google Antigravity, Claude Code, Cursor, Windsurf) to manage and advance software development lifecycles.
 
-Unlike generic todo items, development tasks model technical reality:
+Unlike generic todo items, development tasks receive a **unique workspace alphanumeric code (`XXX-XXX`, excluding ambiguous `0/O/1/I`)** (with backwards compatibility for legacy `#001` numbers and UUIDs) and model technical reality:
+- **Agent Tab Binding (`terminal_session_id`):** When an agent in `/ia/agy` or `/ia/hermes` formally creates or claims a task, it persists using the tab's provisional code (or dynamically switches the tab to the claimed/newly created task). Closing a tab with no formal work discards the provisional code without touching the database.
 - **Target Files (`target_files`):** Explicit surgical scope boundaries.
 - **Acceptance Criteria (`acceptance_criteria`):** Unambiguous completion checklists.
 - **Verification Command (`verification_command`):** Automated deterministic test/guardrail command.
