@@ -29,6 +29,7 @@ import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
+import { SkillPostView } from "./components/SkillPostArticle";
 
 export { FEATURE_META, SKILLS_SUB_NAV } from "./meta";
 
@@ -155,11 +156,21 @@ export function resolveSkillsHubOrigin(hostname: string): string {
 
 export const SkillsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { segments } = useRouter();
-  const section =
-    parseAppRouteSegments(segments).subSegment === "catalogos" ? "catalogos" : "acervo";
+  const { search, segments, navigate } = useRouter();
+  const parsedRoute = useMemo(() => parseAppRouteSegments(segments), [segments]);
+  const subSeg = (parsedRoute.subSegment || "").toLowerCase();
+  const section = subSeg === "catalogos" ? "catalogos" : "acervo";
+  const viewingSlug = useMemo(() => {
+    if (subSeg === "catalogos") return null;
+    if (subSeg === "acervo") {
+      return parsedRoute.restSegments[1] || null;
+    }
+    return subSeg ? parsedRoute.restSegments[0] || subSeg : null;
+  }, [subSeg, parsedRoute.restSegments]);
+  const selectedFileParam = useMemo(() => new URLSearchParams(search).get("file"), [search]);
 
   const [loading, setLoading] = useState(false);
+  const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
   const [skills, setSkills] = useState<SkillSummaryItem[]>([]);
   const [catalogs, setCatalogs] = useState<SkillCatalogItem[]>([]);
   const [kpis, setKpis] = useState({
@@ -174,8 +185,10 @@ export const SkillsView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [catalogFilter, setCatalogFilter] = useState("ALL");
 
-  // Modal de visualização rápida
-  const [viewSkill, setViewSkill] = useState<SkillDetailItem | null>(null);
+  // Página dedicada estilo post (/ia/skills/acervo/<slug>)
+  const [postSkill, setPostSkill] = useState<SkillDetailItem | null>(null);
+  const [loadingPost, setLoadingPost] = useState(false);
+  const [postNotFound, setPostNotFound] = useState(false);
 
   // Modal Criar/Editar Skill
   const [skillModalOpen, setSkillModalOpen] = useState(false);
@@ -241,12 +254,62 @@ export const SkillsView: React.FC = () => {
       console.error("Erro ao carregar Hub de Skills:", err);
     } finally {
       setLoading(false);
+      setBootstrapLoaded(true);
     }
   }, [activeWorkspace]);
 
   useEffect(() => {
     void loadBootstrap();
   }, [loadBootstrap]);
+
+  // Carrega detalhe completo da skill quando em rota dedicada /ia/skills/acervo/<slug>
+  useEffect(() => {
+    if (!viewingSlug || !activeWorkspace) {
+      setPostSkill(null);
+      setPostNotFound(false);
+      setLoadingPost(false);
+      return;
+    }
+
+    const matched = skills.find((s) => s.slug.toLowerCase() === viewingSlug.toLowerCase());
+    if (!matched) {
+      if (bootstrapLoaded) {
+        setPostSkill(null);
+        setPostNotFound(true);
+        setLoadingPost(false);
+      } else {
+        setLoadingPost(true);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingPost(true);
+    setPostNotFound(false);
+
+    void AXIOS_INSTANCE.get<SkillDetailItem>(
+      `/api/v1/workspaces/${activeWorkspace.id}/skills/${matched.id}`
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setPostSkill(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPostNotFound(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingPost(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [viewingSlug, activeWorkspace, skills, bootstrapLoaded]);
 
   const catalogOptions: SearchableOption[] = useMemo(
     () => [
@@ -334,18 +397,6 @@ export const SkillsView: React.FC = () => {
       setSkillModalOpen(true);
     } catch (err) {
       console.error("Erro ao carregar skill:", err);
-    }
-  };
-
-  const handleOpenViewSkill = async (skillId: string) => {
-    if (!activeWorkspace) return;
-    try {
-      const res = await AXIOS_INSTANCE.get<SkillDetailItem>(
-        `/api/v1/workspaces/${activeWorkspace.id}/skills/${skillId}`
-      );
-      setViewSkill(res.data);
-    } catch (err) {
-      console.error("Erro ao visualizar skill:", err);
     }
   };
 
@@ -570,7 +621,37 @@ export const SkillsView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {section === "acervo" ? (
+      {section === "acervo" && viewingSlug ? (
+        <SkillPostView
+          skill={postSkill}
+          loading={loadingPost}
+          notFound={postNotFound}
+          mcpOriginUrl={originUrl}
+          shareUrl={
+            postSkill?.is_public
+              ? `${originUrl}/skills/${encodeURIComponent(postSkill.slug)}`
+              : typeof window !== "undefined"
+                ? window.location.href
+                : `/ia/skills/acervo/${encodeURIComponent(viewingSlug)}`
+          }
+          selectedFileParam={selectedFileParam}
+          onSelectFileParam={(filePath) => {
+            const nextParams = new URLSearchParams(search);
+            if (filePath) nextParams.set("file", filePath);
+            else nextParams.delete("file");
+            const qs = nextParams.toString();
+            navigate(
+              `/ia/skills/acervo/${encodeURIComponent(viewingSlug)}${qs ? `?${qs}` : ""}`,
+              { replace: true }
+            );
+          }}
+          onBack={() => navigate("/ia/skills/acervo")}
+          onDownloadZip={() => {
+            if (postSkill) handleDownloadSkill(postSkill);
+          }}
+          onEdit={postSkill ? () => void openEditSkill(postSkill.id) : undefined}
+        />
+      ) : section === "acervo" ? (
         <>
           <ListingHeader
             title="Skills"
@@ -692,8 +773,18 @@ export const SkillsView: React.FC = () => {
                   {filteredSkills.map((skill) => (
                     <tr key={skill.id} className="hover:bg-muted/25 transition-colors">
                       <td className="py-2 px-3 align-middle">
-                        <div className="text-xs font-semibold text-foreground">{skill.name}</div>
-                        <div className="font-mono text-[11px] text-primary">{skill.slug}</div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(`/ia/skills/acervo/${encodeURIComponent(skill.slug)}`)
+                          }
+                          className="text-left group"
+                        >
+                          <div className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                            {skill.name}
+                          </div>
+                          <div className="font-mono text-[11px] text-primary">{skill.slug}</div>
+                        </button>
                       </td>
                       <td className="py-2 px-3 align-middle max-w-md">
                         <p className="text-xs text-muted-foreground truncate" title={skill.description}>
@@ -722,7 +813,9 @@ export const SkillsView: React.FC = () => {
                             <ActionMenuItem
                               icon={<IconEye size={14} />}
                               label="Visualizar"
-                              onClick={() => void handleOpenViewSkill(skill.id)}
+                              onClick={() =>
+                                navigate(`/ia/skills/acervo/${encodeURIComponent(skill.slug)}`)
+                              }
                             />
                             <ActionMenuItem
                               icon={<IconEdit size={14} />}
@@ -1120,64 +1213,6 @@ export const SkillsView: React.FC = () => {
             </div>
           )}
         </form>
-      </Modal>
-
-      {/* Modal Visualizar Skill */}
-      <Modal
-        open={Boolean(viewSkill)}
-        onClose={() => setViewSkill(null)}
-        size="xl"
-        title={viewSkill?.name || "Skill"}
-        subtitle={viewSkill ? `${viewSkill.slug} · v${viewSkill.version}` : undefined}
-        footer={
-          <>
-            <span className="font-mono text-[11px] text-muted-foreground">
-              SHA-256: {viewSkill?.content_sha256.slice(0, 12)}
-            </span>
-            <div className="flex items-center gap-2">
-              {viewSkill && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleDownloadSkill(viewSkill)}
-                  className="gap-1.5"
-                >
-                  <IconDownload size={14} />
-                  <span>Baixar</span>
-                </Button>
-              )}
-              <Button type="button" size="sm" onClick={() => setViewSkill(null)}>
-                Fechar
-              </Button>
-            </div>
-          </>
-        }
-      >
-        {viewSkill && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-border bg-card p-4">
-              <MarkdownRenderer content={viewSkill.skill_md} />
-            </div>
-            {viewSkill.files.length > 0 && (
-              <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-foreground">Arquivos auxiliares</h4>
-                {viewSkill.files.map((f) => (
-                  <div key={f.id} className="rounded-lg border border-border bg-muted/20 p-3 space-y-1.5">
-                    <div className="font-mono text-xs font-semibold text-primary">{f.path}</div>
-                    {f.content_text !== null && f.content_text !== undefined ? (
-                      <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">
-                        {f.content_text}
-                      </pre>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">Arquivo binário ({f.size_bytes} bytes)</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </Modal>
 
       {/* Modal Importar .zip */}
