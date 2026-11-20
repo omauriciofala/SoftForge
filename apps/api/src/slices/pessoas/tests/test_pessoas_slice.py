@@ -157,3 +157,103 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert pub_second_resp.status_code == 410
 
 
+@pytest.mark.asyncio
+async def test_get_person_by_id_tenant_isolation_and_contact_sync(client: AsyncClient) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+    other_ws_id, other_headers = await _setup_workspace(client)
+
+    # 1. Criar Pessoa no workspace 1
+    create_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "EMPRESA ALFA LTDA",
+            "profile_name": "Alfa Comercial",
+            "person_type": "PJ",
+            "doc_num": "11.222.333/0001-81",
+            "ct_main_email": "contato@alfa.com.br",
+            "is_customer": True,
+        },
+    )
+    assert create_resp.status_code == 200
+    person_id = create_resp.json()["id"]
+
+    # 2. GET /pessoas/items/{person_id} retorna 200 com todos os campos serializados
+    get_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{person_id}",
+        headers=headers,
+    )
+    assert get_resp.status_code == 200
+    data = get_resp.json()
+    assert data["id"] == person_id
+    assert data["name"] == "EMPRESA ALFA LTDA"
+    assert data["profile_name"] == "Alfa Comercial"
+    assert data["is_customer"] is True
+
+    # 3. Isolamento multi-tenant e UUID inexistente
+    cross_access_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{person_id}",
+        headers=other_headers,
+    )
+    assert cross_access_resp.status_code == 403
+
+    cross_ws_resp = await client.get(
+        f"/api/v1/workspaces/{other_ws_id}/pessoas/items/{person_id}",
+        headers=other_headers,
+    )
+    assert cross_ws_resp.status_code == 404
+
+    missing_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{uuid.uuid4()}",
+        headers=headers,
+    )
+    assert missing_resp.status_code == 404
+
+    # 4. Vincula a um contato do Conversa (se a fatia estiver instalada) e valida sync bidirecional no PUT
+    inbound_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+        headers=headers,
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5511988887777@s.whatsapp.net",
+            "phone": "5511988887777",
+            "profile_name": "Alfa Zap",
+            "body": "Olá!",
+            "external_id": f"IN_SYNC_{uuid.uuid4().hex[:6]}",
+        },
+    )
+    if inbound_resp.status_code in (200, 201):
+        contacts_resp = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+            headers=headers,
+        )
+        assert contacts_resp.status_code == 200
+        contact_id = contacts_resp.json()[0]["id"]
+
+        link_resp = await client.patch(
+            f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+            headers=headers,
+            json={"person_id": person_id},
+        )
+        assert link_resp.status_code == 200
+
+        upd_resp = await client.put(
+            f"/api/v1/workspaces/{workspace_id}/pessoas/items/{person_id}",
+            headers=headers,
+            json={
+                "name": "EMPRESA ALFA S.A.",
+                "profile_name": "Alfa Atendimento",
+            },
+        )
+        assert upd_resp.status_code == 200
+
+        contact_after = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
+            headers=headers,
+        )
+        assert contact_after.status_code == 200
+        assert contact_after.json()["name"] == "Alfa Atendimento"
+        assert contact_after.json()["person_name"] == "EMPRESA ALFA S.A."
+
+
+

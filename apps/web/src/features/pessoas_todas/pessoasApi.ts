@@ -174,6 +174,27 @@ export interface RoleDefinition {
   shortLabel: string;
 }
 
+export const DEFAULT_EDUCATION_LEVELS: string[] = [
+  "Ensino Fundamental Incompleto",
+  "Ensino Fundamental Completo",
+  "Ensino Médio Incompleto",
+  "Ensino Médio Completo",
+  "Ensino Técnico",
+  "Ensino Superior Incompleto",
+  "Ensino Superior Completo",
+  "Pós-Graduação / MBA",
+  "Mestrado / Doutorado",
+];
+
+export const DEFAULT_MARITAL_STATUSES: string[] = [
+  "Solteiro(a)",
+  "Casado(a)",
+  "União Estável",
+  "Divorciado(a)",
+  "Separado(a)",
+  "Viúvo(a)",
+];
+
 export const PERSON_ROLE_DEFINITIONS: RoleDefinition[] = [
   { key: "is_customer", filterValue: "customer", label: "Cliente", shortLabel: "Cliente" },
   { key: "is_supplier", filterValue: "supplier", label: "Fornecedor", shortLabel: "Fornecedor" },

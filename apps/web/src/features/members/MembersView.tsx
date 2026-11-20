@@ -3,6 +3,7 @@ import {
   IconCheck,
   IconCopy,
   IconEdit,
+  IconExternalLink,
   IconKey,
   IconLock,
   IconMail,
@@ -36,6 +37,7 @@ import {
   parseAppRouteSegments,
 } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 
 export { MEMBERS_SUB_NAV, FEATURE_META } from "./meta";
 
@@ -259,6 +261,7 @@ export const MembersView: React.FC = () => {
   const [resetPasswordMember, setResetPasswordMember] = useState<MemberItem | null>(null);
   const [newPasswordInput, setNewPasswordInput] = useState("");
   const [savingPasswordReset, setSavingPasswordReset] = useState(false);
+  const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
 
   // Filtros de Convites (/pes/usuarios/convites)
   const [inviteSearch, setInviteSearch] = useState("");
@@ -1509,9 +1512,15 @@ export const MembersView: React.FC = () => {
                             />
                           )}
                           <ActionMenuItem
-                            icon={<IconUsers size={14} />}
-                            label="Ver Cadastro em Pessoas"
-                            onClick={() => navigate("/pes/todas")}
+                            icon={m.person_id ? <IconExternalLink size={14} /> : <IconUsers size={14} />}
+                            label={m.person_id ? "Editar Pessoa" : "Ver Cadastro em Pessoas"}
+                            onClick={() => {
+                              if (m.person_id) {
+                                setEditingPersonId(m.person_id);
+                              } else {
+                                navigate("/pes/todas");
+                              }
+                            }}
                           />
                           <ActionMenuItem
                             icon={<IconCopy size={14} />}
@@ -1537,10 +1546,22 @@ export const MembersView: React.FC = () => {
                         {m.person_code ? (
                           <button
                             type="button"
-                            onClick={() => navigate("/pes/todas")}
-                            className="text-[11px] font-mono text-primary hover:underline"
+                            onClick={() => {
+                              if (m.person_id) {
+                                setEditingPersonId(m.person_id);
+                              } else {
+                                navigate("/pes/todas");
+                              }
+                            }}
+                            title={m.person_id ? "Editar Pessoa vinculada" : "Ver em Pessoas"}
+                            className="inline-flex items-center gap-1 text-[11px] font-mono text-primary hover:underline"
                           >
-                            Pessoa #{m.person_code} · {m.person_name || m.full_name}
+                            <span>
+                              Pessoa #{m.person_code} · {m.person_name || m.full_name}
+                            </span>
+                            {m.person_id ? (
+                              <IconExternalLink size={11} className="shrink-0" />
+                            ) : null}
                           </button>
                         ) : (
                           <span className="text-[11px] text-muted-foreground">
@@ -2266,6 +2287,19 @@ export const MembersView: React.FC = () => {
           </DataTableCard>
         </>
       )}
+
+      <PersonFormModal
+        open={Boolean(editingPersonId)}
+        workspaceId={activeWorkspace?.id}
+        currentUserRole={activeWorkspace?.role}
+        personId={editingPersonId}
+        onClose={() => setEditingPersonId(null)}
+        onSaved={async () => {
+          setEditingPersonId(null);
+          await loadAllData();
+        }}
+        onFeedback={(fb) => setFeedback(fb)}
+      />
     </div>
   );
 };
