@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { IconArrowBackUp, IconChevronDown, IconX } from "@tabler/icons-react";
+import { IconArrowBackUp, IconArrowForwardUp, IconChevronDown, IconX } from "@tabler/icons-react";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { resolveChatMediaCaption } from "@/components/ui/chat-media-mosaic";
 import { cn } from "@/lib/utils";
@@ -425,11 +425,13 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
 
 export interface ChatBubbleHoverMenuProps {
   onReply: () => void;
+  onForward?: () => void;
   isOutbound: boolean;
 }
 
 export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onReply,
+  onForward,
   isOutbound,
 }) => {
   const [open, setOpen] = useState(false);
@@ -506,6 +508,22 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
             <IconArrowBackUp size={14} className="text-primary shrink-0" />
             <span>Responder</span>
           </button>
+          {onForward && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(false);
+                onForward();
+              }}
+              data-testid="chat-bubble-forward-action"
+              className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
+            >
+              <IconArrowForwardUp size={14} className="text-primary shrink-0" />
+              <span>Encaminhar</span>
+            </button>
+          )}
         </div>
       )}
     </div>

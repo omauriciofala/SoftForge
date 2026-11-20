@@ -18,6 +18,14 @@
 		reverse_proxy api:8000
 	}
 
+	handle /mcp {
+		reverse_proxy api:8000
+	}
+
+	handle /mcp/* {
+		reverse_proxy api:8000
+	}
+
 	# SPA: arquivos estáticos com fallback para index.html (rotas do React)
 	handle {
 		root * /srv

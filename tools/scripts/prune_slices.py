@@ -39,6 +39,7 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "projects",
     "dev_tasks",
     "terminal",
+    "skills",
     "knowledge",
     "whatsapp",
     "billing",
@@ -67,6 +68,7 @@ APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "agentico": (
         "dev_tasks",
         "terminal",
+        "skills",
     ),
     "conversa": (
         "whatsapp",
@@ -89,6 +91,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "projects": ("projects",),
     "dev_tasks": ("dev_tasks",),
     "terminal": ("terminal",),
+    "skills": ("skills",),
     "knowledge": ("knowledge",),
     "billing": ("billing",),
     "whatsapp": (
@@ -162,6 +165,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0048_add_conversa_quoted_message_fields": "whatsapp",
     "0049_reconcile_and_auto_resolve_72h_conversations": "whatsapp",
     "0050_repair_bulk_message_timestamps_and_resolve_72h": "whatsapp",
+    "0051_add_skills_hub_slice": "skills",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

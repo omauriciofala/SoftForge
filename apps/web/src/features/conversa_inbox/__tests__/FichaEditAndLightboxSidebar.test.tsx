@@ -129,8 +129,7 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
       await screen.findByRole("button", { name: /Abrir Ficha de 5599912345678/i })
     );
 
-    const headerGalleryBtn = screen.getByTestId("inbox-header-gallery-btn");
-    expect(headerGalleryBtn.textContent).toBe("");
+    expect(screen.queryByTestId("inbox-header-gallery-btn")).toBeNull();
 
     const toolbar = screen.getByRole("toolbar", { name: "Ações rápidas do contato" });
     const editContactBtn = within(toolbar).getByTestId("inbox-ficha-edit-contact-btn");

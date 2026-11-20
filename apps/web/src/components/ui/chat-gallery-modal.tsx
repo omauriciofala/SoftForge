@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  IconArrowForwardUp,
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
@@ -435,6 +436,7 @@ export const ChatGalleryModal: React.FC<{
   onClose: () => void;
   onSelectMedia: (mediaIndex: number) => void;
   onJumpToMessage?: (messageId: string) => void;
+  onForwardMessage?: (messageId: string) => void;
 }> = ({
   open,
   title,
@@ -446,6 +448,7 @@ export const ChatGalleryModal: React.FC<{
   onClose,
   onSelectMedia,
   onJumpToMessage,
+  onForwardMessage,
 }) => {
   const [tab, setTab] = useState<GalleryTab>(initialTab);
 
@@ -745,6 +748,20 @@ export const ChatGalleryModal: React.FC<{
                           <IconDownload className="h-3 w-3" />
                           <span>Baixar</span>
                         </a>
+                        {onForwardMessage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onForwardMessage(audio.messageId);
+                            }}
+                            title="Encaminhar áudio"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                          >
+                            <IconArrowForwardUp className="h-3 w-3" />
+                            <span>Encaminhar</span>
+                          </button>
+                        )}
                       </div>
                     </li>
                   ))}
@@ -820,6 +837,20 @@ export const ChatGalleryModal: React.FC<{
                               <IconDownload className="h-3 w-3" />
                               <span>Baixar</span>
                             </a>
+                            {onForwardMessage && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onClose();
+                                  onForwardMessage(doc.messageId);
+                                }}
+                                title="Encaminhar documento"
+                                className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                              >
+                                <IconArrowForwardUp className="h-3 w-3" />
+                                <span>Encaminhar</span>
+                              </button>
+                            )}
                           </>
                         )}
                       </div>
@@ -930,6 +961,7 @@ export const ChatMediaLightbox: React.FC<{
   onChangeIndex: (nextIndex: number) => void;
   onJumpToMessage?: (messageId: string) => void;
   onOpenGalleryGrid?: () => void;
+  onForwardMessage?: (messageId: string) => void;
   onSaveMediaDetails?: (
     item: GalleryMediaItem,
     payload: { caption: string; metadata_json: Record<string, unknown> }
@@ -942,6 +974,7 @@ export const ChatMediaLightbox: React.FC<{
   onChangeIndex,
   onJumpToMessage,
   onOpenGalleryGrid,
+  onForwardMessage,
   onSaveMediaDetails,
   onOpenStoredFileStudio,
 }) => {
@@ -1218,6 +1251,22 @@ export const ChatMediaLightbox: React.FC<{
             <IconDownload className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Baixar</span>
           </a>
+
+          {onForwardMessage && (
+            <button
+              type="button"
+              data-testid="lightbox-forward-btn"
+              onClick={() => {
+                onClose();
+                onForwardMessage(current.messageId);
+              }}
+              title="Encaminhar mídia"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <IconArrowForwardUp className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Encaminhar</span>
+            </button>
+          )}
 
           <button
             type="button"

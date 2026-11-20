@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  IconArrowForwardUp,
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
@@ -55,6 +56,11 @@ import {
   type GroupMentionParticipant,
   type QuotedReplyDraft,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import {
+  buildForwardPayloadFromMessages,
+  ForwardMessageModal,
+  type ForwardablePayload,
+} from "@/features/conversa_inbox/components/ForwardMessageModal";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import {
   ChatDateDivider,
@@ -286,6 +292,7 @@ interface GroupMessageTimelineProps {
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
   onReplyMessage: (msg: ConversaGroupMessageItem) => void;
+  onForwardMessage: (msgs: ConversaGroupMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
 }
 
@@ -303,6 +310,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onOpenLightbox,
     onOpenStoredFileStudio,
     onReplyMessage,
+    onForwardMessage,
     onJumpToMessage,
   }) => {
     const msgIdByRef = useMemo(() => {
@@ -386,6 +394,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   >
                     <ChatBubbleHoverMenu
                       onReply={() => onReplyMessage(primary)}
+                      onForward={
+                        entry.messages.some((c) => !c.media_deleted)
+                          ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
+                          : undefined
+                      }
                       isOutbound={isOutbound}
                     />
                     <div className="font-semibold text-[11px] opacity-85 pr-5">
@@ -518,6 +531,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
               >
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
+                  onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
                   isOutbound={isOutbound}
                 />
                 <div className="font-semibold text-[11px] opacity-85 pr-5">
@@ -649,6 +663,21 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                           <IconDownload size={13} />
                           <span>Baixar</span>
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => onForwardMessage([m])}
+                          data-testid={`group-doc-forward-btn-${m.id}`}
+                          title="Encaminhar documento"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                            isOutbound
+                              ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
+                              : "bg-background border-border hover:bg-muted text-foreground"
+                          )}
+                        >
+                          <IconArrowForwardUp size={13} />
+                          <span>Encaminhar</span>
+                        </button>
                       </div>
                     ) : (
                       <span className="text-[10px] opacity-70 italic shrink-0">
@@ -770,6 +799,7 @@ export const ConversaGroupsView: React.FC = () => {
   const [participants, setParticipants] = useState<GroupMentionParticipant[]>([]);
   const [loadingParticipants, setLoadingParticipants] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
+  const [forwardPayload, setForwardPayload] = useState<ForwardablePayload | null>(null);
   const [isRenameGroupOpen, setIsRenameGroupOpen] = useState(false);
   const [renameSubject, setRenameSubject] = useState("");
   const [renamingGroup, setRenamingGroup] = useState(false);
@@ -1237,6 +1267,26 @@ export const ConversaGroupsView: React.FC = () => {
     composerRef.current?.focusInput();
   }, []);
 
+  const handleOpenForwardMessages = useCallback((msgs: ConversaGroupMessageItem[]) => {
+    const built = buildForwardPayloadFromMessages(msgs);
+    if (built) {
+      setForwardPayload(built);
+    }
+  }, []);
+
+  const handleOpenForwardByMessageId = useCallback(
+    (messageId: string) => {
+      const target = messages.find((m) => m.id === messageId);
+      if (target && !target.media_deleted) {
+        const built = buildForwardPayloadFromMessages([target]);
+        if (built) {
+          setForwardPayload(built);
+        }
+      }
+    },
+    [messages]
+  );
+
   const handleOpenRenameGroup = useCallback(() => {
     const target = groupsRef.current.find((g) => g.id === selectedGroupIdRef.current);
     if (!target) return;
@@ -1679,23 +1729,6 @@ export const ConversaGroupsView: React.FC = () => {
 
               <div className="flex items-center gap-2 shrink-0">
                 <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="group-header-gallery-btn"
-                  onClick={() => setIsGalleryOpen(true)}
-                  title={
-                    gallery.totalCount > 0
-                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
-                      : "Galeria de fotos, vídeos, áudios, documentos e links deste grupo"
-                  }
-                  aria-label="Abrir galeria do grupo"
-                  className="h-8 w-8 p-0 shrink-0"
-                >
-                  <IconPhoto size={16} className="text-primary" />
-                </Button>
-
-                <Button
                   variant="outline"
                   size="sm"
                   onClick={() =>
@@ -1779,6 +1812,7 @@ export const ConversaGroupsView: React.FC = () => {
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
                   onReplyMessage={handleSelectReplyMessage}
+                  onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
                 />
                 <div ref={messagesEndRef} />
@@ -1810,6 +1844,7 @@ export const ConversaGroupsView: React.FC = () => {
                 setLightboxIndex(index);
               }}
               onJumpToMessage={handleJumpToMessage}
+              onForwardMessage={handleOpenForwardByMessageId}
             />
 
             {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
@@ -1819,6 +1854,7 @@ export const ConversaGroupsView: React.FC = () => {
                 onClose={() => setLightboxIndex(null)}
                 onChangeIndex={setLightboxIndex}
                 onJumpToMessage={handleJumpToMessage}
+                onForwardMessage={handleOpenForwardByMessageId}
                 onSaveMediaDetails={handleSaveGroupMediaDetails}
                 onOpenStoredFileStudio={(fileCodeOrId) => {
                   setLightboxIndex(null);
@@ -2122,6 +2158,16 @@ export const ConversaGroupsView: React.FC = () => {
           setStudioOpen(false);
           setStudioFile(null);
           if (selectedGroupId) void fetchGroupMessages(selectedGroupId, { force: true });
+        }}
+      />
+
+      <ForwardMessageModal
+        open={Boolean(forwardPayload)}
+        workspaceId={activeWorkspace.id}
+        payload={forwardPayload}
+        onClose={() => setForwardPayload(null)}
+        onForwarded={() => {
+          void handleAfterGroupMessageSent();
         }}
       />
 

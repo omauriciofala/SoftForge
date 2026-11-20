@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  IconArrowForwardUp,
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
@@ -67,6 +68,11 @@ import {
   ChatBubbleQuotedCard,
   type QuotedReplyDraft,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import {
+  buildForwardPayloadFromMessages,
+  ForwardMessageModal,
+  type ForwardablePayload,
+} from "@/features/conversa_inbox/components/ForwardMessageModal";
 import {
   ConversaContactEditModal,
   type ConversaContactItem,
@@ -381,6 +387,7 @@ interface InboxMessageTimelineProps {
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
   onReplyMessage: (msg: ConversaThreadMessageItem) => void;
+  onForwardMessage: (msgs: ConversaThreadMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
 }
 
@@ -397,6 +404,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     onOpenLightbox,
     onOpenStoredFileStudio,
     onReplyMessage,
+    onForwardMessage,
     onJumpToMessage,
   }) => {
     const msgIdByRef = useMemo(() => {
@@ -480,6 +488,11 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   >
                     <ChatBubbleHoverMenu
                       onReply={() => onReplyMessage(primary)}
+                      onForward={
+                        entry.messages.some((c) => !c.media_deleted)
+                          ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
+                          : undefined
+                      }
                       isOutbound={isOutbound}
                     />
                     {(primary.quoted_message_id || primary.quoted_text) && (
@@ -608,6 +621,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
               >
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
+                  onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
                   isOutbound={isOutbound}
                 />
                 {(m.quoted_message_id || m.quoted_text) && (
@@ -742,6 +756,21 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                           <IconDownload size={13} />
                           <span>Baixar</span>
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => onForwardMessage([m])}
+                          data-testid={`doc-forward-btn-${m.id}`}
+                          title="Encaminhar documento"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
+                            isOutbound
+                              ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
+                              : "bg-background border-border hover:bg-muted text-foreground"
+                          )}
+                        >
+                          <IconArrowForwardUp size={13} />
+                          <span>Encaminhar</span>
+                        </button>
                       </div>
                     ) : (
                       <span className="text-[10px] opacity-70 italic shrink-0">
@@ -857,6 +886,7 @@ export const ConversaInboxView: React.FC = () => {
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
+  const [forwardPayload, setForwardPayload] = useState<ForwardablePayload | null>(null);
   const activeThreadContactNameRef = useRef<string>("Contato");
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
@@ -1272,6 +1302,26 @@ export const ConversaInboxView: React.FC = () => {
     });
     composerRef.current?.focusInput();
   }, []);
+
+  const handleOpenForwardMessages = useCallback((msgs: ConversaThreadMessageItem[]) => {
+    const built = buildForwardPayloadFromMessages(msgs);
+    if (built) {
+      setForwardPayload(built);
+    }
+  }, []);
+
+  const handleOpenForwardByMessageId = useCallback(
+    (messageId: string) => {
+      const target = messages.find((m) => m.id === messageId);
+      if (target && !target.media_deleted) {
+        const built = buildForwardPayloadFromMessages([target]);
+        if (built) {
+          setForwardPayload(built);
+        }
+      }
+    },
+    [messages]
+  );
 
   const templateOptions: SearchableOption[] = useMemo(
     () =>
@@ -1783,23 +1833,6 @@ export const ConversaInboxView: React.FC = () => {
                 </div>
 
                 <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="inbox-header-gallery-btn"
-                  onClick={() => setIsGalleryOpen(true)}
-                  title={
-                    gallery.totalCount > 0
-                      ? `Galeria de fotos, vídeos, áudios, documentos e links (${gallery.totalCount})`
-                      : "Galeria de fotos, vídeos, áudios, documentos e links desta conversa"
-                  }
-                  aria-label="Abrir galeria da conversa"
-                  className="h-8 w-8 p-0 shrink-0"
-                >
-                  <IconPhoto size={16} className="text-primary" />
-                </Button>
-
-                <Button
                   variant="outline"
                   size="sm"
                   onClick={handleCloseThread}
@@ -1875,6 +1908,7 @@ export const ConversaInboxView: React.FC = () => {
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
                   onReplyMessage={handleSelectReplyMessage}
+                  onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
                 />
                 <div ref={messagesEndRef} />
@@ -1936,6 +1970,7 @@ export const ConversaInboxView: React.FC = () => {
                 setLightboxIndex(index);
               }}
               onJumpToMessage={handleJumpToMessage}
+              onForwardMessage={handleOpenForwardByMessageId}
             />
 
             {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
@@ -1945,6 +1980,7 @@ export const ConversaInboxView: React.FC = () => {
                 onClose={() => setLightboxIndex(null)}
                 onChangeIndex={setLightboxIndex}
                 onJumpToMessage={handleJumpToMessage}
+                onForwardMessage={handleOpenForwardByMessageId}
                 onSaveMediaDetails={handleSaveMediaDetails}
                 onOpenStoredFileStudio={(fileCodeOrId) => {
                   setLightboxIndex(null);
@@ -2239,6 +2275,16 @@ export const ConversaInboxView: React.FC = () => {
           );
           setIsEditContactOpen(false);
           await fetchThreads({ silent: true, force: true });
+        }}
+      />
+
+      <ForwardMessageModal
+        open={Boolean(forwardPayload)}
+        workspaceId={activeWorkspace.id}
+        payload={forwardPayload}
+        onClose={() => setForwardPayload(null)}
+        onForwarded={() => {
+          void handleAfterThreadMessageSent();
         }}
       />
 
