@@ -36,6 +36,7 @@ import {
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
@@ -143,6 +144,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   onBack,
   onOpenActiveThread,
 }) => {
+  useExclusiveMediaPlayback();
   const [contact, setContact] = useState<ContactDetailItem | null>(null);
   const [sessions, setSessions] = useState<ContactThreadSessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);

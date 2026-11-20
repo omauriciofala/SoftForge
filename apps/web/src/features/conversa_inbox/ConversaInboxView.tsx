@@ -85,6 +85,7 @@ import {
   ForwardMessageModal,
   type ForwardablePayload,
 } from "@/features/conversa_inbox/components/ForwardMessageModal";
+import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   ConversaContactEditModal,
   type ConversaContactItem,
@@ -860,6 +861,7 @@ InboxMessageTimeline.displayName = "InboxMessageTimeline";
 export const ConversaInboxView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { search, navigate } = useRouter();
+  useExclusiveMediaPlayback();
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
   const [activeContact, setActiveContact] = useState<ConversaContactItem | null>(null);

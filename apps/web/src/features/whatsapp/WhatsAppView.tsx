@@ -35,6 +35,7 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
+import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   type ApiHubModalTab,
@@ -95,6 +96,7 @@ const TEMPLATE_CATEGORY_OPTIONS: SearchableOption[] = [
 export const WhatsAppView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, navigate } = useRouter();
+  useExclusiveMediaPlayback();
 
   const rawSub = parseAppRouteSegments(segments).subSegment;
   const activeSubTab: CanaisSubTab =

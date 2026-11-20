@@ -78,6 +78,7 @@ import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
+import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -770,6 +771,7 @@ export const ConversaGroupsView: React.FC = () => {
   const auth = useOptionalAuth();
   const operatorName = auth?.user?.full_name?.trim() || undefined;
   const { search, navigate } = useRouter();
+  useExclusiveMediaPlayback();
 
   const [groups, setGroups] = useState<ConversaGroupItem[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(() => {

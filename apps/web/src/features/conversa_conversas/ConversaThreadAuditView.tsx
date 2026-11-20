@@ -44,6 +44,7 @@ import {
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import { parseAppRouteSegments } from "@/features/registry";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -167,6 +168,7 @@ function formatChannelLabel(channel: string): string {
 export const ConversaThreadAuditView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, navigate } = useRouter();
+  useExclusiveMediaPlayback();
 
   const threadRef = useMemo(() => {
     const parsed = parseAppRouteSegments(segments || []);
