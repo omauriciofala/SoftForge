@@ -61,7 +61,19 @@ import {
   ForwardMessageModal,
   type ForwardablePayload,
 } from "@/features/conversa_inbox/components/ForwardMessageModal";
-import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import {
+  ChatFormattedBody,
+  type ChatBodyContactCardsConfig,
+} from "@/features/conversa_inbox/components/ChatFormattedBody";
+import { ChatInsertContactModal } from "@/features/conversa_inbox/components/ChatInsertContactModal";
+import {
+  type DetectedMessageContact,
+  extractMessageContacts,
+  openOrCreateThreadForResolvedContact,
+  type ResolvedMessageContact,
+  resolveContactInDirectory,
+  useChatContactDirectory,
+} from "@/features/conversa_inbox/components/chatContactCards";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
@@ -288,6 +300,7 @@ interface GroupMessageTimelineProps {
   participants: GroupMentionParticipant[];
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
+  contactCards?: ChatBodyContactCardsConfig;
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
@@ -306,6 +319,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     participants,
     highlightedMsgId,
     mediaIndexByMessageId,
+    contactCards,
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
@@ -369,6 +383,12 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
             const studioChildren = entry.messages.filter(
               (child) => child.stored_file_id && !child.media_deleted
             );
+            const albumUnregisteredContacts =
+              contactCards && entry.sharedCaption
+                ? extractMessageContacts(entry.sharedCaption).filter(
+                    (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
+                  )
+                : [];
 
             return (
               <React.Fragment key={primary.id}>
@@ -399,6 +419,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
                           : undefined
                       }
+                      unregisteredContacts={albumUnregisteredContacts}
+                      onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
                     />
                     <div className="font-semibold text-[11px] opacity-85 pr-5">
@@ -474,6 +496,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         text={entry.sharedCaption}
                         isOutbound={isOutbound}
                         participants={participants}
+                        contactCards={contactCards}
                       />
                     )}
                     <div className="text-[10px] opacity-75 text-right font-mono">
@@ -508,6 +531,15 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
             : Boolean(singleMediaCaption);
+          const bodyTextForContacts = shouldRenderBodyText
+            ? ((isDoc ? docMeta?.caption : singleMediaCaption) || "")
+            : "";
+          const msgUnregisteredContacts =
+            contactCards && bodyTextForContacts
+              ? extractMessageContacts(bodyTextForContacts).filter(
+                  (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
+                )
+              : [];
 
           return (
             <React.Fragment key={m.id}>
@@ -532,6 +564,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
+                  unregisteredContacts={msgUnregisteredContacts}
+                  onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
                 />
                 <div className="font-semibold text-[11px] opacity-85 pr-5">
@@ -708,9 +742,10 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 )}
                 {shouldRenderBodyText && (
                   <ChatFormattedBody
-                    text={(isDoc ? docMeta?.caption : singleMediaCaption) || ""}
+                    text={bodyTextForContacts}
                     isOutbound={isOutbound}
                     participants={participants}
+                    contactCards={contactCards}
                   />
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
@@ -734,7 +769,7 @@ export const ConversaGroupsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const auth = useOptionalAuth();
   const operatorName = auth?.user?.full_name?.trim() || undefined;
-  const { search } = useRouter();
+  const { search, navigate } = useRouter();
 
   const [groups, setGroups] = useState<ConversaGroupItem[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(() => {
@@ -800,6 +835,8 @@ export const ConversaGroupsView: React.FC = () => {
   const [loadingParticipants, setLoadingParticipants] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
   const [forwardPayload, setForwardPayload] = useState<ForwardablePayload | null>(null);
+  const [insertContactDraft, setInsertContactDraft] =
+    useState<DetectedMessageContact | null>(null);
   const [isRenameGroupOpen, setIsRenameGroupOpen] = useState(false);
   const [renameSubject, setRenameSubject] = useState("");
   const [renamingGroup, setRenamingGroup] = useState(false);
@@ -1019,6 +1056,7 @@ export const ConversaGroupsView: React.FC = () => {
     setHighlightedMsgId(null);
     setIsDraggingOverChat(false);
     setReplyTarget(null);
+    setInsertContactDraft(null);
     setIsRenameGroupOpen(false);
     setRenameError(null);
     setParticipants([]);
@@ -1221,6 +1259,53 @@ export const ConversaGroupsView: React.FC = () => {
     });
     return map;
   }, [gallery.mediaItems]);
+
+  const hasDetectedContacts = useMemo(
+    () =>
+      visibleMessages.some(
+        (m) =>
+          extractMessageContacts(m.caption).length > 0 ||
+          extractMessageContacts(m.body).length > 0
+      ),
+    [visibleMessages]
+  );
+
+  const { directory: contactDirectory, upsertSavedContact, refreshDirectory } =
+    useChatContactDirectory(activeWorkspace?.id, hasDetectedContacts);
+
+  const handleOpenContactConversation = useCallback(
+    async (resolved: ResolvedMessageContact) => {
+      if (!activeWorkspace) return;
+      try {
+        await openOrCreateThreadForResolvedContact({
+          workspaceId: activeWorkspace.id,
+          resolved,
+          defaultChannel: "whatsapp",
+          upsertSavedContact,
+          onNavigateThread: (threadId) => {
+            navigate(`/crm/inbox?thread=${threadId}`);
+          },
+        });
+      } catch (err) {
+        console.error("Erro ao abrir conversa 1:1 do contato:", err);
+      }
+    },
+    [activeWorkspace, upsertSavedContact, navigate]
+  );
+
+  const contactCardsConfig = useMemo<ChatBodyContactCardsConfig>(
+    () => ({
+      workspaceId: activeWorkspace?.id,
+      directory: contactDirectory,
+      onOpenConversation: (resolved) => {
+        void handleOpenContactConversation(resolved);
+      },
+      onInsertContact: (contact) => {
+        setInsertContactDraft(contact);
+      },
+    }),
+    [activeWorkspace?.id, contactDirectory, handleOpenContactConversation]
+  );
 
   const handleJumpToMessage = useCallback(
     (messageId: string) => {
@@ -1808,6 +1893,7 @@ export const ConversaGroupsView: React.FC = () => {
                   participants={participants}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
+                  contactCards={contactCardsConfig}
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
@@ -2158,6 +2244,20 @@ export const ConversaGroupsView: React.FC = () => {
           setStudioOpen(false);
           setStudioFile(null);
           if (selectedGroupId) void fetchGroupMessages(selectedGroupId, { force: true });
+        }}
+      />
+
+      <ChatInsertContactModal
+        open={Boolean(insertContactDraft)}
+        workspaceId={activeWorkspace.id}
+        defaultChannel="whatsapp"
+        draft={insertContactDraft}
+        existingPersons={contactDirectory.persons}
+        onClose={() => setInsertContactDraft(null)}
+        onSaved={(saved) => {
+          upsertSavedContact(saved);
+          setInsertContactDraft(null);
+          void refreshDirectory();
         }}
       />
 

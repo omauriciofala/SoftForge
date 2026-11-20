@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { IconArrowBackUp, IconArrowForwardUp, IconChevronDown, IconX } from "@tabler/icons-react";
+import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconChevronDown,
+  IconUserPlus,
+  IconX,
+} from "@tabler/icons-react";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { resolveChatMediaCaption } from "@/components/ui/chat-media-mosaic";
+import { type DetectedMessageContact } from "@/features/conversa_inbox/components/chatContactCards";
 import { cn } from "@/lib/utils";
 
 export interface GroupMentionParticipant {
@@ -426,12 +433,16 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
 export interface ChatBubbleHoverMenuProps {
   onReply: () => void;
   onForward?: () => void;
+  unregisteredContacts?: DetectedMessageContact[];
+  onInsertContact?: (contact: DetectedMessageContact) => void;
   isOutbound: boolean;
 }
 
 export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onReply,
   onForward,
+  unregisteredContacts,
+  onInsertContact,
   isOutbound,
 }) => {
   const [open, setOpen] = useState(false);
@@ -492,7 +503,7 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 mt-1 w-36 rounded-md border border-border bg-card text-foreground shadow-lg py-1 z-30"
+          className="absolute right-0 mt-1 min-w-[9.5rem] max-w-[15rem] w-max rounded-md border border-border bg-card text-foreground shadow-lg py-1 z-30"
         >
           <button
             type="button"
@@ -524,6 +535,34 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
               <span>Encaminhar</span>
             </button>
           )}
+          {unregisteredContacts &&
+            unregisteredContacts.length > 0 &&
+            onInsertContact &&
+            unregisteredContacts.map((contact, idx) => (
+              <button
+                key={contact.phoneKey}
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpen(false);
+                  onInsertContact(contact);
+                }}
+                data-testid={
+                  idx === 0
+                    ? "chat-bubble-insert-contact-action"
+                    : `chat-bubble-insert-contact-action-${contact.phoneKey}`
+                }
+                className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
+              >
+                <IconUserPlus size={14} className="text-primary shrink-0" />
+                <span className="truncate">
+                  {unregisteredContacts.length === 1
+                    ? "Inserir contato"
+                    : `Inserir: ${contact.extractedName || contact.formattedPhone}`}
+                </span>
+              </button>
+            ))}
         </div>
       )}
     </div>
