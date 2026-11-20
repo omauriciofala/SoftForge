@@ -61,7 +61,19 @@ import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
-import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import {
+  ChatFormattedBody,
+  type ChatBodyContactCardsConfig,
+} from "@/features/conversa_inbox/components/ChatFormattedBody";
+import { ChatInsertContactModal } from "@/features/conversa_inbox/components/ChatInsertContactModal";
+import {
+  type DetectedMessageContact,
+  extractMessageContacts,
+  openOrCreateThreadForResolvedContact,
+  type ResolvedMessageContact,
+  resolveContactInDirectory,
+  useChatContactDirectory,
+} from "@/features/conversa_inbox/components/chatContactCards";
 import {
   buildMessageReplyPreviewText,
   ChatBubbleHoverMenu,
@@ -383,6 +395,7 @@ interface InboxMessageTimelineProps {
   visibleMessages: ConversaThreadMessageItem[];
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
+  contactCards?: ChatBodyContactCardsConfig;
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
@@ -400,6 +413,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     visibleMessages,
     highlightedMsgId,
     mediaIndexByMessageId,
+    contactCards,
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
@@ -463,6 +477,12 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
             const studioChildren = entry.messages.filter(
               (child) => child.stored_file_id && !child.media_deleted
             );
+            const albumUnregisteredContacts =
+              contactCards && entry.sharedCaption
+                ? extractMessageContacts(entry.sharedCaption).filter(
+                    (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
+                  )
+                : [];
 
             return (
               <React.Fragment key={primary.id}>
@@ -493,6 +513,8 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
                           : undefined
                       }
+                      unregisteredContacts={albumUnregisteredContacts}
+                      onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
                     />
                     {(primary.quoted_message_id || primary.quoted_text) && (
@@ -564,6 +586,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                       <ChatFormattedBody
                         text={entry.sharedCaption}
                         isOutbound={isOutbound}
+                        contactCards={contactCards}
                       />
                     )}
                     <div className="text-[10px] opacity-75 text-right font-mono">
@@ -598,6 +621,15 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
             : Boolean(singleMediaCaption);
+          const bodyTextForContacts = shouldRenderBodyText
+            ? ((isDoc ? docMeta?.caption : singleMediaCaption) || "")
+            : "";
+          const msgUnregisteredContacts =
+            contactCards && bodyTextForContacts
+              ? extractMessageContacts(bodyTextForContacts).filter(
+                  (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
+                )
+              : [];
 
           return (
             <React.Fragment key={m.id}>
@@ -622,6 +654,8 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
+                  unregisteredContacts={msgUnregisteredContacts}
+                  onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
                 />
                 {(m.quoted_message_id || m.quoted_text) && (
@@ -801,8 +835,9 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                 )}
                 {shouldRenderBodyText && (
                   <ChatFormattedBody
-                    text={(isDoc ? docMeta?.caption : singleMediaCaption) || ""}
+                    text={bodyTextForContacts}
                     isOutbound={isOutbound}
+                    contactCards={contactCards}
                   />
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
@@ -887,6 +922,8 @@ export const ConversaInboxView: React.FC = () => {
   const [sendingMsg, setSendingMsg] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
   const [forwardPayload, setForwardPayload] = useState<ForwardablePayload | null>(null);
+  const [insertContactDraft, setInsertContactDraft] =
+    useState<DetectedMessageContact | null>(null);
   const activeThreadContactNameRef = useRef<string>("Contato");
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
@@ -1073,6 +1110,7 @@ export const ConversaInboxView: React.FC = () => {
     setIsDraggingOverChat(false);
     setTemplateError(null);
     setReplyTarget(null);
+    setInsertContactDraft(null);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
     lastTailMessageIdRef.current = null;
@@ -1255,6 +1293,62 @@ export const ConversaInboxView: React.FC = () => {
     });
     return map;
   }, [gallery.mediaItems]);
+
+  const hasDetectedContacts = useMemo(
+    () =>
+      visibleMessages.some(
+        (m) =>
+          extractMessageContacts(m.caption).length > 0 ||
+          extractMessageContacts(m.body).length > 0
+      ),
+    [visibleMessages]
+  );
+
+  const { directory: contactDirectory, upsertSavedContact, refreshDirectory } =
+    useChatContactDirectory(activeWorkspace?.id, hasDetectedContacts);
+
+  const handleOpenContactConversation = useCallback(
+    async (resolved: ResolvedMessageContact) => {
+      if (!activeWorkspace) return;
+      try {
+        await openOrCreateThreadForResolvedContact({
+          workspaceId: activeWorkspace.id,
+          resolved,
+          defaultChannel: activeThread?.channel || "whatsapp",
+          upsertSavedContact,
+          onNavigateThread: (threadId) => {
+            void fetchThreads({ silent: true, force: true }).then(() => {
+              setSelectedThreadId(threadId);
+              navigate(`/crm/inbox?thread=${threadId}`);
+            });
+          },
+        });
+      } catch (err) {
+        console.error("Erro ao abrir conversa do contato:", err);
+      }
+    },
+    [
+      activeWorkspace,
+      activeThread?.channel,
+      upsertSavedContact,
+      fetchThreads,
+      navigate,
+    ]
+  );
+
+  const contactCardsConfig = useMemo<ChatBodyContactCardsConfig>(
+    () => ({
+      workspaceId: activeWorkspace?.id,
+      directory: contactDirectory,
+      onOpenConversation: (resolved) => {
+        void handleOpenContactConversation(resolved);
+      },
+      onInsertContact: (contact) => {
+        setInsertContactDraft(contact);
+      },
+    }),
+    [activeWorkspace?.id, contactDirectory, handleOpenContactConversation]
+  );
 
   const handleJumpToMessage = useCallback(
     (messageId: string) => {
@@ -1904,6 +1998,7 @@ export const ConversaInboxView: React.FC = () => {
                   visibleMessages={visibleMessages}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
+                  contactCards={contactCardsConfig}
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
@@ -2260,6 +2355,7 @@ export const ConversaInboxView: React.FC = () => {
         onClose={() => setIsEditContactOpen(false)}
         onSaved={async (updated) => {
           setActiveContact(updated);
+          upsertSavedContact(updated);
           setThreads((prev) =>
             prev.map((t) =>
               t.contact_id === updated.id
@@ -2274,6 +2370,21 @@ export const ConversaInboxView: React.FC = () => {
             )
           );
           setIsEditContactOpen(false);
+          await fetchThreads({ silent: true, force: true });
+        }}
+      />
+
+      <ChatInsertContactModal
+        open={Boolean(insertContactDraft)}
+        workspaceId={activeWorkspace.id}
+        defaultChannel={activeThread?.channel || "whatsapp"}
+        draft={insertContactDraft}
+        existingPersons={contactDirectory.persons}
+        onClose={() => setInsertContactDraft(null)}
+        onSaved={async (saved) => {
+          upsertSavedContact(saved);
+          setInsertContactDraft(null);
+          void refreshDirectory();
           await fetchThreads({ silent: true, force: true });
         }}
       />

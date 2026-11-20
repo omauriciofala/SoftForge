@@ -5,15 +5,31 @@ import {
   IconSquareCheckFilled,
 } from "@tabler/icons-react";
 import {
+  ChatContactCard,
+  type ChatContactDirectory,
+  type DetectedMessageContact,
+  type ResolvedMessageContact,
+  resolveContactInDirectory,
+  segmentMessageForContactCards,
+} from "@/features/conversa_inbox/components/chatContactCards";
+import {
   type GroupMentionParticipant,
   renderTextWithGroupMentions,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { cn } from "@/lib/utils";
 
+export interface ChatBodyContactCardsConfig {
+  workspaceId?: string;
+  directory: ChatContactDirectory;
+  onOpenConversation?: (resolved: ResolvedMessageContact) => void;
+  onInsertContact?: (contact: DetectedMessageContact) => void;
+}
+
 export interface ChatFormattedBodyProps {
   text: string;
   isOutbound?: boolean;
   participants?: GroupMentionParticipant[];
+  contactCards?: ChatBodyContactCardsConfig;
   className?: string;
 }
 
@@ -344,360 +360,427 @@ function hasMultilineFenceClosure(lines: string[], startIndex: number): boolean 
   return false;
 }
 
+function renderFormattedBlocks(
+  text: string,
+  isOutbound: boolean,
+  participants: GroupMentionParticipant[] | undefined,
+  keySeed: string
+): React.ReactNode[] {
+  if (!text) return [];
+  const normalized = text.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const elements: React.ReactNode[] = [];
+  let i = 0;
+  let blockKey = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // 1. Bloco de código cercado multilinha (```lang\n...\n```)
+    const isFenceStart =
+      trimmed.startsWith("```") &&
+      !(trimmed.length > 3 && trimmed.slice(3).includes("```")) &&
+      hasMultilineFenceClosure(lines, i);
+
+    if (isFenceStart) {
+      const lang = trimmed.slice(3).trim();
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      elements.push(
+        <div
+          key={`${keySeed}-cblk-${blockKey++}`}
+          className={cn(
+            "my-1.5 rounded-lg border overflow-hidden text-xs font-mono",
+            isOutbound
+              ? "border-primary-foreground/25 bg-black/20 text-primary-foreground"
+              : "border-border bg-muted/50 text-foreground"
+          )}
+        >
+          {lang ? (
+            <div
+              className={cn(
+                "px-2.5 py-1 border-b text-[10px] uppercase tracking-wider font-semibold",
+                isOutbound
+                  ? "border-primary-foreground/20 bg-black/15 text-primary-foreground/80"
+                  : "border-border bg-card/60 text-muted-foreground"
+              )}
+            >
+              {lang}
+            </div>
+          ) : null}
+          <pre className="p-2.5 whitespace-pre-wrap break-words leading-relaxed text-[12px]">
+            <code>{codeLines.join("\n")}</code>
+          </pre>
+        </div>
+      );
+      continue;
+    }
+
+    // 2. Divisor horizontal (---, ***, ___)
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      elements.push(
+        <hr
+          key={`${keySeed}-hr-${blockKey++}`}
+          className={cn(
+            "my-1.5",
+            isOutbound ? "border-primary-foreground/30" : "border-border"
+          )}
+        />
+      );
+      i += 1;
+      continue;
+    }
+
+    // 3. Cabeçalhos Markdown (# H1 .. ###### H6)
+    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const k = `${keySeed}-h-${blockKey++}`;
+      const levelClass =
+        level === 1
+          ? "text-sm font-bold tracking-tight"
+          : level === 2
+            ? "text-[13.5px] font-bold tracking-tight"
+            : "text-[13px] font-bold";
+      elements.push(
+        <div key={k} className={cn("leading-snug break-words", levelClass)}>
+          {parseInlineChatFormatting(headingMatch[2], isOutbound, participants, k)}
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // 4. Tabela GFM
+    if (
+      trimmed.includes("|") &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const headerCells = parseTableCells(lines[i]);
+      i += 2;
+      const bodyRows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
+        bodyRows.push(parseTableCells(lines[i]));
+        i += 1;
+      }
+      const k = `${keySeed}-tbl-${blockKey++}`;
+      elements.push(
+        <div
+          key={k}
+          className={cn(
+            "my-1.5 overflow-x-auto rounded-lg border",
+            isOutbound
+              ? "border-primary-foreground/25 bg-black/15"
+              : "border-border bg-background"
+          )}
+        >
+          <table className="w-full text-left border-collapse text-[11px]">
+            <thead>
+              <tr
+                className={cn(
+                  "border-b font-bold",
+                  isOutbound
+                    ? "border-primary-foreground/20 bg-black/15"
+                    : "border-border bg-muted/50 text-muted-foreground"
+                )}
+              >
+                {headerCells.map((cell, cIdx) => (
+                  <th key={`${k}-th-${cIdx}`} className="py-1.5 px-2.5">
+                    {parseInlineChatFormatting(
+                      cell,
+                      isOutbound,
+                      participants,
+                      `${k}-th-${cIdx}`
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody
+              className={cn(
+                "divide-y",
+                isOutbound ? "divide-primary-foreground/15" : "divide-border/70"
+              )}
+            >
+              {bodyRows.map((row, rIdx) => (
+                <tr key={`${k}-tr-${rIdx}`}>
+                  {headerCells.map((_, cIdx) => (
+                    <td key={`${k}-td-${rIdx}-${cIdx}`} className="py-1.5 px-2.5 align-top">
+                      {parseInlineChatFormatting(
+                        row[cIdx] || "",
+                        isOutbound,
+                        participants,
+                        `${k}-td-${rIdx}-${cIdx}`
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // 5. Citação / Blockquote (> texto)
+    if (/^>(\s|$)/.test(trimmed)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^>(\s|$)/.test(lines[i].trim())) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+        i += 1;
+      }
+      const k = `${keySeed}-bq-${blockKey++}`;
+      elements.push(
+        <blockquote
+          key={k}
+          className={cn(
+            "my-1 border-l-2 pl-2.5 py-0.5 rounded-r text-[12.5px] leading-relaxed",
+            isOutbound
+              ? "border-primary-foreground/70 bg-primary-foreground/10 text-primary-foreground/95"
+              : "border-primary bg-muted/60 text-foreground/90"
+          )}
+        >
+          {quoteLines.map((ql, qIdx) => (
+            <React.Fragment key={`${k}-${qIdx}`}>
+              {qIdx > 0 && <br />}
+              {parseInlineChatFormatting(ql, isOutbound, participants, `${k}-${qIdx}`)}
+            </React.Fragment>
+          ))}
+        </blockquote>
+      );
+      continue;
+    }
+
+    // 6. Lista Não-Ordenada (- item, * item, + item, - [ ] / - [x])
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items: { text: string; checked?: boolean; indent: number }[] = [];
+      while (i < lines.length) {
+        const matchUl = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
+        if (!matchUl) break;
+        const indent = Math.min(2, Math.floor(matchUl[1].length / 2));
+        let itemContent = matchUl[2];
+        let checked: boolean | undefined;
+        const taskMatch = /^\[([ xX])\]\s+(.+)$/.exec(itemContent);
+        if (taskMatch) {
+          checked = taskMatch[1].toLowerCase() === "x";
+          itemContent = taskMatch[2];
+        }
+        items.push({ text: itemContent, checked, indent });
+        i += 1;
+      }
+      const k = `${keySeed}-ul-${blockKey++}`;
+      elements.push(
+        <ul key={k} className="my-0.5 space-y-0.5">
+          {items.map((item, idx) => (
+            <li
+              key={`${k}-${idx}`}
+              className={cn(
+                "flex items-start gap-2 leading-relaxed",
+                item.indent === 1 && "ml-3.5",
+                item.indent === 2 && "ml-7"
+              )}
+            >
+              {item.checked !== undefined ? (
+                item.checked ? (
+                  <IconSquareCheckFilled
+                    size={14}
+                    className={cn(
+                      "mt-0.5 shrink-0",
+                      isOutbound ? "text-primary-foreground" : "text-primary"
+                    )}
+                  />
+                ) : (
+                  <IconSquare size={14} className="mt-0.5 shrink-0 opacity-70" />
+                )
+              ) : (
+                <span
+                  className={cn(
+                    "mt-2 h-1.5 w-1.5 rounded-full shrink-0",
+                    isOutbound ? "bg-primary-foreground/85" : "bg-primary"
+                  )}
+                />
+              )}
+              <span className="min-w-0 flex-1 break-words">
+                {parseInlineChatFormatting(
+                  item.text,
+                  isOutbound,
+                  participants,
+                  `${k}-li-${idx}`
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // 7. Lista Ordenada (1. item, 2. item)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: { num: string; text: string }[] = [];
+      while (i < lines.length) {
+        const matchOl = /^\s*(\d+)\.\s+(.+)$/.exec(lines[i]);
+        if (!matchOl) break;
+        items.push({ num: matchOl[1], text: matchOl[2] });
+        i += 1;
+      }
+      const k = `${keySeed}-ol-${blockKey++}`;
+      elements.push(
+        <ol key={k} className="my-0.5 space-y-0.5">
+          {items.map((item, idx) => (
+            <li key={`${k}-${idx}`} className="flex items-start gap-1.5 leading-relaxed">
+              <span
+                className={cn(
+                  "font-mono text-[11px] font-bold shrink-0 mt-0.5",
+                  isOutbound ? "text-primary-foreground/90" : "text-primary"
+                )}
+              >
+                {item.num}.
+              </span>
+              <span className="min-w-0 flex-1 break-words">
+                {parseInlineChatFormatting(
+                  item.text,
+                  isOutbound,
+                  participants,
+                  `${k}-oli-${idx}`
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    // 8. Parágrafo comum preservando quebras de linha individuais
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const cur = lines[i];
+      const curTrim = cur.trim();
+      if (
+        !curTrim ||
+        (curTrim.startsWith("```") &&
+          !(curTrim.length > 3 && curTrim.slice(3).includes("```")) &&
+          hasMultilineFenceClosure(lines, i)) ||
+        /^>(\s|$)/.test(curTrim) ||
+        /^(#{1,6})\s+/.test(curTrim) ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
+        /^[-*+]\s+/.test(curTrim) ||
+        /^\d+\.\s+/.test(curTrim) ||
+        (curTrim.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
+      ) {
+        break;
+      }
+      paraLines.push(cur);
+      i += 1;
+    }
+
+    const k = `${keySeed}-p-${blockKey++}`;
+    elements.push(
+      <p key={k} className="leading-relaxed break-words">
+        {paraLines.map((pl, pIdx) => (
+          <React.Fragment key={`${k}-l-${pIdx}`}>
+            {pIdx > 0 && <br />}
+            {parseInlineChatFormatting(pl, isOutbound, participants, `${k}-l-${pIdx}`)}
+          </React.Fragment>
+        ))}
+      </p>
+    );
+  }
+
+  return elements;
+}
+
 /**
  * Renderizador seguro e unificado de texto em mensagens de chat (`/crm/inbox`, `/crm/grupos`, histórico e auditoria).
  * Reconhece simultaneamente formatação nativa do WhatsApp (`*negrito*`, `_itálico_`, `~riscado~`, `` ```mono``` ``, `> citação`, listas `- ` / `* ` / `1. `)
  * e Markdown GFM (`**negrito**`, `~~riscado~~`, `` `código` ``, `# títulos`, `[links](url)`, URLs clicáveis, blocos ` ``` `, tabelas),
- * preservando quebras de linha e chips `@Nome` de menções em grupos.
+ * preservando quebras de linha, chips `@Nome` de menções em grupos e Cartões Visuais de Contato quando `contactCards` está ativo.
  */
 export const ChatFormattedBody: React.FC<ChatFormattedBodyProps> = ({
   text,
   isOutbound = false,
   participants,
+  contactCards,
   className,
 }) => {
-  const blocks = React.useMemo(() => {
+  const contentNodes = React.useMemo(() => {
     if (!text) return [];
-    const normalized = text.replace(/\r\n/g, "\n");
-    const lines = normalized.split("\n");
-    const elements: React.ReactNode[] = [];
-    let i = 0;
-    let blockKey = 0;
+    if (!contactCards) {
+      return renderFormattedBlocks(text, isOutbound, participants, "b");
+    }
 
-    while (i < lines.length) {
-      const line = lines[i];
-      const trimmed = line.trim();
+    const segmented = segmentMessageForContactCards(text);
+    if (
+      segmented.segments.length === 0 &&
+      segmented.appendedLooseContacts.length === 0
+    ) {
+      return renderFormattedBlocks(text, isOutbound, participants, "b");
+    }
 
-      if (!trimmed) {
-        i += 1;
-        continue;
-      }
-
-      // 1. Bloco de código cercado multilinha (```lang\n...\n```)
-      const isFenceStart =
-        trimmed.startsWith("```") &&
-        !(trimmed.length > 3 && trimmed.slice(3).includes("```")) &&
-        hasMultilineFenceClosure(lines, i);
-
-      if (isFenceStart) {
-        const lang = trimmed.slice(3).trim();
-        const codeLines: string[] = [];
-        i += 1;
-        while (i < lines.length && !lines[i].trim().startsWith("```")) {
-          codeLines.push(lines[i]);
-          i += 1;
-        }
-        if (i < lines.length) i += 1;
-        elements.push(
-          <div
-            key={`cblk-${blockKey++}`}
-            className={cn(
-              "my-1.5 rounded-lg border overflow-hidden text-xs font-mono",
-              isOutbound
-                ? "border-primary-foreground/25 bg-black/20 text-primary-foreground"
-                : "border-border bg-muted/50 text-foreground"
-            )}
-          >
-            {lang ? (
-              <div
-                className={cn(
-                  "px-2.5 py-1 border-b text-[10px] uppercase tracking-wider font-semibold",
-                  isOutbound
-                    ? "border-primary-foreground/20 bg-black/15 text-primary-foreground/80"
-                    : "border-border bg-card/60 text-muted-foreground"
-                )}
-              >
-                {lang}
-              </div>
-            ) : null}
-            <pre className="p-2.5 whitespace-pre-wrap break-words leading-relaxed text-[12px]">
-              <code>{codeLines.join("\n")}</code>
-            </pre>
-          </div>
+    const nodes: React.ReactNode[] = [];
+    segmented.segments.forEach((seg, segIdx) => {
+      if (seg.kind === "text") {
+        nodes.push(
+          ...renderFormattedBlocks(seg.content, isOutbound, participants, `seg-${segIdx}`)
         );
-        continue;
-      }
-
-      // 2. Divisor horizontal (---, ***, ___)
-      if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-        elements.push(
-          <hr
-            key={`hr-${blockKey++}`}
-            className={cn(
-              "my-1.5",
-              isOutbound ? "border-primary-foreground/30" : "border-border"
-            )}
+      } else {
+        const resolved = resolveContactInDirectory(seg.contact, contactCards.directory);
+        nodes.push(
+          <ChatContactCard
+            key={`stamp-card-${segIdx}-${seg.contact.phoneKey}`}
+            workspaceId={contactCards.workspaceId}
+            resolved={resolved}
+            isOutbound={isOutbound}
+            onOpenConversation={contactCards.onOpenConversation}
+            onInsertContact={contactCards.onInsertContact}
           />
         );
-        i += 1;
-        continue;
       }
+    });
 
-      // 3. Cabeçalhos Markdown (# H1 .. ###### H6)
-      const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
-      if (headingMatch) {
-        const level = headingMatch[1].length;
-        const k = `h-${blockKey++}`;
-        const levelClass =
-          level === 1
-            ? "text-sm font-bold tracking-tight"
-            : level === 2
-              ? "text-[13.5px] font-bold tracking-tight"
-              : "text-[13px] font-bold";
-        elements.push(
-          <div key={k} className={cn("leading-snug break-words", levelClass)}>
-            {parseInlineChatFormatting(headingMatch[2], isOutbound, participants, k)}
-          </div>
-        );
-        i += 1;
-        continue;
-      }
-
-      // 4. Tabela GFM
-      if (
-        trimmed.includes("|") &&
-        i + 1 < lines.length &&
-        isTableSeparatorLine(lines[i + 1])
-      ) {
-        const headerCells = parseTableCells(lines[i]);
-        i += 2;
-        const bodyRows: string[][] = [];
-        while (i < lines.length && lines[i].trim().includes("|") && lines[i].trim() !== "") {
-          bodyRows.push(parseTableCells(lines[i]));
-          i += 1;
-        }
-        const k = `tbl-${blockKey++}`;
-        elements.push(
-          <div
-            key={k}
-            className={cn(
-              "my-1.5 overflow-x-auto rounded-lg border",
-              isOutbound
-                ? "border-primary-foreground/25 bg-black/15"
-                : "border-border bg-background"
-            )}
-          >
-            <table className="w-full text-left border-collapse text-[11px]">
-              <thead>
-                <tr
-                  className={cn(
-                    "border-b font-bold",
-                    isOutbound
-                      ? "border-primary-foreground/20 bg-black/15"
-                      : "border-border bg-muted/50 text-muted-foreground"
-                  )}
-                >
-                  {headerCells.map((cell, cIdx) => (
-                    <th key={`${k}-th-${cIdx}`} className="py-1.5 px-2.5">
-                      {parseInlineChatFormatting(
-                        cell,
-                        isOutbound,
-                        participants,
-                        `${k}-th-${cIdx}`
-                      )}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody
-                className={cn(
-                  "divide-y",
-                  isOutbound ? "divide-primary-foreground/15" : "divide-border/70"
-                )}
-              >
-                {bodyRows.map((row, rIdx) => (
-                  <tr key={`${k}-tr-${rIdx}`}>
-                    {headerCells.map((_, cIdx) => (
-                      <td key={`${k}-td-${rIdx}-${cIdx}`} className="py-1.5 px-2.5 align-top">
-                        {parseInlineChatFormatting(
-                          row[cIdx] || "",
-                          isOutbound,
-                          participants,
-                          `${k}-td-${rIdx}-${cIdx}`
-                        )}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-        continue;
-      }
-
-      // 5. Citação / Blockquote (> texto)
-      if (/^>(\s|$)/.test(trimmed)) {
-        const quoteLines: string[] = [];
-        while (i < lines.length && /^>(\s|$)/.test(lines[i].trim())) {
-          quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
-          i += 1;
-        }
-        const k = `bq-${blockKey++}`;
-        elements.push(
-          <blockquote
-            key={k}
-            className={cn(
-              "my-1 border-l-2 pl-2.5 py-0.5 rounded-r text-[12.5px] leading-relaxed",
-              isOutbound
-                ? "border-primary-foreground/70 bg-primary-foreground/10 text-primary-foreground/95"
-                : "border-primary bg-muted/60 text-foreground/90"
-            )}
-          >
-            {quoteLines.map((ql, qIdx) => (
-              <React.Fragment key={`${k}-${qIdx}`}>
-                {qIdx > 0 && <br />}
-                {parseInlineChatFormatting(ql, isOutbound, participants, `${k}-${qIdx}`)}
-              </React.Fragment>
-            ))}
-          </blockquote>
-        );
-        continue;
-      }
-
-      // 6. Lista Não-Ordenada (- item, * item, + item, - [ ] / - [x])
-      if (/^[-*+]\s+/.test(trimmed)) {
-        const items: { text: string; checked?: boolean; indent: number }[] = [];
-        while (i < lines.length) {
-          const matchUl = /^(\s*)[-*+]\s+(.+)$/.exec(lines[i]);
-          if (!matchUl) break;
-          const indent = Math.min(2, Math.floor(matchUl[1].length / 2));
-          let itemContent = matchUl[2];
-          let checked: boolean | undefined;
-          const taskMatch = /^\[([ xX])\]\s+(.+)$/.exec(itemContent);
-          if (taskMatch) {
-            checked = taskMatch[1].toLowerCase() === "x";
-            itemContent = taskMatch[2];
-          }
-          items.push({ text: itemContent, checked, indent });
-          i += 1;
-        }
-        const k = `ul-${blockKey++}`;
-        elements.push(
-          <ul key={k} className="my-0.5 space-y-0.5">
-            {items.map((item, idx) => (
-              <li
-                key={`${k}-${idx}`}
-                className={cn(
-                  "flex items-start gap-2 leading-relaxed",
-                  item.indent === 1 && "ml-3.5",
-                  item.indent === 2 && "ml-7"
-                )}
-              >
-                {item.checked !== undefined ? (
-                  item.checked ? (
-                    <IconSquareCheckFilled
-                      size={14}
-                      className={cn(
-                        "mt-0.5 shrink-0",
-                        isOutbound ? "text-primary-foreground" : "text-primary"
-                      )}
-                    />
-                  ) : (
-                    <IconSquare size={14} className="mt-0.5 shrink-0 opacity-70" />
-                  )
-                ) : (
-                  <span
-                    className={cn(
-                      "mt-2 h-1.5 w-1.5 rounded-full shrink-0",
-                      isOutbound ? "bg-primary-foreground/85" : "bg-primary"
-                    )}
-                  />
-                )}
-                <span className="min-w-0 flex-1 break-words">
-                  {parseInlineChatFormatting(
-                    item.text,
-                    isOutbound,
-                    participants,
-                    `${k}-li-${idx}`
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        );
-        continue;
-      }
-
-      // 7. Lista Ordenada (1. item, 2. item)
-      if (/^\d+\.\s+/.test(trimmed)) {
-        const items: { num: string; text: string }[] = [];
-        while (i < lines.length) {
-          const matchOl = /^\s*(\d+)\.\s+(.+)$/.exec(lines[i]);
-          if (!matchOl) break;
-          items.push({ num: matchOl[1], text: matchOl[2] });
-          i += 1;
-        }
-        const k = `ol-${blockKey++}`;
-        elements.push(
-          <ol key={k} className="my-0.5 space-y-0.5">
-            {items.map((item, idx) => (
-              <li key={`${k}-${idx}`} className="flex items-start gap-1.5 leading-relaxed">
-                <span
-                  className={cn(
-                    "font-mono text-[11px] font-bold shrink-0 mt-0.5",
-                    isOutbound ? "text-primary-foreground/90" : "text-primary"
-                  )}
-                >
-                  {item.num}.
-                </span>
-                <span className="min-w-0 flex-1 break-words">
-                  {parseInlineChatFormatting(
-                    item.text,
-                    isOutbound,
-                    participants,
-                    `${k}-oli-${idx}`
-                  )}
-                </span>
-              </li>
-            ))}
-          </ol>
-        );
-        continue;
-      }
-
-      // 8. Parágrafo comum preservando quebras de linha individuais
-      const paraLines: string[] = [];
-      while (i < lines.length) {
-        const cur = lines[i];
-        const curTrim = cur.trim();
-        if (
-          !curTrim ||
-          (curTrim.startsWith("```") &&
-            !(curTrim.length > 3 && curTrim.slice(3).includes("```")) &&
-            hasMultilineFenceClosure(lines, i)) ||
-          /^>(\s|$)/.test(curTrim) ||
-          /^(#{1,6})\s+/.test(curTrim) ||
-          /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
-          /^[-*+]\s+/.test(curTrim) ||
-          /^\d+\.\s+/.test(curTrim) ||
-          (curTrim.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
-        ) {
-          break;
-        }
-        paraLines.push(cur);
-        i += 1;
-      }
-
-      const k = `p-${blockKey++}`;
-      elements.push(
-        <p key={k} className="leading-relaxed break-words">
-          {paraLines.map((pl, pIdx) => (
-            <React.Fragment key={`${k}-l-${pIdx}`}>
-              {pIdx > 0 && <br />}
-              {parseInlineChatFormatting(pl, isOutbound, participants, `${k}-l-${pIdx}`)}
-            </React.Fragment>
-          ))}
-        </p>
+    if (segmented.appendedLooseContacts.length > 0) {
+      nodes.push(
+        <div key="loose-contact-cards" className="space-y-1.5 pt-1">
+          {segmented.appendedLooseContacts.map((looseContact) => {
+            const resolved = resolveContactInDirectory(
+              looseContact,
+              contactCards.directory
+            );
+            return (
+              <ChatContactCard
+                key={`loose-card-${looseContact.phoneKey}`}
+                workspaceId={contactCards.workspaceId}
+                resolved={resolved}
+                isOutbound={isOutbound}
+                onOpenConversation={contactCards.onOpenConversation}
+                onInsertContact={contactCards.onInsertContact}
+              />
+            );
+          })}
+        </div>
       );
     }
 
-    return elements;
-  }, [text, isOutbound, participants]);
+    return nodes;
+  }, [text, isOutbound, participants, contactCards]);
 
   return (
     <div className={cn("space-y-1.5 text-[13px] break-words", className)}>
-      {blocks}
+      {contentNodes}
     </div>
   );
 };
