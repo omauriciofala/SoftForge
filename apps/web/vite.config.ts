@@ -58,8 +58,8 @@ export default defineConfig(({ mode }) => {
       allowedHosts: [
         "dev-softforge.redepronta.com",
         "dev-softforge.agy1.redepronta.com",
-        "dev-skills.mauriciodelima.com.br",
-        "skills.mauriciodelima.com.br",
+        "dev-skills.redepronta.com",
+        "skills.redepronta.com",
         "dev-skills.agy1.redepronta.com",
         "localhost",
       ],

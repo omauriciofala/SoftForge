@@ -140,6 +140,19 @@ function buildMcpConfigSnippet(catalog: SkillCatalogItem, origin: string): strin
   );
 }
 
+export function resolveSkillsHubOrigin(hostname: string): string {
+  const clean = (hostname || "").trim().toLowerCase().split(":")[0];
+  if (
+    clean.startsWith("dev-") ||
+    clean.startsWith("dev.") ||
+    clean === "localhost" ||
+    clean === "127.0.0.1"
+  ) {
+    return "https://dev-skills.redepronta.com";
+  }
+  return "https://skills.redepronta.com";
+}
+
 export const SkillsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments } = useRouter();
@@ -538,8 +551,9 @@ export const SkillsView: React.FC = () => {
     }
   };
 
-  const originUrl =
-    typeof window !== "undefined" ? window.location.origin : "https://skills.mauriciodelima.com.br";
+  const originUrl = resolveSkillsHubOrigin(
+    typeof window !== "undefined" ? window.location.hostname : ""
+  );
 
   const handleCopySnippet = async () => {
     if (!connectCatalog) return;
@@ -569,7 +583,7 @@ export const SkillsView: React.FC = () => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => window.open("/catalogo-skills", "_blank", "noopener,noreferrer")}
+                  onClick={() => window.open(originUrl, "_blank", "noopener,noreferrer")}
                   className="gap-1.5 h-8 text-xs"
                 >
                   <IconExternalLink size={14} />
