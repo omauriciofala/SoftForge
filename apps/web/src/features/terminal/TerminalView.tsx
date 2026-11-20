@@ -8,6 +8,7 @@ import {
   IconBolt,
   IconCheck,
   IconClipboard,
+  IconCodeAsterisk,
   IconCopy,
   IconEdit,
   IconInfoCircle,
@@ -71,6 +72,10 @@ import {
   getSliceRouteForProfile,
   getSliceSettingsKeyForProfile,
   getTabStatusIndicatorProps,
+  getTerminalCloseTabTooltip,
+  getTerminalEmptyStateMessage,
+  getTerminalSpawnButtonLabel,
+  getTerminalSpawnButtonTooltip,
   isAgentExecutorProfile,
   isAgentSessionProfile,
   isOpenDevTaskStatus,
@@ -92,7 +97,10 @@ export const TerminalView: React.FC = () => {
 
   const activeSlice = useMemo(() => resolveActiveTerminalSlice(segments), [segments]);
   const isEmulatorSlice =
-    activeSlice === "console" || activeSlice === "hermes" || activeSlice === "agy";
+    activeSlice === "console" ||
+    activeSlice === "hermes" ||
+    activeSlice === "agy" ||
+    activeSlice === "claude";
 
   const [catalog, setCatalog] = useState<TerminalCatalogResponse | null>(null);
   const [sessions, setSessions] = useState<TerminalSessionItem[]>([]);
@@ -113,6 +121,7 @@ export const TerminalView: React.FC = () => {
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState<boolean>(false);
   const [sliceDefaultCwds, setSliceDefaultCwds] = useState<Record<string, string>>({});
   const [agySkipPermissions, setAgySkipPermissions] = useState<boolean>(true);
+  const [claudeSkipPermissions, setClaudeSkipPermissions] = useState<boolean>(true);
 
   // Filtros e Modal de Snippets (`/app/agentico/comandos` + Drawer Rápido em Tela)
   const [snippetExecutorFilter, setSnippetExecutorFilter] = useState<string>("all");
@@ -273,13 +282,16 @@ export const TerminalView: React.FC = () => {
     };
   }, [hasNonGreenTabs]);
 
-  // Sessões visíveis de acordo com a fatia ativa (Hermes = hermes, Agy = agy, Console = host_bash/container_shell)
+  // Sessões visíveis de acordo com a fatia ativa (Hermes = hermes, Agy = agy, Claude = claude, Console = host_bash/container_shell)
   const visibleSessions = useMemo(() => {
     if (activeSlice === "hermes") {
       return sessions.filter((s) => s.profile === "hermes");
     }
     if (activeSlice === "agy") {
       return sessions.filter((s) => s.profile === "agy");
+    }
+    if (activeSlice === "claude") {
+      return sessions.filter((s) => s.profile === "claude");
     }
     if (activeSlice === "console") {
       return sessions.filter(
@@ -326,8 +338,13 @@ export const TerminalView: React.FC = () => {
       setSessions(list);
       setSnippets(snipRes.data.items || []);
 
-      // Carrega os diretórios padrão customizados por fatia (terminal, terminal_hermes, terminal_agy)
-      const sliceIdsToLoad = ["terminal", "terminal_hermes", "terminal_agy"] as const;
+      // Carrega os diretórios padrão customizados por fatia (terminal, terminal_hermes, terminal_agy, terminal_claude)
+      const sliceIdsToLoad = [
+        "terminal",
+        "terminal_hermes",
+        "terminal_agy",
+        "terminal_claude",
+      ] as const;
       const settingsResults = await Promise.allSettled(
         sliceIdsToLoad.map((sid) =>
           AXIOS_INSTANCE.get<WorkspaceSliceSettingsData>(
@@ -345,6 +362,12 @@ export const TerminalView: React.FC = () => {
           }
           if (sliceIdsToLoad[idx] === "terminal_agy" && params.skip_permissions !== undefined) {
             setAgySkipPermissions(Boolean(params.skip_permissions));
+          }
+          if (
+            sliceIdsToLoad[idx] === "terminal_claude" &&
+            params.skip_permissions !== undefined
+          ) {
+            setClaudeSkipPermissions(Boolean(params.skip_permissions));
           }
         }
       });
@@ -461,6 +484,12 @@ export const TerminalView: React.FC = () => {
         detail.customParams?.skip_permissions !== undefined
       ) {
         setAgySkipPermissions(Boolean(detail.customParams.skip_permissions));
+      }
+      if (
+        detail.sliceId === "terminal_claude" &&
+        detail.customParams?.skip_permissions !== undefined
+      ) {
+        setClaudeSkipPermissions(Boolean(detail.customParams.skip_permissions));
       }
     };
     window.addEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
@@ -584,7 +613,12 @@ export const TerminalView: React.FC = () => {
             title: title ?? null,
             cols,
             rows,
-            skip_permissions: prof === "agy" ? agySkipPermissions : true,
+            skip_permissions:
+              prof === "agy"
+                ? agySkipPermissions
+                : prof === "claude"
+                  ? claudeSkipPermissions
+                  : true,
           }
         );
         const created: TerminalSessionItem = isAgentProf
@@ -625,6 +659,7 @@ export const TerminalView: React.FC = () => {
       sessions,
       navigate,
       agySkipPermissions,
+      claudeSkipPermissions,
     ]
   );
 
@@ -777,6 +812,8 @@ export const TerminalView: React.FC = () => {
         defaultProf = "hermes";
       } else if (activeSlice === "agy") {
         defaultProf = "agy";
+      } else if (activeSlice === "claude") {
+        defaultProf = "claude";
       } else if (snippetExecutorFilter.startsWith("agent:")) {
         defaultProf = snippetExecutorFilter.replace(
           "agent:",
@@ -1436,6 +1473,14 @@ export const TerminalView: React.FC = () => {
         badge: "Agente IA",
         available: true,
       },
+      {
+        id: "claude",
+        label: "Claude",
+        description: "Agente autônomo Claude Code CLI (Anthropic) no servidor agy1.",
+        default_cwd: getDefaultTerminalCwd(),
+        badge: "Agente IA",
+        available: true,
+      },
     ];
   }, [catalog]);
 
@@ -1473,7 +1518,9 @@ export const TerminalView: React.FC = () => {
           ? "Agente: Hermes"
           : prof.id === "agy"
             ? "Agente: Gemini (Agy)"
-            : `Agente: ${prof.label}`;
+            : prof.id === "claude"
+              ? "Agente: Claude"
+              : `Agente: ${prof.label}`;
       return {
         id: `agent:${prof.id}`,
         label: shortName,
@@ -1523,6 +1570,9 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "agy") {
       return snippets.filter((s) => s.target_profile === "agy").length;
     }
+    if (activeSlice === "claude") {
+      return snippets.filter((s) => s.target_profile === "claude").length;
+    }
     return snippets.filter(
       (s) => s.target_profile === "host_bash" || s.target_profile === "container_shell"
     ).length;
@@ -1534,6 +1584,7 @@ export const TerminalView: React.FC = () => {
       if (quickCommandsScope === "current") {
         if (activeSlice === "hermes" && s.target_profile !== "hermes") return false;
         if (activeSlice === "agy" && s.target_profile !== "agy") return false;
+        if (activeSlice === "claude" && s.target_profile !== "claude") return false;
         if (
           activeSlice === "console" &&
           s.target_profile !== "host_bash" &&
@@ -1836,13 +1887,16 @@ export const TerminalView: React.FC = () => {
     autoSpawnedSliceRef.current = null;
   }, [activeSlice]);
 
-  // Zero-click auto-spawn ao abrir os menus dedicados `/app/agentico/hermes`, `/app/agentico/agy` ou `/app/agentico/console`
+  // Zero-click auto-spawn ao abrir os menus dedicados `/app/agentico/hermes`, `/app/agentico/agy`, `/app/agentico/claude` ou `/app/agentico/console`
   useEffect(() => {
     if (
       !hasLoadedCatalog ||
       isLoading ||
       isSpawning ||
-      (activeSlice !== "hermes" && activeSlice !== "agy" && activeSlice !== "console")
+      (activeSlice !== "hermes" &&
+        activeSlice !== "agy" &&
+        activeSlice !== "claude" &&
+        activeSlice !== "console")
     ) {
       return;
     }
@@ -1976,28 +2030,34 @@ export const TerminalView: React.FC = () => {
     );
   }
 
-  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`)
+  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `claude`)
   // =========================================================================
   const sliceHeaderLabel =
     activeSlice === "hermes"
       ? "Hermes"
       : activeSlice === "agy"
         ? "Gemini (Agy)"
-        : "Console";
+        : activeSlice === "claude"
+          ? "Claude"
+          : "Console";
 
   const activeEmulatorSliceId =
     activeSlice === "hermes"
       ? "terminal_hermes"
       : activeSlice === "agy"
         ? "terminal_agy"
-        : "terminal";
+        : activeSlice === "claude"
+          ? "terminal_claude"
+          : "terminal";
 
   const activeEmulatorSliceSlug =
     activeSlice === "hermes"
       ? "app/terminal/hermes"
       : activeSlice === "agy"
         ? "app/terminal/agy"
-        : "app/terminal/console";
+        : activeSlice === "claude"
+          ? "app/terminal/claude"
+          : "app/terminal/console";
 
   return (
     <div
@@ -2017,6 +2077,8 @@ export const TerminalView: React.FC = () => {
                 <IconRobot className="h-4 w-4" />
               ) : activeSlice === "agy" ? (
                 <IconSparkles className="h-4 w-4" />
+              ) : activeSlice === "claude" ? (
+                <IconCodeAsterisk className="h-4 w-4" />
               ) : (
                 <IconTerminal2 className="h-4 w-4" />
               )}
@@ -2081,7 +2143,7 @@ export const TerminalView: React.FC = () => {
                   type="button"
                   onClick={(e) => requestCloseSession(sess, idx, e)}
                   className="ml-0.5 rounded p-0.5 text-muted-foreground opacity-70 hover:bg-destructive/15 hover:text-destructive group-hover:opacity-100"
-                  title={`Encerrar e fechar aba ${tabLabel}`}
+                  title={getTerminalCloseTabTooltip(activeSlice, tabLabel)}
                 >
                   <IconX className="h-3 w-3" />
                 </button>
@@ -2098,17 +2160,14 @@ export const TerminalView: React.FC = () => {
               void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
             }
             className="h-7 px-2.5 text-xs"
-            title={
-              activeSlice === "console"
-                ? `Abrir nova aba ${getNextSequentialTabTitle(
-                    sessions,
-                    getDefaultProfileForSlice(activeSlice)
-                  )} de ${sliceHeaderLabel}`
-                : `Abrir nova aba de ${sliceHeaderLabel} com código único de tarefa`
-            }
+            title={getTerminalSpawnButtonTooltip(
+              activeSlice,
+              sliceHeaderLabel,
+              sessions
+            )}
           >
             <IconPlus className="mr-1 h-3.5 w-3.5" />
-            {isSpawning ? "Abrindo..." : "Nova Aba"}
+            {isSpawning ? "Abrindo..." : getTerminalSpawnButtonLabel(activeSlice)}
           </Button>
         </div>
 
@@ -2353,6 +2412,8 @@ export const TerminalView: React.FC = () => {
                   <IconRobot className="h-6 w-6" />
                 ) : activeSlice === "agy" ? (
                   <IconSparkles className="h-6 w-6" />
+                ) : activeSlice === "claude" ? (
+                  <IconCodeAsterisk className="h-6 w-6" />
                 ) : (
                   <IconTerminal2 className="h-6 w-6" />
                 )}
@@ -2362,11 +2423,11 @@ export const TerminalView: React.FC = () => {
                   {sliceHeaderLabel}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {isLoading || isSpawning
-                    ? activeSlice === "console"
-                      ? `Iniciando sessão #01 de ${sliceHeaderLabel}...`
-                      : `Iniciando sessão de ${sliceHeaderLabel}...`
-                    : `Nenhuma aba aberta em ${sliceHeaderLabel}.`}
+                  {getTerminalEmptyStateMessage(
+                    activeSlice,
+                    sliceHeaderLabel,
+                    isLoading || isSpawning
+                  )}
                 </p>
                 <p className="font-mono text-[11px] text-muted-foreground">
                   cwd:{" "}
@@ -2387,12 +2448,8 @@ export const TerminalView: React.FC = () => {
                 >
                   <IconPlus className="mr-1.5 h-3.5 w-3.5" />
                   {isSpawning
-                    ? activeSlice === "console"
-                      ? "Abrindo #01..."
-                      : "Abrindo..."
-                    : activeSlice === "console"
-                      ? "Nova Aba (#01)"
-                      : "Nova Aba"}
+                    ? "Abrindo..."
+                    : getTerminalSpawnButtonLabel(activeSlice)}
                 </Button>
               </div>
             </div>
@@ -2439,7 +2496,9 @@ export const TerminalView: React.FC = () => {
                         ? "hermes"
                         : activeSlice === "agy"
                           ? "agy"
-                          : "host_bash"
+                          : activeSlice === "claude"
+                            ? "claude"
+                            : "host_bash"
                     )
                   }
                   className="h-7 px-2 text-[11px]"

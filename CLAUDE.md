@@ -2,7 +2,28 @@
 
 > **Universal Coding Instructions for Claude Code & Anthropic Models**  
 > Canonical Skill: `.agents/skills/karpathy-guidelines/SKILL.md`  
-> Master Architecture Guidelines: `AGENTS.md`
+> Master Architecture Guidelines: `AGENTS.md`  
+> Local Skills Directory: `.agents/skills/` (`api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `karpathy-guidelines`, `observa-softforge.redepronta.com`)
+
+---
+
+## 0. Fluxo Obrigatório no Servidor `agy1` (`Dev-First` + `dev_tasks.py` + Obsidian)
+
+1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/atualizar-produção`.
+2. **Abertura e Fechamento em Tarefas (`/app/agentico/tarefas/todas` — `dev_tasks.py`):**
+   - Ao iniciar qualquer tarefa técnica:
+     ```bash
+     python3 tools/scripts/dev_tasks.py create --slice "<slice>" --task-type "<feature|bugfix|refactor|doc|chore>" --priority "<medium|high|urgent>" --title "<título>" --instruction "<instrução>" --target-files "<arquivos>" --verify-cmd "./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py"
+     python3 tools/scripts/dev_tasks.py claim <CODIGO> --agent "claude-code"
+     ```
+   - Ao concluir (somente após 100% de aprovação em `./tools/sf-cli/target/release/sf audit-design` e `python3 tools/scripts/verify.py`):
+     ```bash
+     python3 tools/scripts/dev_tasks.py complete <CODIGO> --summary "<resumo da entrega>"
+     ```
+3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/`):**
+   - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
+   - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.
+4. **Git Clean:** Sempre finalize com `git commit` e `git push origin dev` deixando `git status` limpo.
 
 ---
 

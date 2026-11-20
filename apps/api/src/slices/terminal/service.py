@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy"})
+_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy", "claude"})
 _AGENT_TASK_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _AGENT_TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
 _provisional_agent_codes: dict[str, dict[str, str]] = {}
@@ -540,7 +540,7 @@ def detect_waiting_for_interaction(clean_tail: str, profile: str = "host_bash") 
     tail = clean_tail[-1400:]
     if _WAITING_INPUT_RE.search(tail):
         return True
-    if profile in ("agy", "hermes"):
+    if profile in ("agy", "hermes", "claude"):
         meaningful_lines: list[str] = []
         for raw_line in tail.splitlines():
             line = raw_line.strip()
@@ -762,7 +762,7 @@ class LocalPtyManager:
         for s in list(self._sessions.values()):
             if s.workspace_id != workspace_id or s.closed:
                 continue
-            if s.profile in ("hermes", "agy"):
+            if s.profile in ("hermes", "agy", "claude"):
                 self.close(s)
                 continue
             items.append(s.to_response())
@@ -1008,6 +1008,14 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
             available=True,
         ),
         TerminalProfileInfo(
+            id="claude",
+            label="Claude",
+            description="Agente autônomo Claude Code CLI (Anthropic) no servidor agy1 com suporte a CLAUDE.md, Skills e MCP.",
+            default_cwd=default_root_cwd,
+            badge="Agente IA",
+            available=True,
+        ),
+        TerminalProfileInfo(
             id="host_bash",
             label="Bash Host (agy1)",
             description="Shell Bash interativo do operador mol no servidor agy1 (acesso a herdr, docker, git e scripts).",
@@ -1190,7 +1198,7 @@ async def create_terminal_session(
                 )
             return TerminalSessionResponse(**sess_payload, execution_target="host")
 
-        if req.profile in ("hermes", "agy"):
+        if req.profile in ("hermes", "agy", "claude"):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -1587,6 +1595,46 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "auto_execute": True,
     },
     {
+        "id": "builtin-claude-login",
+        "title": "Autenticar / Trocar Conta (/login)",
+        "command": "/login",
+        "description": "Inicia ou renova a autenticação OAuth/Console da sua sessão do Claude Code.",
+        "category": "servidor",
+        "target_profile": "claude",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-claude-audit-fix",
+        "title": "Auditar Design System e Guardrails",
+        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
+        "description": "Comanda o Claude a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
+        "category": "guardrails",
+        "target_profile": "claude",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-claude-code-review",
+        "title": "Revisão Estruturada de Código",
+        "command": "Faça uma revisão estruturada das alterações recentes verificando conformidade arquitetural, blast radius e cobertura de testes.",
+        "description": "Solicita ao Claude uma revisão completa das mudanças recentes antes do commit ou homologação.",
+        "category": "guardrails",
+        "target_profile": "claude",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-claude-tarefas",
+        "title": "Verificar Fila de Tarefas (/ia/tarefas)",
+        "command": "Liste as tarefas pendentes em python3 tools/scripts/dev_tasks.py list e resuma o status atual.",
+        "description": "Pede ao Claude para inspecionar a fila de tarefas técnicas do SoftForge.",
+        "category": "guardrails",
+        "target_profile": "claude",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
         "id": "builtin-sf-audit-design",
         "title": "Auditoria Estática de Design (sf audit-design)",
         "command": "./tools/sf-cli/target/release/sf audit-design",
@@ -1675,6 +1723,16 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "target_profile": "host_bash",
         "cwd": "/home/mol/Dev/CoreDebian",
         "auto_execute": True,
+    },
+    {
+        "id": "builtin-srv-restart-pty-bridge",
+        "title": "Reiniciar Ponte PTY Host (softforge-pty-bridge)",
+        "command": "systemctl --user restart softforge-pty-bridge && systemctl --user status softforge-pty-bridge --no-pager",
+        "description": "Reinicia o daemon PTY no host agy1 para carregar novos perfis de agentes (renova abas abertas).",
+        "category": "servidor",
+        "target_profile": "host_bash",
+        "cwd": "/home/mol/Dev/CoreDebian",
+        "auto_execute": False,
     },
     {
         "id": "builtin-obsidian-sync",
