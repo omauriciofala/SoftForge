@@ -6,6 +6,10 @@ import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  PageFullscreenProvider,
+  usePageFullscreen,
+} from "@/components/ui/page-fullscreen-menu";
 import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
@@ -72,6 +76,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const { activeTheme } = useTheme();
   const { pathname, segments, navigate } = useRouter();
   const dynamicTrail = useActiveBreadcrumbTrail();
+  const { isFullscreen: isPageFullscreen, setFullscreen: setPageFullscreen } =
+    usePageFullscreen();
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
   const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
@@ -181,6 +187,10 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     accessibleFeatures[0];
   const activeFeature = routeResolution.matchedFeature || defaultFeature;
   const activeTab: DashboardTab = activeFeature?.id || "audit";
+
+  useEffect(() => {
+    setPageFullscreen(false);
+  }, [activeTab, setPageFullscreen]);
 
   const activeSubNavItems = useMemo(
     () => (activeFeature?.subNav ? activeFeature.subNav.flatMap((g) => g.items) : []),
@@ -1154,8 +1164,19 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 />
               )}
 
-              <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
-                <div className="max-w-6xl mx-auto space-y-6">
+              <main
+                data-fullscreen={isPageFullscreen ? "true" : undefined}
+                className={`px-6 pt-4 pb-6 bg-background min-w-0 ${
+                  isPageFullscreen
+                    ? "fixed inset-0 m-0 z-[45] h-screen w-screen overflow-y-auto"
+                    : "relative flex-1"
+                }`}
+              >
+                <div
+                  className={`space-y-6 ${
+                    isPageFullscreen ? "w-full max-w-none" : "max-w-6xl mx-auto"
+                  }`}
+                >
                   {!activeWorkspace ? (
                     <Card className="text-center py-16 border-border shadow-sm">
                       <CardHeader>
@@ -1204,6 +1225,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = (props) => (
   <BreadcrumbProvider>
-    <DashboardLayoutInner {...props} />
+    <PageFullscreenProvider>
+      <DashboardLayoutInner {...props} />
+    </PageFullscreenProvider>
   </BreadcrumbProvider>
 );
