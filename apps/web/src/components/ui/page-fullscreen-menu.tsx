@@ -129,7 +129,7 @@ export function usePageFullscreen(): PageFullscreenContextValue {
 }
 
 export interface PageFullscreenMenuProps {
-  /** Habilita o modo Tela Cheia / Restaurar no Menu Kebab e o botão rápido de saída */
+  /** Habilita o modo Tela Cheia / Restaurar no Menu Kebab (padrão: false — opt-in) */
   enableFullscreen?: boolean;
   /** Itens adicionais específicos da página exibidos dentro do mesmo Menu Kebab */
   menuItems?: React.ReactNode;
@@ -167,7 +167,7 @@ function fallbackExecCopy(text: string): void {
 }
 
 export const PageFullscreenMenu: React.FC<PageFullscreenMenuProps> = ({
-  enableFullscreen = true,
+  enableFullscreen = false,
   menuItems,
   title = "Opções da página",
   className,
@@ -213,6 +213,10 @@ export const PageFullscreenMenu: React.FC<PageFullscreenMenuProps> = ({
     if (typeof window === "undefined") return;
     window.open(window.location.href, "_blank", "noopener,noreferrer");
   }, []);
+
+  if (!enableFullscreen && !menuItems) {
+    return null;
+  }
 
   return (
     <div className={cn("inline-flex items-center gap-1.5 shrink-0", className)}>

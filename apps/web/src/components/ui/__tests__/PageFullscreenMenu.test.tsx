@@ -3,11 +3,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IconDownload } from "@tabler/icons-react";
 import { ActionMenuItem } from "@/components/ui/action-menu";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  PageFullscreenMenu,
   PageFullscreenProvider,
   usePageFullscreen,
 } from "@/components/ui/page-fullscreen-menu";
-import { PageHeader } from "@/components/ui/page-header";
 
 vi.mock("@/core/router", () => ({
   useRouter: () => ({
@@ -34,7 +35,8 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
 const SimulatedZone4Shell: React.FC<{
   extraActionSpy?: () => void;
   showOpenDialog?: boolean;
-}> = ({ extraActionSpy, showOpenDialog = false }) => {
+  enableFullscreen?: boolean;
+}> = ({ extraActionSpy, showOpenDialog = false, enableFullscreen = true }) => {
   const { isFullscreen } = usePageFullscreen();
   const [counter, setCounter] = useState(0);
 
@@ -49,40 +51,56 @@ const SimulatedZone4Shell: React.FC<{
       }
     >
       <div className={isFullscreen ? "w-full max-w-none" : "max-w-6xl mx-auto"}>
-        <PageHeader
-          title="Wireframe & Esqueleto"
-          subtitle="Planta baixa interativa de zonas e cotas."
-          hideSliceSettings
-          enableFullscreen
-          pageMenuItems={
-            extraActionSpy ? (
-              <ActionMenuItem
-                icon={<IconDownload size={14} />}
-                label="Exportar CSV"
-                onClick={extraActionSpy}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between gap-3">
+              <CardTitle>Wireframe & Cotas do Esqueleto</CardTitle>
+              <PageFullscreenMenu
+                enableFullscreen={enableFullscreen}
+                menuItems={
+                  extraActionSpy ? (
+                    <ActionMenuItem
+                      icon={<IconDownload size={14} />}
+                      label="Exportar CSV"
+                      onClick={extraActionSpy}
+                    />
+                  ) : undefined
+                }
               />
-            ) : undefined
-          }
-        />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <button type="button" onClick={() => setCounter((c) => c + 1)}>
+              Contador Vivo: {counter}
+            </button>
 
-        <button type="button" onClick={() => setCounter((c) => c + 1)}>
-          Contador Vivo: {counter}
-        </button>
-
-        {showOpenDialog && (
-          <div role="dialog" aria-modal="true">
-            Modal Superior Aberto
-          </div>
-        )}
+            {showOpenDialog && (
+              <div role="dialog" aria-modal="true">
+                Modal Superior Aberto
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </main>
   );
 };
 
-describe("Tarefa #190 — Modo Tela Cheia e Menu Kebab de Página (<PageFullscreenMenu />)", () => {
+describe("Tarefas #190 & BKF-EA4 — Modo Tela Cheia e Menu Kebab interno à página (<PageFullscreenMenu />)", () => {
   beforeEach(() => {
     document.body.style.overflow = "";
     vi.restoreAllMocks();
+  });
+
+  it("vem desabilitado por padrão (retorna null sem enableFullscreen e sem menuItems)", () => {
+    const { container } = render(
+      <PageFullscreenProvider>
+        <PageFullscreenMenu />
+      </PageFullscreenProvider>
+    );
+
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
   });
 
   it("exibe o pacote padrão (Tela Cheia, Copiar link, Abrir em nova aba) + pageMenuItems e preserva estado React ao maximizar/restaurar", () => {

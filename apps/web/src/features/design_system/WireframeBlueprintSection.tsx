@@ -13,6 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
 import { cn } from "@/lib/utils";
 
 export const WireframeBlueprintSection: React.FC = () => {
@@ -27,14 +28,18 @@ export const WireframeBlueprintSection: React.FC = () => {
   return (
     <div className="space-y-5">
       <Card className="border-border shadow-2xs overflow-hidden">
-        {/* CABEÇALHO: TÍTULO CURTO | BARRA DE SIMULAÇÃO INTERATIVA */}
+        {/* CABEÇALHO: TÍTULO CURTO + KEBAB INTERNO DA PÁGINA | BARRA DE SIMULAÇÃO INTERATIVA */}
         <CardHeader className="space-y-4 border-b border-border bg-card pb-4">
-          <CardTitle className="flex items-center gap-2 text-base font-bold tracking-tight text-foreground">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-              <IconLayout size={16} stroke={2} />
-            </span>
-            <span>Wireframe & Cotas do Esqueleto</span>
-          </CardTitle>
+          <div className="flex items-center justify-between gap-3">
+            <CardTitle className="flex items-center gap-2 text-base font-bold tracking-tight text-foreground">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <IconLayout size={16} stroke={2} />
+              </span>
+              <span>Wireframe & Cotas do Esqueleto</span>
+            </CardTitle>
+
+            <PageFullscreenMenu enableFullscreen />
+          </div>
 
           {/* Linha 2: Barra de Controles de Simulação em Duas Áreas Claras */}
           <div className="rounded-lg border border-border bg-muted/30 p-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
@@ -425,12 +430,6 @@ export const WireframeBlueprintSection: React.FC = () => {
                               <IconSettings size={12} />
                               <span>[32×32]</span>
                             </button>
-                            <span
-                              title="Menu Kebab de Página opt-in (<PageFullscreenMenu /> — Tela Cheia, Copiar link, Abrir em nova aba)"
-                              className="h-7 px-2 rounded border border-border bg-background text-muted-foreground flex items-center gap-1 font-semibold"
-                            >
-                              <span>[⋮ 32×32 Tela Cheia]</span>
-                            </span>
                           </div>
                         </div>
 
@@ -703,11 +702,11 @@ export const WireframeBlueprintSection: React.FC = () => {
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.1</td>
                   <td className="py-2 px-3 font-semibold">
-                    Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt; + &lt;PageFullscreenMenu /&gt;)
+                    Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt;)
                   </td>
                   <td className="py-2 px-3 font-mono">32px (h-8) ou 0px</td>
                   <td className="py-2 px-3 font-mono">100% do container</td>
-                  <td className="py-2 px-3 font-mono">Canto superior direito (justify-end gap-2) • Kebab 32×32 opt-in</td>
+                  <td className="py-2 px-3 font-mono">Canto superior direito (justify-end gap-2)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                     !mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2
                   </td>
