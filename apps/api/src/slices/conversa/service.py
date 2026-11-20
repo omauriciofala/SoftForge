@@ -45,6 +45,10 @@ from src.slices.conversa.schemas import (
     ConversaContactCreate,
     ConversaContactFichaPatch,
     ConversaContactUpdate,
+    ConversaForwardMessagesRequest,
+    ConversaForwardMessagesResponse,
+    ConversaForwardTargetInput,
+    ConversaForwardTargetResult,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
     ConversaGroupParticipantResponse,
@@ -4055,4 +4059,343 @@ async def get_results_summary(
         capi_events_count=len(capi_events),
         ctwa_attributed_leads=ctwa_attributed_leads,
     )
+
+
+_FORWARD_MEDIA_PLACEHOLDERS = frozenset(
+    {
+        "[document]",
+        "[audio]",
+        "[image]",
+        "[video]",
+        "[sticker]",
+        "[media]",
+        "[imagem]",
+        "[foto]",
+        "[áudio]",
+        "[figurinha]",
+    }
+)
+
+
+def _normalize_forward_phone_digits(raw: str | None) -> str:
+    digits = re.sub(r"\D+", "", str(raw or ""))
+    if len(digits) < 8:
+        return ""
+    if len(digits) in (10, 11) and not digits.startswith("55"):
+        return f"55{digits}"
+    return digits
+
+
+async def _resolve_contact_for_person_forward(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target: ConversaForwardTargetInput,
+) -> ConversaContact:
+    """Localiza ou provisiona um ConversaContact para encaminhamento a partir de uma Pessoa."""
+    person_name = (target.name or "").strip()
+    raw_phone = (target.phone or "").strip()
+    person_obj = None
+
+    try:
+        from src.slices.pessoas.models import PessoasPerson
+
+        p_res = await session.execute(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.id == target.target_id,
+                PessoasPerson.is_trashed.is_(False),
+            )
+        )
+        person_obj = p_res.scalar_one_or_none()
+        if person_obj is not None:
+            person_name = person_obj.name.strip() or person_name
+            raw_phone = (
+                person_obj.ct_whatsapp_phone
+                or person_obj.ct_mobile_phone
+                or person_obj.ct_landline_phone
+                or raw_phone
+            )
+    except ModuleNotFoundError:  # pragma: no cover
+        person_obj = None
+
+    digits = _normalize_forward_phone_digits(raw_phone)
+    raw_digits = re.sub(r"\D+", "", str(raw_phone or ""))
+    if not digits:
+        raise AppException(
+            message="Pessoa selecionada não possui telefone válido para envio.",
+            status_code=400,
+            code="PERSON_WITHOUT_PHONE",
+        )
+
+    existing: ConversaContact | None = None
+    if person_obj is not None:
+        by_pid = await session.execute(
+            select(ConversaContact).where(
+                ConversaContact.workspace_id == workspace_id,
+                ConversaContact.person_id == person_obj.id,
+            )
+        )
+        existing = by_pid.scalars().first()
+
+    if existing is None:
+        candidate_identities = {
+            digits,
+            raw_digits,
+            f"{digits}@s.whatsapp.net",
+            f"{raw_digits}@s.whatsapp.net",
+        }
+        candidate_identities.discard("")
+        candidate_identities.discard("@s.whatsapp.net")
+        if candidate_identities:
+            by_ident = await session.execute(
+                select(ConversaContact).where(
+                    ConversaContact.workspace_id == workspace_id,
+                    or_(
+                        ConversaContact.wa_identity.in_(candidate_identities),
+                        ConversaContact.phone.in_(candidate_identities),
+                    ),
+                )
+            )
+            existing = by_ident.scalars().first()
+
+    if existing is None:
+        ws_contacts = (
+            await session.execute(
+                select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+            )
+        ).scalars().all()
+        for cand in ws_contacts:
+            cand_digits = _normalize_forward_phone_digits(
+                cand.phone or cand.wa_identity.split("@")[0].split(":")[0]
+            )
+            if cand_digits and cand_digits == digits:
+                existing = cand
+                break
+
+    if existing is not None:
+        if person_obj is not None and existing.person_id is None:
+            existing.person_id = person_obj.id
+            session.add(existing)
+            await session.commit()
+            await session.refresh(existing)
+        return existing
+
+    contact = ConversaContact(
+        workspace_id=workspace_id,
+        channel="whatsapp",
+        wa_identity=digits,
+        phone=digits,
+        name=person_name or digits,
+        name_source="manual",
+        source="organico",
+        person_id=person_obj.id if person_obj is not None else None,
+    )
+    session.add(contact)
+    await session.commit()
+    await session.refresh(contact)
+    return contact
+
+
+async def forward_conversa_messages(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaForwardMessagesRequest,
+    sender_user_id: uuid.UUID | None = None,
+) -> ConversaForwardMessagesResponse:
+    """Encaminha mídia, álbum, documento ou mensagem de forma limpa para múltiplos destinos."""
+    effective_sender_name: str | None = None
+    if sender_user_id is not None:
+        from src.slices.auth.models import User
+
+        auth_user = await session.get(User, sender_user_id)
+        if auth_user and (auth_user.full_name or "").strip():
+            effective_sender_name = auth_user.full_name.strip()[:140]
+
+    image_count = sum(1 for item in req.items if item.message_type == "image")
+    is_album_forward = len(req.items) > 1 and image_count >= 2
+
+    seen_thread_ids: set[uuid.UUID] = set()
+    seen_group_ids: set[uuid.UUID] = set()
+    results: list[ConversaForwardTargetResult] = []
+
+    for target in req.targets:
+        try:
+            resolved_thread: ConversaThread | ConversaThreadResponse | None = None
+            resolved_group_id: uuid.UUID | None = None
+
+            if target.kind == "group":
+                grp_res = await session.execute(
+                    select(ConversaWhatsAppGroup).where(
+                        ConversaWhatsAppGroup.workspace_id == workspace_id,
+                        ConversaWhatsAppGroup.id == target.target_id,
+                    )
+                )
+                grp = grp_res.scalar_one_or_none()
+                if not grp:
+                    raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+                if grp.id in seen_group_ids:
+                    continue
+                seen_group_ids.add(grp.id)
+                resolved_group_id = grp.id
+
+            elif target.kind == "thread":
+                t_res = await session.execute(
+                    select(ConversaThread).where(
+                        ConversaThread.workspace_id == workspace_id,
+                        ConversaThread.id == target.target_id,
+                    )
+                )
+                thread = t_res.scalar_one_or_none()
+                if not thread:
+                    raise NotFoundException(message="Conversa não encontrada.")
+                if thread.status == "open" and thread.closed_at is None:
+                    resolved_thread = thread
+                else:
+                    resolved_thread = await create_or_get_thread(
+                        session,
+                        workspace_id,
+                        ConversaThreadCreate(
+                            contact_id=thread.contact_id,
+                            channel=thread.channel,
+                            is_test=thread.is_test,
+                        ),
+                    )
+
+            elif target.kind == "contact":
+                contact = await get_contact_by_id(session, workspace_id, target.target_id)
+                resolved_thread = await create_or_get_thread(
+                    session,
+                    workspace_id,
+                    ConversaThreadCreate(
+                        contact_id=contact.id,
+                        channel=contact.channel,
+                        is_test=False,
+                    ),
+                )
+
+            elif target.kind == "person":
+                contact = await _resolve_contact_for_person_forward(session, workspace_id, target)
+                resolved_thread = await create_or_get_thread(
+                    session,
+                    workspace_id,
+                    ConversaThreadCreate(
+                        contact_id=contact.id,
+                        channel=contact.channel,
+                        is_test=False,
+                    ),
+                )
+
+            if resolved_thread is not None:
+                if resolved_thread.id in seen_thread_ids:
+                    continue
+                seen_thread_ids.add(resolved_thread.id)
+
+            album_id = f"alb_{uuid.uuid4().hex[:12]}" if is_album_forward else None
+            sent_count = 0
+
+            for idx, item in enumerate(req.items):
+                msg_type = "text" if item.message_type == "template" else item.message_type
+                if msg_type in ("image", "video", "audio", "document"):
+                    if req.caption_override is not None:
+                        item_body = req.caption_override.strip() if idx == 0 else ""
+                    else:
+                        raw_b = (item.body or "").strip()
+                        clean_fname_item = (item.media_filename or "").strip()
+                        if raw_b.lower() in _FORWARD_MEDIA_PLACEHOLDERS or (
+                            msg_type == "document" and clean_fname_item and raw_b == clean_fname_item
+                        ):
+                            raw_b = ""
+                        item_body = raw_b if (idx == 0 or not is_album_forward) else ""
+                else:
+                    if req.caption_override is not None and req.caption_override.strip():
+                        item_body = req.caption_override.strip()
+                    else:
+                        item_body = (item.body or "").strip()
+
+                item_album = album_id if msg_type == "image" else None
+
+                if resolved_group_id is not None:
+                    await create_group_message(
+                        session=session,
+                        workspace_id=workspace_id,
+                        group_id=resolved_group_id,
+                        req=ConversaGroupMessageCreate(
+                            sender_name=effective_sender_name,
+                            direction="outbound",
+                            message_type=msg_type,
+                            body=item_body,
+                            stored_file_id=item.stored_file_id,
+                            media_url=item.media_url,
+                            media_filename=item.media_filename,
+                            media_mime_type=item.media_mime_type,
+                            album_id=item_album,
+                            is_voice_note=False,
+                        ),
+                        sender_user_id=sender_user_id,
+                    )
+                    sent_count += 1
+                elif resolved_thread is not None:
+                    await send_thread_message(
+                        session=session,
+                        workspace_id=workspace_id,
+                        thread_id=resolved_thread.id,
+                        req=ConversaThreadMessageCreate(
+                            message_type=msg_type,
+                            body=item_body,
+                            stored_file_id=item.stored_file_id,
+                            media_url=item.media_url,
+                            media_filename=item.media_filename,
+                            media_mime_type=item.media_mime_type,
+                            album_id=item_album,
+                            is_voice_note=False,
+                            sender_type="operator",
+                            sender_name=effective_sender_name,
+                        ),
+                        sender_user_id=sender_user_id,
+                    )
+                    sent_count += 1
+
+            results.append(
+                ConversaForwardTargetResult(
+                    kind=target.kind,
+                    target_id=target.target_id,
+                    resolved_thread_id=resolved_thread.id if resolved_thread is not None else None,
+                    resolved_group_id=resolved_group_id,
+                    success=True,
+                    sent_count=sent_count,
+                )
+            )
+        except AppException as exc:
+            await session.rollback()
+            results.append(
+                ConversaForwardTargetResult(
+                    kind=target.kind,
+                    target_id=target.target_id,
+                    success=False,
+                    sent_count=0,
+                    error=exc.message,
+                )
+            )
+        except Exception as exc:
+            await session.rollback()
+            logger.warning(f"[Conversa->Forward] Erro inesperado ao encaminhar para {target.kind}:{target.target_id}: {exc}")
+            results.append(
+                ConversaForwardTargetResult(
+                    kind=target.kind,
+                    target_id=target.target_id,
+                    success=False,
+                    sent_count=0,
+                    error=str(exc),
+                )
+            )
+
+    succeeded_count = sum(1 for r in results if r.success)
+    failed_count = len(results) - succeeded_count
+    return ConversaForwardMessagesResponse(
+        total_targets=len(results),
+        succeeded_count=succeeded_count,
+        failed_count=failed_count,
+        results=results,
+    )
+
 
