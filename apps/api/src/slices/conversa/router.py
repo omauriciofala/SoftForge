@@ -23,6 +23,8 @@ from src.slices.conversa.schemas import (
     ConversaContactFichaPatch,
     ConversaContactResponse,
     ConversaContactUpdate,
+    ConversaForwardMessagesRequest,
+    ConversaForwardMessagesResponse,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
     ConversaGroupMessageResponse,
@@ -74,6 +76,7 @@ from src.slices.conversa.service import (
     delete_lead,
     delete_template,
     discover_meta_channels,
+    forward_conversa_messages,
     get_contact_by_id,
     get_or_create_agent_config,
     get_results_summary,
@@ -545,6 +548,28 @@ async def update_thread_message_details_endpoint(
     _ = membership
     msg = await update_thread_message_details(session, workspace_id, thread_id, message_id, req)
     return ConversaThreadMessageResponse.model_validate(msg)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/messages/forward",
+    response_model=ConversaForwardMessagesResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Encaminhar mídias, arquivos, álbuns ou mensagens para múltiplos destinos",
+)
+async def forward_conversa_messages_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaForwardMessagesRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaForwardMessagesResponse:
+    _ = membership
+    return await forward_conversa_messages(
+        session=session,
+        workspace_id=workspace_id,
+        req=req,
+        sender_user_id=current_user.id,
+    )
 
 
 @router.post(

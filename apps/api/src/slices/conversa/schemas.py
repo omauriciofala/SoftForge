@@ -18,6 +18,7 @@ SocialPlatformLiteral = Literal["instagram", "facebook", "gbp"]
 SocialInteractionTypeLiteral = Literal["comment", "review"]
 SocialSentimentLiteral = Literal["positive", "neutral", "negative"]
 SocialStatusLiteral = Literal["pending", "replied", "archived"]
+ForwardTargetKindLiteral = Literal["thread", "contact", "person", "group"]
 
 
 # =========================================================================
@@ -711,5 +712,49 @@ class ConversaAutoResolveResponse(BaseModel):
     resolved_threads: int
     resolved_groups: int
     inactivity_hours: int
+
+
+# =========================================================================
+# 8. Encaminhamento Unificado Multi-Destino (`messages/forward`)
+# =========================================================================
+
+
+class ConversaForwardItemInput(BaseModel):
+    message_type: MessageTypeLiteral = "text"
+    body: str = Field(default="", max_length=4000)
+    stored_file_id: uuid.UUID | None = None
+    media_url: str | None = Field(default=None, max_length=500)
+    media_filename: str | None = Field(default=None, max_length=255)
+    media_mime_type: str | None = Field(default=None, max_length=100)
+
+
+class ConversaForwardTargetInput(BaseModel):
+    kind: ForwardTargetKindLiteral
+    target_id: uuid.UUID
+    phone: str | None = Field(default=None, max_length=40)
+    name: str | None = Field(default=None, max_length=160)
+
+
+class ConversaForwardMessagesRequest(BaseModel):
+    items: list[ConversaForwardItemInput] = Field(min_length=1, max_length=20)
+    targets: list[ConversaForwardTargetInput] = Field(min_length=1, max_length=25)
+    caption_override: str | None = Field(default=None, max_length=4000)
+
+
+class ConversaForwardTargetResult(BaseModel):
+    kind: ForwardTargetKindLiteral
+    target_id: uuid.UUID
+    resolved_thread_id: uuid.UUID | None = None
+    resolved_group_id: uuid.UUID | None = None
+    success: bool
+    sent_count: int = 0
+    error: str | None = None
+
+
+class ConversaForwardMessagesResponse(BaseModel):
+    total_targets: int
+    succeeded_count: int
+    failed_count: int
+    results: list[ConversaForwardTargetResult]
 
 
