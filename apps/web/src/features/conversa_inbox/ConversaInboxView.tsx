@@ -58,8 +58,9 @@ import {
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import {
+  buildFirstMessageIdByDayMap,
+  ChatBubbleTimestamp,
   ChatDateDivider,
-  formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import {
@@ -443,6 +444,11 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
       return map;
     }, [allMessages]);
 
+    const firstMsgIdByDay = useMemo(
+      () => buildFirstMessageIdByDayMap(allMessages),
+      [allMessages]
+    );
+
     if (loadingMessages && totalCount === 0) {
       return (
         <div className="text-center text-xs text-muted-foreground py-12">
@@ -595,9 +601,13 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         contactCards={contactCards}
                       />
                     )}
-                    <div className="text-[10px] opacity-75 text-right font-mono">
-                      {formatChatBubbleTimestamp(entry.lastMessage.created_at)}
-                    </div>
+                    <ChatBubbleTimestamp
+                      isoDate={entry.lastMessage.created_at}
+                      firstDayMessageId={firstMsgIdByDay.get(
+                        getMessageLocalDayKey(entry.lastMessage.created_at)
+                      )}
+                      onJumpToFirstOfDay={onJumpToMessage}
+                    />
                   </div>
                 </div>
               </React.Fragment>
@@ -829,9 +839,11 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                     contactCards={contactCards}
                   />
                 )}
-                <div className="text-[10px] opacity-75 text-right font-mono">
-                  {formatChatBubbleTimestamp(m.created_at)}
-                </div>
+                <ChatBubbleTimestamp
+                  isoDate={m.created_at}
+                  firstDayMessageId={firstMsgIdByDay.get(getMessageLocalDayKey(m.created_at))}
+                  onJumpToFirstOfDay={onJumpToMessage}
+                />
               </div>
               </div>
             </React.Fragment>

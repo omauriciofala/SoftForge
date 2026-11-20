@@ -1,12 +1,38 @@
-import { render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConversaGroupsView } from "@/features/conversa_groups/ConversaGroupsView";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
 import {
+  buildFirstMessageIdByDayMap,
   formatChatBubbleTimestamp,
   formatChatDateDividerLabel,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+vi.mock("@/features/auth/AuthContext", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/auth/AuthContext")>();
+  const authValue = {
+    user: {
+      id: "u-1",
+      email: "usuario@example.com",
+      full_name: "Maurício Operador",
+      is_active: true,
+      is_superuser: false,
+      created_at: "2026-11-18T00:00:00Z",
+    },
+    isLoading: false,
+    login: vi.fn(),
+    logout: vi.fn(),
+    refreshUser: vi.fn(),
+    updateUser: vi.fn(),
+  };
+  return {
+    ...actual,
+    useAuth: () => authValue,
+    useOptionalAuth: () => authValue,
+  };
+});
 
 const mockWs = {
   id: "ws-divider-1",
@@ -43,10 +69,36 @@ function toLocalIso(d: Date): string {
   return d.toISOString();
 }
 
-describe("Tarefa #145 — Linha separadora discreta de data por dia nas timelines do Conversa", () => {
+let scrollIntoViewMock: ReturnType<typeof vi.fn>;
+
+describe("Tarefa #145 & #189 — Divisor diário estático e carimbo de data clicável nos balões", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mockNavigate.mockReset();
+    scrollIntoViewMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewMock as unknown as (
+      arg?: boolean | ScrollIntoViewOptions
+    ) => void;
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("mapeia corretamente a primeira mensagem de cada dia civil local via buildFirstMessageIdByDayMap", () => {
+    const d1Early = new Date(2026, 10, 19, 8, 0, 0).toISOString();
+    const d1Late = new Date(2026, 10, 19, 18, 30, 0).toISOString();
+    const d2Early = new Date(2026, 10, 20, 9, 15, 0).toISOString();
+
+    const map = buildFirstMessageIdByDayMap([
+      { id: "msg-a", created_at: d1Early },
+      { id: "msg-b", created_at: d1Late },
+      { id: "msg-c", created_at: d2Early },
+    ]);
+
+    expect(map.get(getMessageLocalDayKey(d1Early))).toBe("msg-a");
+    expect(map.get(getMessageLocalDayKey(d1Late))).toBe("msg-a");
+    expect(map.get(getMessageLocalDayKey(d2Early))).toBe("msg-c");
   });
 
   it("formata corretamente Hoje, Ontem e Dia da Semana · DD/MM/AAAA usando calendário civil local", () => {
@@ -184,9 +236,113 @@ describe("Tarefa #145 — Linha separadora discreta de data por dia nas timeline
       dividers[1].compareDocumentPosition(msgT1) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
 
-    // Garante exibição do carimbo DD/MM/AA - HH:MM dentro dos balões mantendo o divisor diário
+    // Garante exibição do carimbo DD/MM/AA - HH:MM dentro dos balões mantendo o divisor diário estático
+    expect(dividers[0].className).not.toContain("sticky");
+    expect(dividers[1].className).not.toContain("sticky");
     expect(screen.getAllByText(formatChatBubbleTimestamp(toLocalIso(y1))).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(formatChatBubbleTimestamp(toLocalIso(y2))).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(formatChatBubbleTimestamp(toLocalIso(t1))).length).toBeGreaterThanOrEqual(1);
+
+    // Tarefa #189: clicar no carimbo DD/MM/AA - HH:MM da 2ª mensagem de ontem leva à 1ª mensagem daquele dia
+    const y2Bubble = msgY2.closest("#chat-msg-m-y2") as HTMLElement;
+    const y2TimestampBtn = within(y2Bubble).getByTestId("chat-bubble-timestamp-btn");
+    fireEvent.click(y2TimestampBtn);
+
+    const firstYesterdayContainer = document.getElementById("chat-msg-m-y1");
+    expect(firstYesterdayContainer?.className).toContain("ring-2");
+    expect(y2Bubble.className).not.toContain("ring-2");
+
+    await waitFor(
+      () => {
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({
+          behavior: "smooth",
+          block: "center",
+        });
+      },
+      { timeout: 2000 }
+    );
+  });
+
+  it("em /crm/grupos, clicar no carimbo DD/MM/AA - HH:MM do balão expande o histórico se necessário e salta para a 1ª mensagem do dia", async () => {
+    const baseDay = new Date(2026, 10, 20, 8, 0, 0);
+    // 85 mensagens no mesmo dia (> MESSAGE_WINDOW_STEP = 80), deixando gmsg-0 inicialmente oculta
+    const groupMessages = Array.from({ length: 85 }, (_, idx) => {
+      const msgDate = new Date(baseDay.getTime() + idx * 60_000).toISOString();
+      return {
+        id: `gmsg-${idx}`,
+        group_id: "grp-jump-1",
+        sender_jid: "5594999990001@s.whatsapp.net",
+        sender_name: idx % 2 === 0 ? "Engenheiro" : "Operador",
+        direction: idx % 2 === 0 ? ("inbound" as const) : ("outbound" as const),
+        message_type: "text",
+        body: `Mensagem do dia #${idx}`,
+        created_at: msgDate,
+      };
+    });
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/whatsapp/instances")) {
+        return {
+          data: [
+            {
+              id: "inst-1",
+              name: "M&M Representações",
+              status: "connected",
+              is_active: true,
+              settings: {
+                read_receipt_mode: "on_reply_or_close",
+                view_read_delay_seconds: 3,
+              },
+            },
+          ],
+        };
+      }
+      if (url.includes("/conversa/groups") && !url.includes("/messages")) {
+        return {
+          data: [
+            {
+              id: "grp-jump-1",
+              workspace_id: mockWs.id,
+              group_jid: "120363000999@g.us",
+              instance_name: "M&M Representações",
+              subject: "Grupo Obra Timeline",
+              description: "Grupo teste",
+              participant_count: 8,
+              is_monitored: true,
+              unread_count: 0,
+              last_message_at: groupMessages[groupMessages.length - 1].created_at,
+              last_message_preview: "Mensagem do dia #84",
+            },
+          ],
+        };
+      }
+      if (url.includes("/conversa/groups/grp-jump-1/messages")) {
+        return { data: groupMessages };
+      }
+      return { data: [] };
+    });
+
+    render(<ConversaGroupsView />);
+
+    expect(await screen.findByText("Mensagem do dia #84")).toBeTruthy();
+    expect(document.getElementById("chat-msg-gmsg-0")).toBeNull();
+
+    const lastBubble = document.getElementById("chat-msg-gmsg-84") as HTMLElement;
+    expect(lastBubble).toBeTruthy();
+    const timestampBtn = within(lastBubble).getByTestId("chat-bubble-timestamp-btn");
+    fireEvent.click(timestampBtn);
+
+    await waitFor(
+      () => {
+        const firstOfDay = document.getElementById("chat-msg-gmsg-0");
+        expect(firstOfDay).toBeTruthy();
+        expect(firstOfDay?.className).toContain("ring-2");
+        expect(scrollIntoViewMock).toHaveBeenCalledWith({
+          behavior: "smooth",
+          block: "center",
+        });
+      },
+      { timeout: 3000 }
+    );
   });
 });

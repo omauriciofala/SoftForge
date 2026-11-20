@@ -129,7 +129,7 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   )}
                 />
                 <IconLayout size={14} />
-                <span>Zona 2.1 • Barra de Abas (44px)</span>
+                <span>Zona 2.1 • Barra de Abas (48px)</span>
               </button>
 
               <button
@@ -210,14 +210,14 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                     )}
                   </div>
 
-                  {/* ZONA 1.2: SELETOR DE WORKSPACE (44px / h-11, alinhado à ZONA 2.1) */}
+                  {/* ZONA 1.2: SELETOR DE WORKSPACE (48px / h-12, alinhado à ZONA 2.1) */}
                   {!sidebarCollapsed && (
-                    <div className="h-11 border-b-2 border-dashed border-foreground/80 px-3 flex items-center justify-between gap-2 bg-muted/30">
+                    <div className="h-12 border-b-2 border-dashed border-foreground/80 px-3 flex items-center justify-between gap-2 bg-muted/30">
                       <span className="font-bold text-[10px] text-foreground shrink-0">
                         ZONA 1.2 • WORKSPACE
                       </span>
                       <span className="text-[10px] text-muted-foreground truncate">
-                        44px (h-11) • Select h-7 + [+]
+                        48px (h-12) • Select h-7 + [+]
                       </span>
                     </div>
                   )}
@@ -314,15 +314,15 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   </div>
                 </div>
 
-                {/* ZONA 2.1: BARRA DE ABAS DE APLICATIVOS (sticky top-14 z-20 • h-11 / 44px) */}
+                {/* ZONA 2.1: BARRA DE ABAS DE APLICATIVOS (sticky top-14 z-20 • h-12 / 48px) */}
                 {showTabBar && (
-                  <div className="min-h-11 w-full border-b-2 border-dashed border-foreground/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-card/95">
+                  <div className="min-h-12 w-full border-b-2 border-dashed border-foreground/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-card/95">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="inline-flex items-center px-2 py-0.5 rounded border border-primary bg-primary/10 font-bold text-[10px] text-primary shrink-0">
                         ZONA 2.1 • BARRA DE ABAS (sticky top-14 z-20)
                       </span>
                       <span className="text-[10px] text-muted-foreground">
-                        H: <strong className="text-foreground">44px (h-11)</strong> • Itens{" "}
+                        H: <strong className="text-foreground">48px (h-12)</strong> • Itens{" "}
                         <strong className="text-foreground">h-full</strong> estilo menu dinâmico • 1ª aba fixa{" "}
                         <strong className="text-foreground">[🏠 Home]</strong> + abas da sessão (
                         <code>workspace_members.open_tabs</code>) com <code>×</code> no hover
@@ -657,11 +657,11 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 1.2</td>
                   <td className="py-2 px-3 font-semibold">Seletor de Workspace (Alinhado à ZONA 2.1)</td>
-                  <td className="py-2 px-3 font-mono">44px (h-11)</td>
+                  <td className="py-2 px-3 font-mono">48px (h-12)</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
                   <td className="py-2 px-3 font-mono">Padding H: 10px (px-2.5) • Select: 28px (h-7)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-11 px-2.5 flex items-center border-b border-border bg-muted/30
+                    h-12 px-2.5 flex items-center border-b border-border bg-muted/30
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
@@ -699,13 +699,13 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   <td className="py-2 px-3 font-semibold">
                     Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)
                   </td>
-                  <td className="py-2 px-3 font-mono">44px (h-11) ou 0px</td>
+                  <td className="py-2 px-3 font-mono">48px (h-12) ou 0px</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
                   <td className="py-2 px-3 font-mono">
                     Padding H: 12px (px-3) • Itens h-full • × hover (opacity-0 group-hover:opacity-100)
                   </td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-11 sticky top-14 z-20 border-b bg-background px-3 flex items-stretch
+                    h-12 sticky top-14 z-20 border-b bg-background px-3 flex items-stretch
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
