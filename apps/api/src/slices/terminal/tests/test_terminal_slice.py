@@ -20,6 +20,7 @@ async def test_terminal_catalog_and_session_lifecycle(
     profile_ids = [p["id"] for p in cat_data["profiles"]]
     assert "hermes" in profile_ids
     assert "agy" in profile_ids
+    assert "claude" in profile_ids
     assert "host_bash" in profile_ids
     assert "container_shell" in profile_ids
     assert len(cat_data["allowed_cwds"]) >= 1
@@ -125,7 +126,7 @@ async def test_terminal_catalog_and_session_lifecycle(
         headers=auth_headers,
     )
 
-    # 8. Perfis de Agentes IA do host (hermes / agy) nunca caem em fallback de container_shell quando a ponte está offline
+    # 8. Perfis de Agentes IA do host (hermes / agy / claude) nunca caem em fallback de container_shell quando a ponte está offline
     monkeypatch_token = pytest.MonkeyPatch()
     monkeypatch_token.setenv("SOFTFORGE_PTY_BRIDGE_TOKEN", "")
     try:
@@ -135,6 +136,12 @@ async def test_terminal_catalog_and_session_lifecycle(
             json={"profile": "hermes", "cols": 100, "rows": 30},
         )
         assert res_hermes_offline.status_code == 503
+        res_claude_offline = await client.post(
+            f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+            headers=auth_headers,
+            json={"profile": "claude", "cols": 100, "rows": 30},
+        )
+        assert res_claude_offline.status_code == 503
     finally:
         monkeypatch_token.undo()
 
@@ -156,6 +163,7 @@ async def test_terminal_snippets_crud(
     snippets = res_list.json()["items"]
     assert any(s["id"] == "builtin-sf-audit-design" and s["target_profile"] == "host_bash" for s in snippets)
     assert any(s["id"] == "builtin-agy-grill-me" and s["target_profile"] == "agy" for s in snippets)
+    assert any(s["id"] == "builtin-claude-audit-fix" and s["target_profile"] == "claude" for s in snippets)
     assert any(s["id"] == "builtin-hermes-diagnostico" and s["target_profile"] == "hermes" for s in snippets)
 
     # 2. Criar snippet customizado no workspace
@@ -327,6 +335,22 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
     assert TASK_CODE_RE.match(agy_sess["task_code"])
     assert agy_sess["title"] == agy_sess["task_code"]
     assert agy_sess["task_persisted"] is False
+
+    # 1.1 Abrir aba do agente Claude -> também recebe código provisório XXX-XXX em memória
+    res_claude = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "claude", "cols": 120, "rows": 34},
+    )
+    assert res_claude.status_code == 201
+    claude_sess = res_claude.json()
+    assert TASK_CODE_RE.match(claude_sess["task_code"])
+    assert claude_sess["title"] == claude_sess["task_code"]
+    assert claude_sess["task_persisted"] is False
+    await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{claude_sess['id']}",
+        headers=auth_headers,
+    )
 
     res_tasks_empty = await client.get(
         f"/api/v1/workspaces/{ws_id}/dev-tasks",

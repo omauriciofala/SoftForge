@@ -6,17 +6,28 @@ import {
   extractTaskCode,
   formatAgentTabTooltip,
   formatDisplayTabLabel,
+  getTerminalCloseTabTooltip,
+  getTerminalEmptyStateMessage,
+  getTerminalSpawnButtonLabel,
+  getTerminalSpawnButtonTooltip,
   normalizeSessionsSequentialTitles,
 } from "../terminalUtils";
 
 describe("Terminal — SliceSettingsContribution autodiscovery", () => {
-  it("resolve presets e bloco informativo de terminal_agy", () => {
+  it("resolve presets e bloco informativo de terminal_agy e terminal_claude", () => {
     const agy = resolveSliceSettings("terminal_agy");
     expect(agy.paramPresets.map((p) => p.key)).toEqual([
       "default_cwd",
       "skip_permissions",
     ]);
     expect(agy.topBlockRenderers).toHaveLength(1);
+
+    const claude = resolveSliceSettings("terminal_claude");
+    expect(claude.paramPresets.map((p) => p.key)).toEqual([
+      "default_cwd",
+      "skip_permissions",
+    ]);
+    expect(claude.topBlockRenderers).toHaveLength(1);
   });
 });
 
@@ -93,7 +104,7 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     expect(extractTaskCode("#01")).toBeNull();
   });
 
-  it("preserva XXX-XXX em agy/hermes e mantém #01, #02 no Console", () => {
+  it("preserva XXX-XXX em agy/hermes/claude e mantém #01, #02 no Console", () => {
     const normalized = normalizeSessionsSequentialTitles([
       baseSession({
         id: "agy-1",
@@ -108,6 +119,13 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
         title: "R3D-7F8",
         task_code: "R3D-7F8",
         created_at: 20,
+      }),
+      baseSession({
+        id: "claude-1",
+        profile: "claude",
+        title: "V8C-AU8",
+        task_code: "V8C-AU8",
+        created_at: 25,
       }),
       baseSession({
         id: "bash-1",
@@ -125,8 +143,9 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
 
     expect(formatDisplayTabLabel(normalized[0], 0)).toBe("K7M-9P2");
     expect(formatDisplayTabLabel(normalized[1], 1)).toBe("R3D-7F8");
-    expect(formatDisplayTabLabel(normalized[2], 2)).toBe("#01");
-    expect(formatDisplayTabLabel(normalized[3], 3)).toBe("#02");
+    expect(formatDisplayTabLabel(normalized[2], 2)).toBe("V8C-AU8");
+    expect(formatDisplayTabLabel(normalized[3], 3)).toBe("#01");
+    expect(formatDisplayTabLabel(normalized[4], 4)).toBe("#02");
   });
 
   it("gera tooltip contextual para aba provisória vs tarefa salva", () => {
@@ -150,6 +169,66 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     );
     expect(formatAgentTabTooltip(persisted, "Trabalhando... (PID 1234)")).toContain(
       "Tarefa R3D-7F8 (Em Execução) — Corrigir fila do worker"
+    );
+  });
+
+  it("padroniza botões, tooltips e mensagens de estado vazio como '+ Tarefa' nos Agentes TUI e '+ Aba' no Console", () => {
+    expect(getTerminalSpawnButtonLabel("hermes")).toBe("Tarefa");
+    expect(getTerminalSpawnButtonLabel("agy")).toBe("Tarefa");
+    expect(getTerminalSpawnButtonLabel("claude")).toBe("Tarefa");
+    expect(getTerminalSpawnButtonLabel("console")).toBe("Aba");
+
+    expect(getTerminalEmptyStateMessage("hermes", "Hermes", false)).toBe(
+      "Nenhuma tarefa aberta em Hermes."
+    );
+    expect(getTerminalEmptyStateMessage("agy", "Gemini (Agy)", false)).toBe(
+      "Nenhuma tarefa aberta em Gemini (Agy)."
+    );
+    expect(getTerminalEmptyStateMessage("claude", "Claude", false)).toBe(
+      "Nenhuma tarefa aberta em Claude."
+    );
+    expect(getTerminalEmptyStateMessage("hermes", "Hermes", true)).toBe(
+      "Iniciando tarefa de Hermes..."
+    );
+    expect(getTerminalEmptyStateMessage("console", "Console", false)).toBe(
+      "Nenhuma aba aberta em Console."
+    );
+    expect(getTerminalEmptyStateMessage("console", "Console", true)).toBe(
+      "Iniciando sessão #01 de Console..."
+    );
+
+    const existingConsole = [
+      baseSession({
+        id: "bash-1",
+        profile: "host_bash",
+        title: "#01",
+        created_at: 30,
+      }),
+    ];
+    expect(
+      getTerminalSpawnButtonTooltip("hermes", "Hermes", existingConsole)
+    ).toBe("Abrir nova tarefa de Hermes com código único");
+    expect(
+      getTerminalSpawnButtonTooltip("agy", "Gemini (Agy)", existingConsole)
+    ).toBe("Abrir nova tarefa de Gemini (Agy) com código único");
+    expect(
+      getTerminalSpawnButtonTooltip("claude", "Claude", existingConsole)
+    ).toBe("Abrir nova tarefa de Claude com código único");
+    expect(
+      getTerminalSpawnButtonTooltip("console", "Console", existingConsole)
+    ).toBe("Abrir nova aba #02 de Console");
+
+    expect(getTerminalCloseTabTooltip("hermes", "K7M-9P2")).toBe(
+      "Encerrar tarefa K7M-9P2"
+    );
+    expect(getTerminalCloseTabTooltip("agy", "K7M-9P2")).toBe(
+      "Encerrar tarefa K7M-9P2"
+    );
+    expect(getTerminalCloseTabTooltip("claude", "V8C-AU8")).toBe(
+      "Encerrar tarefa V8C-AU8"
+    );
+    expect(getTerminalCloseTabTooltip("console", "#01")).toBe(
+      "Encerrar aba #01"
     );
   });
 });

@@ -104,7 +104,9 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
       ? "Hermes Agent"
       : targetProf === "agy"
         ? "Gemini (Agy)"
-        : "Console (Bash)";
+        : targetProf === "claude"
+          ? "Claude"
+          : "Console (Bash)";
   const TargetIcon = getProfileIcon(targetProf);
 
   const charCount = promptDraft.length;
@@ -118,7 +120,7 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
   const sideQuery = promptSideSearch.trim().toLowerCase();
   const favoritePromptsForAgent = snippets.filter((s) => {
     if (
-      (targetProf === "hermes" || targetProf === "agy") &&
+      (targetProf === "hermes" || targetProf === "agy" || targetProf === "claude") &&
       s.target_profile !== targetProf
     ) {
       return false;
