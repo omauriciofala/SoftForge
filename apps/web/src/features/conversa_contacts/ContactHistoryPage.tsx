@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  IconArrowLeft,
   IconClock,
   IconDownload,
   IconExternalLink,
@@ -31,6 +30,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
+import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
@@ -134,14 +134,13 @@ function formatSessionDuration(startedAt?: string | null, closedAt?: string | nu
 interface ContactHistoryPageProps {
   workspaceId: string;
   contactId: string;
-  onBack: () => void;
+  onBack?: () => void;
   onOpenActiveThread: (threadId: string) => void;
 }
 
 export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   workspaceId,
   contactId,
-  onBack,
   onOpenActiveThread,
 }) => {
   useExclusiveMediaPlayback();
@@ -315,6 +314,12 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
     [sessions]
   );
 
+  const historyTrail = useMemo(
+    () => [{ label: contact?.name || "Contato" }, { label: "Histórico" }],
+    [contact?.name]
+  );
+  useBreadcrumbTrail(historyTrail);
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -322,10 +327,6 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
         subtitle="Registro cronológico de sessões de atendimento com carimbos de início e fim."
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={onBack}>
-              <IconArrowLeft className="mr-1.5 h-4 w-4" />
-              Voltar para Contatos
-            </Button>
             <Button
               variant="outline"
               size="sm"

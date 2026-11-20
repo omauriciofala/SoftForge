@@ -13,6 +13,7 @@ from src.slices.skills.schemas import (
     SkillCatalogUpdate,
     SkillFileUpsertRequest,
 )
+from src.slices.skills.search_utils import normalize_relative_skill_path, slugify_kebab
 from src.slices.skills.service import (
     create_catalog,
     delete_skill,
@@ -23,7 +24,6 @@ from src.slices.skills.service import (
     upsert_skill_by_slug,
     upsert_skill_file,
 )
-from src.slices.skills.search_utils import normalize_relative_skill_path, slugify_kebab
 
 SLICE_MCP_META = {
     "slice_id": "skills",
@@ -228,7 +228,7 @@ async def execute_slice_tool(
 
     if tool_name == "list_skill_catalogs":
         cats = await list_catalogs(session, workspace_id)
-        payload = [
+        catalogs_payload = [
             {
                 "id": str(c.id),
                 "slug": c.slug,
@@ -241,7 +241,7 @@ async def execute_slice_tool(
             }
             for c in cats
         ]
-        return {"content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
+        return {"content": [{"type": "text", "text": json.dumps(catalogs_payload, indent=2, ensure_ascii=False)}]}
 
     if tool_name == "upsert_skill":
         cat_ids: list[uuid.UUID] | None = None

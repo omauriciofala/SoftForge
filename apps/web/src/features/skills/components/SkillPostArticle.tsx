@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  IconArrowLeft,
   IconBook2,
   IconCheck,
   IconCode,
@@ -210,7 +209,6 @@ export const SkillPostView: React.FC<SkillPostViewProps> = ({
   if (loading && !skill) {
     return (
       <div className="space-y-5" data-testid="skill-post-loading">
-        <div className="h-5 w-24 animate-pulse rounded bg-muted/50" />
         <div className="space-y-3 rounded-lg border border-border bg-card p-6">
           <div className="h-7 w-72 animate-pulse rounded bg-muted/50" />
           <div className="h-4 w-full max-w-xl animate-pulse rounded bg-muted/40" />
@@ -287,19 +285,6 @@ export const SkillPostView: React.FC<SkillPostViewProps> = ({
 
   return (
     <article className="space-y-5" data-testid="skill-post-page">
-      {/* Navegação superior */}
-      <div>
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="skill-post-back-btn"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <IconArrowLeft size={14} />
-          <span>Skills</span>
-        </button>
-      </div>
-
       {/* Cabeçalho estilo Post */}
       <header className="rounded-lg border border-border bg-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

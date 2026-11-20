@@ -39,6 +39,7 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
+import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
@@ -192,6 +193,21 @@ export const ConversaThreadAuditView: React.FC = () => {
 
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+
+  const auditTrail = useMemo(
+    () =>
+      threadRef
+        ? [
+            {
+              label: thread
+                ? `${thread.code} · ${thread.contact_name}`
+                : threadRef.toUpperCase(),
+            },
+          ]
+        : [],
+    [threadRef, thread]
+  );
+  useBreadcrumbTrail(auditTrail);
 
   const copyToClipboard = useCallback((value: string, field: "code" | "link" | "uuid") => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
