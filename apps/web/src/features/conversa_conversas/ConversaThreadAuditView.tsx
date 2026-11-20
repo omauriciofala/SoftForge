@@ -57,6 +57,7 @@ import {
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { parseAppRouteSegments } from "@/features/registry";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
@@ -202,6 +203,7 @@ export const ConversaThreadAuditView: React.FC = () => {
 
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+  const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
 
   const auditTrail = useMemo(
     () =>
@@ -538,18 +540,37 @@ export const ConversaThreadAuditView: React.FC = () => {
                     {thread.contact_name}
                   </div>
                   {thread.contact_person_name ? (
-                    <button
-                      type="button"
-                      onClick={() => navigate("/pes/contatos")}
-                      className="text-xs text-muted-foreground hover:text-primary truncate flex items-center gap-1 max-w-full"
-                      title="Ver Pessoa vinculada em /pes/contatos"
-                    >
-                      <IconUser size={12} className="shrink-0" />
-                      <span className="truncate">
-                        {thread.contact_person_code ? `#${thread.contact_person_code} · ` : ""}
-                        {thread.contact_person_name}
-                      </span>
-                    </button>
+                    thread.contact_person_id ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingPersonId(thread.contact_person_id!)}
+                        className="group text-xs text-muted-foreground hover:text-primary hover:underline truncate flex items-center gap-1 max-w-full cursor-pointer"
+                        title="Editar Pessoa vinculada"
+                      >
+                        <IconUser size={12} className="shrink-0" />
+                        <span className="truncate">
+                          {thread.contact_person_code ? `#${thread.contact_person_code} · ` : ""}
+                          {thread.contact_person_name}
+                        </span>
+                        <IconExternalLink
+                          size={12}
+                          className="shrink-0 opacity-75 group-hover:opacity-100 transition-opacity"
+                        />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => navigate("/pes/contatos")}
+                        className="text-xs text-muted-foreground hover:text-primary truncate flex items-center gap-1 max-w-full"
+                        title="Ver Pessoa vinculada em /pes/contatos"
+                      >
+                        <IconUser size={12} className="shrink-0" />
+                        <span className="truncate">
+                          {thread.contact_person_code ? `#${thread.contact_person_code} · ` : ""}
+                          {thread.contact_person_name}
+                        </span>
+                      </button>
+                    )
                   ) : (
                     <div className="text-[11px] text-muted-foreground truncate">
                       Sem vínculo com Pessoa
@@ -1210,6 +1231,18 @@ export const ConversaThreadAuditView: React.FC = () => {
               setStudioOpen(false);
               setStudioFile(null);
               void fetchAuditData();
+            }}
+          />
+
+          <PersonFormModal
+            open={Boolean(editingPersonId)}
+            workspaceId={activeWorkspace.id}
+            currentUserRole={activeWorkspace.role}
+            personId={editingPersonId}
+            onClose={() => setEditingPersonId(null)}
+            onSaved={async () => {
+              setEditingPersonId(null);
+              await fetchAuditData();
             }}
           />
         </>

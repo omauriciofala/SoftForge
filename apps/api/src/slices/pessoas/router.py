@@ -98,6 +98,19 @@ async def create_pessoa(
     return await pessoas_service.create_person(db, workspace_id, payload)
 
 
+@ws_router.get("/items/{person_id}", response_model=PessoasPersonRead)
+async def get_pessoa(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> PessoasPersonRead:
+    return await pessoas_service.get_person(db, workspace_id, person_id)
+
+
 @ws_router.put("/items/{person_id}", response_model=PessoasPersonRead)
 @ws_router.patch("/items/{person_id}", response_model=PessoasPersonRead, include_in_schema=False)
 async def update_pessoa(
