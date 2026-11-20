@@ -318,8 +318,12 @@ export const SkillsView: React.FC = () => {
 
   if (adminRoute.section === "acervo" && adminRoute.mode !== "list") {
     return (
-      <div className="space-y-4">
-        <PageHeader title="Skills" subtitle="Pacotes SKILL.md e catálogos MCP virtuais" />
+      <div>
+        <PageHeader
+          title="Skills"
+          subtitle="Pacotes SKILL.md e catálogos MCP virtuais"
+          hideSliceSettings
+        />
 
         {adminRoute.mode === "create" ? (
           <SkillEditorPage
@@ -406,8 +410,12 @@ export const SkillsView: React.FC = () => {
     const notFoundCatalog = bootstrapLoaded && !matchedCatalog;
 
     return (
-      <div className="space-y-4">
-        <PageHeader title="Catálogos" subtitle="Endpoints MCP virtuais e chaves de acesso" />
+      <div>
+        <PageHeader
+          title="Catálogos"
+          subtitle="Endpoints MCP virtuais e chaves de acesso"
+          hideSliceSettings
+        />
 
         {adminRoute.mode === "create" ? (
           <CatalogEditorPage
@@ -466,6 +474,7 @@ export const SkillsView: React.FC = () => {
             subtitle="Pacotes SKILL.md e arquivos auxiliares para agentes"
             primaryActionLabel="Criar"
             onPrimaryAction={() => navigate("/ia/skills/acervo/nova")}
+            hideSliceSettings
             actions={
               <>
                 <Button
@@ -655,6 +664,7 @@ export const SkillsView: React.FC = () => {
             subtitle="Endpoints MCP virtuais isolados por tema ou equipe"
             primaryActionLabel="Criar"
             onPrimaryAction={() => navigate("/ia/skills/catalogos/novo")}
+            hideSliceSettings
           />
 
           <ListingFilters
