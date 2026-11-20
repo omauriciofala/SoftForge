@@ -50,8 +50,8 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     mockSegments = ["design", "design-md"];
   });
 
-  it("exibe apenas o documento DESIGN.md direto em /design/design-md, sem cards introdutórios, DO/DON'T, wireframe duplicado ou engrenagem (#155)", () => {
-    render(<DesignSystemView />);
+  it("exibe apenas o documento DESIGN.md direto em /design/design-md, sem cards introdutórios, DO/DON'T, wireframe duplicado, engrenagem ou Menu Kebab (#155, BKF-EA4)", () => {
+    const { container } = render(<DesignSystemView />);
 
     expect(screen.getAllByText("DESIGN.md").length).toBeGreaterThanOrEqual(1);
     expect(
@@ -64,6 +64,24 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/ZONA 1\.1 • BRAND/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /Copiar DESIGN\.md/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
+    expect(container.firstElementChild?.className || "").not.toContain("space-y-5");
+  });
+
+  it("habilita o Menu Kebab (<PageFullscreenMenu />) dentro do CardHeader apenas em /design/wireframe e mantém desativado em /design/topos-filtros", () => {
+    mockSegments = ["design", "wireframe"];
+    const { unmount } = render(<DesignSystemView />);
+
+    const wireframeTitle = screen.getByRole("heading", {
+      name: /Wireframe & Cotas do Esqueleto/i,
+    });
+    const kebabBtn = screen.getByRole("button", { name: "Opções da página" });
+    expect(wireframeTitle.parentElement?.contains(kebabBtn)).toBe(true);
+    unmount();
+
+    mockSegments = ["design", "topos-filtros"];
+    render(<DesignSystemView />);
+    expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
   });
 
   it("renderiza /design/botoes-acoes sem 'Regra Pétrea', sem frases tutoriais e com rótulos enxutos de 1 palavra PT-BR", () => {

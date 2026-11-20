@@ -8,7 +8,6 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
-import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
@@ -347,13 +346,12 @@ export const DesignSystemView: React.FC = () => {
     "8px";
 
   return (
-    <div className="space-y-5">
-      {/* Topo Canônico Tabler da Seção Ativa (título sr-only + Menu Kebab de Página com modo Tela Cheia no canto superior direito) */}
+    <div>
+      {/* Topo Canônico Tabler da Seção Ativa (somente título sr-only informativo, sem faixa externa acima do card) */}
       <PageHeader
         title={activeSection.title}
         subtitle={activeSection.summary}
         hideSliceSettings
-        enableFullscreen
       />
 
       {/* Área Principal da Seção Selecionada (A Sub-Sidebar fica fora do conteúdo, entre a Sidebar e o Main) */}
@@ -1133,22 +1131,9 @@ export const DesignSystemView: React.FC = () => {
                     Tela Cheia (&lt;PageFullscreenMenu /&gt;)
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="flex items-center justify-end rounded-lg border border-border bg-muted/20 p-4">
-                    <PageFullscreenMenu
-                      enableFullscreen
-                      menuItems={
-                        <ActionMenuItem
-                          icon={<IconDownload size={14} />}
-                          label="Exportar"
-                          onClick={() => setLastActionFeedback("Exportar")}
-                        />
-                      }
-                    />
-                  </div>
-
+                <CardContent>
                   <CodeSnippetBlock
-                    title="<PageHeader enableFullscreen />"
+                    title="<PageFullscreenMenu enableFullscreen />"
                     code={CODE_SNIPPETS.pageFullscreenMenu}
                   />
                 </CardContent>
