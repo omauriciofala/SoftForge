@@ -129,14 +129,58 @@ class AgentSkillUpdate(BaseModel):
     catalog_ids: list[uuid.UUID] | None = None
 
 
+class SkillArticleSummaryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    slug: str
+    title: str
+    summary: str
+    tags: list[str] = Field(default_factory=list)
+    is_published: bool
+    is_featured: bool
+    view_count: int
+    published_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SkillArticleDetailResponse(SkillArticleSummaryResponse):
+    content_md: str
+
+
+class SkillArticleCreate(BaseModel):
+    slug: str | None = Field(default=None, max_length=140)
+    title: str = Field(min_length=2, max_length=200)
+    summary: str = Field(default="", max_length=2000)
+    content_md: str = Field(min_length=1)
+    tags: list[str] = Field(default_factory=list)
+    is_published: bool = False
+    is_featured: bool = False
+
+
+class SkillArticleUpdate(BaseModel):
+    slug: str | None = Field(default=None, min_length=2, max_length=140)
+    title: str | None = Field(default=None, min_length=2, max_length=200)
+    summary: str | None = Field(default=None, max_length=2000)
+    content_md: str | None = Field(default=None, min_length=1)
+    tags: list[str] | None = None
+    is_published: bool | None = None
+    is_featured: bool | None = None
+
+
 class SkillsBootstrapResponse(BaseModel):
     workspace_id: uuid.UUID
     total_skills: int
     public_skills: int
     total_catalogs: int
     total_downloads: int
+    total_articles: int = 0
+    published_articles: int = 0
     skills: list[AgentSkillSummaryResponse]
     catalogs: list[SkillCatalogResponse]
+    articles: list[SkillArticleSummaryResponse] = Field(default_factory=list)
 
 
 class PublicCatalogItem(BaseModel):
@@ -171,6 +215,30 @@ class PublicSkillDetailResponse(PublicSkillItem):
     files: list[SkillFileResponse] = Field(default_factory=list)
 
 
+class PublicBlogArticleItem(BaseModel):
+    id: uuid.UUID
+    slug: str
+    title: str
+    summary: str
+    tags: list[str] = Field(default_factory=list)
+    is_featured: bool = False
+    view_count: int = 0
+    published_at: datetime | None = None
+    updated_at: datetime
+
+
+class PublicBlogArticleDetailResponse(PublicBlogArticleItem):
+    content_md: str
+
+
+class PublicBlogListResponse(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    tags: list[str] = Field(default_factory=list)
+    items: list[PublicBlogArticleItem] = Field(default_factory=list)
+
+
 class PublicCatalogListResponse(BaseModel):
     title: str = "Skills Hub"
     mode: str = "catalog"
@@ -181,6 +249,7 @@ class PublicCatalogListResponse(BaseModel):
     tags: list[str] = Field(default_factory=list)
     catalogs: list[PublicCatalogItem] = Field(default_factory=list)
     items: list[PublicSkillItem] = Field(default_factory=list)
+    featured_articles: list[PublicBlogArticleItem] = Field(default_factory=list)
 
 
 class PublicSkillFileContentResponse(BaseModel):

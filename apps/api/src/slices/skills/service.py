@@ -10,6 +10,7 @@ import mimetypes
 import re
 import uuid
 import zipfile
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,17 +22,30 @@ from src.core.errors import AppException, ForbiddenException, NotFoundException,
 from src.slices.apikeys.dependencies import get_current_api_key
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.models import User
-from src.slices.skills.models import AgentSkill, AgentSkillFile, SkillCatalog, SkillCatalogItem
+from src.slices.skills.models import (
+    AgentSkill,
+    AgentSkillFile,
+    SkillArticle,
+    SkillCatalog,
+    SkillCatalogItem,
+)
 from src.slices.skills.schemas import (
     AgentSkillCreate,
     AgentSkillDetailResponse,
     AgentSkillSummaryResponse,
     AgentSkillUpdate,
+    PublicBlogArticleDetailResponse,
+    PublicBlogArticleItem,
+    PublicBlogListResponse,
     PublicCatalogItem,
     PublicCatalogListResponse,
     PublicSkillDetailResponse,
     PublicSkillFileContentResponse,
     PublicSkillItem,
+    SkillArticleCreate,
+    SkillArticleDetailResponse,
+    SkillArticleSummaryResponse,
+    SkillArticleUpdate,
     SkillCatalogCreate,
     SkillCatalogResponse,
     SkillCatalogSummary,
@@ -904,22 +918,278 @@ async def delete_skill_file(
     )
 
 
+def _serialize_article_summary(article: SkillArticle) -> SkillArticleSummaryResponse:
+    return SkillArticleSummaryResponse(
+        id=article.id,
+        workspace_id=article.workspace_id,
+        slug=article.slug,
+        title=article.title,
+        summary=article.summary,
+        tags=list(article.tags or []),
+        is_published=article.is_published,
+        is_featured=article.is_featured,
+        view_count=article.view_count,
+        published_at=article.published_at,
+        created_at=article.created_at,
+        updated_at=article.updated_at,
+    )
+
+
+def _serialize_article_detail(article: SkillArticle) -> SkillArticleDetailResponse:
+    summary = _serialize_article_summary(article)
+    return SkillArticleDetailResponse(
+        **summary.model_dump(),
+        content_md=article.content_md,
+    )
+
+
+def _serialize_public_article(article: SkillArticle) -> PublicBlogArticleItem:
+    return PublicBlogArticleItem(
+        id=article.id,
+        slug=article.slug,
+        title=article.title,
+        summary=article.summary,
+        tags=list(article.tags or []),
+        is_featured=article.is_featured,
+        view_count=article.view_count,
+        published_at=article.published_at,
+        updated_at=article.updated_at,
+    )
+
+
+async def list_workspace_articles(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[SkillArticle]:
+    stmt = (
+        select(SkillArticle)
+        .where(SkillArticle.workspace_id == workspace_id)
+        .order_by(
+            SkillArticle.is_featured.desc(),
+            func.coalesce(SkillArticle.published_at, SkillArticle.updated_at).desc(),
+            SkillArticle.title.asc(),
+        )
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def get_article_by_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    article_id: uuid.UUID,
+) -> SkillArticle:
+    stmt = (
+        select(SkillArticle)
+        .where(SkillArticle.workspace_id == workspace_id, SkillArticle.id == article_id)
+        .execution_options(populate_existing=True)
+    )
+    article = (await session.execute(stmt)).scalar_one_or_none()
+    if not article:
+        raise NotFoundException(message="Artigo do blog não encontrado.")
+    return article
+
+
+async def get_article_by_slug(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    slug: str,
+) -> SkillArticle | None:
+    clean = slugify_kebab(slug, fallback="artigo")
+    stmt = (
+        select(SkillArticle)
+        .where(SkillArticle.workspace_id == workspace_id, SkillArticle.slug == clean)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def create_article(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: SkillArticleCreate,
+    user_id: uuid.UUID | None = None,
+    user_email: str | None = None,
+) -> SkillArticle:
+    clean_slug = slugify_kebab(req.slug or req.title, fallback="artigo")
+    dup = await get_article_by_slug(session, workspace_id, clean_slug)
+    if dup is not None:
+        raise AppException(
+            message=f"Já existe um artigo com o slug '{clean_slug}' neste Workspace.",
+            status_code=400,
+            code="ARTICLE_SLUG_EXISTS",
+        )
+
+    now = datetime.now(UTC)
+    article = SkillArticle(
+        workspace_id=workspace_id,
+        slug=clean_slug,
+        title=req.title.strip(),
+        summary=(req.summary or "").strip(),
+        content_md=req.content_md,
+        tags=_normalize_tags(req.tags),
+        is_published=req.is_published,
+        is_featured=req.is_featured,
+        published_at=now if req.is_published else None,
+        created_by_id=user_id,
+    )
+    session.add(article)
+    await session.commit()
+    await log_audit_event(
+        action="skills.article.created",
+        resource_type="skill_article",
+        resource_id=str(article.id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+    )
+    return await get_article_by_id(session, workspace_id, article.id)
+
+
+async def update_article(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    article_id: uuid.UUID,
+    req: SkillArticleUpdate,
+    user_id: uuid.UUID | None = None,
+    user_email: str | None = None,
+) -> SkillArticle:
+    article = await get_article_by_id(session, workspace_id, article_id)
+
+    if req.slug is not None:
+        clean_slug = slugify_kebab(req.slug, fallback=article.slug)
+        if clean_slug != article.slug:
+            dup = await get_article_by_slug(session, workspace_id, clean_slug)
+            if dup is not None and dup.id != article.id:
+                raise AppException(
+                    message=f"Já existe um artigo com o slug '{clean_slug}'.",
+                    status_code=400,
+                    code="ARTICLE_SLUG_EXISTS",
+                )
+            article.slug = clean_slug
+
+    if req.title is not None:
+        article.title = req.title.strip()
+    if req.summary is not None:
+        article.summary = req.summary.strip()
+    if req.content_md is not None:
+        article.content_md = req.content_md
+    if req.tags is not None:
+        article.tags = _normalize_tags(req.tags)
+    if req.is_published is not None:
+        article.is_published = req.is_published
+        if req.is_published and article.published_at is None:
+            article.published_at = datetime.now(UTC)
+    if req.is_featured is not None:
+        article.is_featured = req.is_featured
+
+    session.add(article)
+    await session.commit()
+    await log_audit_event(
+        action="skills.article.updated",
+        resource_type="skill_article",
+        resource_id=str(article.id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+    )
+    return await get_article_by_id(session, workspace_id, article.id)
+
+
+async def upsert_article_by_slug(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    slug: str,
+    title: str | None = None,
+    summary: str | None = None,
+    content_md: str,
+    tags: list[str] | None = None,
+    is_published: bool | None = None,
+    is_featured: bool | None = None,
+    user_id: uuid.UUID | None = None,
+    user_email: str | None = None,
+) -> tuple[SkillArticle, str]:
+    clean_slug = slugify_kebab(slug, fallback="artigo")
+    existing = await get_article_by_slug(session, workspace_id, clean_slug)
+    if existing is None:
+        eff_title = (title or clean_slug).strip()
+        created = await create_article(
+            session,
+            workspace_id,
+            SkillArticleCreate(
+                slug=clean_slug,
+                title=eff_title,
+                summary=(summary or "").strip(),
+                content_md=content_md,
+                tags=tags or [],
+                is_published=bool(is_published) if is_published is not None else False,
+                is_featured=bool(is_featured) if is_featured is not None else False,
+            ),
+            user_id=user_id,
+            user_email=user_email,
+        )
+        return created, "created"
+
+    updated = await update_article(
+        session,
+        workspace_id,
+        existing.id,
+        SkillArticleUpdate(
+            title=title.strip() if title else None,
+            summary=summary.strip() if summary is not None else None,
+            content_md=content_md,
+            tags=_normalize_tags(tags) if tags is not None else None,
+            is_published=is_published,
+            is_featured=is_featured,
+        ),
+        user_id=user_id,
+        user_email=user_email,
+    )
+    return updated, "updated"
+
+
+async def delete_article(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    article_id: uuid.UUID,
+    user_id: uuid.UUID | None = None,
+    user_email: str | None = None,
+) -> None:
+    article = await get_article_by_id(session, workspace_id, article_id)
+    await session.delete(article)
+    await session.commit()
+    await log_audit_event(
+        action="skills.article.deleted",
+        resource_type="skill_article",
+        resource_id=str(article_id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+    )
+
+
 async def get_skills_bootstrap(
     session: AsyncSession,
     workspace_id: uuid.UUID,
 ) -> SkillsBootstrapResponse:
     skills = await list_workspace_skills(session, workspace_id)
     catalogs = await list_catalogs(session, workspace_id)
+    articles = await list_workspace_articles(session, workspace_id)
     public_count = sum(1 for s in skills if s.is_public)
     downloads = sum(s.download_count for s in skills)
+    published_articles_count = sum(1 for a in articles if a.is_published)
     return SkillsBootstrapResponse(
         workspace_id=workspace_id,
         total_skills=len(skills),
         public_skills=public_count,
         total_catalogs=len(catalogs),
         total_downloads=downloads,
+        total_articles=len(articles),
+        published_articles=published_articles_count,
         skills=[_serialize_skill_summary(s) for s in skills],
         catalogs=[_serialize_catalog(c) for c in catalogs],
+        articles=[_serialize_article_summary(a) for a in articles],
     )
 
 
@@ -1412,6 +1682,8 @@ async def get_public_catalog_listing(
             )
         )
 
+    featured_resp = await get_public_articles_listing(session, limit=3, offset=0)
+
     return PublicCatalogListResponse(
         mode=mode,
         total=total,
@@ -1421,6 +1693,107 @@ async def get_public_catalog_listing(
         tags=sorted(tag_set, key=str.lower),
         catalogs=catalog_items,
         items=public_items,
+        featured_articles=featured_resp.items,
+    )
+
+
+async def get_public_articles_listing(
+    session: AsyncSession,
+    *,
+    query: str | None = None,
+    tag: str | None = None,
+    featured_only: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> PublicBlogListResponse:
+    """Lista artigos publicados para a Vitrine Pública e destaque da Home."""
+    disabled_ws_ids = select(WorkspaceSliceConfig.workspace_id).where(
+        WorkspaceSliceConfig.slice_id == "skills",
+        WorkspaceSliceConfig.is_enabled.is_(False),
+    )
+    stmt = (
+        select(SkillArticle)
+        .where(
+            SkillArticle.is_published.is_(True),
+            SkillArticle.workspace_id.not_in(disabled_ws_ids),
+        )
+        .order_by(
+            SkillArticle.is_featured.desc(),
+            func.coalesce(SkillArticle.published_at, SkillArticle.updated_at).desc(),
+            SkillArticle.title.asc(),
+        )
+    )
+    all_published = list((await session.execute(stmt)).scalars().all())
+
+    tag_set: set[str] = set()
+    for art in all_published:
+        for t in art.tags or []:
+            tag_set.add(t)
+
+    filtered = all_published
+    if featured_only:
+        filtered = [a for a in filtered if a.is_featured]
+    if tag and tag.strip():
+        clean_tag = tag.strip().lower()
+        filtered = [a for a in filtered if any(str(t).lower() == clean_tag for t in (a.tags or []))]
+    clean_q = (query or "").strip().lower()
+    if clean_q:
+        tokens = [tok for tok in clean_q.split() if tok]
+        filtered = [
+            a
+            for a in filtered
+            if all(
+                tok in f"{a.slug} {a.title} {a.summary} {' '.join(a.tags or [])} {a.content_md}".lower()
+                for tok in tokens
+            )
+        ]
+
+    total = len(filtered)
+    sliced = filtered[offset : offset + limit]
+    return PublicBlogListResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        tags=sorted(tag_set, key=str.lower),
+        items=[_serialize_public_article(a) for a in sliced],
+    )
+
+
+async def get_public_article_detail(
+    session: AsyncSession,
+    slug: str,
+    increment_view: bool = True,
+) -> PublicBlogArticleDetailResponse:
+    """Lê um artigo publicado pelo slug na Vitrine Pública e incrementa leituras."""
+    clean_slug = slugify_kebab(slug, fallback="artigo")
+    disabled_ws_ids = select(WorkspaceSliceConfig.workspace_id).where(
+        WorkspaceSliceConfig.slice_id == "skills",
+        WorkspaceSliceConfig.is_enabled.is_(False),
+    )
+    stmt = (
+        select(SkillArticle)
+        .where(
+            SkillArticle.slug == clean_slug,
+            SkillArticle.is_published.is_(True),
+            SkillArticle.workspace_id.not_in(disabled_ws_ids),
+        )
+        .order_by(SkillArticle.updated_at.desc())
+        .limit(1)
+    )
+    article = (await session.execute(stmt)).scalars().first()
+    if not article:
+        raise NotFoundException(message=f"Artigo '{clean_slug}' não encontrado.")
+
+    if increment_view:
+        article.view_count += 1
+        session.add(article)
+        await session.commit()
+        await session.refresh(article)
+
+    pub_item = _serialize_public_article(article)
+    return PublicBlogArticleDetailResponse(
+        **pub_item.model_dump(),
+        content_md=article.content_md,
     )
 
 

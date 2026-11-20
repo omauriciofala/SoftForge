@@ -7,6 +7,9 @@ import zipfile
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.slices.skills.seed_articles import seed_antigravity_cli_articles
 
 
 async def _setup_workspace(client: AsyncClient) -> tuple[str, dict[str, str]]:
@@ -482,3 +485,194 @@ async def test_skills_hub_zip_public_showcase_and_virtual_mcp(client: AsyncClien
     )
     assert bus_call.status_code == 200
     assert bus_call.json()["result"].get("isError") is not True
+
+
+@pytest.mark.asyncio
+async def test_skills_blog_crud_public_isolation_mcp_and_seed(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Valida CRUD de artigos do Blog, isolamento na Vitrine Pública, tools MCP internas e seed idempotente."""
+    ws_id, headers = await _setup_workspace(client)
+
+    # 1. Criar rascunho e artigo publicado em destaque
+    draft_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/skills/articles",
+        json={
+            "slug": "rascunho-interno",
+            "title": "Rascunho Interno",
+            "summary": "Não deve vazar na vitrine.",
+            "content_md": "# Rascunho\nConteúdo confidencial.",
+            "tags": ["interno"],
+            "is_published": False,
+            "is_featured": False,
+        },
+        headers=headers,
+    )
+    assert draft_res.status_code == 201
+    draft_id = draft_res.json()["id"]
+    assert draft_res.json()["published_at"] is None
+
+    pub_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/skills/articles",
+        json={
+            "slug": "guia-publico-mcp",
+            "title": "Guia Público MCP",
+            "summary": "Como conectar no MCP Streamable HTTP.",
+            "content_md": "# Guia Público MCP\nUse `url` em `~/.gemini/config/mcp_config.json`.",
+            "tags": ["antigravity-cli", "mcp"],
+            "is_published": True,
+            "is_featured": True,
+        },
+        headers=headers,
+    )
+    assert pub_res.status_code == 201
+    pub_id = pub_res.json()["id"]
+    assert pub_res.json()["published_at"] is not None
+
+    # 2. Bootstrap e listagem administrativa do workspace
+    boot = await client.get(f"/api/v1/workspaces/{ws_id}/skills/bootstrap", headers=headers)
+    assert boot.status_code == 200
+    assert boot.json()["total_articles"] == 2
+    assert boot.json()["published_articles"] == 1
+    assert len(boot.json()["articles"]) == 2
+
+    # Atualizar rascunho via PUT sem perder integridade e validar leitura admin
+    upd_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/skills/articles/{draft_id}",
+        json={"summary": "Resumo atualizado do rascunho"},
+        headers=headers,
+    )
+    assert upd_res.status_code == 200
+    assert upd_res.json()["summary"] == "Resumo atualizado do rascunho"
+
+    # 3. Vitrine Pública expõe apenas publicados, oculta rascunhos (404) e incrementa leituras
+    pub_list = await client.get("/api/v1/skills/public/articles")
+    assert pub_list.status_code == 200
+    pub_slugs = {item["slug"] for item in pub_list.json()["items"]}
+    assert "guia-publico-mcp" in pub_slugs
+    assert "rascunho-interno" not in pub_slugs
+
+    draft_leak = await client.get("/api/v1/skills/public/articles/rascunho-interno")
+    assert draft_leak.status_code == 404
+
+    read1 = await client.get("/api/v1/skills/public/articles/guia-publico-mcp")
+    assert read1.status_code == 200
+    assert read1.json()["view_count"] == 1
+    assert "mcp_config.json" in read1.json()["content_md"]
+
+    read2 = await client.get("/api/v1/skills/public/articles/guia-publico-mcp")
+    assert read2.status_code == 200
+    assert read2.json()["view_count"] == 2
+
+    # Catálogo público da Home já inclui featured_articles
+    catalog_res = await client.get("/api/v1/skills/public/catalog")
+    assert catalog_res.status_code == 200
+    featured_slugs = {item["slug"] for item in catalog_res.json()["featured_articles"]}
+    assert "guia-publico-mcp" in featured_slugs
+    assert "rascunho-interno" not in featured_slugs
+
+    # 4. MCP público `/mcp` da Vitrine continua enxuto (sem tools de blog)
+    vitrine_tools_res = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert vitrine_tools_res.status_code == 200
+    vitrine_tools = {t["name"] for t in vitrine_tools_res.json()["result"]["tools"]}
+    assert "list_skill_articles" not in vitrine_tools
+    assert "upsert_skill_article" not in vitrine_tools
+
+    # 5. Barramento interno `/api/v1/mcp` expõe tools de blog (Read/Write)
+    write_key_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/api-keys",
+        json={"name": "Blog Agent Key", "scopes": ["read", "write"]},
+        headers=headers,
+    )
+    assert write_key_res.status_code == 201
+    write_headers = {"X-API-Key": write_key_res.json()["raw_key"]}
+
+    bus_tools_res = await client.post(
+        "/api/v1/mcp",
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        headers=write_headers,
+    )
+    assert bus_tools_res.status_code == 200
+    bus_tool_names = {t["name"] for t in bus_tools_res.json()["result"]["tools"]}
+    for expected_tool in (
+        "list_skill_articles",
+        "get_skill_article",
+        "upsert_skill_article",
+        "delete_skill_article",
+    ):
+        assert expected_tool in bus_tool_names
+
+    mcp_upsert = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "upsert_skill_article",
+                "arguments": {
+                    "slug": "artigo-via-mcp",
+                    "title": "Artigo via MCP",
+                    "summary": "Criado pelo barramento interno.",
+                    "content_md": "# Artigo MCP\nPublicado automaticamente.",
+                    "tags": ["mcp"],
+                    "is_published": True,
+                    "is_featured": False,
+                },
+            },
+        },
+        headers=write_headers,
+    )
+    assert mcp_upsert.status_code == 200
+    assert mcp_upsert.json()["result"].get("isError") is not True
+
+    mcp_get = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "get_skill_article", "arguments": {"slug": "artigo-via-mcp"}},
+        },
+        headers=write_headers,
+    )
+    assert mcp_get.status_code == 200
+    assert "Artigo MCP" in mcp_get.json()["result"]["content"][0]["text"]
+
+    mcp_del = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {"name": "delete_skill_article", "arguments": {"slug": "artigo-via-mcp"}},
+        },
+        headers=write_headers,
+    )
+    assert mcp_del.status_code == 200
+    assert mcp_del.json()["result"].get("isError") is not True
+
+    # 6. Seed idempotente dos 3 artigos do Antigravity CLI
+    first_seed = await seed_antigravity_cli_articles(db_session, uuid.UUID(ws_id))
+    assert len(first_seed) == 3
+    assert all(row["action"] == "created" for row in first_seed)
+
+    second_seed = await seed_antigravity_cli_articles(db_session, uuid.UUID(ws_id))
+    assert len(second_seed) == 3
+    assert all(row["action"] == "updated" for row in second_seed)
+
+    after_seed = await client.get("/api/v1/skills/public/articles")
+    assert after_seed.status_code == 200
+    after_slugs = {item["slug"] for item in after_seed.json()["items"]}
+    assert "como-conectar-skills-hub-mcp-antigravity-cli" in after_slugs
+    assert "como-instalar-pacotes-skill-md-localmente-antigravity-cli" in after_slugs
+    assert "como-usar-e-criar-skills-eficientes-no-agy-cli" in after_slugs
+    assert len(after_slugs) == 4
+
+    # 7. Excluir artigo via DELETE REST
+    del_rest = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/skills/articles/{pub_id}",
+        headers=headers,
+    )
+    assert del_rest.status_code == 204
