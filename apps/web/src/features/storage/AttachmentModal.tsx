@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
@@ -198,7 +199,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   } | null>(null);
   const [quickShareExpiresHours, setQuickShareExpiresHours] = useState<string>("");
   const [quickSharePassword, setQuickSharePassword] = useState<string>("");
-  const [quickShareClearPassword, setQuickShareClearPassword] = useState<boolean>(false);
+  const [quickShareUsePassword, setQuickShareUsePassword] = useState<boolean>(false);
   const [quickShareShowAdvanced, setQuickShareShowAdvanced] = useState<boolean>(false);
   const [quickShareLinkCopied, setQuickShareLinkCopied] = useState<boolean>(false);
   const [textStageMode, setTextStageMode] = useState<boolean>(false);
@@ -291,7 +292,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const resetQuickShareStage = useCallback(() => {
     setQuickShareData(null);
     setQuickSharePassword("");
-    setQuickShareClearPassword(false);
+    setQuickShareUsePassword(false);
     setQuickShareLinkCopied(false);
     setTextStageMode(false);
     setTextStageContent("");
@@ -349,7 +350,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setTextStageMode(false);
       setTextStageContent("");
       setQuickSharePassword("");
-      setQuickShareClearPassword(false);
+      setQuickShareUsePassword(false);
       setQuickShareLinkCopied(false);
       setSelectedFile(null);
       setEditedBlobForExisting(null);
@@ -379,7 +380,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         if (quickShareExpiresHours) {
           formData.append("expires_in_hours", quickShareExpiresHours);
         }
-        if (quickSharePassword.trim()) {
+        if (quickShareUsePassword && quickSharePassword.trim()) {
           formData.append("password", quickSharePassword.trim());
         }
         const res = await AXIOS_INSTANCE.post<StorageQuickShareApiResult>(
@@ -389,6 +390,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         );
         setQuickShareData({ file: res.data.file, share: res.data.share });
         setFilename(res.data.file.filename);
+        setQuickShareUsePassword(Boolean(res.data.share.has_password));
         setQuickSharePassword("");
         setLocalModuleLinks(res.data.file.module_links || []);
         setLocalProtectedVault(Boolean(res.data.file.is_protected_vault));
@@ -409,7 +411,15 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         setSaving(false);
       }
     },
-    [workspaceId, description, quickShareExpiresHours, quickSharePassword, copyQuickShareUrl, onSaved]
+    [
+      workspaceId,
+      description,
+      quickShareExpiresHours,
+      quickShareUsePassword,
+      quickSharePassword,
+      copyQuickShareUrl,
+      onSaved,
+    ]
   );
 
   // Carrega lista de Pessoas do Workspace para vínculo N:N
@@ -466,7 +476,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
     setQuickShareData(null);
     setQuickShareExpiresHours("");
     setQuickSharePassword("");
-    setQuickShareClearPassword(false);
+    setQuickShareUsePassword(false);
     setQuickShareShowAdvanced(false);
     setQuickShareLinkCopied(false);
     setTextStageMode(false);
@@ -1044,7 +1054,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
             format: textStageFormat,
             filename: filename.trim() || undefined,
             title: description.trim() || undefined,
-            password: quickSharePassword.trim() || undefined,
+            password:
+              quickShareUsePassword && quickSharePassword.trim()
+                ? quickSharePassword.trim()
+                : undefined,
             expires_in_hours: quickShareExpiresHours
               ? Number(quickShareExpiresHours)
               : undefined,
@@ -1052,6 +1065,7 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
         );
         setQuickShareData({ file: qsTextRes.data.file, share: qsTextRes.data.share });
         setFilename(qsTextRes.data.file.filename);
+        setQuickShareUsePassword(Boolean(qsTextRes.data.share.has_password));
         setQuickSharePassword("");
         setLocalModuleLinks(qsTextRes.data.file.module_links || []);
         setLocalProtectedVault(Boolean(qsTextRes.data.file.is_protected_vault));
@@ -1173,13 +1187,16 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                 ? Number(quickShareExpiresHours)
                 : undefined,
               clear_expiration: quickShareExpiresHours === "",
-              password: quickSharePassword.trim() || undefined,
-              clear_password: quickShareClearPassword,
+              password:
+                quickShareUsePassword && quickSharePassword.trim()
+                  ? quickSharePassword.trim()
+                  : undefined,
+              clear_password: Boolean(quickShareData.share.has_password && !quickShareUsePassword),
             }
           );
           setQuickShareData({ file: latestFile, share: sharePatchRes.data });
+          setQuickShareUsePassword(Boolean(sharePatchRes.data.has_password));
           setQuickSharePassword("");
-          setQuickShareClearPassword(false);
           setWasCroppedOrEdited(false);
           setEditedBlobForExisting(null);
           setRotation(0);
@@ -2280,40 +2297,33 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                   />
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-muted-foreground">Senha Opcional</label>
-                  <Input
-                    type="password"
-                    value={quickSharePassword}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setQuickSharePassword(nextVal);
-                      if (nextVal) {
-                        setQuickShareClearPassword(false);
+                <div className="space-y-2">
+                  <Switch
+                    size="sm"
+                    checked={quickShareUsePassword}
+                    onCheckedChange={(checked) => {
+                      setQuickShareUsePassword(checked);
+                      if (!checked) {
+                        setQuickSharePassword("");
                       }
                     }}
-                    placeholder={
-                      quickShareData?.share.has_password
-                        ? "Link protegido · digite para alterar"
-                        : "Em branco = acesso livre"
-                    }
-                    className="h-8 text-xs"
+                    label="Proteger com senha"
                   />
-                  {quickShareData?.share.has_password && (
-                    <label className="flex items-center gap-2 pt-0.5 text-[11px] text-muted-foreground cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={quickShareClearPassword}
-                        onChange={(e) => {
-                          setQuickShareClearPassword(e.target.checked);
-                          if (e.target.checked) {
-                            setQuickSharePassword("");
-                          }
-                        }}
-                        className="rounded border-input text-primary focus:ring-primary"
-                      />
-                      <span>Remover proteção por senha ao salvar</span>
-                    </label>
+                  {quickShareUsePassword && (
+                    <Input
+                      type="password"
+                      name="sf-share-secret"
+                      autoComplete="new-password"
+                      autoFocus
+                      value={quickSharePassword}
+                      onChange={(e) => setQuickSharePassword(e.target.value)}
+                      placeholder={
+                        quickShareData?.share.has_password
+                          ? "Link protegido · digite para alterar a senha"
+                          : "Digite a senha de acesso..."
+                      }
+                      className="h-8 text-xs"
+                    />
                   )}
                 </div>
 
