@@ -1780,7 +1780,7 @@ async def _list_catalog_linked_skills(
         default_link = SimpleNamespace(as_resource=True, as_prompt=True)
         return [(skill, default_link) for skill in skills]
 
-    stmt = (
+    linked_stmt = (
         select(AgentSkill, SkillCatalogItem)
         .options(*_skill_load_options())
         .join(SkillCatalogItem, SkillCatalogItem.skill_id == AgentSkill.id)
@@ -1790,7 +1790,8 @@ async def _list_catalog_linked_skills(
         )
         .order_by(AgentSkill.name.asc())
     )
-    return list((await session.execute(stmt)).all())
+    rows = (await session.execute(linked_stmt)).all()
+    return [(row[0], row[1]) for row in rows]
 
 
 async def _execute_virtual_mcp_tool(
@@ -2119,8 +2120,8 @@ async def _handle_single_virtual_rpc(
         parts = tail.split("/", 1)
         s_slug = parts[0].strip()
         rel = parts[1].strip() if len(parts) > 1 and parts[1].strip() else "SKILL.md"
-        skill = await _get_catalog_skill_by_slug(session, catalog, s_slug)
-        if not skill:
+        res_skill = await _get_catalog_skill_by_slug(session, catalog, s_slug)
+        if not res_skill:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -2132,7 +2133,7 @@ async def _handle_single_virtual_rpc(
                 "id": req_id,
                 "result": {
                     "contents": [
-                        {"uri": uri, "mimeType": "text/markdown", "text": skill.skill_md}
+                        {"uri": uri, "mimeType": "text/markdown", "text": res_skill.skill_md}
                     ]
                 },
             }
@@ -2140,18 +2141,18 @@ async def _handle_single_virtual_rpc(
             norm_rel = normalize_relative_skill_path(rel)
         except ValueError as err:
             return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": str(err)}}
-        f_obj = next((f for f in (skill.files or []) if f.path == norm_rel), None)
-        if not f_obj:
+        res_file = next((f for f in (res_skill.files or []) if f.path == norm_rel), None)
+        if not res_file:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32002, "message": f"Arquivo '{uri}' não encontrado."},
             }
-        item_payload: dict[str, Any] = {"uri": uri, "mimeType": f_obj.mime_type}
-        if f_obj.content_text is not None:
-            item_payload["text"] = f_obj.content_text
+        item_payload: dict[str, Any] = {"uri": uri, "mimeType": res_file.mime_type}
+        if res_file.content_text is not None:
+            item_payload["text"] = res_file.content_text
         else:
-            item_payload["blob"] = f_obj.content_b64 or ""
+            item_payload["blob"] = res_file.content_b64 or ""
         return {"jsonrpc": "2.0", "id": req_id, "result": {"contents": [item_payload]}}
 
     if method == "prompts/list":
@@ -2177,22 +2178,22 @@ async def _handle_single_virtual_rpc(
     if method == "prompts/get":
         p_name = str(params.get("name") or "").strip()
         p_args = dict(params.get("arguments") or {})
-        skill = await _get_catalog_skill_by_slug(session, catalog, p_name)
-        if not skill:
+        prompt_skill = await _get_catalog_skill_by_slug(session, catalog, p_name)
+        if not prompt_skill:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32602, "message": f"Prompt de skill '{p_name}' não encontrado."},
             }
         task_note = str(p_args.get("task") or "").strip()
-        prompt_text = skill.skill_md
+        prompt_text = prompt_skill.skill_md
         if task_note:
             prompt_text = f"{prompt_text}\n\n---\nTarefa solicitada: {task_note}"
         return {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "description": skill.description,
+                "description": prompt_skill.description,
                 "messages": [
                     {
                         "role": "user",

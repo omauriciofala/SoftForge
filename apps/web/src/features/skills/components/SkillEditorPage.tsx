@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  IconArrowLeft,
   IconBook2,
   IconCheck,
   IconEye,
@@ -113,7 +112,6 @@ export const SkillEditorPage: React.FC<SkillEditorPageProps> = ({
   if (mode === "edit" && loading && !initialSkill) {
     return (
       <div className="space-y-4" data-testid="skill-editor-loading">
-        <div className="h-5 w-24 animate-pulse rounded bg-muted/50" />
         <div className="h-96 animate-pulse rounded-lg border border-border bg-card" />
       </div>
     );
@@ -223,18 +221,6 @@ export const SkillEditorPage: React.FC<SkillEditorPageProps> = ({
 
   return (
     <section className="space-y-4" data-testid="skill-editor-page">
-      <div>
-        <button
-          type="button"
-          onClick={onCancel}
-          data-testid="skill-editor-back-btn"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <IconArrowLeft size={14} />
-          <span>{mode === "edit" && initialSkill ? initialSkill.name : "Skills"}</span>
-        </button>
-      </div>
-
       <form id="skill-editor-form" onSubmit={(e) => void handleSubmit(e)}>
         <Card>
           <CardHeader className="border-b border-border pb-4">

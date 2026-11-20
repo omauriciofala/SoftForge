@@ -19,6 +19,10 @@ import {
   useSessionAppTabs,
   writeSessionAppTabs,
 } from "@/core/router";
+import {
+  BreadcrumbProvider,
+  useActiveBreadcrumbTrail,
+} from "@/core/router/breadcrumb";
 import { useTheme } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -63,11 +67,12 @@ export interface DashboardLayoutProps {
   onOpenDocs?: () => void;
 }
 
-export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) => {
+const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) => {
   const { user, logout } = useAuth();
   const { workspaces, activeWorkspace, setActiveWorkspace, createWorkspace } = useWorkspaces();
   const { activeTheme } = useTheme();
   const { pathname, segments, navigate } = useRouter();
+  const dynamicTrail = useActiveBreadcrumbTrail();
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
   const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
@@ -330,13 +335,17 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
   // Atualiza título e favicon da aba do navegador dinamicamente com o módulo (App/Slice) ativo
   useEffect(() => {
     const sliceTitle = activeFeature?.label || "Dashboard";
-    const sectionWithSub = activeSubItem
-      ? `${activeSubItem.title} · ${sliceTitle}`
-      : sliceTitle;
+    const sectionWithSub =
+      activeSubItem &&
+      activeSubItem.title.trim().toLowerCase() !== sliceTitle.trim().toLowerCase()
+        ? `${activeSubItem.title} · ${sliceTitle}`
+        : sliceTitle;
+    const leafLabel = dynamicTrail[dynamicTrail.length - 1]?.label;
+    const sectionWithLeaf = leafLabel ? `${leafLabel} · ${sectionWithSub}` : sectionWithSub;
     const fullTitle =
       activeAppId !== "core"
-        ? `${sectionWithSub} — ${activeAppMeta.label}`
-        : sectionWithSub;
+        ? `${sectionWithLeaf} — ${activeAppMeta.label}`
+        : sectionWithLeaf;
     updateDocumentTitle(fullTitle, activeWorkspace?.name);
 
     const moduleIcon =
@@ -348,6 +357,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     activeFeature?.label,
     activeFeature?.icon,
     activeSubItem,
+    dynamicTrail,
     activeAppId,
     activeAppMeta.label,
     activeAppMeta.icon,
@@ -452,6 +462,120 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     Boolean(activeFeature?.id?.startsWith("terminal_"));
 
   const isDevEnv = isDevelopmentEnvironment();
+
+  const breadcrumbCrumbs = useMemo(() => {
+    const items: Array<{ key: string; label: string; href?: string }> = [];
+
+    if (activeAppId !== "core") {
+      const appDefaultPath =
+        registeredApps.find((a) => a.id === activeAppId)?.defaultPath ||
+        (defaultFeature
+          ? getFeatureBasePath(
+              defaultFeature,
+              defaultFeature.subNav?.[0]?.items?.[0]?.id
+            )
+          : "/");
+      items.push({
+        key: `app-${activeAppId}`,
+        label: activeAppMeta.label,
+        href: appDefaultPath,
+      });
+    }
+
+    const firstDefaultSubId = currentNav?.subNav?.[0]?.items?.[0]?.id;
+    const sliceHref = currentNav
+      ? getFeatureBasePath(currentNav, firstDefaultSubId)
+      : "/";
+    const sliceLabel = currentNav?.label || "Geral";
+    items.push({
+      key: `slice-${currentNav?.id || "root"}`,
+      label: sliceLabel,
+      href: sliceHref,
+    });
+
+    if (activeSubItem) {
+      const subHref = currentNav
+        ? getFeatureBasePath(currentNav, activeSubItem.id)
+        : undefined;
+      if (
+        activeSubItem.title.trim().toLowerCase() ===
+        sliceLabel.trim().toLowerCase()
+      ) {
+        items[items.length - 1] = {
+          ...items[items.length - 1],
+          href: subHref || sliceHref,
+        };
+      } else {
+        items.push({
+          key: `sub-${activeSubItem.id}`,
+          label: activeSubItem.title,
+          href: subHref,
+        });
+      }
+    }
+
+    if (dynamicTrail.length > 0) {
+      dynamicTrail.forEach((entry, idx) => {
+        if (!entry.label) return;
+        if (
+          idx === 0 &&
+          items.length > 0 &&
+          entry.label.trim().toLowerCase() ===
+            items[items.length - 1].label.trim().toLowerCase()
+        ) {
+          items[items.length - 1] = {
+            ...items[items.length - 1],
+            href: entry.href || items[items.length - 1].href,
+          };
+          return;
+        }
+        items.push({
+          key: `dyn-${idx}-${entry.label}`,
+          label: entry.label,
+          href: entry.href,
+        });
+      });
+    } else {
+      const extraSegments = activeSubItem
+        ? routeResolution.subSegment?.toLowerCase() ===
+          activeSubItem.id.toLowerCase()
+          ? preservedRestSegments.slice(1)
+          : preservedRestSegments
+        : preservedRestSegments;
+
+      extraSegments.forEach((seg, idx) => {
+        const lower = seg.toLowerCase();
+        const friendlyLabel =
+          lower === "editar"
+            ? "Editar"
+            : lower === "nova"
+              ? "Nova Skill"
+              : lower === "novo"
+                ? "Novo"
+                : lower === "importar"
+                  ? "Importar"
+                  : lower === "historico"
+                    ? "Histórico"
+                    : seg;
+        items.push({
+          key: `seg-${idx}-${seg}`,
+          label: friendlyLabel,
+        });
+      });
+    }
+
+    return items;
+  }, [
+    activeAppId,
+    activeAppMeta.label,
+    registeredApps,
+    defaultFeature,
+    currentNav,
+    activeSubItem,
+    dynamicTrail,
+    routeResolution.subSegment,
+    preservedRestSegments,
+  ]);
 
   return (
     <div
@@ -828,7 +952,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
               }`}
             />
 
-            <div className="flex items-center gap-2 truncate min-w-0">
+            <nav
+              aria-label="Breadcrumb"
+              data-testid="topbar-breadcrumb"
+              className="flex items-center gap-2 truncate min-w-0"
+            >
               {sidebarCollapsed && activeWorkspace && (
                 <>
                   <span
@@ -847,46 +975,56 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
                   />
                 </>
               )}
-              {activeAppId !== "core" && (
-                <>
-                  <span
-                    className={`font-medium truncate ${
-                      isDevEnv ? "text-slate-600" : "text-muted-foreground"
-                    }`}
-                  >
-                    {activeAppMeta.label}
-                  </span>
-                  <IconChevronRight
-                    size={14}
-                    className={`shrink-0 ${
-                      isDevEnv ? "text-slate-500" : "text-muted-foreground"
-                    }`}
-                    stroke={1.5}
-                  />
-                </>
-              )}
-              <span
-                className={`font-semibold truncate ${
-                  isDevEnv ? "text-slate-900" : "text-foreground"
-                }`}
-              >
-                {currentNav?.label || "Geral"}
-              </span>
-              {(activeSubItem || routeResolution.subSegment) && (
-                <>
-                  <IconChevronRight
-                    size={14}
-                    className={`shrink-0 ${
-                      isDevEnv ? "text-slate-500" : "text-muted-foreground"
-                    }`}
-                    stroke={1.5}
-                  />
-                  <span className="font-medium text-primary truncate">
-                    {activeSubItem?.title || preservedRestSegments[0] || routeResolution.subSegment}
-                  </span>
-                </>
-              )}
-            </div>
+              {breadcrumbCrumbs.map((crumb, idx) => {
+                const isLast = idx === breadcrumbCrumbs.length - 1;
+                return (
+                  <React.Fragment key={crumb.key}>
+                    {idx > 0 && (
+                      <IconChevronRight
+                        size={14}
+                        className={`shrink-0 ${
+                          isDevEnv ? "text-slate-500" : "text-muted-foreground"
+                        }`}
+                        stroke={1.5}
+                      />
+                    )}
+                    {!isLast && crumb.href ? (
+                      <a
+                        href={crumb.href}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            navigate(crumb.href!);
+                          }
+                        }}
+                        className={`font-medium truncate transition-colors hover:underline ${
+                          isDevEnv
+                            ? "text-slate-600 hover:text-slate-950"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {crumb.label}
+                      </a>
+                    ) : (
+                      <span
+                        aria-current={isLast ? "page" : undefined}
+                        className={`truncate ${
+                          isLast
+                            ? `font-semibold ${
+                                isDevEnv ? "text-slate-900" : "text-foreground"
+                              }`
+                            : `font-medium ${
+                                isDevEnv ? "text-slate-600" : "text-muted-foreground"
+                              }`
+                        }`}
+                      >
+                        {crumb.label}
+                      </span>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </nav>
           </div>
 
           {/* Indicador Centralizado de Ambiente de Desenvolvimento (Ativo em dev-* / localhost) */}
@@ -1131,3 +1269,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) 
     </div>
   );
 };
+
+export const DashboardLayout: React.FC<DashboardLayoutProps> = (props) => (
+  <BreadcrumbProvider>
+    <DashboardLayoutInner {...props} />
+  </BreadcrumbProvider>
+);

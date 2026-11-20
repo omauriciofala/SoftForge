@@ -19,6 +19,7 @@ import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
+import { type BreadcrumbTrailItem, useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { CatalogEditorPage, CatalogPostPage } from "./components/CatalogPages";
@@ -32,7 +33,7 @@ import type {
   SkillSummaryItem,
 } from "./components/skillsTypes";
 
-export { FEATURE_META, SKILLS_SUB_NAV } from "./meta";
+export { FEATURE_META } from "./meta";
 
 type VisibilityTab = "all" | "public" | "private";
 
@@ -103,9 +104,23 @@ export function resolveSkillsHubOrigin(hostname: string): string {
 
 export const SkillsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { search, segments, navigate } = useRouter();
+  const { pathname, search, segments, navigate } = useRouter();
   const adminRoute = useMemo(() => parseSkillsAdminRoute(segments), [segments]);
   const selectedFileParam = useMemo(() => new URLSearchParams(search).get("file"), [search]);
+
+  useEffect(() => {
+    const rawParts = pathname.split("/").filter(Boolean);
+    const lowerParts = rawParts.map((p) => p.toLowerCase());
+    const skillsIdx = lowerParts.indexOf("skills");
+    if (skillsIdx >= 0 && lowerParts[skillsIdx + 1] === "acervo") {
+      const nextParts = [
+        ...rawParts.slice(0, skillsIdx + 1),
+        ...rawParts.slice(skillsIdx + 2),
+      ];
+      const nextPath = `/${nextParts.join("/")}`;
+      navigate(`${nextPath}${search}`, { replace: true });
+    }
+  }, [pathname, search, navigate]);
 
   const [loading, setLoading] = useState(false);
   const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
@@ -123,7 +138,7 @@ export const SkillsView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [catalogFilter, setCatalogFilter] = useState("ALL");
 
-  // Detalhe da skill ativa em /ia/skills/acervo/<slug> e /ia/skills/acervo/<slug>/editar
+  // Detalhe da skill ativa em /ia/skills/<slug> e /ia/skills/<slug>/editar
   const [detailSkill, setDetailSkill] = useState<SkillDetailItem | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailNotFound, setDetailNotFound] = useState(false);
@@ -159,6 +174,11 @@ export const SkillsView: React.FC = () => {
     adminRoute.section === "acervo" && (adminRoute.mode === "view" || adminRoute.mode === "edit")
       ? adminRoute.slug
       : null;
+
+  const matchedSummarySkill = useMemo(() => {
+    if (!activeSkillSlug) return null;
+    return skills.find((s) => s.slug.toLowerCase() === activeSkillSlug.toLowerCase()) || null;
+  }, [activeSkillSlug, skills]);
 
   useEffect(() => {
     if (!activeSkillSlug || !activeWorkspace) {
@@ -296,13 +316,13 @@ export const SkillsView: React.FC = () => {
   const handleSkillSaved = async (savedSkill: SkillDetailItem) => {
     setDetailSkill(savedSkill);
     await loadBootstrap();
-    navigate(`/ia/skills/acervo/${encodeURIComponent(savedSkill.slug)}`);
+    navigate(`/ia/skills/${encodeURIComponent(savedSkill.slug)}`);
   };
 
   const handleSkillImported = async (importedSkill: SkillDetailItem) => {
     setDetailSkill(importedSkill);
     await loadBootstrap();
-    navigate(`/ia/skills/acervo/${encodeURIComponent(importedSkill.slug)}`);
+    navigate(`/ia/skills/${encodeURIComponent(importedSkill.slug)}`);
   };
 
   const handleCatalogSaved = async (savedCatalog: SkillCatalogItem) => {
@@ -313,6 +333,56 @@ export const SkillsView: React.FC = () => {
   const originUrl = resolveSkillsHubOrigin(
     typeof window !== "undefined" ? window.location.hostname : ""
   );
+
+  const breadcrumbItems = useMemo<BreadcrumbTrailItem[]>(() => {
+    if (adminRoute.section === "acervo") {
+      if (adminRoute.mode === "create") return [{ label: "Nova Skill" }];
+      if (adminRoute.mode === "import") return [{ label: "Importar" }];
+      if (adminRoute.mode === "view") {
+        return [{ label: detailSkill?.name || matchedSummarySkill?.name || adminRoute.slug }];
+      }
+      if (adminRoute.mode === "edit") {
+        const skillTitle = detailSkill?.name || matchedSummarySkill?.name || adminRoute.slug;
+        const skillSlug = detailSkill?.slug || matchedSummarySkill?.slug || adminRoute.slug;
+        return [
+          {
+            label: skillTitle,
+            href: `/ia/skills/${encodeURIComponent(skillSlug)}`,
+          },
+          { label: "Editar" },
+        ];
+      }
+      return [];
+    }
+
+    if (adminRoute.mode === "list") {
+      return [{ label: "Catálogos" }];
+    }
+    if (adminRoute.mode === "create") {
+      return [{ label: "Catálogos", href: "/ia/skills/catalogos" }, { label: "Novo Catálogo" }];
+    }
+    if (adminRoute.mode === "view") {
+      return [
+        { label: "Catálogos", href: "/ia/skills/catalogos" },
+        { label: matchedCatalog?.name || adminRoute.slug },
+      ];
+    }
+    if (adminRoute.mode === "edit") {
+      const catTitle = matchedCatalog?.name || adminRoute.slug;
+      const catSlug = matchedCatalog?.slug || adminRoute.slug;
+      return [
+        { label: "Catálogos", href: "/ia/skills/catalogos" },
+        {
+          label: catTitle,
+          href: `/ia/skills/catalogos/${encodeURIComponent(catSlug)}`,
+        },
+        { label: "Editar" },
+      ];
+    }
+    return [];
+  }, [adminRoute, detailSkill, matchedSummarySkill, matchedCatalog]);
+
+  useBreadcrumbTrail(breadcrumbItems);
 
   if (!activeWorkspace) return null;
 
@@ -334,15 +404,15 @@ export const SkillsView: React.FC = () => {
             notFound={false}
             catalogs={catalogs}
             onSaved={handleSkillSaved}
-            onCancel={() => navigate("/ia/skills/acervo")}
-            onGoImport={() => navigate("/ia/skills/acervo/importar")}
+            onCancel={() => navigate("/ia/skills")}
+            onGoImport={() => navigate("/ia/skills/importar")}
           />
         ) : adminRoute.mode === "import" ? (
           <SkillImportPage
             workspaceId={activeWorkspace.id}
             catalogs={catalogs}
             onImported={handleSkillImported}
-            onCancel={() => navigate("/ia/skills/acervo")}
+            onCancel={() => navigate("/ia/skills")}
           />
         ) : adminRoute.mode === "edit" ? (
           <SkillEditorPage
@@ -354,10 +424,10 @@ export const SkillsView: React.FC = () => {
             catalogs={catalogs}
             onSaved={handleSkillSaved}
             onCancel={() =>
-              navigate(`/ia/skills/acervo/${encodeURIComponent(adminRoute.slug)}`)
+              navigate(`/ia/skills/${encodeURIComponent(adminRoute.slug)}`)
             }
-            onViewPost={(slug) => navigate(`/ia/skills/acervo/${encodeURIComponent(slug)}`)}
-            onGoImport={() => navigate("/ia/skills/acervo/importar")}
+            onViewPost={(slug) => navigate(`/ia/skills/${encodeURIComponent(slug)}`)}
+            onGoImport={() => navigate("/ia/skills/importar")}
             onFilesChanged={loadBootstrap}
           />
         ) : (
@@ -371,7 +441,7 @@ export const SkillsView: React.FC = () => {
                 ? `${originUrl}/skills/${encodeURIComponent(detailSkill.slug)}`
                 : typeof window !== "undefined"
                   ? window.location.href
-                  : `/ia/skills/acervo/${encodeURIComponent(adminRoute.slug)}`
+                  : `/ia/skills/${encodeURIComponent(adminRoute.slug)}`
             }
             selectedFileParam={selectedFileParam}
             onSelectFileParam={(filePath) => {
@@ -380,21 +450,21 @@ export const SkillsView: React.FC = () => {
               else nextParams.delete("file");
               const qs = nextParams.toString();
               navigate(
-                `/ia/skills/acervo/${encodeURIComponent(adminRoute.slug)}${qs ? `?${qs}` : ""}`,
+                `/ia/skills/${encodeURIComponent(adminRoute.slug)}${qs ? `?${qs}` : ""}`,
                 { replace: true }
               );
             }}
-            onBack={() => navigate("/ia/skills/acervo")}
+            onBack={() => navigate("/ia/skills")}
             onDownloadZip={() => {
               if (detailSkill) handleDownloadSkill(detailSkill);
             }}
             onSelectTag={(tag) => {
               setSearchQuery(tag);
-              navigate("/ia/skills/acervo");
+              navigate("/ia/skills");
             }}
             onEdit={() =>
               navigate(
-                `/ia/skills/acervo/${encodeURIComponent(
+                `/ia/skills/${encodeURIComponent(
                   detailSkill?.slug || adminRoute.slug
                 )}/editar`
               )
@@ -457,7 +527,7 @@ export const SkillsView: React.FC = () => {
               )
             }
             onSelectSkill={(slug) =>
-              navigate(`/ia/skills/acervo/${encodeURIComponent(slug)}`)
+              navigate(`/ia/skills/${encodeURIComponent(slug)}`)
             }
           />
         )}
@@ -473,8 +543,7 @@ export const SkillsView: React.FC = () => {
             title="Skills"
             subtitle="Pacotes SKILL.md e arquivos auxiliares para agentes"
             primaryActionLabel="Criar"
-            onPrimaryAction={() => navigate("/ia/skills/acervo/nova")}
-            hideSliceSettings
+            onPrimaryAction={() => navigate("/ia/skills/nova")}
             actions={
               <>
                 <Button
@@ -491,7 +560,7 @@ export const SkillsView: React.FC = () => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => navigate("/ia/skills/acervo/importar")}
+                  onClick={() => navigate("/ia/skills/importar")}
                   className="gap-1.5 h-8 text-xs"
                 >
                   <IconUpload size={14} />
@@ -568,7 +637,7 @@ export const SkillsView: React.FC = () => {
                 title="Nenhuma skill encontrada"
                 description="Crie sua primeira skill ou importe um pacote .zip no padrão agentskills.io."
                 actionLabel="Criar"
-                onAction={() => navigate("/ia/skills/acervo/nova")}
+                onAction={() => navigate("/ia/skills/nova")}
               />
             ) : (
               <table className="w-full text-left border-collapse">
@@ -591,14 +660,14 @@ export const SkillsView: React.FC = () => {
                             icon={<IconEye size={14} />}
                             label="Visualizar"
                             onClick={() =>
-                              navigate(`/ia/skills/acervo/${encodeURIComponent(skill.slug)}`)
+                              navigate(`/ia/skills/${encodeURIComponent(skill.slug)}`)
                             }
                           />
                           <ActionMenuItem
                             icon={<IconEdit size={14} />}
                             label="Editar"
                             onClick={() =>
-                              navigate(`/ia/skills/acervo/${encodeURIComponent(skill.slug)}/editar`)
+                              navigate(`/ia/skills/${encodeURIComponent(skill.slug)}/editar`)
                             }
                           />
                           <ActionMenuItem
@@ -619,7 +688,7 @@ export const SkillsView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() =>
-                            navigate(`/ia/skills/acervo/${encodeURIComponent(skill.slug)}`)
+                            navigate(`/ia/skills/${encodeURIComponent(skill.slug)}`)
                           }
                           className="text-left group"
                         >
@@ -662,9 +731,11 @@ export const SkillsView: React.FC = () => {
           <ListingHeader
             title="Catálogos"
             subtitle="Endpoints MCP virtuais isolados por tema ou equipe"
+            sliceId="skills_catalogos"
+            sliceLabel="Catálogos"
+            sliceSlug="ia/skills/catalogos"
             primaryActionLabel="Criar"
             onPrimaryAction={() => navigate("/ia/skills/catalogos/novo")}
-            hideSliceSettings
           />
 
           <ListingFilters

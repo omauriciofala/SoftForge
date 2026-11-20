@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { IconArrowLeft, IconFileZip, IconUpload } from "@tabler/icons-react";
+import { IconFileZip, IconUpload } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,18 +64,6 @@ export const SkillImportPage: React.FC<SkillImportPageProps> = ({
 
   return (
     <section className="space-y-4" data-testid="skill-import-page">
-      <div>
-        <button
-          type="button"
-          onClick={onCancel}
-          data-testid="skill-import-back-btn"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <IconArrowLeft size={14} />
-          <span>Skills</span>
-        </button>
-      </div>
-
       <form id="skill-import-form" onSubmit={(e) => void handleSubmit(e)}>
         <Card className="max-w-2xl">
           <CardHeader className="border-b border-border pb-4">

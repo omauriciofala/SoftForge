@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconBook2,
   IconCheck,
+  IconChevronRight,
   IconCopy,
   IconDownload,
   IconPlugConnected,
@@ -306,23 +307,51 @@ export const PublicSkillsHubPage: React.FC = () => {
       {/* Cabeçalho público enxuto */}
       <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <button
-            type="button"
-            onClick={() => navigate(basePrefix || "/")}
-            className="flex items-center gap-2.5 min-w-0 text-left"
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <IconSparkles size={17} />
-            </div>
-            <div className="min-w-0">
-              <span className="block text-sm sm:text-base font-bold tracking-tight text-foreground truncate">
-                Skills Hub
+          {skillSlug ? (
+            <nav
+              aria-label="Breadcrumb"
+              data-testid="public-hub-breadcrumb"
+              className="flex items-center gap-2 min-w-0 text-xs sm:text-sm"
+            >
+              <a
+                href={basePrefix || "/"}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    navigate(basePrefix || "/");
+                  }
+                }}
+                className="flex items-center gap-2 shrink-0 text-muted-foreground hover:text-foreground transition-colors group"
+              >
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                  <IconSparkles size={17} />
+                </div>
+                <span className="font-medium group-hover:underline">Skills Hub</span>
+              </a>
+              <IconChevronRight size={14} className="text-muted-foreground shrink-0" />
+              <span aria-current="page" className="font-semibold text-foreground truncate">
+                {activeSkill?.name || skillSlug}
               </span>
-              <span className="block text-[11px] text-muted-foreground truncate">
-                Catálogo público via MCP Streamable HTTP
-              </span>
-            </div>
-          </button>
+            </nav>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate(basePrefix || "/")}
+              className="flex items-center gap-2.5 min-w-0 text-left"
+            >
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <IconSparkles size={17} />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-sm sm:text-base font-bold tracking-tight text-foreground truncate">
+                  Skills Hub
+                </span>
+                <span className="block text-[11px] text-muted-foreground truncate">
+                  Catálogo público via MCP Streamable HTTP
+                </span>
+              </div>
+            </button>
+          )}
 
           <Button
             type="button"

@@ -1,7 +1,6 @@
 """Modelos SQLAlchemy 2.0 da fatia vertical Skills Hub (`skill_catalogs`, `agent_skills`, `agent_skill_files`)."""
 
 import uuid
-from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid

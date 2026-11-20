@@ -1,10 +1,9 @@
-import fs from "node:fs";
-import path from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import rawConfig from "../../../../vite.config.ts?raw";
 
 const mockWs = {
   id: "ws-qshare-1",
@@ -281,8 +280,6 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
   });
 
   it("não intercepta /src/main.tsx nem rotas SPA /sup/* no server.proxy do Vite, mantendo /s/<token> e /health ativos", () => {
-    const viteConfigPath = path.resolve(process.cwd(), "vite.config.ts");
-    const rawConfig = fs.readFileSync(viteConfigPath, "utf8");
     const proxyStart = rawConfig.indexOf("proxy:");
     expect(proxyStart).toBeGreaterThan(-1);
 
