@@ -255,6 +255,18 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 5,
     showInSidebar: true,
   },
+  skills: {
+    id: "skills",
+    appId: "agentico",
+    slug: "skills",
+    aliases: ["hub-skills", "agent-skills", "purple-skills", "catalogo-skills"],
+    label: "Skills",
+    icon: IconSparkles,
+    exportName: "SkillsView",
+    category: "addon",
+    order: 15,
+    showInSidebar: true,
+  },
   terminal_hermes: {
     id: "terminal_hermes",
     appId: "agentico",
