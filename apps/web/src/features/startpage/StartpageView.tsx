@@ -5,12 +5,10 @@ import {
   IconRefresh,
   IconSearch,
   IconSettings,
-  IconShieldCheck,
   IconSparkles,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
-import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
 import {
   openOrFocusAppTab,
@@ -119,7 +117,6 @@ export const StartpageView: React.FC = () => {
   const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
   const [now, setNow] = useState<Date>(() => new Date());
   const [isHomeDrawerOpen, setIsHomeDrawerOpen] = useState(false);
-  const [isRbacDrawerOpen, setIsRbacDrawerOpen] = useState(false);
   const [elementsVisibility, setElementsVisibility] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -884,35 +881,6 @@ export const StartpageView: React.FC = () => {
                   </div>
                 </div>
               )}
-
-              {/* Seção 3: Permissões e Governança RBAC da Fatia (Exclusivo Owner) */}
-              {activeWorkspace?.role === "owner" && (
-                <div className="space-y-2.5 pt-2 border-t border-border">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                        3. Governança & Permissões RBAC
-                      </h3>
-                      <p className="text-[11px] text-muted-foreground">
-                        Configurações avançadas do módulo para o Workspace.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setIsHomeDrawerOpen(false);
-                        setIsRbacDrawerOpen(true);
-                      }}
-                      className="h-8 text-xs gap-1.5 shrink-0"
-                    >
-                      <IconShieldCheck size={14} />
-                      <span>Permissões RBAC</span>
-                    </Button>
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Rodapé do Drawer */}
@@ -938,17 +906,6 @@ export const StartpageView: React.FC = () => {
             </div>
           </aside>
         </div>
-      )}
-
-      {/* Drawer RBAC da Fatia (Owner) */}
-      {activeWorkspace?.role === "owner" && (
-        <SliceSettingsDrawer
-          isOpen={isRbacDrawerOpen}
-          onClose={() => setIsRbacDrawerOpen(false)}
-          sliceId="startpage"
-          sliceLabel="Início (Home)"
-          sliceSlug="app/home/inicio"
-        />
       )}
     </div>
   );
