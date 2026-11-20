@@ -602,19 +602,10 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
 
                         <div className="border border-dashed border-border rounded-md p-2.5 space-y-1">
                           <div className="font-bold text-[11px] text-foreground">
-                            5.2 • Parâmetros & Visibilidade
+                            5.2 • Links & Módulos Relacionados
                           </div>
                           <div className="text-[10px] text-muted-foreground leading-relaxed">
-                            Body: p-5 (20px) space-y-6 (24px) • Switches is_enabled, audit_mutations e webhooks.
-                          </div>
-                        </div>
-
-                        <div className="border border-dashed border-border rounded-md p-2.5 space-y-1">
-                          <div className="font-bold text-[11px] text-foreground">
-                            5.3 • Matriz RBAC por Papel
-                          </div>
-                          <div className="text-[10px] text-muted-foreground leading-relaxed">
-                            Permissões (view, create, edit, delete, manage) sincronizadas com /equipe/permissoes.
+                            Body: p-4 (16px) • Atalhos para Trilha de Auditoria (/auditoria), Matriz Global RBAC (/pes/usuarios/permissoes) e módulos relacionados.
                           </div>
                         </div>
                       </div>

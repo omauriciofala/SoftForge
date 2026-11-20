@@ -6,13 +6,10 @@ import {
   IconChevronRight,
   IconExternalLink,
   IconListDetails,
-  IconLock,
   IconPlus,
   IconRefresh,
   IconSettings,
-  IconShieldCheck,
   IconTrash,
-  IconUsers,
   IconX,
 } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
@@ -59,8 +56,7 @@ type ActiveModalType =
   | { kind: "custom"; key: string }
   | { kind: "aux_list"; def: AuxiliaryStringListDefinition }
   | { kind: "custom_slot" }
-  | { kind: "parameters" }
-  | { kind: "permissions" };
+  | { kind: "parameters" };
 
 export interface SliceSettingsDrawerProps {
   open?: boolean;
@@ -167,33 +163,6 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   }, [open, activeModal, onClose]);
 
   if (!open || !activeWorkspace) return null;
-
-  const handleTogglePermission = (
-    roleKey: string,
-    permKey: keyof SlicePermissionFlags
-  ) => {
-    if (roleKey === "owner") return;
-    setRolePermissions((prev) =>
-      prev.map((entry) => {
-        if (entry.role_key !== roleKey) return entry;
-        const nextVal = !entry.permissions[permKey];
-        const nextPerms = { ...entry.permissions, [permKey]: nextVal };
-        if (nextVal && permKey !== "view") {
-          nextPerms.view = true;
-        }
-        if (!nextVal && permKey === "view") {
-          nextPerms.create = false;
-          nextPerms.edit = false;
-          nextPerms.delete = false;
-          nextPerms.manage = false;
-        }
-        return {
-          ...entry,
-          permissions: nextPerms,
-        };
-      })
-    );
-  };
 
   const handleAddAuxItem = (paramKey: string, currentList: string[]) => {
     const raw = (auxInputs[paramKey] || "").trim();
@@ -324,12 +293,13 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     },
   ];
 
-  const activeRolesCount = rolePermissions.filter((r) => r.permissions.view).length;
   const hasAuxSection =
     resolvedSettings.auxiliaryRoutes.length > 0 ||
     resolvedSettings.auxCardRenderers.length > 0 ||
     resolvedSettings.auxiliaryLists.length > 0 ||
     Boolean(customSlot);
+  const hasUpperDrawerBlocks =
+    resolvedSettings.topBlockRenderers.length > 0 || hasAuxSection;
 
   return (
     <>
@@ -389,7 +359,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Acesse os cadastros auxiliares, permissões e atalhos operacionais deste módulo.
+              Acesse os cadastros auxiliares e atalhos operacionais deste módulo.
             </p>
           </div>
 
@@ -528,65 +498,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
             )}
 
-            <div className="space-y-2 pt-2 border-t border-border/70">
-              <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
-                <IconShieldCheck size={13} className="text-primary" />
-                <span>Governança & Permissões</span>
-              </div>
-
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveModal({ kind: "permissions" })}
-                  className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
-                      <IconUsers size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
-                        Permissões de Acesso (RBAC)
-                      </div>
-                      <p className="text-[11px] text-muted-foreground truncate">
-                        {activeRolesCount} de {rolePermissions.length} papéis com acesso ativo
-                      </p>
-                    </div>
-                  </div>
-                  <IconChevronRight
-                    size={15}
-                    className="text-muted-foreground group-hover:text-primary shrink-0"
-                  />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveModal({ kind: "parameters" })}
-                  className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
-                      <IconAdjustmentsHorizontal size={16} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
-                        Parâmetros & Visibilidade
-                      </div>
-                      <p className="text-[11px] text-muted-foreground truncate">
-                        {isEnabled ? "Visível na Sidebar" : "Oculto na Sidebar"} ·{" "}
-                        {auditMutations ? "Auditoria ativa" : "Sem auditoria"}
-                      </p>
-                    </div>
-                  </div>
-                  <IconChevronRight
-                    size={15}
-                    className="text-muted-foreground group-hover:text-primary shrink-0"
-                  />
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-2 border-t border-border/70">
+            <div className={hasUpperDrawerBlocks ? "space-y-2 pt-2 border-t border-border/70" : "space-y-2"}>
               <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
                 <IconExternalLink size={13} className="text-primary" />
                 <span>Links & Módulos Relacionados</span>
@@ -962,160 +874,6 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </Button>
             </div>
             <div className="p-5 max-h-[70vh] overflow-y-auto text-xs">{customSlot}</div>
-          </div>
-        </div>
-      )}
-
-      {activeModal?.kind === "permissions" && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Permissões RBAC do módulo ${sliceLabel}`}
-          className="fixed inset-0 m-0 z-[60] flex items-center justify-center p-4"
-        >
-          <div
-            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
-            onClick={() => setActiveModal(null)}
-          />
-
-          <div className="relative z-10 w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-primary font-bold">
-                  <IconUsers size={14} />
-                  <span>Matriz de Permissões do Módulo (RBAC)</span>
-                </div>
-                <h3 className="text-base font-bold text-foreground mt-0.5">
-                  {sliceLabel}{" "}
-                  <span className="font-mono text-xs font-normal text-muted-foreground">
-                    (/{sliceSlug})
-                  </span>
-                </h3>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveModal(null);
-                    onClose();
-                    navigate("/pes/usuarios/permissoes");
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                >
-                  <span>Abrir Matriz Global</span>
-                  <IconExternalLink size={13} />
-                </button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setActiveModal(null)}
-                  className="h-7 w-7 p-0"
-                >
-                  <IconX size={15} />
-                </Button>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
-              <p className="text-xs text-muted-foreground">
-                Defina quais cargos do Workspace{" "}
-                <strong className="text-foreground">{activeWorkspace.name}</strong> podem
-                visualizar, criar, editar, excluir ou administrar registros em{" "}
-                <strong className="text-foreground">{sliceLabel}</strong>.
-              </p>
-
-              <div className="rounded-lg border border-border bg-card overflow-hidden">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-border bg-muted/40 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                      <th className="py-2.5 px-3">Papel / Cargo</th>
-                      <th className="py-2.5 px-2 text-center">Ver</th>
-                      <th className="py-2.5 px-2 text-center">Criar</th>
-                      <th className="py-2.5 px-2 text-center">Editar</th>
-                      <th className="py-2.5 px-2 text-center">Excluir</th>
-                      <th className="py-2.5 px-2 text-center">Gerir</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border text-xs">
-                    {rolePermissions.map((entry) => {
-                      const isOwnerRole = entry.role_key === "owner";
-                      return (
-                        <tr
-                          key={entry.role_key}
-                          className="hover:bg-muted/25 transition-colors"
-                        >
-                          <td className="py-2.5 px-3">
-                            <div className="font-semibold text-foreground flex items-center gap-1.5">
-                              <span>{entry.role_name}</span>
-                              {isOwnerRole && (
-                                <IconLock
-                                  size={12}
-                                  className="text-muted-foreground"
-                                  title="O papel Owner possui acesso total imutável"
-                                />
-                              )}
-                            </div>
-                            <div className="font-mono text-[10px] text-muted-foreground">
-                              {entry.role_key} ·{" "}
-                              {entry.is_system ? "Nativo" : `Base: ${entry.base_role}`}
-                            </div>
-                          </td>
-                          {(
-                            ["view", "create", "edit", "delete", "manage"] as Array<
-                              keyof SlicePermissionFlags
-                            >
-                          ).map((permKey) => {
-                            const checked = entry.permissions[permKey];
-                            return (
-                              <td key={permKey} className="py-2.5 px-2 text-center">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={isOwnerRole}
-                                  onChange={() =>
-                                    handleTogglePermission(entry.role_key, permKey)
-                                  }
-                                  aria-label={`${entry.role_name} - ${permKey}`}
-                                  className="h-4 w-4 rounded border-border text-primary focus:ring-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed accent-primary"
-                                />
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setActiveModal(null)}
-                className="h-8 text-xs"
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving}
-                onClick={() =>
-                  persistSettingsAndCloseModal(
-                    "Permissões do módulo atualizadas com sucesso!"
-                  )
-                }
-                className="h-8 text-xs gap-1.5"
-              >
-                <IconCheck size={14} />
-                <span>{saving ? "Salvando..." : "Salvar"}</span>
-              </Button>
-            </div>
           </div>
         </div>
       )}
