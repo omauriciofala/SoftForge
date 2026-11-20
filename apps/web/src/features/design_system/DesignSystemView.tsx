@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
@@ -8,6 +8,7 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
@@ -17,7 +18,6 @@ import {
   getFeatureBasePath,
   getRegisteredFeatures,
 } from "@/features/registry";
-import { useAuth } from "@/features/auth/AuthContext";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
 import {
@@ -69,78 +69,57 @@ import {
   IconUserEdit,
   IconUsers,
   IconWebhook,
-  IconX,
 } from "@tabler/icons-react";
 
 export { FEATURE_META };
 
 const ICON_SHOWCASE = [
-  { name: "IconFolders", Component: IconFolders, usage: "Projetos / Diretórios" },
-  { name: "IconRobot", Component: IconRobot, usage: "Agentes & Tarefas de IA" },
-  { name: "IconBrain", Component: IconBrain, usage: "Knowledge & RAG" },
-  { name: "IconBrandWhatsapp", Component: IconBrandWhatsapp, usage: "WhatsApp Gateway" },
-  { name: "IconCreditCard", Component: IconCreditCard, usage: "Billing & Pix" },
-  { name: "IconShieldCheck", Component: IconShieldCheck, usage: "Auditoria & Segurança" },
-  { name: "IconWebhook", Component: IconWebhook, usage: "Webhooks & Eventos" },
-  { name: "IconKey", Component: IconKey, usage: "Chaves de API" },
-  { name: "IconUsers", Component: IconUsers, usage: "Equipe & RBAC" },
-  { name: "IconUserEdit", Component: IconUserEdit, usage: "Editar Perfil (/perfil)" },
-  { name: "IconDatabase", Component: IconDatabase, usage: "Storage & Banco" },
-  { name: "IconPalette", Component: IconPalette, usage: "Temas & Cores (/temas)" },
-  { name: "IconLayout", Component: IconLayout, usage: "Design System (/design-system)" },
-  { name: "IconGridDots", Component: IconGridDots, usage: "Menu de Apps (Ladrilho Topbar)" },
+  { name: "IconFolders", Component: IconFolders, usage: "Projetos" },
+  { name: "IconRobot", Component: IconRobot, usage: "Agentes IA" },
+  { name: "IconBrain", Component: IconBrain, usage: "Conhecimento" },
+  { name: "IconBrandWhatsapp", Component: IconBrandWhatsapp, usage: "WhatsApp" },
+  { name: "IconCreditCard", Component: IconCreditCard, usage: "Faturamento" },
+  { name: "IconShieldCheck", Component: IconShieldCheck, usage: "Auditoria" },
+  { name: "IconWebhook", Component: IconWebhook, usage: "Webhooks" },
+  { name: "IconKey", Component: IconKey, usage: "Chaves" },
+  { name: "IconUsers", Component: IconUsers, usage: "Equipe" },
+  { name: "IconUserEdit", Component: IconUserEdit, usage: "Perfil" },
+  { name: "IconDatabase", Component: IconDatabase, usage: "Arquivos" },
+  { name: "IconPalette", Component: IconPalette, usage: "Temas" },
+  { name: "IconLayout", Component: IconLayout, usage: "Design System" },
+  { name: "IconGridDots", Component: IconGridDots, usage: "Menu de Apps" },
   {
     name: "IconLayoutSidebarLeftCollapse",
     Component: IconLayoutSidebarLeftCollapse,
-    usage: "Recolher Sidebar / Sub-Sidebar",
+    usage: "Recolher",
   },
   {
     name: "IconLayoutSidebarLeftExpand",
     Component: IconLayoutSidebarLeftExpand,
-    usage: "Expandir Sidebar / Sub-Sidebar",
+    usage: "Expandir",
   },
-  { name: "IconChevronLeft", Component: IconChevronLeft, usage: "Seta Esquerda / Voltar" },
-  { name: "IconChevronRight", Component: IconChevronRight, usage: "Seta Direita / Breadcrumb" },
-  { name: "IconSearch", Component: IconSearch, usage: "Busca & Selects com Lupa" },
-  { name: "IconFilter", Component: IconFilter, usage: "Filtros de Listagem" },
-  { name: "IconPlus", Component: IconPlus, usage: "Ação Primária (+ Novo)" },
-  { name: "IconEdit", Component: IconEdit, usage: "Editar Registro (Kebab)" },
-  { name: "IconEye", Component: IconEye, usage: "Visualizar Detalhes (Kebab)" },
-  { name: "IconTrash", Component: IconTrash, usage: "Excluir Registro (Kebab)" },
-  { name: "IconUpload", Component: IconUpload, usage: "Upload de Arquivos" },
-  { name: "IconDownload", Component: IconDownload, usage: "Download / Exportação" },
-  { name: "IconPaperclip", Component: IconPaperclip, usage: "Anexos Polimórficos" },
-  { name: "IconCalendar", Component: IconCalendar, usage: "Datas DD/MM/AAAA" },
+  { name: "IconChevronLeft", Component: IconChevronLeft, usage: "Voltar" },
+  { name: "IconChevronRight", Component: IconChevronRight, usage: "Avançar" },
+  { name: "IconSearch", Component: IconSearch, usage: "Busca" },
+  { name: "IconFilter", Component: IconFilter, usage: "Filtros" },
+  { name: "IconPlus", Component: IconPlus, usage: "Novo" },
+  { name: "IconEdit", Component: IconEdit, usage: "Editar" },
+  { name: "IconEye", Component: IconEye, usage: "Visualizar" },
+  { name: "IconTrash", Component: IconTrash, usage: "Excluir" },
+  { name: "IconUpload", Component: IconUpload, usage: "Upload" },
+  { name: "IconDownload", Component: IconDownload, usage: "Download" },
+  { name: "IconPaperclip", Component: IconPaperclip, usage: "Anexos" },
+  { name: "IconCalendar", Component: IconCalendar, usage: "Datas" },
   { name: "IconBell", Component: IconBell, usage: "Notificações" },
   { name: "IconSettings", Component: IconSettings, usage: "Configurações" },
 ];
 
 const SAMPLE_CITIES: SearchableOption[] = [
-  {
-    value: "sp-capital",
-    label: "São Paulo — SP",
-    subtitle: "Regional Sudeste • Hub Principal",
-  },
-  {
-    value: "bh-mg",
-    label: "Belo Horizonte — MG",
-    subtitle: "Regional Sudeste • Base Operacional",
-  },
-  {
-    value: "curitiba-pr",
-    label: "Curitiba — PR",
-    subtitle: "Regional Sul • Fibra & Backbone",
-  },
-  {
-    value: "recife-pe",
-    label: "Recife — PE",
-    subtitle: "Regional Nordeste • POP Atlântico",
-  },
-  {
-    value: "goiania-go",
-    label: "Goiânia — GO",
-    subtitle: "Regional Centro-Oeste • Frotas & Campo",
-  },
+  { value: "sp-capital", label: "São Paulo", subtitle: "Sudeste" },
+  { value: "bh-mg", label: "Belo Horizonte", subtitle: "Minas Gerais" },
+  { value: "curitiba-pr", label: "Curitiba", subtitle: "Sul" },
+  { value: "recife-pe", label: "Recife", subtitle: "Nordeste" },
+  { value: "goiania-go", label: "Goiânia", subtitle: "Centro-Oeste" },
 ];
 
 interface SampleRow {
@@ -160,7 +139,7 @@ const SAMPLE_ROWS: SampleRow[] = [
     protocol: "SF-2026-0104",
     lpu: "3.13",
     title: "Implantação de Enlace Óptico Subterrâneo",
-    city: "Belo Horizonte — MG",
+    city: "Belo Horizonte",
     date: "24/10/2026",
     amount: "R$ 18.450,00",
     status: "active",
@@ -170,7 +149,7 @@ const SAMPLE_ROWS: SampleRow[] = [
     protocol: "SF-2026-0105",
     lpu: "2.55",
     title: "Vistoria Técnica e Certificação de POP",
-    city: "São Paulo — SP",
+    city: "São Paulo",
     date: "23/10/2026",
     amount: "R$ 4.920,00",
     status: "pending",
@@ -180,7 +159,7 @@ const SAMPLE_ROWS: SampleRow[] = [
     protocol: "SF-2026-0106",
     lpu: "1.08",
     title: "Substituição de Retificadora de Energia -48V",
-    city: "Curitiba — PR",
+    city: "Curitiba",
     date: "22/10/2026",
     amount: "R$ 32.100,00",
     status: "critical",
@@ -254,7 +233,7 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            Formatado (&lt;MarkdownRenderer /&gt;)
+            Formatado
           </button>
           <button
             type="button"
@@ -265,7 +244,7 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
                 : "text-muted-foreground hover:text-foreground"
             }`}
           >
-            Fonte Markdown (Raw)
+            Markdown
           </button>
         </div>
       </div>
@@ -285,44 +264,9 @@ const DesignMdDocumentBox: React.FC<{ title: string; markdown: string }> = ({
   );
 };
 
-const DoDontGrid: React.FC<{ dos: string[]; donts: string[] }> = ({ dos, donts }) => (
-  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-    <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-2">
-      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-        <IconCheck size={15} stroke={2.5} />
-        <span>Padrão Canônico Obrigatório (DO)</span>
-      </div>
-      <ul className="space-y-1.5 text-xs text-muted-foreground">
-        {dos.map((item, i) => (
-          <li key={i} className="flex items-start gap-2">
-            <span className="text-emerald-600 font-bold">•</span>
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-
-    <div className="rounded-lg border border-red-500/25 bg-red-500/5 p-3.5 space-y-2">
-      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
-        <IconX size={15} stroke={2.5} />
-        <span>Proibições Estritas (DON'T)</span>
-      </div>
-      <ul className="space-y-1.5 text-xs text-muted-foreground">
-        {donts.map((item, i) => (
-          <li key={i} className="flex items-start gap-2">
-            <span className="text-red-600 font-bold">•</span>
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  </div>
-);
-
 export const DesignSystemView: React.FC = () => {
   const { segments, navigate } = useRouter();
   const { activeTheme } = useTheme();
-  const { user } = useAuth();
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
 
   // Sub-rota ativa (/design-system/<secao>)
@@ -401,35 +345,15 @@ export const DesignSystemView: React.FC = () => {
     activeTheme?.tokens?.geometry?.border_radius ||
     activeTheme?.css_variables?.["--sf-radius"] ||
     "8px";
-  const currentFontScale =
-    (user?.preferred_font_scale && user.preferred_font_scale.trim() !== ""
-      ? user.preferred_font_scale.trim()
-      : null) ||
-    activeTheme?.tokens_override?.typography?.font_scale ||
-    activeTheme?.tokens?.typography?.font_scale ||
-    (activeTheme?.css_variables?.["--sf-font-scale"]
-      ? `${Math.round(parseFloat(activeTheme.css_variables["--sf-font-scale"]) * 100)}%`
-      : "100%");
-  const isUserFontOverride = Boolean(
-    user?.preferred_font_scale && user.preferred_font_scale.trim() !== ""
-  );
-  const currentFontFactor = useMemo(() => {
-    const raw = String(currentFontScale).trim();
-    if (raw.endsWith("%")) {
-      const v = parseFloat(raw.slice(0, -1));
-      return isNaN(v) ? 1 : v / 100;
-    }
-    const v = parseFloat(raw);
-    return isNaN(v) ? 1 : v > 10 ? v / 100 : v;
-  }, [currentFontScale]);
 
   return (
     <div className="space-y-5">
-      {/* Topo Canônico Tabler da Seção Ativa (somente título sr-only informativo, sem botões de ação/engrenagem) */}
+      {/* Topo Canônico Tabler da Seção Ativa (título sr-only + Menu Kebab de Página com modo Tela Cheia no canto superior direito) */}
       <PageHeader
         title={activeSection.title}
         subtitle={activeSection.summary}
         hideSliceSettings
+        enableFullscreen
       />
 
       {/* Área Principal da Seção Selecionada (A Sub-Sidebar fica fora do conteúdo, entre a Sidebar e o Main) */}
@@ -438,94 +362,7 @@ export const DesignSystemView: React.FC = () => {
           {/* 1. SEÇÃO: DESIGN.MD & REGRAS IA */}
           {activeSection.id === "design-md" && (
             <div className="space-y-5">
-              {/* Comparativo /temas vs /design-system */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Card className="border-border">
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
-                        <IconPalette size={14} />
-                        <span>/temas (Operador)</span>
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => navigate("/temas")}
-                        className="h-7 text-xs gap-1 text-primary"
-                      >
-                        <span>Abrir /temas</span>
-                        <IconExternalLink size={12} />
-                      </Button>
-                    </div>
-                    <CardTitle className="text-sm font-bold mt-1">
-                      Opções do Tema & White-Labeling por Tenant
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="text-xs text-muted-foreground space-y-1.5">
-                    <p>
-                      Manipulado pelo <strong>operador/administrador do workspace</strong> para personalizar a identidade da empresa:
-                    </p>
-                    <ul className="list-disc ml-4 space-y-1">
-                      <li>Cor primária do tenant (ex.: <code>{currentPrimaryColor}</code>)</li>
-                      <li>Intensidade de arredondamento (<code>border-radius: {currentRadius}</code>, de <code>0px</code> reto a <code>24px</code>)</li>
-                      <li>Escala global de tipografia (<code>--sf-font-scale: {currentFontScale}</code>, de <code>85%</code> a <code>125%</code>)</li>
-                      <li>Logotipo customizado e CSS de override por workspace</li>
-                    </ul>
-                  </CardContent>
-                </Card>
-
-                <Card className="border-primary/40 bg-primary/5">
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
-                        <IconLayout size={14} />
-                        <span>/design-system (Devs & IA)</span>
-                      </span>
-                      <span className="font-mono text-[10px] text-primary font-semibold">
-                        Você está aqui
-                      </span>
-                    </div>
-                    <CardTitle className="text-sm font-bold mt-1">
-                      Catálogo de Componentes, Templates & Regras UX/UI
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="text-xs text-muted-foreground space-y-1.5">
-                    <p>
-                      Consultado por <strong>desenvolvedores e agentes de IA</strong> ao construir ou refatorar telas:
-                    </p>
-                    <ul className="list-disc ml-4 space-y-1">
-                      <li>Componentes reais importáveis de <code>@/components/ui/*</code></li>
-                      <li>Contratos de Formulários & Inputs (máscara <code>DD/MM/AAAA</code>, lupa, botão <code>×</code>)</li>
-                      <li>Templates canônicos de Topos (<code>60px</code>), Filtros e Tabelas com Kebab à esquerda</li>
-                    </ul>
-                  </CardContent>
-                </Card>
-              </div>
-
-              <DoDontGrid
-                dos={[
-                  "Importe sempre os componentes oficiais de @/components/ui/ (ClearableInput, MaskedInput, SearchableSelect, Switch, ActionMenu, ListingHeader, ListingFilters, DataTableCard).",
-                  "Use apenas tokens semânticos (bg-primary, bg-card, text-muted-foreground, border-border) para que as escolhas feitas pelo operador em /temas funcionem em 100% das telas.",
-                  "Garanta que caixas de texto, especificações Markdown (DESIGN.md) e blocos <pre> quebrem a linha normalmente (whitespace-pre-wrap break-words) e fluam em altura natural, sem scroll interno.",
-                  "Mantenha o arquivo /DESIGN.md na raiz e esta vitrine /design-system sincronizados sempre que criar um novo componente universal.",
-                ]}
-                donts={[
-                  "NUNCA use cores hexadecimais ou classes Tailwind fixas (como bg-blue-600) em botões primários ou cabeçalhos estruturais.",
-                  "NUNCA use <input type='date'> nativo do HTML5 (use <MaskedInput mask='date' /> no formato brasileiro DD/MM/AAAA).",
-                  "NUNCA crie itens em menus Kebab (<ActionMenu />) contendo apenas ícone sem rótulo textual descritivo.",
-                  "NUNCA use barras de rolagem internas (max-h-* overflow-y-auto ou white-space: pre sem quebra de linha) dentro de caixas de texto, blocos de código ou colunas do shell.",
-                ]}
-              />
-
-              <WireframeBlueprintSection
-                showOpenDedicatedButton={true}
-                onOpenDedicated={() => navigate("/design/wireframe")}
-              />
-
-              <DesignMdDocumentBox
-                title="DESIGN.md (Especificação Oficial na Raiz do Repositório)"
-                markdown={DESIGN_MD_RAW}
-              />
+              <DesignMdDocumentBox title="DESIGN.md" markdown={DESIGN_MD_RAW} />
             </div>
           )}
 
@@ -533,54 +370,44 @@ export const DesignSystemView: React.FC = () => {
           {activeSection.id === "wireframe" && <WireframeBlueprintSection />}
 
           {/* 2. SEÇÃO: CORES, TOKENS & STATUS */}
+          {/* Regra Pétrea (DESIGN.md §2): Proibido usar Badges em Sidebars, Sub-Sidebars, Menus, Selects, PageHeaders ou CardHeaders. Utilize StatusBadge apenas sob pedido explícito. */}
           {activeSection.id === "cores-tokens" && (
             <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
-                  <CardTitle className="text-sm font-bold">
-                    Tokens Semânticos Universais (Conectados ao /temas)
-                  </CardTitle>
-                  <CardDescription className="text-xs">
-                    Estes tokens refletem instantaneamente a cor primária (<code>{currentPrimaryColor}</code>) e o raio de borda (<code>{currentRadius}</code>) ativos no workspace.
-                  </CardDescription>
+                  <CardTitle className="text-sm font-bold">Tokens Semânticos</CardTitle>
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {[
                     {
-                      name: "Primary (Ação Principal)",
+                      name: "Primária",
                       previewClass: "bg-primary text-primary-foreground",
                       token: "bg-primary / --sf-color-primary",
-                      desc: "Botões primários, abas ativas, links de destaque e indicadores.",
                     },
                     {
-                      name: "Background & Foreground",
+                      name: "Fundo",
                       previewClass: "bg-background text-foreground border border-border",
                       token: "bg-background text-foreground",
-                      desc: "Plano de fundo geral da aplicação e texto principal.",
                     },
                     {
-                      name: "Card & Superfície",
+                      name: "Superfície",
                       previewClass: "bg-card text-card-foreground border border-border",
                       token: "bg-card border-border",
-                      desc: "Containers de tabelas, painéis, modais e barra lateral.",
                     },
                     {
-                      name: "Muted / Secundário",
+                      name: "Secundário",
                       previewClass: "bg-muted text-muted-foreground border border-border",
                       token: "bg-muted text-muted-foreground",
-                      desc: "Fundos suaves de filtros, zebra striping e subtítulos.",
                     },
                     {
-                      name: "Destructive / Perigo",
+                      name: "Perigo",
                       previewClass: "bg-destructive text-destructive-foreground",
                       token: "bg-destructive",
-                      desc: "Exclusões críticas, erros de validação e alertas severos.",
                     },
                     {
-                      name: "Geometria (Border Radius)",
+                      name: "Arredondamento",
                       previewClass: "bg-primary/15 text-primary border-2 border-primary",
                       token: `--sf-radius (${currentRadius})`,
-                      desc: "Controla cantos retos (0px) a arredondados (24px) globalmente.",
                     },
                   ].map((item) => (
                     <div
@@ -593,11 +420,10 @@ export const DesignSystemView: React.FC = () => {
                         <span>{item.name}</span>
                         <span className="font-mono text-[10px] opacity-85">Aa 123</span>
                       </div>
-                      <div className="p-3 space-y-1">
+                      <div className="p-3">
                         <code className="text-[11px] font-mono text-primary block">
                           {item.token}
                         </code>
-                        <p className="text-[11px] text-muted-foreground">{item.desc}</p>
                       </div>
                     </div>
                   ))}
@@ -607,39 +433,36 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Badges Semânticos Suaves (&lt;StatusBadge /&gt;) — Uso Exclusivo sob Pedido Explícito
+                    StatusBadge (&lt;StatusBadge /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    <strong>Regra Pétrea:</strong> É estritamente proibido usar Badges em Sidebars, Sub-Sidebars, Menus, Selects, PageHeaders ou CardHeaders. Utilize apenas quando explicitamente solicitado pelo usuário (ex.: coluna de status de tabela).
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <StatusBadge variant="primary" dot>
-                      Primary / Em Andamento
+                      Andamento
                     </StatusBadge>
                     <StatusBadge variant="success" dot>
-                      Success / Conectado
+                      Conectado
                     </StatusBadge>
                     <StatusBadge variant="warning" dot>
-                      Warning / Homologação
+                      Pendente
                     </StatusBadge>
                     <StatusBadge variant="danger" dot>
-                      Danger / Falha Crítica
+                      Crítico
                     </StatusBadge>
                     <StatusBadge variant="info" dot>
-                      Info / Sincronizando
+                      Sincronizando
                     </StatusBadge>
                     <StatusBadge variant="purple" dot>
-                      Purple / Agente IA
+                      Agente
                     </StatusBadge>
                     <StatusBadge variant="neutral" dot>
-                      Neutral / Arquivado
+                      Arquivado
                     </StatusBadge>
                   </div>
 
                   <CodeSnippetBlock
-                    title="Importação e Uso do <StatusBadge />"
+                    title="<StatusBadge />"
                     code={`import { StatusBadge } from "@/components/ui/status-badge";
 
 <StatusBadge variant="success" dot>Conectado</StatusBadge>
@@ -657,14 +480,9 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <CardTitle className="text-sm font-bold">
-                          Matriz Oficial de Tamanhos de Fonte e Ícones por Componente (Padrão Tabler)
-                        </CardTitle>
-                        <CardDescription className="text-xs mt-0.5">
-                          Família principal sem serifa (<code>Inter</code> / <code>system-ui</code>) combinada com fonte monoespaçada para códigos, protocolos, datas, valores e LPU. Escala ativa em <code>/temas</code>: <strong>{currentFontScale}</strong> (<code>--sf-font-scale: {Number(currentFontFactor.toFixed(2))}</code> • base <code>{Number((16 * currentFontFactor).toFixed(1))}px</code>).
-                        </CardDescription>
-                      </div>
+                      <CardTitle className="text-sm font-bold">
+                        Escala Tipográfica & Ícones
+                      </CardTitle>
                       <div className="flex items-center gap-2 flex-wrap">
                         <Button
                           size="sm"
@@ -673,9 +491,7 @@ export const DesignSystemView: React.FC = () => {
                           className="h-8 text-xs gap-1.5 shrink-0"
                         >
                           <IconUserEdit size={14} className="text-primary" />
-                          <span>
-                            Minha Sessão (/perfil{isUserFontOverride ? `: ${currentFontScale}` : ""})
-                          </span>
+                          <span>Perfil</span>
                         </Button>
                         <Button
                           size="sm"
@@ -684,7 +500,7 @@ export const DesignSystemView: React.FC = () => {
                           className="h-8 text-xs gap-1.5 shrink-0"
                         >
                           <IconTypography size={14} className="text-primary" />
-                          <span>Escala Global (/temas)</span>
+                          <span>Temas</span>
                         </Button>
                       </div>
                     </div>
@@ -698,7 +514,7 @@ export const DesignSystemView: React.FC = () => {
                           <th className="py-2.5 px-3">Fonte (px / rem)</th>
                           <th className="py-2.5 px-3">Ícone Tabler</th>
                           <th className="py-2.5 px-4">Preview Visual ao Vivo</th>
-                          <th className="py-2.5 px-4 text-right">Classe Tailwind (Clique p/ Copiar)</th>
+                          <th className="py-2.5 px-4 text-right">Classe Tailwind</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/70">
@@ -707,7 +523,7 @@ export const DesignSystemView: React.FC = () => {
                             region: "PageHeader — Título Principal (<h1>)",
                             fileRef: "page-header.tsx",
                             sizeSpec: "20px–24px (1.25rem–1.5rem) • Bold",
-                            iconSpec: "— (Sem ícone duplicado)",
+                            iconSpec: "—",
                             tailwindClass: "text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate",
                             preview: (
                               <span className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
@@ -798,7 +614,7 @@ export const DesignSystemView: React.FC = () => {
                             tailwindClass: "text-xs font-normal text-muted-foreground",
                             preview: (
                               <span className="text-xs font-normal text-muted-foreground">
-                                Nome do Cliente / Razão Social *
+                                Razão Social *
                               </span>
                             ),
                           },
@@ -811,7 +627,7 @@ export const DesignSystemView: React.FC = () => {
                             preview: (
                               <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-xs sm:text-sm font-medium">
                                 <IconPlus size={15} className="text-primary" />
-                                Novo Registro
+                                Novo
                               </span>
                             ),
                           },
@@ -835,7 +651,7 @@ export const DesignSystemView: React.FC = () => {
                             tailwindClass: "text-xs text-foreground",
                             preview: (
                               <span className="text-xs text-foreground">
-                                Corpo de texto operacional denso para tabelas e listagens técnicas (12px).
+                                Texto operacional em 12px.
                               </span>
                             ),
                           },
@@ -872,7 +688,7 @@ export const DesignSystemView: React.FC = () => {
                                   setCopiedIcon(row.tailwindClass);
                                   setTimeout(() => setCopiedIcon(null), 1800);
                                 }}
-                                title="Clique para copiar a classe Tailwind"
+                                title="Copiar classe"
                                 className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/40 hover:border-primary hover:bg-primary/5 px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-primary transition-colors"
                               >
                                 <span>
@@ -891,19 +707,14 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <CardTitle className="text-sm font-bold">
-                        Catálogo Interativo de Ícones (@tabler/icons-react)
-                      </CardTitle>
-                      <CardDescription className="text-xs">
-                        Clique em qualquer ícone abaixo para copiar a tag JSX pronta para uso.
-                      </CardDescription>
-                    </div>
+                    <CardTitle className="text-sm font-bold">
+                      Ícones (@tabler/icons-react)
+                    </CardTitle>
                     <ClearableInput
                       value={iconQuery}
                       onChange={(e) => setIconQuery(e.target.value)}
                       onClear={() => setIconQuery("")}
-                      placeholder="Buscar ícone (ex: folder, trash)..."
+                      placeholder="Buscar ícone..."
                       leftIcon={<IconSearch size={13} />}
                       containerClassName="w-full sm:w-64"
                       className="h-8 text-xs"
@@ -947,48 +758,41 @@ export const DesignSystemView: React.FC = () => {
           )}
 
           {/* 4. SEÇÃO: FORMULÁRIOS & INPUTS */}
+          {/* Regra Pétrea (DESIGN.md §3): Proibido <input type="date"> nativo; usar sempre <MaskedInput mask="date" /> (DD/MM/AAAA) e <ClearableInput />. */}
           {activeSection.id === "formularios-inputs" && (
             <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Playground Interativo — Tipos de Campos de Formulários & Inputs
+                    Campos & Máscaras (&lt;ClearableInput /&gt; • &lt;MaskedInput /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    Teste em tempo real os componentes reais importados de <code>@/components/ui/</code>. Todos obedecem ao arredondamento configurado em <code>/temas</code>.
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
                   {/* Bloco 1: ClearableInput e Estados de Input */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label className="text-xs font-normal text-muted-foreground flex items-center justify-between">
-                        <span>1. Input Limpável Canônico (&lt;ClearableInput /&gt;)</span>
-                        <span className="font-mono text-[10px] text-primary">Botão (×) automático</span>
+                      <label className="text-xs font-normal text-muted-foreground block">
+                        Busca (&lt;ClearableInput /&gt;)
                       </label>
                       <ClearableInput
                         value={clearableDemo}
                         onChange={(e) => setClearableDemo(e.target.value)}
                         onClear={() => setClearableDemo("")}
                         leftIcon={<IconSearch size={14} />}
-                        placeholder="Digite algo para ver o botão (×)..."
+                        placeholder="Digite para buscar..."
                       />
-                      <p className="text-[11px] text-muted-foreground">
-                        O botão <code>×</code> só aparece quando há texto preenchido e devolve o foco ao campo ao limpar.
-                      </p>
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="text-xs font-normal text-muted-foreground flex items-center justify-between">
-                        <span>2. Input com Estado de Erro / Validação</span>
-                        <span className="font-mono text-[10px] text-destructive">border-destructive</span>
+                      <label className="text-xs font-normal text-muted-foreground block">
+                        Erro
                       </label>
                       <Input
                         defaultValue="email-invalido@"
                         className="h-9 text-xs border-destructive focus-visible:ring-destructive"
                       />
                       <p className="text-[11px] text-destructive font-medium">
-                        Informe um endereço de e-mail corporativo válido.
+                        E-mail inválido.
                       </p>
                     </div>
                   </div>
@@ -997,132 +801,94 @@ export const DesignSystemView: React.FC = () => {
 
                   {/* Bloco 2: MaskedInputs (Datas DD/MM/AAAA, Documentos, Moeda, LPU) */}
                   <div>
-                    <div className="mb-3 flex items-center justify-between flex-wrap gap-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                        Máscaras Brasileiras e Técnicas (&lt;MaskedInput /&gt;)
-                      </h4>
-                      <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400">
-                        Proibido &lt;input type=&quot;date&quot;&gt; nativo
-                      </span>
-                    </div>
+                    <h4 className="mb-3 text-xs font-bold uppercase tracking-wider text-foreground">
+                      Máscaras (&lt;MaskedInput /&gt;)
+                    </h4>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          Data Canônica (<code>mask=&quot;date&quot;</code>) *
+                          Data *
                         </label>
                         <MaskedInput
                           mask="date"
                           value={dateDemo}
                           onValueChange={(val) => setDateDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Sempre <code>DD/MM/AAAA</code> (10 caracteres)
-                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          Data e Hora (<code>mask=&quot;datetime&quot;</code>)
+                          Data e Hora
                         </label>
                         <MaskedInput
                           mask="datetime"
                           value={dateTimeDemo}
                           onValueChange={(val) => setDateTimeDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Padrão <code>DD/MM/AAAA HH:mm</code>
-                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          CPF / CNPJ Dinâmico (<code>mask=&quot;cpf_cnpj&quot;</code>)
+                          Documento
                         </label>
                         <MaskedInput
                           mask="cpf_cnpj"
                           value={cpfCnpjDemo}
                           onValueChange={(val) => setCpfCnpjDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Alterna automaticamente entre 11 e 14 dígitos
-                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          Telefone / WhatsApp (<code>mask=&quot;phone&quot;</code>)
+                          WhatsApp
                         </label>
                         <MaskedInput
                           mask="phone"
                           value={phoneDemo}
                           onValueChange={(val) => setPhoneDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Formato <code>(00) 00000-0000</code>
-                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          CEP (<code>mask=&quot;cep&quot;</code>)
+                          CEP
                         </label>
                         <MaskedInput
                           mask="cep"
                           value={cepDemo}
                           onValueChange={(val) => setCepDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Formato <code>00000-000</code>
-                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          Moeda BRL (<code>mask=&quot;currency&quot;</code>)
+                          Moeda
                         </label>
                         <MaskedInput
                           mask="currency"
                           value={currencyDemo}
                           onValueChange={(val) => setCurrencyDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Alinhado à direita (<code>text-right font-mono</code>)
-                        </span>
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
-                          LPU * (<code>mask=&quot;lpu&quot;</code>)
+                          LPU *
                         </label>
                         <MaskedInput
                           mask="lpu"
                           value={lpuDemo}
                           onValueChange={(val) => setLpuDemo(val)}
                         />
-                        <span className="text-[10px] text-muted-foreground block">
-                          Rótulo estrito <code>LPU *</code>, <code>font-mono text-right</code>
-                        </span>
                       </div>
                     </div>
                   </div>
                 </CardContent>
               </Card>
 
-              <DoDontGrid
-                dos={[
-                  "Use <ClearableInput /> em todas as barras de busca e filtros textuais.",
-                  "Use <MaskedInput mask='date' /> com placeholder 'DD/MM/AAAA' para datas.",
-                  "Alinhe campos monetários e códigos LPU à direita com tipografia monoespaçada (font-mono).",
-                ]}
-                donts={[
-                  "NUNCA utilize <input type='date'> nativo do HTML5 (ele depende do locale do sistema operacional e quebra o padrão DD/MM/AAAA).",
-                  "NUNCA crie campos de filtro sem botão rápido para limpar o valor digitado.",
-                ]}
-              />
-
               <CodeSnippetBlock
-                title="Exemplos de Formulários & Inputs Canônicos"
+                title="<ClearableInput /> e <MaskedInput />"
                 code={CODE_SNIPPETS.clearableAndMasked}
               />
             </div>
@@ -1134,53 +900,42 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Select Padronizado com Lupa (&lt;SearchableSelect /&gt;) & Switches Modernos
+                    Seletores & Alternadores (&lt;SearchableSelect /&gt; • &lt;Switch /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    Substitui o <code>&lt;select&gt;</code> nativo em listas relacionais (cidades, usuários, projetos, categorias) adicionando busca instantânea e botão <code>×</code>.
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-xs font-normal text-muted-foreground block">
-                      Seleção de Cidade / Unidade Operacional (&lt;SearchableSelect /&gt;)
+                      Cidade (&lt;SearchableSelect /&gt;)
                     </label>
                     <SearchableSelect
                       options={SAMPLE_CITIES}
                       value={selectedCity}
                       onChange={setSelectedCity}
-                      placeholder="Pesquisar cidade ou regional..."
+                      placeholder="Pesquisar cidade..."
                     />
-                    <p className="text-[11px] text-muted-foreground">
-                      Valor selecionado:{" "}
-                      <code className="font-mono text-primary">
-                        {selectedCity || "(nenhum)"}
-                      </code>
-                    </p>
                   </div>
 
                   <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3.5">
                     <div className="text-xs font-semibold text-foreground">
-                      Alternadores Modernos (&lt;Switch /&gt;)
+                      Alternadores (&lt;Switch /&gt;)
                     </div>
                     <div className="space-y-3">
                       <Switch
                         checked={switchRealtime}
                         onCheckedChange={setSwitchRealtime}
-                        label="Sincronização em Tempo Real (WebSockets)"
-                        description="Atualiza contadores e eventos sem recarregar a página."
+                        label="Sincronização automática"
                       />
                       <Switch
                         checked={switchStrictRbac}
                         onCheckedChange={setSwitchStrictRbac}
-                        label="Isolamento Estrito Multi-Tenant (RBAC)"
-                        description="Exige verificação de papel (owner/admin/member) em todas as mutações."
+                        label="Isolamento multi-tenant"
                       />
                       <Switch
                         size="sm"
                         checked={switchCompactGrid}
                         onCheckedChange={setSwitchCompactGrid}
-                        label="Modo de Densidade Compacta (Tamanho sm)"
+                        label="Modo compacto"
                       />
                     </div>
                   </div>
@@ -1188,7 +943,7 @@ export const DesignSystemView: React.FC = () => {
               </Card>
 
               <CodeSnippetBlock
-                title="Uso de <SearchableSelect /> e <Switch />"
+                title="<SearchableSelect /> e <Switch />"
                 code={CODE_SNIPPETS.searchableSelectAndSwitch}
               />
             </div>
@@ -1200,68 +955,63 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Widget Plugável de Anexos & Imagens (&lt;EntityAttachments /&gt;)
+                    Anexos (&lt;EntityAttachments /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    Qualquer entidade do sistema (Projeto, RDO, Tarefa, Chamado) pode plugar este componente em 1 linha para ganhar upload com <code>Ctrl+V</code>, Drag & Drop, Lightbox e Recorte (Crop).
-                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <EntityAttachments
                     entityType="design_system"
                     entityId="showcase-demo"
-                    title="Anexos de Demonstração do Design System"
+                    title="Anexos"
                   />
                 </CardContent>
               </Card>
 
               <CodeSnippetBlock
-                title="Plugando o Hub de Anexos em Qualquer Tela"
-                code={`import { EntityAttachments } from "@/features/storage/components/EntityAttachments";
+                title="<EntityAttachments />"
+                code={`import { EntityAttachments } from "@/features/storage/EntityAttachments";
 
 <EntityAttachments
   entityType="project"
   entityId={project.id}
   defaultCategory="evidencia"
-  title="Evidências e Documentos do Projeto"
+  title="Anexos"
 />`}
               />
             </div>
           )}
 
           {/* 7. SEÇÃO: BOTÕES & MENU KEBAB */}
+          {/* Regra Pétrea (DESIGN.md §4): Todo <ActionMenuItem /> exige ícone à esquerda + rótulo à direita; dropdown em Portal fixed com auto-flip. */}
           {activeSection.id === "botoes-acoes" && (
             <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Hierarquia de Botões Canônicos (&lt;Button /&gt;)
+                    Botões (&lt;Button /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    Estilizados via Class Variance Authority (CVA) e variáveis semânticas <code>--sf-*</code>.
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="flex flex-wrap items-center gap-3">
                     <Button size="sm" className="gap-1.5">
                       <IconPlus size={15} stroke={2} />
-                      <span>Ação Primária (Default)</span>
+                      <span>Primária</span>
                     </Button>
                     <Button size="sm" variant="outline" className="gap-1.5">
                       <IconDownload size={15} />
-                      <span>Secundária (Outline)</span>
+                      <span>Secundária</span>
                     </Button>
                     <Button size="sm" variant="secondary" className="gap-1.5">
                       <IconRefresh size={15} />
-                      <span>Auxiliar (Secondary)</span>
+                      <span>Auxiliar</span>
                     </Button>
                     <Button size="sm" variant="ghost" className="gap-1.5">
                       <IconEye size={15} />
-                      <span>Discreta (Ghost)</span>
+                      <span>Discreta</span>
                     </Button>
                     <Button size="sm" variant="destructive" className="gap-1.5">
                       <IconTrash size={15} />
-                      <span>Destrutiva (Danger)</span>
+                      <span>Excluir</span>
                     </Button>
                   </div>
                 </CardContent>
@@ -1269,65 +1019,46 @@ export const DesignSystemView: React.FC = () => {
 
               <Card className="border-border">
                 <CardHeader>
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div>
-                      <CardTitle className="text-sm font-bold">
-                        Menu Kebab Canônico 32x32px (&lt;ActionMenu /&gt;)
-                      </CardTitle>
-                      <CardDescription className="text-xs">
-                        Gatilho quadrado <code>h-8 w-8</code> sem caret. Obrigatório na 1ª coluna de tabelas e no canto direito da barra de filtros.
-                      </CardDescription>
-                    </div>
-                    <span className="font-mono text-[10px] font-semibold text-destructive">
-                      Regra Pétrea: Ícone + Rótulo Obrigatórios
-                    </span>
-                  </div>
+                  <CardTitle className="text-sm font-bold">
+                    Menu Kebab (&lt;ActionMenu /&gt;)
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="flex items-center gap-4 rounded-lg border border-border bg-muted/20 p-4">
-                    <ActionMenu title="Exemplo de Menu Kebab">
+                    <ActionMenu title="Ações">
                       <ActionMenuItem
                         icon={<IconEye size={14} />}
-                        label="Visualizar Detalhes"
-                        onClick={() => setLastActionFeedback("Visualizar Detalhes acionado")}
+                        label="Visualizar"
+                        onClick={() => setLastActionFeedback("Visualizar")}
                       />
                       <ActionMenuItem
                         icon={<IconEdit size={14} />}
-                        label="Editar Registro"
-                        onClick={() => setLastActionFeedback("Editar Registro acionado")}
+                        label="Editar"
+                        onClick={() => setLastActionFeedback("Editar")}
                       />
                       <ActionMenuItem
                         icon={<IconPaperclip size={14} />}
-                        label="Gerenciar Anexos"
-                        onClick={() => setLastActionFeedback("Gerenciar Anexos acionado")}
+                        label="Anexos"
+                        onClick={() => setLastActionFeedback("Anexos")}
                       />
                       <ActionMenuSeparator />
                       <ActionMenuItem
                         icon={<IconTrash size={14} />}
-                        label="Excluir Registro"
+                        label="Excluir"
                         variant="danger"
-                        onClick={() => setLastActionFeedback("Excluir Registro acionado")}
+                        onClick={() => setLastActionFeedback("Excluir")}
                       />
                     </ActionMenu>
 
-                    <div className="text-xs">
-                      <div className="font-semibold text-foreground">
-                        Clique no botão Kebab (⋮) ao lado para inspecionar os itens
-                      </div>
-                      <div className="text-muted-foreground">
-                        {lastActionFeedback ? (
-                          <span className="text-primary font-medium">
-                            Última ação clicada: {lastActionFeedback}
-                          </span>
-                        ) : (
-                          "Observe que cada item possui ícone à esquerda + rótulo descritivo à direita."
-                        )}
-                      </div>
-                    </div>
+                    {lastActionFeedback && (
+                      <span className="text-xs text-primary font-medium">
+                        {lastActionFeedback}
+                      </span>
+                    )}
                   </div>
 
                   <CodeSnippetBlock
-                    title="Uso de <Button /> e <ActionMenu />"
+                    title="<Button /> e <ActionMenu />"
                     code={CODE_SNIPPETS.buttonsAndKebab}
                   />
                 </CardContent>
@@ -1336,25 +1067,18 @@ export const DesignSystemView: React.FC = () => {
           )}
 
           {/* 8. SEÇÃO: TOPOS DE PÁGINA & BARRA DE FILTROS */}
+          {/* Regra Pétrea (DESIGN.md §5): SecondarySidebar posicionada entre a Sidebar Principal e <main>, sem Badges. */}
           {activeSection.id === "topos-filtros" && (
             <div className="space-y-5">
               <Card className="border-primary/30 bg-primary/5">
                 <CardHeader>
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <CardTitle className="text-sm font-bold">
-                      Sub-Sidebar Contextual do Shell (&lt;SecondarySidebar /&gt; / FEATURE_META.subNav)
-                    </CardTitle>
-                    <span className="font-mono text-[10px] font-semibold text-primary">
-                      Entre a Sidebar e o Conteúdo • Sem Badges
-                    </span>
-                  </div>
-                  <CardDescription className="text-xs">
-                    A barra lateral secundária que você está usando à esquerda fica <strong>fora da área de conteúdo (<code>&lt;main&gt;</code>)</strong>, posicionada abaixo da Topbar existente, entre a Sidebar Principal (<code>w-60</code>) e o Conteúdo, sem nenhum Badge nos itens de menu.
-                  </CardDescription>
+                  <CardTitle className="text-sm font-bold">
+                    Sub-Sidebar (&lt;SecondarySidebar /&gt;)
+                  </CardTitle>
                 </CardHeader>
                 <CardContent>
                   <CodeSnippetBlock
-                    title="Ativando a Sub-Sidebar Contextual em Qualquer Slice (FEATURE_META.subNav)"
+                    title="FEATURE_META.subNav"
                     code={CODE_SNIPPETS.secondarySidebarSpec}
                   />
                 </CardContent>
@@ -1363,21 +1087,15 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    1. Topo de Página Padrão Tabler (&lt;PageHeader /&gt; e &lt;ListingHeader /&gt; com border-b pb-4)
+                    Topo & Filtros (&lt;ListingHeader /&gt; • &lt;ListingFilters /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    Anatomia limpa no padrão Tabler (sem caixa de Card), com divisor inferior <code>border-b border-border pb-4</code>, título em <code>&lt;h1&gt;</code> de alto contraste, <code>subtitle</code> conciso em 1 linha (<code>truncate</code>, máx. ~60 chars) e slot de ações à direita.
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <ListingHeader
-                    title="Gestão de Ordens de Serviço e Campo"
-                    subtitle="Controle operacional de equipes, SLA e ordens de campo."
-                    primaryActionLabel="Nova Ordem de Serviço"
+                    title="Ordens de Serviço"
+                    primaryActionLabel="Nova"
                     hideSliceSettings
-                    onPrimaryAction={() =>
-                      setLastActionFeedback("Botão + Nova Ordem de Serviço clicado")
-                    }
+                    onPrimaryAction={() => setLastActionFeedback("Nova")}
                   />
 
                   <ListingFilters
@@ -1391,13 +1109,13 @@ export const DesignSystemView: React.FC = () => {
                     onTabChange={setTableTab}
                     searchValue={tableSearch}
                     onSearchChange={setTableSearch}
-                    searchPlaceholder="Buscar protocolo, LPU ou cidade..."
+                    searchPlaceholder="Buscar..."
                     kebabMenu={
-                      <ActionMenu align="right" title="Ações globais da listagem">
-                        <ActionMenuItem icon={<IconDownload size={14} />} label="Exportar Planilha CSV" />
-                        <ActionMenuItem icon={<IconFileText size={14} />} label="Relatório em PDF" />
+                      <ActionMenu align="right" title="Ações">
+                        <ActionMenuItem icon={<IconDownload size={14} />} label="Exportar" />
+                        <ActionMenuItem icon={<IconFileText size={14} />} label="Relatório" />
                         <ActionMenuSeparator />
-                        <ActionMenuItem icon={<IconRefresh size={14} />} label="Atualizar Listagem" />
+                        <ActionMenuItem icon={<IconRefresh size={14} />} label="Atualizar" />
                       </ActionMenu>
                     }
                   />
@@ -1405,26 +1123,50 @@ export const DesignSystemView: React.FC = () => {
               </Card>
 
               <CodeSnippetBlock
-                title="Template Canônico de Topo + Barra de Filtros"
+                title="<ListingHeader /> e <ListingFilters />"
                 code={CODE_SNIPPETS.listingTemplate}
               />
+
+              <Card className="border-border">
+                <CardHeader>
+                  <CardTitle className="text-sm font-bold">
+                    Tela Cheia (&lt;PageFullscreenMenu /&gt;)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-end rounded-lg border border-border bg-muted/20 p-4">
+                    <PageFullscreenMenu
+                      enableFullscreen
+                      menuItems={
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Exportar"
+                          onClick={() => setLastActionFeedback("Exportar")}
+                        />
+                      }
+                    />
+                  </div>
+
+                  <CodeSnippetBlock
+                    title="<PageHeader enableFullscreen />"
+                    code={CODE_SNIPPETS.pageFullscreenMenu}
+                  />
+                </CardContent>
+              </Card>
             </div>
           )}
 
           {/* 9. SEÇÃO: TABELAS & GRIDS CANÔNICAS */}
           {activeSection.id === "tabelas-grids" && (
             <div className="space-y-5">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="text-xs text-muted-foreground">
-                  Abra o menu Kebab (<code>⋮</code>) de qualquer linha para ver o <strong>destaque automático em amarelo suave (<code>.row-active</code>)</strong>, ou clique no botão de colunas (<code>IconColumns</code>) à direita da busca para <strong>exibir/ocultar e reordenar as colunas da grade</strong>.
-                </div>
+              <div className="flex justify-end">
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => setShowEmptyDemo((prev) => !prev)}
                   className="h-8 text-xs"
                 >
-                  {showEmptyDemo ? "Mostrar Dados na Tabela" : "Simular Estado Vazio (<EmptyState />)"}
+                  {showEmptyDemo ? "Mostrar Dados" : "Estado Vazio"}
                 </Button>
               </div>
 
@@ -1439,7 +1181,7 @@ export const DesignSystemView: React.FC = () => {
                 onTabChange={setTableTab}
                 searchValue={tableSearch}
                 onSearchChange={setTableSearch}
-                searchPlaceholder="Filtrar por protocolo, título ou LPU..."
+                searchPlaceholder="Filtrar..."
               />
 
               <DataTableCard
@@ -1452,9 +1194,8 @@ export const DesignSystemView: React.FC = () => {
               >
                 {filteredTableRows.length === 0 ? (
                   <EmptyState
-                    title="Nenhum registro encontrado para os filtros aplicados"
-                    description="Tente limpar o termo de busca ou alternar a aba de status acima."
-                    actionLabel="Restaurar Listagem"
+                    title="Nenhum registro"
+                    actionLabel="Restaurar"
                     onAction={() => {
                       setShowEmptyDemo(false);
                       setTableTab("all");
@@ -1470,8 +1211,8 @@ export const DesignSystemView: React.FC = () => {
                         </th>
                         <th className="px-3 py-2.5">Protocolo</th>
                         <th className="w-20 px-3 py-2.5 text-right pr-3">LPU</th>
-                        <th className="px-3 py-2.5">Descrição da Demanda</th>
-                        <th className="px-3 py-2.5">Cidade / Regional</th>
+                        <th className="px-3 py-2.5">Descrição</th>
+                        <th className="px-3 py-2.5">Cidade</th>
                         <th className="px-3 py-2.5">Data</th>
                         <th className="px-3 py-2.5 text-right">Valor</th>
                         <th className="px-3 py-2.5">Status</th>
@@ -1499,16 +1240,16 @@ export const DesignSystemView: React.FC = () => {
                               >
                                 <ActionMenuItem
                                   icon={<IconEye size={14} />}
-                                  label="Abrir Detalhes"
+                                  label="Visualizar"
                                 />
                                 <ActionMenuItem
                                   icon={<IconEdit size={14} />}
-                                  label="Editar Registro"
+                                  label="Editar"
                                 />
                                 <ActionMenuSeparator />
                                 <ActionMenuItem
                                   icon={<IconTrash size={14} />}
-                                  label="Excluir Registro"
+                                  label="Excluir"
                                   variant="danger"
                                 />
                               </ActionMenu>
@@ -1555,20 +1296,6 @@ export const DesignSystemView: React.FC = () => {
                   </table>
                 )}
               </DataTableCard>
-
-              <DoDontGrid
-                dos={[
-                  "Posicione a coluna Ações obrigatoriamente na 1ª coluna à esquerda (w-12 min-w-12 max-w-12) com <ActionMenu />.",
-                  "Exiba o botão seletor de colunas (<ColumnSelector />, h-8 w-8 apenas com ícone IconColumns) na extremidade direita da barra de filtros (<ListingFilters />) para marcar/desmarcar e reordenar colunas.",
-                  "Destaque a linha ativa em amarelo suave quando o menu Kebab daquela linha estiver aberto.",
-                  "Mantenha o rodapé de paginação do lado de fora da moldura do card da tabela (<DataTableCard />).",
-                  "Nomeie colunas de código LPU estritamente como 'LPU' com largura w-20 e alinhamento à direita (text-right pr-3 font-mono).",
-                ]}
-                donts={[
-                  "NUNCA aninhe a barra de busca dentro da moldura da tabela (ela pertence ao <ListingFilters /> acima).",
-                  "NUNCA espalhe vários botões soltos de ação dentro da célula da tabela.",
-                ]}
-              />
             </div>
           )}
 
@@ -1578,33 +1305,30 @@ export const DesignSystemView: React.FC = () => {
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Alertas Contextuais Fixos & Modais Canônicos (Padrão & Tela Cheia 100vw × 100vh)
+                    Alertas & Modais (&lt;Modal /&gt;)
                   </CardTitle>
-                  <CardDescription className="text-xs">
-                    Avisos permanentes utilizam caixas contextuais fixas; janelas modais utilizam o componente canônico <code>&lt;Modal /&gt;</code> (<code>@/components/ui/modal</code>) via React Portal com suporte nativo a Tela Cheia (<code>size=&quot;full&quot;</code>) e alternância Expandir/Restaurar.
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex items-start gap-2.5 rounded-lg border border-sky-500/25 bg-sky-500/10 p-3 text-xs text-sky-800 dark:text-sky-300">
                     <IconInfoCircle size={16} className="shrink-0 mt-0.5" />
                     <div>
-                      <strong>Nota Informativa Canônica:</strong> Os tokens visuais deste workspace são sincronizados automaticamente via variáveis CSS.
+                      <strong>Nota:</strong> Os tokens visuais do workspace são aplicados via CSS.
                     </div>
                   </div>
 
                   <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
                     <IconAlertTriangle size={16} className="shrink-0 mt-0.5" />
                     <div>
-                      <strong>Atenção Operacional:</strong> Verifique o vínculo polimórfico antes de substituir um arquivo assinado digitalmente.
+                      <strong>Atenção:</strong> Verifique o vínculo antes de substituir um arquivo.
                     </div>
                   </div>
 
                   <div className="pt-2 flex flex-wrap items-center gap-2.5">
                     <Button size="sm" variant="outline" onClick={() => setDemoModalOpen(true)}>
-                      Abrir Modal Padrão (size=&quot;md&quot;)
+                      Modal Padrão
                     </Button>
                     <Button size="sm" onClick={() => setDemoFullscreenModalOpen(true)}>
-                      Abrir Modal de Tela Cheia (size=&quot;full&quot; • 100vw × 100vh)
+                      Modal Tela Cheia
                     </Button>
                   </div>
                 </CardContent>
@@ -1615,8 +1339,7 @@ export const DesignSystemView: React.FC = () => {
                 onClose={() => setDemoModalOpen(false)}
                 size="md"
                 icon={<IconSparkles size={16} />}
-                title="Confirmação de Operação Canônica"
-                subtitle="Modal padrão centralizado renderizado via React Portal"
+                title="Confirmação"
                 footer={
                   <div className="flex w-full justify-end gap-2">
                     <Button
@@ -1633,7 +1356,7 @@ export const DesignSystemView: React.FC = () => {
                 }
               >
                 <p className="text-muted-foreground">
-                  Este modal herda automaticamente o <code>border-radius: {currentRadius}</code> e a cor primária <code>{currentPrimaryColor}</code> definidos em <code>/temas</code>.
+                  Raio de borda <code>{currentRadius}</code> e cor primária <code>{currentPrimaryColor}</code>.
                 </p>
               </Modal>
 
@@ -1643,24 +1366,16 @@ export const DesignSystemView: React.FC = () => {
                 size="full"
                 allowFullscreenToggle
                 icon={<IconLayout size={18} />}
-                title="Conferência Operacional em Tela Cheia (100vw × 100vh)"
-                subtitle="Expande por toda a área do navegador (100vw × 100vh)"
+                title="Conferência de Materiais"
                 subHeader={
-                  <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <span className="text-muted-foreground">
-                      Sub-barra fixa (<code>subHeader</code>) ideal para busca rápida, abas de filtro e indicadores de progresso.
-                    </span>
-                    <span className="font-mono font-semibold text-primary">
-                      Largura 100vw • Sem quebra de linha em nomes extensos
-                    </span>
+                  <div className="text-xs font-mono font-semibold text-primary">
+                    2 itens
                   </div>
                 }
                 bodyClassName="p-0"
                 footer={
                   <>
-                    <span className="text-xs text-muted-foreground">
-                      Rodapé fixo (<code>footer</code>) com resumo operacional à esquerda e ações à direita.
-                    </span>
+                    <span className="text-xs text-muted-foreground">2 itens</span>
                     <div className="flex items-center gap-2">
                       <Button
                         size="sm"
@@ -1680,7 +1395,7 @@ export const DesignSystemView: React.FC = () => {
                   <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                     <tr>
                       <th className="py-2.5 px-4 text-left w-28 whitespace-nowrap">Código</th>
-                      <th className="py-2.5 px-4 text-left whitespace-nowrap">Material (Linha Única Sem Quebra)</th>
+                      <th className="py-2.5 px-4 text-left whitespace-nowrap">Material</th>
                       <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">Saldo Sistema</th>
                       <th className="py-2.5 px-4 text-right w-36 whitespace-nowrap">Contagem Física</th>
                     </tr>
@@ -1722,7 +1437,7 @@ export const DesignSystemView: React.FC = () => {
                   <thead>
                     <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                       <th className="px-3 py-2.5">Ordem</th>
-                      <th className="px-3 py-2.5">Módulo / View</th>
+                      <th className="px-3 py-2.5">Módulo</th>
                       <th className="px-3 py-2.5">ID da Fatia</th>
                       <th className="px-3 py-2.5">Slug Canônico</th>
                       <th className="px-3 py-2.5">Aliases Aceitos</th>
@@ -1771,7 +1486,7 @@ export const DesignSystemView: React.FC = () => {
                               </span>
                             ) : (
                               <span className="font-mono text-[11px] text-muted-foreground">
-                                Addon Opcional
+                                Addon
                               </span>
                             )}
                           </td>

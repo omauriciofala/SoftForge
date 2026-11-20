@@ -20,6 +20,7 @@ export interface ActionMenuProps {
   className?: string;
 }
 
+// Regra Pétrea 2 (DESIGN.md §4): Dropdown renderizado via createPortal(..., document.body) com position: fixed e auto-flip para nunca gerar scroll na tabela.
 export const ActionMenu: React.FC<ActionMenuProps> = ({
   children,
   align = "left",
@@ -179,6 +180,7 @@ export interface ActionMenuItemProps extends React.ButtonHTMLAttributes<HTMLButt
   variant?: "default" | "danger";
 }
 
+// Regra Pétrea 1 (DESIGN.md §4): Todo <ActionMenuItem /> exige ícone à esquerda + rótulo textual visível à direita (proibido item apenas com ícone).
 export const ActionMenuItem: React.FC<ActionMenuItemProps> = ({
   icon,
   label,
