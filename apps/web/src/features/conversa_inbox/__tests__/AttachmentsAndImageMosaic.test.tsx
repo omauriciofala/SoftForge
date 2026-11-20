@@ -10,6 +10,10 @@ import {
   type ChatMosaicCandidateMessage,
 } from "@/components/ui/chat-media-mosaic";
 import { getMessageLocalDayKey } from "@/features/conversa_inbox/components/ChatDateDivider";
+import {
+  inferMimeTypeFromFilename,
+  readFilesToAttachments,
+} from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
@@ -289,5 +293,44 @@ describe("Tarefa #152 — Separação Nome × Legenda de Anexos e Ladrilho Whats
 
     // Lightbox abre mostrando a foto #2 e a sidebar direita com legenda
     expect(await screen.findByDisplayValue("Vistoria cobertura")).toBeTruthy();
+  });
+
+  it("infere MIME real por extensão em readFilesToAttachments quando file.type vem vazio ou octet-stream (#182)", async () => {
+    expect(inferMimeTypeFromFilename("contrato.pdf", "")).toBe("application/pdf");
+    expect(
+      inferMimeTypeFromFilename("medicao.xlsx", "application/octet-stream")
+    ).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    expect(inferMimeTypeFromFilename("planta.dwg", null)).toBe("application/acad");
+
+    const pdfFile = new File([new Uint8Array([37, 80, 68, 70, 45])], "orcamento.pdf", {
+      type: "",
+    });
+    const xlsxFile = new File([new Uint8Array([80, 75, 3, 4])], "medicao.xlsx", {
+      type: "application/octet-stream",
+    });
+    const dwgFile = new File([new Uint8Array([65, 67, 49, 48])], "planta.dwg", {
+      type: "",
+    });
+
+    const { items, rejected } = await readFilesToAttachments([pdfFile, xlsxFile, dwgFile]);
+    expect(rejected).toHaveLength(0);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({
+      name: "orcamento.pdf",
+      mediaType: "document",
+      mimeType: "application/pdf",
+    });
+    expect(items[1]).toMatchObject({
+      name: "medicao.xlsx",
+      mediaType: "document",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    expect(items[2]).toMatchObject({
+      name: "planta.dwg",
+      mediaType: "document",
+      mimeType: "application/acad",
+    });
   });
 });

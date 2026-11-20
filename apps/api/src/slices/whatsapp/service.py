@@ -17,6 +17,12 @@ from sqlalchemy.orm import selectinload
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.logging import logger
+from src.slices.whatsapp.media_storage_bridge import (
+    decode_base64_media_payload,
+    ensure_filename_with_extension,
+    guess_media_mime,
+    is_generic_mime,
+)
 from src.slices.whatsapp.models import (
     WhatsAppConversation,
     WhatsAppInstance,
@@ -1141,6 +1147,7 @@ async def send_media_message(
 
     eff_filename = req.filename or resolved_fname
     eff_mimetype = req.mimetype or resolved_mime
+    probe_bytes: bytes | None = None
 
     # Proteção anti-SSRF e anti-OOM quando o cliente envia URL HTTP(S) externa para mídia
     if effective_media_data.startswith(("http://", "https://")):
@@ -1169,9 +1176,10 @@ async def send_media_message(
                             )
                         chunks.append(chunk)
                     downloaded_bytes = b"".join(chunks)
-                    if not eff_mimetype:
+                    probe_bytes = downloaded_bytes
+                    if is_generic_mime(eff_mimetype):
                         ct_hdr = (ext_resp.headers.get("content-type") or "").split(";")[0].strip()
-                        if ct_hdr and ct_hdr != "application/octet-stream":
+                        if ct_hdr and not is_generic_mime(ct_hdr):
                             eff_mimetype = ct_hdr
                     effective_media_data = base64.b64encode(downloaded_bytes).decode("ascii")
         except AppException:
@@ -1181,6 +1189,27 @@ async def send_media_message(
                 message=f"Não foi possível baixar a URL de mídia informada: {exc}",
                 status_code=400,
             ) from exc
+
+    if probe_bytes is None and is_generic_mime(eff_mimetype):
+        probe_bytes, b64_mime = decode_base64_media_payload(effective_media_data)
+        if b64_mime and not is_generic_mime(b64_mime):
+            eff_mimetype = b64_mime
+
+    resolved_eff_mime = guess_media_mime(
+        eff_filename,
+        eff_mimetype,
+        req.media_type,
+        raw_bytes=probe_bytes,
+    )
+    if req.media_type == "audio" and req.is_voice_note and (
+        is_generic_mime(eff_mimetype)
+        or "ogg" in resolved_eff_mime.lower()
+        or "opus" in resolved_eff_mime.lower()
+    ):
+        eff_mimetype = "audio/ogg; codecs=opus"
+    else:
+        eff_mimetype = resolved_eff_mime
+    eff_filename = ensure_filename_with_extension(eff_filename, eff_mimetype, req.media_type)
 
     gateway_to, clean_phone, is_group = normalize_whatsapp_target(req.to_phone)
     conv = await get_or_create_conversation(session, workspace_id, instance.id, clean_phone)
