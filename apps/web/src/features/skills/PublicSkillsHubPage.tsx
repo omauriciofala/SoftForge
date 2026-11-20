@@ -106,7 +106,7 @@ export const PublicSkillsHubPage: React.FC = () => {
   const [copied, setCopied] = useState(false);
 
   const originUrl =
-    typeof window !== "undefined" ? window.location.origin : "https://skills.mauriciodelima.com.br";
+    typeof window !== "undefined" ? window.location.origin : "https://skills.redepronta.com";
 
   const fetchCatalog = useCallback(async () => {
     setLoading(true);

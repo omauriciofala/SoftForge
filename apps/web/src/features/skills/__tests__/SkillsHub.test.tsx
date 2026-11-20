@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FEATURE_META, SKILLS_SUB_NAV } from "@/features/skills/meta";
 import { PublicSkillsHubPage, isPublicSkillsHost } from "@/features/skills/PublicSkillsHubPage";
+import { resolveSkillsHubOrigin } from "@/features/skills/SkillsView";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 describe("Hub de Skills, Meta e Vitrine Pública", () => {
@@ -11,12 +12,18 @@ describe("Hub de Skills, Meta e Vitrine Pública", () => {
   });
 
   it("identifica corretamente hostnames públicos de Skills", () => {
-    expect(isPublicSkillsHost("skills.mauriciodelima.com.br")).toBe(true);
-    expect(isPublicSkillsHost("dev-skills.mauriciodelima.com.br")).toBe(true);
+    expect(isPublicSkillsHost("skills.redepronta.com")).toBe(true);
+    expect(isPublicSkillsHost("dev-skills.redepronta.com")).toBe(true);
     expect(isPublicSkillsHost("dev-skills.agy1.redepronta.com:443")).toBe(true);
     expect(isPublicSkillsHost("softforge.redepronta.com")).toBe(false);
     expect(isPublicSkillsHost("dev-softforge.redepronta.com")).toBe(false);
     expect(isPublicSkillsHost("localhost")).toBe(false);
+  });
+
+  it("resolve a origem dedicada de Skills para produção e dev", () => {
+    expect(resolveSkillsHubOrigin("softforge.redepronta.com")).toBe("https://skills.redepronta.com");
+    expect(resolveSkillsHubOrigin("dev-softforge.redepronta.com")).toBe("https://dev-skills.redepronta.com");
+    expect(resolveSkillsHubOrigin("localhost:5173")).toBe("https://dev-skills.redepronta.com");
   });
 
   it("expõe metadados e sub-navegação Agêntico > Skills e Catálogos", () => {
