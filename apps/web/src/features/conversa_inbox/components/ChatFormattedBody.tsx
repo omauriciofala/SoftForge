@@ -184,7 +184,7 @@ function parseInlineChatFormatting(
             className={cn(
               "px-1.5 py-0.5 rounded font-mono text-[0.9em] break-words",
               isOutbound
-                ? "bg-primary-foreground/20 text-primary-foreground"
+                ? "bg-background/85 dark:bg-background/50 border border-primary/20 text-foreground"
                 : "bg-muted border border-border/80 text-foreground"
             )}
           >
@@ -208,7 +208,7 @@ function parseInlineChatFormatting(
             className={cn(
               "px-1 py-0.5 rounded font-mono text-[0.9em] break-words",
               isOutbound
-                ? "bg-primary-foreground/20 text-primary-foreground"
+                ? "bg-background/85 dark:bg-background/50 border border-primary/20 text-foreground"
                 : "bg-muted border border-border/80 text-foreground"
             )}
           >
@@ -237,7 +237,7 @@ function parseInlineChatFormatting(
             rel={isExternal ? "noopener noreferrer" : undefined}
             className={cn(
               "inline-flex items-center gap-0.5 underline underline-offset-2 font-medium transition-opacity hover:opacity-80 break-all",
-              isOutbound ? "text-primary-foreground" : "text-primary"
+              "text-primary"
             )}
           >
             <span>{parseInlineChatFormatting(label, isOutbound, participants, `${k}-lbl`)}</span>
@@ -267,7 +267,7 @@ function parseInlineChatFormatting(
               rel="noopener noreferrer"
               className={cn(
                 "underline underline-offset-2 font-medium transition-opacity hover:opacity-80 break-all",
-                isOutbound ? "text-primary-foreground" : "text-primary"
+                "text-primary"
               )}
             >
               {cleanUrl}
@@ -403,7 +403,7 @@ function renderFormattedBlocks(
           className={cn(
             "my-1.5 rounded-lg border overflow-hidden text-xs font-mono",
             isOutbound
-              ? "border-primary-foreground/25 bg-black/20 text-primary-foreground"
+              ? "border-primary/20 bg-background/85 dark:bg-background/50 text-foreground"
               : "border-border bg-muted/50 text-foreground"
           )}
         >
@@ -412,7 +412,7 @@ function renderFormattedBlocks(
               className={cn(
                 "px-2.5 py-1 border-b text-[10px] uppercase tracking-wider font-semibold",
                 isOutbound
-                  ? "border-primary-foreground/20 bg-black/15 text-primary-foreground/80"
+                  ? "border-primary/20 bg-primary/10 text-muted-foreground"
                   : "border-border bg-card/60 text-muted-foreground"
               )}
             >
@@ -434,7 +434,7 @@ function renderFormattedBlocks(
           key={`${keySeed}-hr-${blockKey++}`}
           className={cn(
             "my-1.5",
-            isOutbound ? "border-primary-foreground/30" : "border-border"
+            isOutbound ? "border-primary/25" : "border-border"
           )}
         />
       );
@@ -482,7 +482,7 @@ function renderFormattedBlocks(
           className={cn(
             "my-1.5 overflow-x-auto rounded-lg border",
             isOutbound
-              ? "border-primary-foreground/25 bg-black/15"
+              ? "border-primary/20 bg-background/85 dark:bg-background/50"
               : "border-border bg-background"
           )}
         >
@@ -492,7 +492,7 @@ function renderFormattedBlocks(
                 className={cn(
                   "border-b font-bold",
                   isOutbound
-                    ? "border-primary-foreground/20 bg-black/15"
+                    ? "border-primary/20 bg-primary/10 text-muted-foreground"
                     : "border-border bg-muted/50 text-muted-foreground"
                 )}
               >
@@ -511,7 +511,7 @@ function renderFormattedBlocks(
             <tbody
               className={cn(
                 "divide-y",
-                isOutbound ? "divide-primary-foreground/15" : "divide-border/70"
+                isOutbound ? "divide-primary/15" : "divide-border/70"
               )}
             >
               {bodyRows.map((row, rIdx) => (
@@ -549,7 +549,7 @@ function renderFormattedBlocks(
           className={cn(
             "my-1 border-l-2 pl-2.5 py-0.5 rounded-r text-[12.5px] leading-relaxed",
             isOutbound
-              ? "border-primary-foreground/70 bg-primary-foreground/10 text-primary-foreground/95"
+              ? "border-primary bg-background/75 dark:bg-background/45 text-foreground/90"
               : "border-primary bg-muted/60 text-foreground/90"
           )}
         >
@@ -597,21 +597,13 @@ function renderFormattedBlocks(
                 item.checked ? (
                   <IconSquareCheckFilled
                     size={14}
-                    className={cn(
-                      "mt-0.5 shrink-0",
-                      isOutbound ? "text-primary-foreground" : "text-primary"
-                    )}
+                    className="mt-0.5 shrink-0 text-primary"
                   />
                 ) : (
                   <IconSquare size={14} className="mt-0.5 shrink-0 opacity-70" />
                 )
               ) : (
-                <span
-                  className={cn(
-                    "mt-2 h-1.5 w-1.5 rounded-full shrink-0",
-                    isOutbound ? "bg-primary-foreground/85" : "bg-primary"
-                  )}
-                />
+                <span className="mt-2 h-1.5 w-1.5 rounded-full shrink-0 bg-primary" />
               )}
               <span className="min-w-0 flex-1 break-words">
                 {parseInlineChatFormatting(
@@ -642,12 +634,7 @@ function renderFormattedBlocks(
         <ol key={k} className="my-0.5 space-y-0.5">
           {items.map((item, idx) => (
             <li key={`${k}-${idx}`} className="flex items-start gap-1.5 leading-relaxed">
-              <span
-                className={cn(
-                  "font-mono text-[11px] font-bold shrink-0 mt-0.5",
-                  isOutbound ? "text-primary-foreground/90" : "text-primary"
-                )}
-              >
+              <span className="font-mono text-[11px] font-bold shrink-0 mt-0.5 text-primary">
                 {item.num}.
               </span>
               <span className="min-w-0 flex-1 break-words">
