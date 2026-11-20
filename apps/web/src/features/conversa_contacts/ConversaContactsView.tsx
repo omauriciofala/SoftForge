@@ -30,6 +30,7 @@ import {
   type ConversaContactItem,
 } from "./components/ConversaContactEditModal";
 import { ContactHistoryPage } from "./ContactHistoryPage";
+import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 
 export { FEATURE_META } from "./meta";
 export type { ConversaContactItem } from "./components/ConversaContactEditModal";
@@ -93,6 +94,7 @@ export const ConversaContactsView: React.FC = () => {
 
   // Unified Edit & Link to Person modal
   const [editingContact, setEditingContact] = useState<ConversaContactItem | null>(null);
+  const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
 
   const fetchContacts = useCallback(async () => {
     if (!workspaceId) return;
@@ -304,9 +306,24 @@ export const ConversaContactsView: React.FC = () => {
                               {c.name}
                             </div>
                             {c.person_name ? (
-                              <div className="text-[11px] text-muted-foreground truncate max-w-xs">
-                                {c.person_name}
-                              </div>
+                              c.person_id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPersonId(c.person_id!)}
+                                  className="group inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-primary hover:underline truncate max-w-xs cursor-pointer"
+                                  title="Editar Pessoa vinculada"
+                                >
+                                  <span className="truncate">{c.person_name}</span>
+                                  <IconExternalLink
+                                    size={11}
+                                    className="shrink-0 opacity-75 group-hover:opacity-100 transition-opacity"
+                                  />
+                                </button>
+                              ) : (
+                                <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                                  {c.person_name}
+                                </div>
+                              )
                             ) : null}
                             {c.notes ? (
                               <div className="text-[10px] text-muted-foreground/80 truncate max-w-xs">
@@ -374,8 +391,8 @@ export const ConversaContactsView: React.FC = () => {
                           {c.person_id ? (
                             <ActionMenuItem
                               icon={<IconExternalLink size={14} />}
-                              label="Ver em Pessoas"
-                              onClick={() => navigate("/pes/contatos")}
+                              label="Editar Pessoa"
+                              onClick={() => setEditingPersonId(c.person_id!)}
                             />
                           ) : null}
                           <ActionMenuItem
@@ -501,6 +518,18 @@ export const ConversaContactsView: React.FC = () => {
         onClose={() => setEditingContact(null)}
         onSaved={async () => {
           setEditingContact(null);
+          await fetchContacts();
+        }}
+      />
+
+      <PersonFormModal
+        open={Boolean(editingPersonId)}
+        workspaceId={workspaceId}
+        currentUserRole={activeWorkspace.role}
+        personId={editingPersonId}
+        onClose={() => setEditingPersonId(null)}
+        onSaved={async () => {
+          setEditingPersonId(null);
           await fetchContacts();
         }}
       />

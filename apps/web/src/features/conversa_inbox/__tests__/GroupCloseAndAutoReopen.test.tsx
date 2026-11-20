@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversaGroupsView } from "@/features/conversa_groups/ConversaGroupsView";
@@ -276,17 +276,34 @@ describe("Tarefa #150 — Encerrar conversa em /crm/grupos, 2 abas paritárias e
       name: "Mensagem",
     })) as HTMLTextAreaElement;
 
-    // Paridade integral com /crm/inbox: PTT ativo e zero campos Autor/Equipe
-    expect(
-      screen.getByRole("button", { name: "Anexar arquivo" })
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Escolher de Arquivos" })
-    ).toBeTruthy();
+    // Paridade integral com /crm/inbox: apenas + e Microfone à esquerda + Enviar à direita
+    const moreBtn = screen.getByTestId("composer-more-options-btn");
+    expect(moreBtn).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mais opções" })).toBe(moreBtn);
+    expect(screen.queryByRole("button", { name: "Anexar arquivo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Escolher de Arquivos" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Compartilhar contato" })).toBeNull();
     expect(
       screen.getByRole("button", { name: "Gravar nota de voz" })
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Enviar" })).toBeTruthy();
+
+    // Abre a barra horizontal flutuante acima ao clicar no + e fecha no Escape
+    await user.click(moreBtn);
+    const optionsBar = await screen.findByTestId("composer-more-options-bar");
+    expect(
+      within(optionsBar).getByRole("button", { name: "Anexar arquivo" })
+    ).toBeTruthy();
+    expect(
+      within(optionsBar).getByRole("button", { name: "Escolher de Arquivos" })
+    ).toBeTruthy();
+    expect(
+      within(optionsBar).getByRole("button", { name: "Compartilhar contato" })
+    ).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByTestId("composer-more-options-bar")).toBeNull();
+    });
     expect(textarea.placeholder).toBe(
       "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)..."
     );

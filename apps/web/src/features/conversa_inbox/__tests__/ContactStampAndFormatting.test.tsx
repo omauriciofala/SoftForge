@@ -233,6 +233,10 @@ describe("Carimbo de Contato + Formatação Híbrida WhatsApp & Markdown", () =>
 
     render(<ConversaInboxView />);
 
+    const moreOptionsBtn = await screen.findByTestId("composer-more-options-btn");
+    await user.click(moreOptionsBtn);
+    expect(screen.getByTestId("composer-more-options-bar")).toBeTruthy();
+
     const shareBtn = await screen.findByTestId("composer-share-contact-btn");
     await user.click(shareBtn);
 
@@ -369,6 +373,10 @@ describe("Carimbo de Contato + Formatação Híbrida WhatsApp & Markdown", () =>
     );
 
     render(<ConversaGroupsView />);
+
+    const moreOptionsBtn = await screen.findByTestId("composer-more-options-btn");
+    await user.click(moreOptionsBtn);
+    expect(screen.getByTestId("composer-more-options-bar")).toBeTruthy();
 
     const shareBtn = await screen.findByTestId("composer-share-contact-btn");
     await user.click(shareBtn);

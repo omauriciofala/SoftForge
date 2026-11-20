@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.auth.models import User
@@ -313,23 +313,38 @@ class PessoasService:
                 party.status = person.status == "active" and not person.is_trashed
 
         # 2. Sincronização 1:1 explícita com ConversaContact (profile_name <-> contact.name)
-        if ConversaContact is not None and person.whatsapp_contact_id:
-            linked_contact = await db.scalar(
-                select(ConversaContact).where(
-                    ConversaContact.id == person.whatsapp_contact_id,
-                    ConversaContact.workspace_id == workspace_id,
-                )
+        if ConversaContact is not None:
+            contact_conds = [ConversaContact.person_id == person.id]
+            if person.whatsapp_contact_id:
+                contact_conds.append(ConversaContact.id == person.whatsapp_contact_id)
+            linked_contacts = list(
+                (
+                    await db.scalars(
+                        select(ConversaContact).where(
+                            ConversaContact.workspace_id == workspace_id,
+                            or_(*contact_conds),
+                        )
+                    )
+                ).all()
+            )
+            linked_contact = (
+                next((c for c in linked_contacts if c.id == person.whatsapp_contact_id), None)
+                or (linked_contacts[0] if linked_contacts else None)
             )
             if linked_contact is None:
-                person.whatsapp_contact_id = None
-                person.is_contact = False
+                if person.whatsapp_contact_id is not None:
+                    person.whatsapp_contact_id = None
+                    person.is_contact = False
             elif unlink_contact_requested:
-                linked_contact.person_id = None
+                for lc in linked_contacts:
+                    lc.person_id = None
                 person.whatsapp_contact_id = None
                 person.is_contact = False
             elif person.is_trashed:
-                linked_contact.person_id = None
+                for lc in linked_contacts:
+                    lc.person_id = None
             else:
+                person.whatsapp_contact_id = linked_contact.id
                 person.is_contact = True
                 linked_contact.person_id = person.id
                 eff_profile = (person.profile_name or person.name).strip()[:160]
@@ -605,6 +620,26 @@ class PessoasService:
 
         return await self._serialize_persons(db, workspace_id, rows)
 
+    async def get_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+    ) -> PessoasPersonRead:
+        person = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not person:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pessoa não encontrada.",
+            )
+        serialized = await self._serialize_persons(db, workspace_id, [person])
+        return serialized[0]
+
     async def create_person(
         self,
         db: AsyncSession,
@@ -760,8 +795,18 @@ class PessoasService:
             data["doc_num"] = doc_digits
             data["person_type"] = infer_person_type(doc_digits, data.get("person_type") or person.person_type)
 
+        has_linked_contact = person.whatsapp_contact_id is not None
+        if not has_linked_contact and ConversaContact is not None and data.get("is_contact") is False:
+            has_linked_contact = bool(
+                await db.scalar(
+                    select(ConversaContact.id).where(
+                        ConversaContact.workspace_id == workspace_id,
+                        ConversaContact.person_id == person.id,
+                    )
+                )
+            )
         unlink_contact_requested = bool(
-            person.whatsapp_contact_id is not None and data.get("is_contact") is False
+            has_linked_contact and data.get("is_contact") is False
         )
         for key, value in data.items():
             setattr(person, key, value)

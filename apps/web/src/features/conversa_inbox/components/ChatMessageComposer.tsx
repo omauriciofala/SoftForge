@@ -13,10 +13,12 @@ import {
   IconFolders,
   IconMicrophone,
   IconPaperclip,
+  IconPlus,
   IconSend,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   ChatMentionAutocompletePopover,
   detectActiveMentionQuery,
@@ -115,6 +117,7 @@ export const ChatMessageComposer = React.memo(
     ) => {
       const prevKeyRef = useRef<string>(entityKey);
       const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+      const moreMenuContainerRef = useRef<HTMLDivElement | null>(null);
 
       const [text, setText] = useState<string>(
         () => sessionDraftsMap.get(entityKey) || ""
@@ -122,6 +125,7 @@ export const ChatMessageComposer = React.memo(
       const [caretPos, setCaretPos] = useState<number>(0);
       const [mentionIdx, setMentionIdx] = useState<number>(0);
       const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
+      const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
 
       const textRef = useRef<string>(text);
       textRef.current = text;
@@ -138,7 +142,32 @@ export const ChatMessageComposer = React.memo(
         caretPosRef.current = saved.length;
         setMentionIdx(0);
         setDismissedMentionStart(null);
+        setMoreMenuOpen(false);
       }, [entityKey]);
+
+      useEffect(() => {
+        if (!moreMenuOpen) return;
+        const handleOutsideMouseDown = (ev: MouseEvent) => {
+          if (
+            moreMenuContainerRef.current &&
+            !moreMenuContainerRef.current.contains(ev.target as Node)
+          ) {
+            setMoreMenuOpen(false);
+          }
+        };
+        const handleWindowKeyDown = (ev: KeyboardEvent) => {
+          if (ev.key === "Escape") {
+            ev.preventDefault();
+            setMoreMenuOpen(false);
+          }
+        };
+        document.addEventListener("mousedown", handleOutsideMouseDown);
+        window.addEventListener("keydown", handleWindowKeyDown);
+        return () => {
+          document.removeEventListener("mousedown", handleOutsideMouseDown);
+          window.removeEventListener("keydown", handleWindowKeyDown);
+        };
+      }, [moreMenuOpen]);
 
       useLayoutEffect(() => {
         applySeamlessAutoGrow(textareaRef.current);
@@ -252,6 +281,7 @@ export const ChatMessageComposer = React.memo(
       const submitCurrentDraft = async () => {
         const trimmed = text.trim();
         if ((!trimmed && !hasPendingAttachment) || sending) return;
+        setMoreMenuOpen(false);
         const targetKey = entityKey;
         const ok = await onSend(trimmed);
         if (ok) {
@@ -298,6 +328,11 @@ export const ChatMessageComposer = React.memo(
             setDismissedMentionStart(activeMention.start);
             return;
           }
+        } else if (e.key === "Escape" && moreMenuOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMoreMenuOpen(false);
+          return;
         } else if (e.key === "Escape" && hasActiveReply && onCancelReply) {
           e.preventDefault();
           onCancelReply();
@@ -329,6 +364,7 @@ export const ChatMessageComposer = React.memo(
       }
       if (pastedFiles.length > 0) {
         e.preventDefault();
+        setMoreMenuOpen(false);
         const hasValidSize = pastedFiles.some((f) => f.size <= 25 * 1024 * 1024);
         const currentDraft = hasValidSize ? text : "";
         if (hasValidSize) {
@@ -345,54 +381,105 @@ export const ChatMessageComposer = React.memo(
         onSubmit={handleFormSubmit}
         className="flex flex-wrap md:flex-nowrap items-end gap-1.5"
       >
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onOpenLocalFilePicker}
-          disabled={sending}
-          title="Anexar foto, vídeo, áudio ou documento do computador"
-          aria-label="Anexar arquivo"
-          className="h-9 w-9 p-0 shrink-0"
-        >
-          <IconPaperclip size={16} />
-        </Button>
+        <div ref={moreMenuContainerRef} className="relative shrink-0">
+          {moreMenuOpen && (
+            <div
+              role="toolbar"
+              aria-label="Opções de anexo e compartilhamento"
+              data-testid="composer-more-options-bar"
+              className="absolute bottom-full left-0 mb-2 z-30 flex flex-wrap sm:flex-nowrap items-center gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-lg animate-in fade-in zoom-in-95 duration-150"
+            >
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenLocalFilePicker();
+                }}
+                disabled={sending}
+                title="Anexar foto, vídeo, áudio ou documento do computador"
+                aria-label="Anexar arquivo"
+                className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+              >
+                <IconPaperclip size={15} className="text-primary shrink-0" />
+                <span>Anexar</span>
+              </Button>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onOpenStoragePicker}
-          disabled={sending}
-          title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
-          aria-label="Escolher de Arquivos"
-          className="h-9 w-9 p-0 shrink-0"
-        >
-          <IconFolders size={16} />
-        </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenStoragePicker();
+                }}
+                disabled={sending}
+                title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
+                aria-label="Escolher de Arquivos"
+                className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+              >
+                <IconFolders size={15} className="text-primary shrink-0" />
+                <span>Arquivos</span>
+              </Button>
 
-        {onOpenContactStampPicker ? (
+              {onOpenContactStampPicker ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenContactStampPicker();
+                  }}
+                  disabled={sending}
+                  title="Compartilhar contato (Carimbo)"
+                  aria-label="Compartilhar contato"
+                  data-testid="composer-share-contact-btn"
+                  className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+                >
+                  <IconAddressBook size={15} className="text-primary shrink-0" />
+                  <span>Contato</span>
+                </Button>
+              ) : null}
+            </div>
+          )}
+
           <Button
             type="button"
-            variant="outline"
+            variant={moreMenuOpen ? "default" : "outline"}
             size="sm"
-            onClick={onOpenContactStampPicker}
+            onClick={() => setMoreMenuOpen((prev) => !prev)}
             disabled={sending}
-            title="Compartilhar contato (Carimbo)"
-            aria-label="Compartilhar contato"
-            data-testid="composer-share-contact-btn"
+            title={
+              moreMenuOpen
+                ? "Fechar opções"
+                : "Mais opções (Anexar, Arquivos, Contato)"
+            }
+            aria-label="Mais opções"
+            aria-expanded={moreMenuOpen}
+            data-testid="composer-more-options-btn"
             className="h-9 w-9 p-0 shrink-0"
           >
-            <IconAddressBook size={16} />
+            <IconPlus
+              size={16}
+              className={cn(
+                "transition-transform duration-150",
+                moreMenuOpen && "rotate-45"
+              )}
+            />
           </Button>
-        ) : null}
+        </div>
 
         {onStartVoiceRecording ? (
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={onStartVoiceRecording}
+            onClick={() => {
+              setMoreMenuOpen(false);
+              onStartVoiceRecording();
+            }}
             disabled={sending}
             title="Gravar nota de voz (PTT)"
             aria-label="Gravar nota de voz"

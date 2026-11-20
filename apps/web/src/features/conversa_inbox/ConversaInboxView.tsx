@@ -99,6 +99,7 @@ import {
   ConversaContactEditModal,
   type ConversaContactItem,
 } from "@/features/conversa_contacts/components/ConversaContactEditModal";
+import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -902,6 +903,7 @@ export const ConversaInboxView: React.FC = () => {
   // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
   const [isEditContactOpen, setIsEditContactOpen] = useState<boolean>(false);
+  const [editingLinkedPersonId, setEditingLinkedPersonId] = useState<string | null>(null);
 
   // Message composer + HSM 24h template state
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
@@ -1271,6 +1273,13 @@ export const ConversaInboxView: React.FC = () => {
       );
     }
   }, [activeWorkspace, loadingThreads, channelFilter, includeTests, counts.unread]);
+
+  const linkedPersonId =
+    (activeContact && activeContact.id === activeThread?.contact_id
+      ? activeContact.person_id
+      : null) ||
+    activeThread?.contact_person_id ||
+    null;
 
   const linkedPersonName =
     (activeContact && activeContact.id === activeThread?.contact_id
@@ -2151,12 +2160,28 @@ export const ConversaInboxView: React.FC = () => {
                     {activeContact.name}
                   </h3>
                   {linkedPersonName ? (
-                    <p
-                      className="mt-0.5 text-xs text-muted-foreground break-words max-w-full"
-                      data-testid="inbox-ficha-person-name"
-                    >
-                      {linkedPersonName}
-                    </p>
+                    linkedPersonId ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditingLinkedPersonId(linkedPersonId)}
+                        data-testid="inbox-ficha-person-name"
+                        title="Editar Pessoa vinculada"
+                        className="group mt-0.5 inline-flex items-center justify-center gap-1 text-xs text-muted-foreground hover:text-primary hover:underline transition-colors max-w-full cursor-pointer"
+                      >
+                        <span className="break-words">{linkedPersonName}</span>
+                        <IconExternalLink
+                          size={12}
+                          className="shrink-0 opacity-75 group-hover:opacity-100 transition-opacity"
+                        />
+                      </button>
+                    ) : (
+                      <p
+                        className="mt-0.5 text-xs text-muted-foreground break-words max-w-full"
+                        data-testid="inbox-ficha-person-name"
+                      >
+                        {linkedPersonName}
+                      </p>
+                    )
                   ) : null}
                   <p className="mt-1 text-xs font-mono text-muted-foreground break-all">
                     {activeContact.phone || activeContact.wa_identity}
@@ -2372,6 +2397,77 @@ export const ConversaInboxView: React.FC = () => {
             )
           );
           setIsEditContactOpen(false);
+          await fetchThreads({ silent: true, force: true });
+        }}
+      />
+
+      <PersonFormModal
+        open={Boolean(editingLinkedPersonId)}
+        workspaceId={activeWorkspace.id}
+        currentUserRole={activeWorkspace.role}
+        personId={editingLinkedPersonId}
+        onClose={() => setEditingLinkedPersonId(null)}
+        onSaved={async (savedPerson) => {
+          setEditingLinkedPersonId(null);
+          const targetContactId = activeThread?.contact_id;
+          if (targetContactId) {
+            try {
+              const res = await AXIOS_INSTANCE.get<ConversaContactItem>(
+                `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${targetContactId}`
+              );
+              const updated = res.data;
+              setActiveContact(updated);
+              upsertSavedContact(updated);
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.contact_id === updated.id
+                    ? {
+                        ...t,
+                        contact_name: updated.name,
+                        contact_phone: updated.phone ?? t.contact_phone,
+                        contact_person_id: updated.person_id ?? null,
+                        contact_person_name: updated.person_name ?? null,
+                      }
+                    : t
+                )
+              );
+            } catch {
+              const fallbackContactName = (
+                savedPerson.profile_name ||
+                savedPerson.name ||
+                ""
+              ).trim();
+              setActiveContact((curr) =>
+                curr && curr.id === targetContactId
+                  ? {
+                      ...curr,
+                      name:
+                        savedPerson.is_contact && fallbackContactName
+                          ? fallbackContactName
+                          : curr.name,
+                      person_id: savedPerson.is_contact ? savedPerson.id : null,
+                      person_name: savedPerson.is_contact ? savedPerson.name : null,
+                    }
+                  : curr
+              );
+              setThreads((prev) =>
+                prev.map((t) =>
+                  t.contact_id === targetContactId
+                    ? {
+                        ...t,
+                        contact_name:
+                          savedPerson.is_contact && fallbackContactName
+                            ? fallbackContactName
+                            : t.contact_name,
+                        contact_person_id: savedPerson.is_contact ? savedPerson.id : null,
+                        contact_person_name: savedPerson.is_contact ? savedPerson.name : null,
+                      }
+                    : t
+                )
+              );
+            }
+          }
+          void refreshDirectory();
           await fetchThreads({ silent: true, force: true });
         }}
       />
