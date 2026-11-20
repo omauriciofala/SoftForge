@@ -31,10 +31,22 @@ const LazyPessoasPublicAutoCadastroPage = React.lazy(() =>
     default: m.PessoasPublicAutoCadastroPage,
   }))
 );
+const LazyPublicSkillsHubPage = React.lazy(() =>
+  import("./features/skills/PublicSkillsHubPage").then((m) => ({
+    default: m.PublicSkillsHubPage,
+  }))
+);
 
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
 const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["auto-cadastro", "cadastro-pessoa"]);
+const PUBLIC_SKILLS_SLUGS = new Set(["catalogo-skills"]);
+
+function isSkillsHostname(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = (window.location.hostname || "").trim().toLowerCase();
+  return host.startsWith("skills.") || host.startsWith("dev-skills.");
+}
 const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
 
 function extractAutoCadastroToken(pathname: string, search: string): string | null {
@@ -99,10 +111,11 @@ const AppContent: React.FC = () => {
   const isAuthRoute = AUTH_SLUGS.has(firstSegment);
   const autoCadastroToken = extractAutoCadastroToken(pathname, search);
   const isPublicAutoCadastro = Boolean(autoCadastroToken);
+  const isPublicSkills = isSkillsHostname() || PUBLIC_SKILLS_SLUGS.has(firstSegment);
   const previousAppPathRef = useRef<string>("/");
 
   useEffect(() => {
-    if (isPublicAutoCadastro) return;
+    if (isPublicAutoCadastro || isPublicSkills) return;
     if (!isDocsRoute && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
     }
@@ -112,7 +125,7 @@ const AppContent: React.FC = () => {
     } else if (isAuthRoute || !user) {
       updateDocumentFavicon(IconBolt, cachedColor);
     }
-  }, [pathname, isDocsRoute, isAuthRoute, isPublicAutoCadastro, user]);
+  }, [pathname, isDocsRoute, isAuthRoute, isPublicAutoCadastro, isPublicSkills, user]);
 
   // Garante que rotas públicas (/docs, /auto-cadastro, /login) também apliquem a cor primária do tenant
   useEffect(() => {
@@ -147,7 +160,7 @@ const AppContent: React.FC = () => {
   }, [user, isDocsRoute, isAuthRoute, isPublicAutoCadastro]);
 
   useEffect(() => {
-    if (isLoading || isDocsRoute || isPublicAutoCadastro) return;
+    if (isLoading || isDocsRoute || isPublicAutoCadastro || isPublicSkills) return;
 
     if (!user) {
       if (!isAuthRoute) {
@@ -171,7 +184,7 @@ const AppContent: React.FC = () => {
       }
       navigate(target, { replace: true });
     }
-  }, [user, isLoading, isDocsRoute, isAuthRoute, isPublicAutoCadastro, pathname, navigate]);
+  }, [user, isLoading, isDocsRoute, isAuthRoute, isPublicAutoCadastro, isPublicSkills, pathname, navigate]);
 
   const openDocs = () => {
     navigate("/docs/inicio-rapido");
@@ -193,6 +206,14 @@ const AppContent: React.FC = () => {
     return (
       <React.Suspense fallback={<LoadingScreen />}>
         <LazyPessoasPublicAutoCadastroPage token={autoCadastroToken} />
+      </React.Suspense>
+    );
+  }
+
+  if (isPublicSkills) {
+    return (
+      <React.Suspense fallback={<LoadingScreen />}>
+        <LazyPublicSkillsHubPage />
       </React.Suspense>
     );
   }

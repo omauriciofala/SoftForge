@@ -58,6 +58,9 @@ export default defineConfig(({ mode }) => {
       allowedHosts: [
         "dev-softforge.redepronta.com",
         "dev-softforge.agy1.redepronta.com",
+        "dev-skills.mauriciodelima.com.br",
+        "skills.mauriciodelima.com.br",
+        "dev-skills.agy1.redepronta.com",
         "localhost",
       ],
       proxy: {
@@ -66,6 +69,11 @@ export default defineConfig(({ mode }) => {
           changeOrigin: true,
           xfwd: true,
           ws: true,
+        },
+        "^/mcp(/.*)?$": {
+          target: targetApi,
+          changeOrigin: true,
+          xfwd: true,
         },
         "^/health$": {
           target: targetApi,
