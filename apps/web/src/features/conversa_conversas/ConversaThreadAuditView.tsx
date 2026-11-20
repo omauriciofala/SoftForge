@@ -42,6 +42,7 @@ import { useRouter } from "@/core/router";
 import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
   ChatDateDivider,
+  formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
@@ -780,7 +781,9 @@ export const ConversaThreadAuditView: React.FC = () => {
                                     ? `Saída · ${primary.sender_name || "Operador"}`
                                     : `Entrada · ${primary.sender_name || thread.contact_name}`}
                                 </span>
-                                <span>{formatFullTimestamp(entry.lastMessage.created_at)}</span>
+                                <span title={formatFullTimestamp(entry.lastMessage.created_at)}>
+                                  {formatChatBubbleTimestamp(entry.lastMessage.created_at)}
+                                </span>
                               </div>
                               <ChatImageMosaic
                                 items={entry.messages.map((child, childIdx) => ({
@@ -890,7 +893,9 @@ export const ConversaThreadAuditView: React.FC = () => {
                                 ? `Saída · ${m.sender_name || "Operador"}`
                                 : `Entrada · ${m.sender_name || thread.contact_name}`}
                             </span>
-                            <span>{formatFullTimestamp(m.created_at)}</span>
+                            <span title={formatFullTimestamp(m.created_at)}>
+                              {formatChatBubbleTimestamp(m.created_at)}
+                            </span>
                           </div>
 
                           {m.message_type === "template" && (

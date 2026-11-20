@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
 import {
+  formatChatBubbleTimestamp,
   formatChatDateDividerLabel,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
@@ -68,6 +69,12 @@ describe("Tarefa #145 — Linha separadora discreta de data por dia nas timeline
     expect(getMessageLocalDayKey(toLocalIso(todayEarly))).toBe("2026-11-18");
     expect(getMessageLocalDayKey("")).toBe("");
     expect(formatChatDateDividerLabel("invalid-date", refNow)).toBe("");
+
+    expect(
+      formatChatBubbleTimestamp(toLocalIso(new Date(2026, 10, 20, 16, 5, 0)))
+    ).toBe("20/11/26 - 16:05");
+    expect(formatChatBubbleTimestamp("invalid-date")).toBe("");
+    expect(formatChatBubbleTimestamp(null)).toBe("");
   });
 
   it("renderiza em /crm/inbox exatamente 1 divisor por dia (Ontem antes das 2 mensagens de ontem e Hoje antes da mensagem de hoje)", async () => {
@@ -176,5 +183,10 @@ describe("Tarefa #145 — Linha separadora discreta de data por dia nas timeline
     expect(
       dividers[1].compareDocumentPosition(msgT1) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+
+    // Garante exibição do carimbo DD/MM/AA - HH:MM dentro dos balões mantendo o divisor diário
+    expect(screen.getAllByText(formatChatBubbleTimestamp(toLocalIso(y1))).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(formatChatBubbleTimestamp(toLocalIso(y2))).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(formatChatBubbleTimestamp(toLocalIso(t1))).length).toBeGreaterThanOrEqual(1);
   });
 });
