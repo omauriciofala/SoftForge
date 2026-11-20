@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  IconArrowLeft,
   IconCheck,
   IconCopy,
   IconEdit,
@@ -99,7 +98,6 @@ export const CatalogPostPage: React.FC<CatalogPostPageProps> = ({
   if (loading && !catalog) {
     return (
       <div className="space-y-4" data-testid="catalog-post-loading">
-        <div className="h-5 w-24 animate-pulse rounded bg-muted/50" />
         <div className="h-44 animate-pulse rounded-lg border border-border bg-card" />
         <div className="h-56 animate-pulse rounded-lg border border-border bg-card" />
       </div>
@@ -142,18 +140,6 @@ export const CatalogPostPage: React.FC<CatalogPostPageProps> = ({
 
   return (
     <article className="space-y-5" data-testid="catalog-post-page">
-      <div>
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="catalog-post-back-btn"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <IconArrowLeft size={14} />
-          <span>Catálogos</span>
-        </button>
-      </div>
-
       <header className="rounded-lg border border-border bg-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 font-medium text-foreground">
@@ -415,7 +401,6 @@ export const CatalogEditorPage: React.FC<CatalogEditorPageProps> = ({
   if (mode === "edit" && loading && !initialCatalog) {
     return (
       <div className="space-y-4" data-testid="catalog-editor-loading">
-        <div className="h-5 w-24 animate-pulse rounded bg-muted/50" />
         <div className="h-96 animate-pulse rounded-lg border border-border bg-card" />
       </div>
     );
@@ -476,18 +461,6 @@ export const CatalogEditorPage: React.FC<CatalogEditorPageProps> = ({
 
   return (
     <section className="space-y-4" data-testid="catalog-editor-page">
-      <div>
-        <button
-          type="button"
-          onClick={onCancel}
-          data-testid="catalog-editor-back-btn"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <IconArrowLeft size={14} />
-          <span>{mode === "edit" && initialCatalog ? initialCatalog.name : "Catálogos"}</span>
-        </button>
-      </div>
-
       <form id="catalog-editor-form" onSubmit={(e) => void handleSubmit(e)}>
         <Card>
           <CardHeader className="border-b border-border pb-4">

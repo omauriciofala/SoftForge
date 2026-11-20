@@ -41,6 +41,7 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
 
     expect(sidebarIds).toEqual([
       "dev_tasks",
+      "skills",
       "terminal_hermes",
       "terminal_agy",
       "terminal",
@@ -99,12 +100,25 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     ]);
 
     const normalizedDirectTasks = writeSessionAppTabs(
-      [{ app_id: "agentico", last_path: "/tarefas/in_progress" }],
+      [
+        { app_id: "agentico", last_path: "/tarefas/in_progress" },
+      ],
       false
     );
 
     expect(normalizedDirectTasks).toEqual([
       { app_id: "agentico", last_path: "/ia/tarefas/in_progress" },
+    ]);
+
+    const normalizedSkillsAcervo = writeSessionAppTabs(
+      [
+        { app_id: "agentico", last_path: "/ia/skills/acervo" },
+      ],
+      false
+    );
+
+    expect(normalizedSkillsAcervo).toEqual([
+      { app_id: "agentico", last_path: "/ia/skills" },
     ]);
   });
 });

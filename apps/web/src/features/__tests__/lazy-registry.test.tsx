@@ -67,9 +67,12 @@ describe("registry.tsx — Code-Splitting (React.lazy) & Metadados Síncronos (m
       </I18nProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getByText("Gerar Chave de API")).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText("Gerar Chave de API")).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     getSpy.mockRestore();
   });

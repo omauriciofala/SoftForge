@@ -1,10 +1,10 @@
-"""Modelos SQLAlchemy 2.0 da fatia vertical Skills Hub (`skill_catalogs`, `agent_skills`, `agent_skill_files`)."""
+"""Modelos SQLAlchemy 2.0 da fatia vertical Skills Hub (`skill_catalogs`, `agent_skills`, `agent_skill_files`, `skill_articles`)."""
 
 import uuid
-from typing import Any
+from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -137,3 +137,33 @@ class SkillCatalogItem(Base):
 
     catalog: Mapped[SkillCatalog] = relationship("SkillCatalog", back_populates="catalog_items")
     skill: Mapped[AgentSkill] = relationship("AgentSkill", back_populates="catalog_links")
+
+
+class SkillArticle(Base):
+    """Artigo ou guia de documentação publicado no Blog da Vitrine Pública de Skills."""
+
+    __tablename__ = "skill_articles"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_skill_articles_ws_slug"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    slug: Mapped[str] = mapped_column(String(140), index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    content_md: Mapped[str] = mapped_column(Text, nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    is_featured: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    view_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )

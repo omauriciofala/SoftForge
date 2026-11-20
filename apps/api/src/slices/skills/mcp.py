@@ -13,17 +13,21 @@ from src.slices.skills.schemas import (
     SkillCatalogUpdate,
     SkillFileUpsertRequest,
 )
+from src.slices.skills.search_utils import normalize_relative_skill_path, slugify_kebab
 from src.slices.skills.service import (
     create_catalog,
+    delete_article,
     delete_skill,
+    get_article_by_slug,
     get_skill_by_slug,
     list_catalogs,
+    list_workspace_articles,
     search_skills_hybrid,
     update_catalog,
+    upsert_article_by_slug,
     upsert_skill_by_slug,
     upsert_skill_file,
 )
-from src.slices.skills.search_utils import normalize_relative_skill_path, slugify_kebab
 
 SLICE_MCP_META = {
     "slice_id": "skills",
@@ -137,6 +141,56 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["slug", "name"],
         },
     },
+    {
+        "name": "list_skill_articles",
+        "description": "Lista os artigos e guias cadastrados no Blog da vitrine de skills.",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Filtro opcional por título, resumo, slug ou tag"},
+                "published_only": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "get_skill_article",
+        "description": "Lê o conteúdo Markdown completo e metadados de um artigo do blog pelo slug.",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"slug": {"type": "string", "description": "Slug do artigo"}},
+            "required": ["slug"],
+        },
+    },
+    {
+        "name": "upsert_skill_article",
+        "description": "Cria ou atualiza um artigo/guia em Markdown no Blog da vitrine de skills.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slug": {"type": "string", "description": "Slug kebab-case único do artigo"},
+                "title": {"type": "string", "description": "Título do artigo"},
+                "summary": {"type": "string", "description": "Resumo curto exibido na listagem"},
+                "content_md": {"type": "string", "description": "Corpo completo do artigo em Markdown"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "is_published": {"type": "boolean", "default": False},
+                "is_featured": {"type": "boolean", "default": False},
+            },
+            "required": ["slug", "content_md"],
+        },
+    },
+    {
+        "name": "delete_skill_article",
+        "description": "Exclui permanentemente um artigo do Blog da vitrine de skills pelo slug.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"slug": {"type": "string", "description": "Slug do artigo"}},
+            "required": ["slug"],
+        },
+    },
 ]
 
 
@@ -228,7 +282,7 @@ async def execute_slice_tool(
 
     if tool_name == "list_skill_catalogs":
         cats = await list_catalogs(session, workspace_id)
-        payload = [
+        catalogs_payload = [
             {
                 "id": str(c.id),
                 "slug": c.slug,
@@ -241,7 +295,7 @@ async def execute_slice_tool(
             }
             for c in cats
         ]
-        return {"content": [{"type": "text", "text": json.dumps(payload, indent=2, ensure_ascii=False)}]}
+        return {"content": [{"type": "text", "text": json.dumps(catalogs_payload, indent=2, ensure_ascii=False)}]}
 
     if tool_name == "upsert_skill":
         cat_ids: list[uuid.UUID] | None = None
@@ -361,5 +415,92 @@ async def execute_slice_tool(
                 }
             ]
         }
+
+    if tool_name == "list_skill_articles":
+        articles = await list_workspace_articles(session, workspace_id)
+        if arguments.get("published_only"):
+            articles = [a for a in articles if a.is_published]
+        q_filter = str(arguments.get("query") or "").strip().lower()
+        if q_filter:
+            articles = [
+                a
+                for a in articles
+                if q_filter in f"{a.slug} {a.title} {a.summary} {' '.join(a.tags or [])}".lower()
+            ]
+        articles_payload = [
+            {
+                "id": str(a.id),
+                "slug": a.slug,
+                "title": a.title,
+                "summary": a.summary,
+                "tags": list(a.tags or []),
+                "is_published": a.is_published,
+                "is_featured": a.is_featured,
+                "view_count": a.view_count,
+                "published_at": a.published_at.isoformat() if a.published_at else None,
+            }
+            for a in articles
+        ]
+        return {"content": [{"type": "text", "text": json.dumps(articles_payload, indent=2, ensure_ascii=False)}]}
+
+    if tool_name == "get_skill_article":
+        a_slug = str(arguments["slug"]).strip()
+        article = await get_article_by_slug(session, workspace_id, a_slug)
+        if not article:
+            return {"content": [{"type": "text", "text": f"Artigo '{a_slug}' não encontrado."}], "isError": True}
+        article_payload = {
+            "id": str(article.id),
+            "slug": article.slug,
+            "title": article.title,
+            "summary": article.summary,
+            "tags": list(article.tags or []),
+            "is_published": article.is_published,
+            "is_featured": article.is_featured,
+            "view_count": article.view_count,
+            "published_at": article.published_at.isoformat() if article.published_at else None,
+            "content_md": article.content_md,
+        }
+        return {"content": [{"type": "text", "text": json.dumps(article_payload, indent=2, ensure_ascii=False)}]}
+
+    if tool_name == "upsert_skill_article":
+        article, action = await upsert_article_by_slug(
+            session,
+            workspace_id,
+            slug=str(arguments["slug"]),
+            title=arguments.get("title"),
+            summary=arguments.get("summary"),
+            content_md=str(arguments["content_md"]),
+            tags=arguments.get("tags"),
+            is_published=arguments.get("is_published"),
+            is_featured=arguments.get("is_featured"),
+            user_id=uid,
+            user_email=uemail,
+        )
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(
+                        {
+                            "action": action,
+                            "id": str(article.id),
+                            "slug": article.slug,
+                            "is_published": article.is_published,
+                            "is_featured": article.is_featured,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                }
+            ]
+        }
+
+    if tool_name == "delete_skill_article":
+        a_slug = str(arguments["slug"]).strip()
+        article = await get_article_by_slug(session, workspace_id, a_slug)
+        if not article:
+            return {"content": [{"type": "text", "text": f"Artigo '{a_slug}' não encontrado."}], "isError": True}
+        await delete_article(session, workspace_id, article.id, user_id=uid, user_email=uemail)
+        return {"content": [{"type": "text", "text": json.dumps({"deleted": True, "slug": article.slug})}]}
 
     return {"content": [{"type": "text", "text": f"Tool desconhecida: {tool_name}"}], "isError": True}

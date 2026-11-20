@@ -130,6 +130,13 @@ describe("Conversa Pipeline — SliceSettingsContribution autodiscovery", () => 
     expect(channelsCard).toBeInTheDocument();
     expect(agentCard).toBeInTheDocument();
 
+    expect(screen.queryByText(/Governança & Permissões/i)).toBeNull();
+    expect(screen.queryByText(/Permissões de Acesso \(RBAC\)/i)).toBeNull();
+    expect(screen.queryByText(/Parâmetros & Visibilidade/i)).toBeNull();
+    expect(screen.getByText("Links & Módulos Relacionados")).toBeInTheDocument();
+    expect(screen.getByText("Trilha de Auditoria")).toBeInTheDocument();
+    expect(screen.getByText("Matriz Global de Permissões")).toBeInTheDocument();
+
     await user.click(channelsCard);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith("/crm/wpp");
@@ -137,6 +144,42 @@ describe("Conversa Pipeline — SliceSettingsContribution autodiscovery", () => 
     await user.click(agentCard);
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(mockNavigate).toHaveBeenCalledWith("/crm/agente");
+
+    getSpy.mockRestore();
+  });
+
+  it("preserva o modal interno 'Alterar nos Parâmetros' em Arquivos sem exibir a seção Governança & Permissões", async () => {
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
+      data: {
+        is_enabled: true,
+        audit_mutations: true,
+        emit_webhooks: true,
+        custom_params: {},
+        role_permissions: [],
+      },
+    });
+
+    const user = userEvent.setup();
+
+    render(
+      React.createElement(SliceSettingsDrawer, {
+        open: true,
+        onClose: vi.fn(),
+        sliceId: "arquivos_inicio",
+        sliceLabel: "Arquivos",
+        sliceSlug: "arq",
+      })
+    );
+
+    const openParamsBtn = await screen.findByRole("button", {
+      name: /Alterar nos Parâmetros/i,
+    });
+    expect(screen.queryByText(/Governança & Permissões/i)).toBeNull();
+
+    await user.click(openParamsBtn);
+    expect(
+      await screen.findByText("Caminho Absoluto do Repositório no Servidor")
+    ).toBeInTheDocument();
 
     getSpy.mockRestore();
   });

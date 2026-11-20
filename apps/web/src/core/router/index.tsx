@@ -172,6 +172,12 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
   if (appId === "agentico" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
     lastPath = `/ia${lastPath}`;
   } else if (
+    appId === "agentico" &&
+    (lastPath === "/ia/skills/acervo" || lastPath.startsWith("/ia/skills/acervo/"))
+  ) {
+    const suffix = lastPath.slice("/ia/skills/acervo".length);
+    lastPath = `/ia/skills${suffix}`;
+  } else if (
     appId === "pessoas" &&
     (lastPath === "/equipe" || lastPath.startsWith("/equipe/"))
   ) {

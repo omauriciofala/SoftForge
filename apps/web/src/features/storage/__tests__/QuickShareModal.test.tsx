@@ -1,10 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { ShareLinkCreateModal } from "@/features/storage/components/StorageModals";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import rawConfig from "../../../../vite.config.ts?raw";
 
 const mockWs = {
   id: "ws-qshare-1",
@@ -69,6 +69,10 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
   });
 
+  afterEach(() => {
+    cleanup();
+  });
+
   it("faz upload imediato no Ctrl+V mantendo a imagem no Palco (Girar/Recortar) e salva edição ao vivo no mesmo link /s/TOKEN", async () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", {
@@ -124,6 +128,13 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
           ...initialSharePayload,
           has_password: true,
         },
+      } as never)
+      .mockResolvedValueOnce({ data: initialFilePayload } as never)
+      .mockResolvedValueOnce({
+        data: {
+          ...initialSharePayload,
+          has_password: false,
+        },
       } as never);
 
     render(
@@ -134,6 +145,11 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
         quickShareMode={true}
       />
     );
+
+    // Por padrão antes do upload, "Proteger com senha" vem desligado e sem <input type="password"> no DOM
+    const switchBefore = screen.getByRole("switch", { name: /Proteger com senha/i });
+    expect(switchBefore).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector('input[type="password"]')).toBeNull();
 
     const pngFile = new File(["png-bytes"], "image.png", { type: "image/png" });
     fireEvent.paste(window, {
@@ -167,8 +183,15 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     await user.click(screen.getByRole("button", { name: /Expandir metadados completos/i }));
     expect(await screen.findByText(/Pessoas Vinculadas/i)).toBeInTheDocument();
 
-    // Edita senha ao vivo e salva mantendo o mesmo link curto /s/aB3xY9 (sem fechar o modal)
-    const pwdInput = screen.getByPlaceholderText(/Em branco = acesso livre/i);
+    // Mesmo após gerar /s/TOKEN, "Proteger com senha" continua desligado e sem campo de senha visível
+    const passwordSwitch = screen.getByRole("switch", { name: /Proteger com senha/i });
+    expect(passwordSwitch).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+
+    // Marca "Proteger com senha", digita a senha e salva mantendo o mesmo link curto /s/aB3xY9
+    await user.click(passwordSwitch);
+    expect(passwordSwitch).toHaveAttribute("aria-checked", "true");
+    const pwdInput = await screen.findByPlaceholderText(/Digite a senha de acesso/i);
     await user.type(pwdInput, "segredo123");
     await user.click(screen.getByRole("button", { name: /^Salvar$/i }));
 
@@ -189,6 +212,24 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     expect(
       screen.getByDisplayValue("https://dev-softforge.redepronta.com/s/aB3xY9")
     ).toBeInTheDocument();
+
+    // Desmarcar "Proteger com senha" oculta o campo e envia clear_password: true ao salvar
+    const activeSwitch = screen.getByRole("switch", { name: /Proteger com senha/i });
+    expect(activeSwitch).toHaveAttribute("aria-checked", "true");
+    await user.click(activeSwitch);
+    expect(activeSwitch).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /^Salvar$/i }));
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenLastCalledWith(
+        `/api/v1/workspaces/${mockWs.id}/storage/shares/sh-1`,
+        expect.objectContaining({
+          password: undefined,
+          clear_password: true,
+        })
+      );
+    });
   });
 
   it("abre editor de Texto/Markdown no Palco ao colar texto (Ctrl+V), gera /s/TOKEN no Ctrl+Enter e navega para /arq/links", async () => {
@@ -281,8 +322,6 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
   });
 
   it("não intercepta /src/main.tsx nem rotas SPA /sup/* no server.proxy do Vite, mantendo /s/<token> e /health ativos", () => {
-    const viteConfigPath = path.resolve(process.cwd(), "vite.config.ts");
-    const rawConfig = fs.readFileSync(viteConfigPath, "utf8");
     const proxyStart = rawConfig.indexOf("proxy:");
     expect(proxyStart).toBeGreaterThan(-1);
 
@@ -325,5 +364,57 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     expect(doesViteProxyMatch("/s/Ab12Cd?download=1")).toBe(true);
     expect(doesViteProxyMatch("/health")).toBe(true);
     expect(doesViteProxyMatch("/api/v1/health")).toBe(true);
+  });
+
+  it("ShareLinkCreateModal (/arq): opção Proteger com senha inicia desligada e só exibe o campo ao marcar", async () => {
+    const user = userEvent.setup();
+    const onSharePasswordChange = vi.fn();
+
+    render(
+      <ShareLinkCreateModal
+        open={true}
+        shareTargetFile={{
+          id: "file-ext-1",
+          uploaded_by_user_id: "u-1",
+          filename: "relatorio.png",
+          content_type: "image/png",
+          file_size_bytes: 1024,
+          storage_backend: "local",
+          is_public: false,
+          tags: [],
+          metadata_json: {},
+          download_url: "/api/v1/storage/files/file-ext-1/download",
+          created_at: "2026-11-20T00:00:00Z",
+        }}
+        shareTargetFolder={null}
+        createdShareLink={null}
+        copiedTokenId={null}
+        shareTitle="relatorio.png"
+        onShareTitleChange={vi.fn()}
+        shareExpiresHours="168"
+        onShareExpiresHoursChange={vi.fn()}
+        sharePassword=""
+        onSharePasswordChange={onSharePasswordChange}
+        shareMaxDownloads=""
+        onShareMaxDownloadsChange={vi.fn()}
+        savingShare={false}
+        onCopyShareUrl={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+
+    const switchBtn = screen.getByRole("switch", { name: /Proteger com senha/i });
+    expect(switchBtn).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+
+    await user.click(switchBtn);
+    expect(switchBtn).toHaveAttribute("aria-checked", "true");
+    expect(await screen.findByPlaceholderText(/Digite a senha de acesso/i)).toBeInTheDocument();
+
+    await user.click(switchBtn);
+    expect(switchBtn).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(onSharePasswordChange).toHaveBeenCalledWith("");
   });
 });

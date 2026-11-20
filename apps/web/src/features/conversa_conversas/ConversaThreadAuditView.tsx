@@ -39,11 +39,21 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
+import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
+import {
+  getChatBubbleSurfaceClass,
+  getChatDocumentCardClass,
+  getChatDocumentDownloadBtnClass,
+  getChatDocumentIconBoxClass,
+  getChatDocumentSecondaryBtnClass,
+  getChatStorageChipClass,
+} from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { parseAppRouteSegments } from "@/features/registry";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -167,6 +177,7 @@ function formatChannelLabel(channel: string): string {
 export const ConversaThreadAuditView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, navigate } = useRouter();
+  useExclusiveMediaPlayback();
 
   const threadRef = useMemo(() => {
     const parsed = parseAppRouteSegments(segments || []);
@@ -190,6 +201,21 @@ export const ConversaThreadAuditView: React.FC = () => {
 
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+
+  const auditTrail = useMemo(
+    () =>
+      threadRef
+        ? [
+            {
+              label: thread
+                ? `${thread.code} · ${thread.contact_name}`
+                : threadRef.toUpperCase(),
+            },
+          ]
+        : [],
+    [threadRef, thread]
+  );
+  useBreadcrumbTrail(auditTrail);
 
   const copyToClipboard = useCallback((value: string, field: "code" | "link" | "uuid") => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -745,9 +771,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                             <div
                               className={cn(
                                 "max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                                isOutbound
-                                  ? "bg-primary text-primary-foreground rounded-tr-xs"
-                                  : "bg-card border border-border text-foreground rounded-tl-xs"
+                                getChatBubbleSurfaceClass(isOutbound)
                               )}
                             >
                               <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono">
@@ -768,7 +792,6 @@ export const ConversaThreadAuditView: React.FC = () => {
                                     `Imagem ${childIdx + 1} do álbum`,
                                   storedFileCode: child.stored_file_code,
                                 }))}
-                                isOutbound={isOutbound}
                                 onSelectMessage={(clickedMsgId) => {
                                   const targetMsg = entry.messages.find(
                                     (x) => x.id === clickedMsgId
@@ -798,9 +821,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                                       }
                                       className={cn(
                                         "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
-                                        isOutbound
-                                          ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
-                                          : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                                        getChatStorageChipClass(isOutbound)
                                       )}
                                     >
                                       <IconFolders size={11} />
@@ -860,9 +881,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                         <div
                           className={cn(
                             "max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                            isOutbound
-                              ? "bg-primary text-primary-foreground rounded-tr-xs"
-                              : "bg-card border border-border text-foreground rounded-tl-xs"
+                            getChatBubbleSurfaceClass(isOutbound)
                           )}
                         >
                           <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono">
@@ -934,21 +953,17 @@ export const ConversaThreadAuditView: React.FC = () => {
                             <div
                               className={cn(
                                 "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                                isOutbound
-                                  ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
-                                  : "bg-muted/50 border-border text-foreground"
+                                getChatDocumentCardClass(isOutbound)
                               )}
                             >
                               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                 <div
                                   className={cn(
                                     "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                                    isOutbound
-                                      ? "bg-primary-foreground/15 border-primary-foreground/25"
-                                      : "bg-background border-border"
+                                    getChatDocumentIconBoxClass(isOutbound)
                                   )}
                                 >
-                                  {renderChatDocumentIcon(docMeta.ext, isOutbound)}
+                                  {renderChatDocumentIcon(docMeta.ext)}
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="text-xs font-semibold truncate">
@@ -968,9 +983,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                                     rel="noreferrer"
                                     className={cn(
                                       "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border",
-                                      isOutbound
-                                        ? "bg-primary-foreground/15 border-primary-foreground/30 text-primary-foreground"
-                                        : "bg-background border-border text-foreground"
+                                      getChatDocumentSecondaryBtnClass(isOutbound)
                                     )}
                                   >
                                     <IconExternalLink size={13} />
@@ -981,9 +994,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                                     download={docMeta.displayTitle}
                                     className={cn(
                                       "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border",
-                                      isOutbound
-                                        ? "bg-primary-foreground text-primary border-primary-foreground"
-                                        : "bg-primary text-primary-foreground border-primary"
+                                      getChatDocumentDownloadBtnClass(isOutbound)
                                     )}
                                   >
                                     <IconDownload size={13} />
@@ -1005,9 +1016,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                                 }
                                 className={cn(
                                   "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
-                                  isOutbound
-                                    ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
-                                    : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                                  getChatStorageChipClass(isOutbound)
                                 )}
                               >
                                 <IconFolders size={11} />

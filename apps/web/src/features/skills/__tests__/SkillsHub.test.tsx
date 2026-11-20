@@ -1,11 +1,14 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider } from "@/core/router";
-import { FEATURE_META, SKILLS_SUB_NAV } from "@/features/skills/meta";
+import { DashboardLayout } from "@/features/dashboard/DashboardLayout";
+import { resolveSliceSettings } from "@/features/settings-registry";
+import { FEATURE_META } from "@/features/skills/meta";
 import {
   PublicSkillsHubPage,
   isPublicSkillsHost,
+  parsePublicHubRoute,
   parsePublicSkillSlug,
 } from "@/features/skills/PublicSkillsHubPage";
 import {
@@ -22,7 +25,7 @@ const mockWs = {
   name: "SoftForge",
   slug: "softforge",
   owner_id: "user-1",
-  role: "member" as const,
+  role: "owner" as const,
   created_at: "2026-11-19T10:00:00Z",
 };
 
@@ -30,11 +33,34 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
   useWorkspaces: () => ({
     activeWorkspace: mockWs,
     workspaces: [mockWs],
+    setActiveWorkspace: vi.fn(),
+    createWorkspace: vi.fn(),
   }),
   useOptionalWorkspaces: () => ({
     activeWorkspace: mockWs,
     workspaces: [mockWs],
+    setActiveWorkspace: vi.fn(),
+    createWorkspace: vi.fn(),
   }),
+}));
+
+vi.mock("@/features/auth/AuthContext", () => ({
+  useAuth: () => ({
+    user: { id: "user-1", full_name: "Owner Teste", email: "owner@sf.com" },
+    logout: vi.fn(),
+  }),
+}));
+
+vi.mock("@/core/theme", () => ({
+  useTheme: () => ({ activeTheme: null }),
+}));
+
+vi.mock("@/core/i18n", () => ({
+  LanguageSwitcher: () => <div data-testid="mock-lang-switcher" />,
+}));
+
+vi.mock("@/features/notifications/NotificationBell", () => ({
+  NotificationBell: () => <div data-testid="mock-notif-bell" />,
 }));
 
 const SKILL_DETAIL_MOCK = {
@@ -79,8 +105,25 @@ const SKILL_DETAIL_MOCK = {
   ],
 };
 
+const ARTICLE_DETAIL_MOCK = {
+  id: "art-1",
+  workspace_id: "ws-1",
+  slug: "como-conectar-skills-hub-mcp-antigravity-cli",
+  title: "Como Conectar o Skills Hub no Antigravity CLI via MCP",
+  summary: "Configure o endpoint Streamable HTTP no mcp_config.json.",
+  tags: ["antigravity-cli", "mcp"],
+  is_published: true,
+  is_featured: true,
+  view_count: 14,
+  published_at: "2026-11-20T12:00:00Z",
+  created_at: "2026-11-20T12:00:00Z",
+  updated_at: "2026-11-20T12:00:00Z",
+  content_md: "# Conectando via MCP\n\nAdicione a URL em `~/.gemini/config/mcp_config.json`.",
+};
+
 function mockSkillsApis() {
   const createdSkills: Array<typeof SKILL_DETAIL_MOCK> = [];
+  const createdArticles: Array<typeof ARTICLE_DETAIL_MOCK> = [];
 
   const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
     if (url.startsWith("/api/v1/skills/public/catalog")) {
@@ -118,6 +161,27 @@ function mockSkillsApis() {
               updated_at: "2026-11-19T10:00:00Z",
             },
           ],
+          featured_articles: [ARTICLE_DETAIL_MOCK],
+        },
+      } as never;
+    }
+    if (url.startsWith("/api/v1/skills/public/articles/")) {
+      const targetSlug = decodeURIComponent(url.split("/api/v1/skills/public/articles/")[1] || "");
+      const found = [ARTICLE_DETAIL_MOCK, ...createdArticles].find((a) => a.slug === targetSlug);
+      if (found) {
+        return { data: found } as never;
+      }
+      throw new Error(`Article not found: ${targetSlug}`);
+    }
+    if (url.startsWith("/api/v1/skills/public/articles")) {
+      const allArticles = [ARTICLE_DETAIL_MOCK, ...createdArticles];
+      return {
+        data: {
+          total: allArticles.length,
+          limit: 50,
+          offset: 0,
+          tags: ["antigravity-cli", "mcp"],
+          items: allArticles,
         },
       } as never;
     }
@@ -135,6 +199,7 @@ function mockSkillsApis() {
     }
     if (url === "/api/v1/workspaces/ws-1/skills/bootstrap") {
       const allSkills = [SKILL_DETAIL_MOCK, ...createdSkills];
+      const allArticles = [ARTICLE_DETAIL_MOCK, ...createdArticles];
       return {
         data: {
           workspace_id: "ws-1",
@@ -142,7 +207,10 @@ function mockSkillsApis() {
           public_skills: allSkills.filter((s) => s.is_public).length,
           total_catalogs: 2,
           total_downloads: 2,
+          total_articles: allArticles.length,
+          published_articles: allArticles.filter((a) => a.is_published).length,
           skills: allSkills,
+          articles: allArticles,
           catalogs: [
             {
               id: "cat-pub-1",
@@ -183,6 +251,35 @@ function mockSkillsApis() {
     if (url === "/api/v1/workspaces/ws-1/skills/sk-1") {
       return { data: SKILL_DETAIL_MOCK } as never;
     }
+    if (url === "/api/v1/workspaces/ws-1/skills/articles/art-1") {
+      return { data: ARTICLE_DETAIL_MOCK } as never;
+    }
+    const createdArtMatch = createdArticles.find(
+      (a) => url === `/api/v1/workspaces/ws-1/skills/articles/${a.id}`
+    );
+    if (createdArtMatch) {
+      return { data: createdArtMatch } as never;
+    }
+    if (url === "/api/v1/workspaces/ws-1/slices") {
+      return { data: [] } as never;
+    }
+    if (url === "/api/v1/workspaces/ws-1/session-tabs") {
+      return { data: { tabs: [] } } as never;
+    }
+    const sliceSettingsMatch = url.match(/^\/api\/v1\/workspaces\/ws-1\/slices\/([^/]+)\/settings$/);
+    if (sliceSettingsMatch) {
+      return {
+        data: {
+          workspace_id: "ws-1",
+          slice_id: sliceSettingsMatch[1],
+          is_enabled: true,
+          audit_mutations: true,
+          emit_webhooks: true,
+          custom_params: {},
+          role_permissions: [],
+        },
+      } as never;
+    }
     const createdMatch = createdSkills.find(
       (s) => url === `/api/v1/workspaces/ws-1/skills/${s.id}`
     );
@@ -192,7 +289,9 @@ function mockSkillsApis() {
     throw new Error(`Unexpected GET ${url}`);
   });
 
-  return { getSpy, createdSkills };
+  vi.spyOn(AXIOS_INSTANCE, "put").mockResolvedValue({ data: {} } as never);
+
+  return { getSpy, createdSkills, createdArticles };
 }
 
 describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () => {
@@ -223,7 +322,48 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       skillSlug: "super-grill-me-pt-br",
     });
 
-    // 9 combinações de rotas administrativas em /ia/skills
+    expect(parsePublicHubRoute(["blog"])).toEqual({
+      basePrefix: "",
+      view: "blog-list",
+    });
+    expect(parsePublicHubRoute(["blog", "como-conectar-skills-hub-mcp-antigravity-cli"])).toEqual({
+      basePrefix: "",
+      view: "blog-post",
+      articleSlug: "como-conectar-skills-hub-mcp-antigravity-cli",
+    });
+    expect(parsePublicHubRoute(["catalogo-skills", "blog"])).toEqual({
+      basePrefix: "/catalogo-skills",
+      view: "blog-list",
+    });
+    expect(parsePublicHubRoute(["catalogo-skills", "blog", "guia-agy"])).toEqual({
+      basePrefix: "/catalogo-skills",
+      view: "blog-post",
+      articleSlug: "guia-agy",
+    });
+
+    // 9 combinações de rotas administrativas em /ia/skills (canônicas e aliases /acervo)
+    expect(parseSkillsAdminRoute(["ia", "skills"])).toEqual({
+      section: "acervo",
+      mode: "list",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "nova"])).toEqual({
+      section: "acervo",
+      mode: "create",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "importar"])).toEqual({
+      section: "acervo",
+      mode: "import",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "super-grill-me-pt-br"])).toEqual({
+      section: "acervo",
+      mode: "view",
+      slug: "super-grill-me-pt-br",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "super-grill-me-pt-br", "editar"])).toEqual({
+      section: "acervo",
+      mode: "edit",
+      slug: "super-grill-me-pt-br",
+    });
     expect(parseSkillsAdminRoute(["ia", "skills", "acervo"])).toEqual({
       section: "acervo",
       mode: "list",
@@ -266,6 +406,24 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       mode: "edit",
       slug: "public",
     });
+    expect(parseSkillsAdminRoute(["ia", "skills", "blog"])).toEqual({
+      section: "blog",
+      mode: "list",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "blog", "novo"])).toEqual({
+      section: "blog",
+      mode: "create",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "blog", "guia-agy"])).toEqual({
+      section: "blog",
+      mode: "view",
+      slug: "guia-agy",
+    });
+    expect(parseSkillsAdminRoute(["ia", "skills", "blog", "guia-agy", "editar"])).toEqual({
+      section: "blog",
+      mode: "edit",
+      slug: "guia-agy",
+    });
 
     const stripped = stripSkillFrontmatter("---\nname: test\n---\n\n# Título\nCorpo");
     expect(stripped).toBe("# Título\nCorpo");
@@ -302,12 +460,31 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     );
   });
 
-  it("expõe metadados e sub-navegação Agêntico > Skills e Catálogos", () => {
+  it("expõe metadados sem sub-sidebar e registra Catálogos + Chaves de API no Drawer", () => {
     expect(FEATURE_META.id).toBe("skills");
     expect(FEATURE_META.appId).toBe("agentico");
-    const items = SKILLS_SUB_NAV[0]?.items || [];
-    expect(items.some((item) => item.id === "acervo" && item.title === "Skills")).toBe(true);
-    expect(items.some((item) => item.id === "catalogos" && item.title === "Catálogos")).toBe(true);
+    expect(FEATURE_META.subNav).toBeUndefined();
+
+    const skillsSettings = resolveSliceSettings("skills");
+    expect(skillsSettings.auxiliaryRoutes.map((r) => ({ id: r.id, href: r.href }))).toEqual([
+      { id: "skills_catalogos", href: "/ia/skills/catalogos" },
+      { id: "skills_blog", href: "/ia/skills/blog" },
+    ]);
+    expect(skillsSettings.relatedLinks.map((l) => l.href)).toEqual(["/chaves"]);
+
+    const catalogsSettings = resolveSliceSettings("skills_catalogos");
+    expect(catalogsSettings.auxiliaryRoutes.map((r) => r.href)).toEqual([
+      "/ia/skills/catalogos",
+      "/ia/skills/blog",
+    ]);
+    expect(catalogsSettings.relatedLinks.map((l) => l.href)).toEqual(["/ia/skills", "/chaves"]);
+
+    const blogSettings = resolveSliceSettings("skills_blog");
+    expect(blogSettings.auxiliaryRoutes.map((r) => r.href)).toEqual([
+      "/ia/skills/catalogos",
+      "/ia/skills/blog",
+    ]);
+    expect(blogSettings.relatedLinks.map((l) => l.href)).toEqual(["/ia/skills", "/chaves"]);
   });
 
   it("renderiza seção #conectar inline sem modal e navega para /skills/<slug> estilo post", async () => {
@@ -340,6 +517,17 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
 
     expect(window.location.pathname).toBe("/skills/deploy-docker");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-post-back-btn")).not.toBeInTheDocument();
+
+    const publicCrumb = screen.getByTestId("public-hub-breadcrumb");
+    expect(within(publicCrumb).getByRole("link", { name: "Skills Hub" })).toHaveAttribute(
+      "href",
+      "/"
+    );
+    expect(within(publicCrumb).getByText("Deploy Docker Swarm")).toHaveAttribute(
+      "aria-current",
+      "page"
+    );
 
     await user.click(screen.getByRole("tab", { name: "SKILL.md" }));
     await waitFor(() => {
@@ -351,10 +539,16 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       expect(screen.getByText(/display_name: "Deploy Docker Swarm"/)).toBeInTheDocument();
     });
 
+    await user.click(within(publicCrumb).getByRole("link", { name: "Skills Hub" }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/");
+      expect(screen.getByTestId("public-hub-connect-section")).toBeInTheDocument();
+    });
+
     expect(getSpy).toHaveBeenCalled();
   });
 
-  it("navega por /ia/skills/acervo (Criar, Importar, Post e Editar) sem nenhum modal", async () => {
+  it("redireciona /ia/skills/acervo para /ia/skills e navega por Criar, Importar, Post e Editar sem nenhum modal", async () => {
     const { createdSkills } = mockSkillsApis();
     const createdSkillRecord = {
       ...SKILL_DETAIL_MOCK,
@@ -377,17 +571,19 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     );
 
     await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills");
       expect(screen.getByText("Deploy Docker Swarm")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    // 1. Criar Skill -> rota dedicada /ia/skills/acervo/nova
+    // 1. Criar Skill -> rota dedicada /ia/skills/nova
     await user.click(screen.getByRole("button", { name: "Criar" }));
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/ia/skills/acervo/nova");
+      expect(window.location.pathname).toBe("/ia/skills/nova");
       expect(screen.getByTestId("skill-editor-page")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-editor-back-btn")).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Nome *"), "Nova Skill Teste");
     await user.click(screen.getByRole("button", { name: "Salvar" }));
@@ -396,45 +592,53 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
         "/api/v1/workspaces/ws-1/skills",
         expect.objectContaining({ name: "Nova Skill Teste" })
       );
-      expect(window.location.pathname).toBe("/ia/skills/acervo/nova-skill-teste");
+      expect(window.location.pathname).toBe("/ia/skills/nova-skill-teste");
     });
+    expect(screen.queryByTestId("skill-post-back-btn")).not.toBeInTheDocument();
 
-    // 2. Voltar para listagem e abrir Importar -> /ia/skills/acervo/importar
-    await user.click(screen.getByTestId("skill-post-back-btn"));
+    // 2. Retornar à listagem (via roteamento global) e abrir Importar -> /ia/skills/importar
+    act(() => {
+      window.history.pushState(null, "", "/ia/skills");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/ia/skills/acervo");
+      expect(window.location.pathname).toBe("/ia/skills");
     });
 
     await user.click(screen.getByRole("button", { name: "Importar" }));
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/ia/skills/acervo/importar");
+      expect(window.location.pathname).toBe("/ia/skills/importar");
       expect(screen.getByTestId("skill-import-page")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-import-back-btn")).not.toBeInTheDocument();
 
-    // 3. Voltar, abrir Post da Skill e clicar em Editar -> /ia/skills/acervo/deploy-docker/editar
-    await user.click(screen.getByTestId("skill-import-back-btn"));
+    // 3. Cancelar importação para voltar à listagem, abrir Post da Skill e clicar em Editar
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
     await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills");
       expect(screen.getByText("Deploy Docker Swarm")).toBeInTheDocument();
     });
 
     await user.click(screen.getByText("Deploy Docker Swarm"));
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/ia/skills/acervo/deploy-docker");
+      expect(window.location.pathname).toBe("/ia/skills/deploy-docker");
       expect(screen.getByTestId("skill-post-page")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-post-back-btn")).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("skill-post-edit-btn"));
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/ia/skills/acervo/deploy-docker/editar");
+      expect(window.location.pathname).toBe("/ia/skills/deploy-docker/editar");
       expect(screen.getByTestId("skill-editor-page")).toBeInTheDocument();
       expect(screen.getByDisplayValue("Deploy Docker Swarm")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("skill-editor-back-btn")).not.toBeInTheDocument();
   });
 
-  it("navega por /ia/skills/catalogos (Página MCP, Editar e Criar) sem nenhum modal", async () => {
+  it("navega por /ia/skills/catalogos (Página MCP, Editar e Criar) sem nenhum modal e sem botão Voltar no conteúdo", async () => {
     mockSkillsApis();
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/ia/skills/catalogos");
@@ -457,6 +661,7 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       expect(screen.getByTestId("catalog-post-page")).toBeInTheDocument();
       expect(screen.getByTestId("catalog-connect-section")).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("catalog-post-back-btn")).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Claude Code" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Antigravity" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "OpenAI Codex" })).toBeInTheDocument();
@@ -470,13 +675,18 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       expect(screen.getByDisplayValue("Catálogo Público Rede Pronta")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("catalog-editor-back-btn")).not.toBeInTheDocument();
 
-    // 3. Voltar à listagem e abrir Criar catálogo (/ia/skills/catalogos/novo)
-    await user.click(screen.getByTestId("catalog-editor-back-btn"));
+    // 3. Cancelar edição retorna ao Post do catálogo; navegar para listagem e abrir Criar catálogo
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/skills/catalogos/public");
     });
-    await user.click(screen.getByTestId("catalog-post-back-btn"));
+
+    act(() => {
+      window.history.pushState(null, "", "/ia/skills/catalogos");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/skills/catalogos");
     });
@@ -487,5 +697,290 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       expect(screen.getByTestId("catalog-editor-page")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("catalog-editor-back-btn")).not.toBeInTheDocument();
+  });
+
+  it("exibe Breadcrumb canônico clicável na Topbar sem Sub-Sidebar e permite navegar para níveis ancestrais", async () => {
+    mockSkillsApis();
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/ia/skills/acervo/deploy-docker");
+
+    render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/deploy-docker");
+      expect(screen.getByTestId("skill-post-page")).toBeInTheDocument();
+      const breadcrumb = screen.getByTestId("topbar-breadcrumb");
+      expect(within(breadcrumb).getByText("Deploy Docker Swarm")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByPlaceholderText("Filtrar seção...")).not.toBeInTheDocument();
+
+    const breadcrumb = screen.getByTestId("topbar-breadcrumb");
+    expect(within(breadcrumb).getAllByText("Skills")).toHaveLength(1);
+    expect(within(breadcrumb).getByRole("link", { name: "Agêntico" })).toHaveAttribute(
+      "href",
+      "/ia/tarefas/todas"
+    );
+    expect(within(breadcrumb).getByRole("link", { name: "Skills" })).toHaveAttribute(
+      "href",
+      "/ia/skills"
+    );
+    expect(within(breadcrumb).getByText("Deploy Docker Swarm")).toHaveAttribute(
+      "aria-current",
+      "page"
+    );
+    expect(screen.queryByTestId("skill-post-back-btn")).not.toBeInTheDocument();
+
+    // Ir para Editar -> Breadcrumb exibe Agêntico › Skills › Deploy Docker Swarm › Editar
+    await user.click(screen.getByTestId("skill-post-edit-btn"));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/deploy-docker/editar");
+      expect(screen.getByTestId("skill-editor-page")).toBeInTheDocument();
+      expect(within(breadcrumb).getByText("Editar")).toHaveAttribute("aria-current", "page");
+    });
+
+    const skillLink = within(breadcrumb).getByRole("link", { name: "Deploy Docker Swarm" });
+    expect(skillLink).toHaveAttribute("href", "/ia/skills/deploy-docker");
+
+    // Clicar em "Deploy Docker Swarm" no Breadcrumb retorna ao post da skill
+    await user.click(skillLink);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/deploy-docker");
+      expect(screen.getByTestId("skill-post-page")).toBeInTheDocument();
+    });
+
+    // Clicar em "Skills" no Breadcrumb retorna à listagem /ia/skills
+    await user.click(within(breadcrumb).getByRole("link", { name: "Skills" }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills");
+      expect(within(breadcrumb).getByText("Skills")).toHaveAttribute("aria-current", "page");
+    });
+
+    // Navegar para Catálogos -> Público -> Editar e validar trilha completa
+    act(() => {
+      window.history.pushState(null, "", "/ia/skills/catalogos/public/editar");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("catalog-editor-page")).toBeInTheDocument();
+      expect(
+        within(breadcrumb).getByRole("link", { name: "Catálogo Público Rede Pronta" })
+      ).toHaveAttribute("href", "/ia/skills/catalogos/public");
+    });
+
+    const catalogsLink = within(breadcrumb).getByRole("link", { name: "Catálogos" });
+    expect(catalogsLink).toHaveAttribute("href", "/ia/skills/catalogos");
+    expect(within(breadcrumb).getByText("Editar")).toHaveAttribute("aria-current", "page");
+
+    await user.click(catalogsLink);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/catalogos");
+      expect(within(breadcrumb).getByText("Catálogos")).toHaveAttribute("aria-current", "page");
+    });
+  });
+
+  it("exibe engrenagem e Drawer com Catálogos + Chaves de API nas listagens /ia/skills e /ia/skills/catalogos sem botão Voltar no conteúdo", async () => {
+    mockSkillsApis();
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/ia/skills");
+
+    render(
+      <RouterProvider>
+        <SkillsView />
+      </RouterProvider>
+    );
+
+    await screen.findByText("Deploy Docker Swarm");
+
+    const skillsGear = screen.getByRole("button", { name: /Configurações do Slice Skills/i });
+    await user.click(skillsGear);
+
+    const drawer = await screen.findByRole("dialog", { name: /Painel de Operações de Skills/i });
+    expect(within(drawer).getByText("Cadastros Auxiliares")).toBeInTheDocument();
+    expect(within(drawer).getByText("Chaves de API")).toBeInTheDocument();
+
+    await user.click(
+      within(drawer).getByRole("button", { name: /^Catálogos Endpoints MCP/i })
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/catalogos");
+      expect(screen.getByText("Catálogo Público Rede Pronta")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("catalogos-back-skills-btn")).not.toBeInTheDocument();
+
+    const catalogsGear = screen.getByRole("button", {
+      name: /Configurações do Slice Catálogos/i,
+    });
+    await user.click(catalogsGear);
+
+    const catalogsDrawer = await screen.findByRole("dialog", {
+      name: /Painel de Operações de Catálogos/i,
+    });
+    expect(within(catalogsDrawer).getByText("Chaves de API")).toBeInTheDocument();
+
+    await user.click(
+      within(catalogsDrawer).getByRole("button", {
+        name: /Skills.*Voltar para a listagem inicial/i,
+      })
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills");
+      expect(screen.getByText("Deploy Docker Swarm")).toBeInTheDocument();
+    });
+  });
+
+  it("oculta botão de engrenagem (Configurações do Slice) e Drawer nas subpáginas internas mesmo para Owner", async () => {
+    const routesToCheck = [
+      { path: "/ia/skills/deploy-docker", readyTestId: "skill-post-page" },
+      { path: "/ia/skills/deploy-docker/editar", readyTestId: "skill-editor-page" },
+      { path: "/ia/skills/nova", readyTestId: "skill-editor-page" },
+      { path: "/ia/skills/importar", readyTestId: "skill-import-page" },
+      { path: "/ia/skills/catalogos/public", readyTestId: "catalog-post-page" },
+      { path: "/ia/skills/catalogos/novo", readyTestId: "catalog-editor-page" },
+    ];
+
+    for (const entry of routesToCheck) {
+      mockSkillsApis();
+      window.history.replaceState(null, "", entry.path);
+      const { unmount } = render(
+        <RouterProvider>
+          <SkillsView />
+        </RouterProvider>
+      );
+
+      await screen.findByTestId(entry.readyTestId);
+
+      expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("exibe seção Blog em destaque na Home da Vitrine entre Skills e #conectar e lê artigo em coluna única /blog/<slug>", async () => {
+    mockSkillsApis();
+    const user = userEvent.setup();
+
+    render(
+      <RouterProvider>
+        <PublicSkillsHubPage />
+      </RouterProvider>
+    );
+
+    const skillTitle = await screen.findByText("Deploy Docker Swarm");
+    const featuredSection = await screen.findByTestId("public-hub-featured-blog");
+    const connectSection = screen.getByTestId("public-hub-connect-section");
+
+    expect(
+      skillTitle.compareDocumentPosition(featuredSection) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      featuredSection.compareDocumentPosition(connectSection) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    // Abrir listagem /blog pelo menu do topo
+    const headerNav = screen.getByRole("navigation", { name: "Navegação da vitrine" });
+    await user.click(within(headerNav).getByRole("link", { name: "Blog" }));
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/blog");
+      expect(screen.getByTestId("public-blog-list-page")).toBeInTheDocument();
+      expect(
+        screen.getByText("Como Conectar o Skills Hub no Antigravity CLI via MCP")
+      ).toBeInTheDocument();
+    });
+
+    // Abrir artigo /blog/<slug> em coluna única centralizada sem sumário lateral
+    await user.click(screen.getByRole("button", { name: "Ler" }));
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(
+        "/blog/como-conectar-skills-hub-mcp-antigravity-cli"
+      );
+      expect(screen.getByTestId("blog-post-page")).toBeInTheDocument();
+      expect(screen.getByText("Conectando via MCP")).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId("blog-post-page")).toHaveClass("max-w-3xl");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    const crumb = screen.getByTestId("public-hub-breadcrumb");
+    expect(within(crumb).getByRole("link", { name: "Skills Hub" })).toHaveAttribute("href", "/");
+    expect(within(crumb).getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/blog");
+    expect(
+      within(crumb).getByText("Como Conectar o Skills Hub no Antigravity CLI via MCP")
+    ).toHaveAttribute("aria-current", "page");
+  });
+
+  it("gerencia Blog em /ia/skills/blog via Drawer (Criar, Visualizar e Editar) sem modais", async () => {
+    const { createdArticles } = mockSkillsApis();
+    const createdArticleRecord = {
+      ...ARTICLE_DETAIL_MOCK,
+      id: "art-new",
+      slug: "novo-guia-agy",
+      title: "Novo Guia agy",
+    };
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async () => {
+      createdArticles.push(createdArticleRecord);
+      return { data: createdArticleRecord } as never;
+    });
+
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/ia/skills");
+
+    render(
+      <RouterProvider>
+        <SkillsView />
+      </RouterProvider>
+    );
+
+    await screen.findByText("Deploy Docker Swarm");
+
+    const skillsGear = screen.getByRole("button", { name: /Configurações do Slice Skills/i });
+    await user.click(skillsGear);
+
+    const drawer = await screen.findByRole("dialog", { name: /Painel de Operações de Skills/i });
+    await user.click(
+      within(drawer).getByRole("button", { name: /^Blog Artigos e documentação/i })
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/blog");
+      expect(
+        screen.getByText("Como Conectar o Skills Hub no Antigravity CLI via MCP")
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Criar" }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/blog/novo");
+      expect(screen.getByTestId("blog-editor-page")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Título *"), "Novo Guia agy");
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/skills/articles",
+        expect.objectContaining({ title: "Novo Guia agy" })
+      );
+      expect(window.location.pathname).toBe("/ia/skills/blog/novo-guia-agy");
+      expect(screen.getByTestId("blog-post-page")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId("blog-post-edit-btn"));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/skills/blog/novo-guia-agy/editar");
+      expect(screen.getByTestId("blog-editor-page")).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Novo Guia agy")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
   });
 });

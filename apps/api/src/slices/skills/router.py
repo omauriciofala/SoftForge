@@ -15,9 +15,15 @@ from src.slices.skills.schemas import (
     AgentSkillCreate,
     AgentSkillDetailResponse,
     AgentSkillUpdate,
+    PublicBlogArticleDetailResponse,
+    PublicBlogListResponse,
     PublicCatalogListResponse,
     PublicSkillDetailResponse,
     PublicSkillFileContentResponse,
+    SkillArticleCreate,
+    SkillArticleDetailResponse,
+    SkillArticleSummaryResponse,
+    SkillArticleUpdate,
     SkillCatalogCreate,
     SkillCatalogResponse,
     SkillCatalogUpdate,
@@ -27,16 +33,23 @@ from src.slices.skills.schemas import (
     SkillsBootstrapResponse,
 )
 from src.slices.skills.service import (
+    _serialize_article_detail,
+    _serialize_article_summary,
     _serialize_catalog,
     _serialize_file,
     _serialize_skill_detail,
     build_skill_zip_bytes,
+    create_article,
     create_catalog,
     create_skill,
+    delete_article,
     delete_catalog,
     delete_skill,
     delete_skill_file,
     download_public_skill_zip,
+    get_article_by_id,
+    get_public_article_detail,
+    get_public_articles_listing,
     get_public_catalog_listing,
     get_public_skill_detail,
     get_public_skill_file,
@@ -44,6 +57,8 @@ from src.slices.skills.service import (
     get_skills_bootstrap,
     handle_virtual_mcp_rpc,
     import_skill_from_zip,
+    list_workspace_articles,
+    update_article,
     update_catalog,
     update_skill,
     upsert_skill_file,
@@ -194,6 +209,109 @@ async def delete_catalog_endpoint(
         session,
         workspace_id,
         catalog_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/skills/articles",
+    response_model=list[SkillArticleSummaryResponse],
+    summary="Listar artigos e guias do blog de skills do workspace",
+)
+async def list_skill_articles_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[SkillArticleSummaryResponse]:
+    _ = membership
+    articles = await list_workspace_articles(session, workspace_id)
+    return [_serialize_article_summary(a) for a in articles]
+
+
+@router.post(
+    "/workspaces/{workspace_id}/skills/articles",
+    response_model=SkillArticleDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar novo artigo no blog da vitrine de skills",
+)
+async def create_skill_article_endpoint(
+    workspace_id: uuid.UUID,
+    req: SkillArticleCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SkillArticleDetailResponse:
+    _ = membership
+    article = await create_article(
+        session,
+        workspace_id,
+        req,
+        user_id=current_user.id,
+        user_email=current_user.email,
+    )
+    return _serialize_article_detail(article)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/skills/articles/{article_id}",
+    response_model=SkillArticleDetailResponse,
+    summary="Obter detalhes completos de um artigo do blog",
+)
+async def get_skill_article_detail_endpoint(
+    workspace_id: uuid.UUID,
+    article_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SkillArticleDetailResponse:
+    _ = membership
+    article = await get_article_by_id(session, workspace_id, article_id)
+    return _serialize_article_detail(article)
+
+
+@router.put(
+    "/workspaces/{workspace_id}/skills/articles/{article_id}",
+    response_model=SkillArticleDetailResponse,
+    summary="Atualizar artigo do blog da vitrine",
+)
+async def update_skill_article_endpoint(
+    workspace_id: uuid.UUID,
+    article_id: uuid.UUID,
+    req: SkillArticleUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> SkillArticleDetailResponse:
+    _ = membership
+    article = await update_article(
+        session,
+        workspace_id,
+        article_id,
+        req,
+        user_id=current_user.id,
+        user_email=current_user.email,
+    )
+    return _serialize_article_detail(article)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/skills/articles/{article_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir artigo do blog da vitrine",
+)
+async def delete_skill_article_endpoint(
+    workspace_id: uuid.UUID,
+    article_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    _ = membership
+    await delete_article(
+        session,
+        workspace_id,
+        article_id,
         user_id=current_user.id,
         user_email=current_user.email,
     )
@@ -405,6 +523,41 @@ async def download_public_skill_zip_endpoint(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+@router.get(
+    "/skills/public/articles",
+    response_model=PublicBlogListResponse,
+    summary="Vitrine pública: listar artigos e documentação publicados no blog de skills",
+)
+async def get_public_articles_endpoint(
+    session: Annotated[AsyncSession, Depends(get_db)],
+    q: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    featured: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> PublicBlogListResponse:
+    return await get_public_articles_listing(
+        session,
+        query=q,
+        tag=tag,
+        featured_only=featured,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/skills/public/articles/{slug}",
+    response_model=PublicBlogArticleDetailResponse,
+    summary="Vitrine pública: leitura completa de um artigo publicado no blog",
+)
+async def get_public_article_detail_endpoint(
+    slug: str,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> PublicBlogArticleDetailResponse:
+    return await get_public_article_detail(session, slug, increment_view=True)
 
 
 # =========================================================================

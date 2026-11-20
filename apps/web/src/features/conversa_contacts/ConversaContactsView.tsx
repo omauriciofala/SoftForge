@@ -208,7 +208,6 @@ export const ConversaContactsView: React.FC = () => {
       <ContactHistoryPage
         workspaceId={activeWorkspace.id}
         contactId={historyContactId}
-        onBack={() => navigate("/crm/contatos")}
         onOpenActiveThread={(threadId) => navigate(`/crm/inbox?thread=${threadId}`)}
       />
     );

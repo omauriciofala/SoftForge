@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from typing import cast as typing_cast
 
 import httpx
 from sqlalchemy import String, cast, func, or_, select, update
@@ -35,6 +36,7 @@ from src.slices.conversa.models import (
     ConversaWhatsAppGroupMessage,
 )
 from src.slices.conversa.schemas import (
+    ContactChannelLiteral,
     ConversaAgentConfigUpdate,
     ConversaBookingCreate,
     ConversaBookingResponse,
@@ -4256,7 +4258,7 @@ async def forward_conversa_messages(
                         workspace_id,
                         ConversaThreadCreate(
                             contact_id=thread.contact_id,
-                            channel=thread.channel,
+                            channel=typing_cast(ContactChannelLiteral, thread.channel),
                             is_test=thread.is_test,
                         ),
                     )
@@ -4268,7 +4270,7 @@ async def forward_conversa_messages(
                     workspace_id,
                     ConversaThreadCreate(
                         contact_id=contact.id,
-                        channel=contact.channel,
+                        channel=typing_cast(ContactChannelLiteral, contact.channel),
                         is_test=False,
                     ),
                 )
@@ -4280,7 +4282,7 @@ async def forward_conversa_messages(
                     workspace_id,
                     ConversaThreadCreate(
                         contact_id=contact.id,
-                        channel=contact.channel,
+                        channel=typing_cast(ContactChannelLiteral, contact.channel),
                         is_test=False,
                     ),
                 )

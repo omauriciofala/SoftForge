@@ -521,6 +521,18 @@ export const ShareLinkCreateModal: React.FC<ShareLinkCreateModalProps> = ({
   onClose,
   onSubmit,
 }) => {
+  const [usePassword, setUsePassword] = React.useState(false);
+  const sharePasswordRef = React.useRef(sharePassword);
+  sharePasswordRef.current = sharePassword;
+
+  React.useEffect(() => {
+    if (open) {
+      setUsePassword(Boolean(sharePasswordRef.current.trim()));
+    } else {
+      setUsePassword(false);
+    }
+  }, [open]);
+
   if (!open) return null;
 
   return (
@@ -589,26 +601,40 @@ export const ShareLinkCreateModal: React.FC<ShareLinkCreateModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold">Senha Opcional</label>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Máx. Downloads</label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={shareMaxDownloads}
+                  onChange={(e) => onShareMaxDownloadsChange(e.target.value)}
+                  placeholder="Ilimitado"
+                />
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <Switch
+                  size="sm"
+                  checked={usePassword}
+                  onCheckedChange={(checked) => {
+                    setUsePassword(checked);
+                    if (!checked) {
+                      onSharePasswordChange("");
+                    }
+                  }}
+                  label="Proteger com senha"
+                />
+                {usePassword && (
                   <Input
                     type="password"
+                    name="sf-external-share-secret"
+                    autoComplete="new-password"
+                    autoFocus
                     value={sharePassword}
                     onChange={(e) => onSharePasswordChange(e.target.value)}
-                    placeholder="Em branco = livre"
+                    placeholder="Digite a senha de acesso..."
                   />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold">Máx. Downloads</label>
-                  <Input
-                    type="number"
-                    min={1}
-                    value={shareMaxDownloads}
-                    onChange={(e) => onShareMaxDownloadsChange(e.target.value)}
-                    placeholder="Ilimitado"
-                  />
-                </div>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
