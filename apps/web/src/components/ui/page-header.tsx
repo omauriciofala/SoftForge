@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 import { ColumnSelector } from "./column-selector";
+import { PageFullscreenMenu } from "./page-fullscreen-menu";
 
 const LazySliceSettingsDrawer = React.lazy(() =>
   import("./slice-settings-drawer").then((m) => ({
@@ -35,13 +36,17 @@ export interface PageHeaderProps {
   sliceSettingsSlot?: React.ReactNode;
   /** Oculta o botão de engrenagem caso seja uma visualização interna de exemplo */
   hideSliceSettings?: boolean;
+  /** Habilita o Menu Kebab de Página com modo Tela Cheia, Copiar link e Abrir em nova aba */
+  enableFullscreen?: boolean;
+  /** Opções extras específicas da página exibidas dentro do Menu Kebab de Página */
+  pageMenuItems?: React.ReactNode;
   className?: string;
 }
 
 /**
  * Topo de Página Compacto no Padrão Tabler:
  * - O título e subtítulo permanecem apenas para leitores de tela (`sr-only`), pois o Breadcrumb na Topbar já identifica a tela.
- * - Exibe no canto superior direito apenas as ações da página (quando houver) e o botão de engrenagem (`h-8 w-8`) no mesmo estilo de `/app/home/inicio`.
+ * - Exibe no canto superior direito apenas as ações da página (quando houver), o botão de engrenagem (`h-8 w-8`) e opcionalmente o Menu Kebab de Página / Modo Tela Cheia (`<PageFullscreenMenu />`).
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
@@ -52,6 +57,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   sliceSlug,
   sliceSettingsSlot,
   hideSliceSettings = false,
+  enableFullscreen = false,
+  pageMenuItems,
   className,
 }) => {
   const wsCtx = useOptionalWorkspaces();
@@ -83,6 +90,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   const isOwner = activeWorkspace?.role === "owner";
   const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
   const hasActions = Boolean(actions);
+  const showPageMenu = Boolean(enableFullscreen || pageMenuItems);
 
   return (
     <>
@@ -95,10 +103,10 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         )}
       </div>
 
-      {(hasActions || showOwnerGear) && (
+      {(hasActions || showOwnerGear || showPageMenu) && (
         <div
           className={cn(
-            "flex flex-wrap items-center justify-end gap-2 -mb-2",
+            "!mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2",
             className
           )}
         >
@@ -116,6 +124,12 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
             >
               <IconSettings size={16} stroke={1.8} />
             </button>
+          ) : null}
+          {showPageMenu ? (
+            <PageFullscreenMenu
+              enableFullscreen={enableFullscreen}
+              menuItems={pageMenuItems}
+            />
           ) : null}
         </div>
       )}
