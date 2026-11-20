@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { formatChatBubbleTimestamp } from "@/features/conversa_inbox/components/ChatDateDivider";
 import type {
   ConversationSummary,
   WhatsAppConversation,
@@ -842,10 +843,7 @@ export const WhatsAppChatTab: React.FC<WhatsAppChatTabProps> = ({
                           }`}
                         >
                           <span>
-                            {new Date(msg.created_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            {formatChatBubbleTimestamp(msg.created_at)}
                           </span>
                           {isOutbound && (
                             <>

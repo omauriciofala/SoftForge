@@ -173,23 +173,198 @@ def parse_gateway_media_locator(
     return default_instance_id, None
 
 
-def guess_media_mime(filename: str | None, explicit_mime: str | None, media_type: str | None) -> str:
-    if explicit_mime and explicit_mime.strip() and explicit_mime.strip() not in (
+_GENERIC_MIMES = frozenset(
+    {
+        "",
         "application/octet-stream",
         "binary/octet-stream",
-    ):
-        return explicit_mime.split(";")[0].strip()
-    if filename:
-        guessed, _ = mimetypes.guess_type(filename)
-        if guessed:
-            return guessed
-        low = filename.lower()
-        if low.endswith(".webp"):
+        "application/unknown",
+        "application/x-download",
+    }
+)
+
+_EXTENSION_TO_MIME: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".odt": "application/vnd.oasis.opendocument.text",
+    ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+    ".odp": "application/vnd.oasis.opendocument.presentation",
+    ".csv": "text/csv",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".rtf": "application/rtf",
+    ".json": "application/json",
+    ".xml": "application/xml",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".zip": "application/zip",
+    ".rar": "application/vnd.rar",
+    ".7z": "application/x-7z-compressed",
+    ".tar": "application/x-tar",
+    ".gz": "application/gzip",
+    ".dwg": "application/acad",
+    ".dxf": "application/dxf",
+    ".kml": "application/vnd.google-earth.kml+xml",
+    ".kmz": "application/vnd.google-earth.kmz",
+    ".ofx": "application/x-ofx",
+    ".pfx": "application/x-pkcs12",
+    ".p12": "application/x-pkcs12",
+    ".cer": "application/pkix-cert",
+    ".crt": "application/x-x509-ca-cert",
+    ".apk": "application/vnd.android.package-archive",
+    ".sql": "application/sql",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".heic": "image/heic",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+}
+
+_MIME_TO_EXTENSION: dict[str, str] = {
+    "application/pdf": ".pdf",
+    "application/x-pdf": ".pdf",
+    "application/msword": ".doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.ms-excel": ".xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-powerpoint": ".ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/vnd.oasis.opendocument.text": ".odt",
+    "application/vnd.oasis.opendocument.spreadsheet": ".ods",
+    "application/vnd.oasis.opendocument.presentation": ".odp",
+    "text/csv": ".csv",
+    "application/csv": ".csv",
+    "text/plain": ".txt",
+    "text/markdown": ".md",
+    "application/rtf": ".rtf",
+    "text/rtf": ".rtf",
+    "application/json": ".json",
+    "application/xml": ".xml",
+    "text/xml": ".xml",
+    "text/html": ".html",
+    "application/zip": ".zip",
+    "application/x-zip-compressed": ".zip",
+    "application/vnd.rar": ".rar",
+    "application/x-rar-compressed": ".rar",
+    "application/x-7z-compressed": ".7z",
+    "application/x-tar": ".tar",
+    "application/gzip": ".gz",
+    "application/x-gzip": ".gz",
+    "application/acad": ".dwg",
+    "image/vnd.dwg": ".dwg",
+    "application/dxf": ".dxf",
+    "image/vnd.dxf": ".dxf",
+    "application/vnd.google-earth.kml+xml": ".kml",
+    "application/vnd.google-earth.kmz": ".kmz",
+    "application/x-ofx": ".ofx",
+    "application/x-pkcs12": ".pfx",
+    "application/pkix-cert": ".cer",
+    "application/x-x509-ca-cert": ".crt",
+    "application/vnd.android.package-archive": ".apk",
+    "application/sql": ".sql",
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/svg+xml": ".svg",
+    "image/heic": ".heic",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".ogg",
+    "audio/mpeg": ".mp3",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/mp4": ".m4a",
+    "audio/aac": ".aac",
+}
+
+
+def is_generic_mime(mime: str | None) -> bool:
+    """Retorna True se o MIME estiver ausente ou representar binário genérico."""
+    return (mime or "").split(";")[0].strip().lower() in _GENERIC_MIMES
+
+
+def detect_mime_from_magic_bytes(raw_bytes: bytes | None) -> str | None:
+    """Infere o MIME real inspecionando a assinatura binária (magic bytes) inicial."""
+    if not raw_bytes:
+        return None
+    if raw_bytes.startswith(b"%PDF-"):
+        return "application/pdf"
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw_bytes.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF":
+        if raw_bytes[8:12] == b"WEBP":
             return "image/webp"
-        if low.endswith(".ogg") or low.endswith(".opus"):
-            return "audio/ogg"
-        if low.endswith(".kml"):
-            return "application/vnd.google-earth.kml+xml"
+        if raw_bytes[8:12] == b"WAVE":
+            return "audio/wav"
+    if raw_bytes.startswith(b"OggS"):
+        return "audio/ogg"
+    if raw_bytes.startswith(b"ID3") or (
+        len(raw_bytes) >= 2 and raw_bytes[0] == 0xFF and (raw_bytes[1] & 0xE0) == 0xE0
+    ):
+        return "audio/mpeg"
+    if raw_bytes.startswith(b"Rar!\x1a\x07"):
+        return "application/vnd.rar"
+    if raw_bytes.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "application/x-7z-compressed"
+    if raw_bytes.startswith(b"PK\x03\x04"):
+        head = raw_bytes[:8192]
+        if b"word/" in head:
+            return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        if b"xl/" in head:
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if b"ppt/" in head:
+            return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        return "application/zip"
+    return None
+
+
+def guess_media_mime(
+    filename: str | None,
+    explicit_mime: str | None,
+    media_type: str | None,
+    raw_bytes: bytes | None = None,
+) -> str:
+    """Resolve o MIME real a partir de header explícito não-genérico, extensão, magic bytes ou tipo de mídia."""
+    if explicit_mime and not is_generic_mime(explicit_mime):
+        return explicit_mime.split(";")[0].strip()
+
+    if filename:
+        clean_name = filename.split("?", 1)[0].strip()
+        ext = Path(clean_name).suffix.lower()
+        if ext in _EXTENSION_TO_MIME:
+            return _EXTENSION_TO_MIME[ext]
+        guessed, _ = mimetypes.guess_type(clean_name)
+        if guessed and not is_generic_mime(guessed):
+            return guessed
+
+    magic_mime = detect_mime_from_magic_bytes(raw_bytes)
+    if magic_mime:
+        return magic_mime
+
     mt = (media_type or "").strip().lower()
     if mt in ("image", "sticker"):
         return "image/webp" if mt == "sticker" else "image/jpeg"
@@ -201,21 +376,48 @@ def guess_media_mime(filename: str | None, explicit_mime: str | None, media_type
 
 
 def default_extension_for_mime(mime: str, media_type: str | None) -> str:
-    low = (mime or "").lower()
-    if "webp" in low or media_type == "sticker":
+    """Retorna a extensão canônica (com ponto) para um MIME type."""
+    clean = (mime or "").split(";")[0].strip().lower()
+    if clean in _MIME_TO_EXTENSION:
+        return _MIME_TO_EXTENSION[clean]
+    if "webp" in clean or media_type == "sticker":
         return ".webp"
-    if "png" in low:
+    if "png" in clean:
         return ".png"
-    if "jpeg" in low or "jpg" in low:
+    if "jpeg" in clean or "jpg" in clean:
         return ".jpg"
-    if "ogg" in low or "opus" in low:
+    if "ogg" in clean or "opus" in clean:
         return ".ogg"
-    if "mp4" in low:
+    if "mp4" in clean:
         return ".mp4"
-    if "pdf" in low:
+    if "pdf" in clean:
         return ".pdf"
-    ext = mimetypes.guess_extension(low)
-    return ext or ".bin"
+    ext = mimetypes.guess_extension(clean)
+    if ext and ext != ".bin":
+        return ext
+    return ".bin"
+
+
+def ensure_filename_with_extension(
+    filename: str | None,
+    mime: str,
+    media_type: str | None,
+) -> str:
+    """Preserva o nome original se já tiver extensão válida, ou anexa/corrige a extensão conforme o MIME."""
+    raw = (filename or "").strip()
+    ext = default_extension_for_mime(mime, media_type)
+    if not raw:
+        prefix = "figurinha" if media_type == "sticker" else (media_type or "midia")
+        return f"{prefix}_{uuid.uuid4().hex[:8]}{ext}"
+
+    base_name = Path(raw).name
+    suffix = Path(base_name).suffix.lower()
+    if not suffix:
+        return f"{raw}{ext}"
+    if suffix == ".bin" and not is_generic_mime(mime):
+        stem = raw[:-4] or (media_type or "arquivo")
+        return f"{stem}{ext}"
+    return raw
 
 
 async def _verify_folder_read_access(
@@ -298,6 +500,17 @@ async def bridge_whatsapp_media_to_storage(
             # Se o próprio dono enviou um arquivo de Meus Arquivos na conversa, cria cópia de escopo `module`
             # para preservar a privacidade do original e permitir que os demais operadores vejam a mídia no chat.
             personal_bytes = read_bytes(stored.storage_path)
+            personal_mime = guess_media_mime(
+                media_filename or stored.filename,
+                media_mimetype or stored.content_type,
+                media_type,
+                raw_bytes=personal_bytes,
+            )
+            personal_fname = ensure_filename_with_extension(
+                media_filename or stored.filename,
+                personal_mime,
+                media_type,
+            )
             copy_meta: dict[str, Any] = {
                 "origin_kind": "group" if context_group == "groups" else "thread",
                 "media_type": media_type,
@@ -309,8 +522,8 @@ async def bridge_whatsapp_media_to_storage(
             module_copy = await ingest_or_link_module_file(
                 session=session,
                 workspace_id=workspace_id,
-                filename=media_filename or stored.filename,
-                content_type=media_mimetype or stored.content_type,
+                filename=personal_fname,
+                content_type=personal_mime,
                 data=personal_bytes,
                 module_key="conversa",
                 context_group=context_group,
@@ -344,7 +557,32 @@ async def bridge_whatsapp_media_to_storage(
             if not can_read_folder:
                 raise ForbiddenException(message="Você não possui permissão de leitura na pasta deste arquivo.")
 
+        raw_bytes: bytes | None = None
+        if load_raw_bytes or is_generic_mime(stored.content_type) or not Path(stored.filename or "").suffix:
+            try:
+                raw_bytes = read_bytes(stored.storage_path)
+            except Exception:
+                raw_bytes = None
+
         stored_mutated = False
+        cured_mime = guess_media_mime(
+            media_filename or stored.filename,
+            media_mimetype or stored.content_type,
+            media_type,
+            raw_bytes=raw_bytes,
+        )
+        if is_generic_mime(stored.content_type) and not is_generic_mime(cured_mime):
+            stored.content_type = cured_mime
+            stored_mutated = True
+        cured_fname = ensure_filename_with_extension(
+            stored.filename,
+            cured_mime,
+            media_type,
+        )
+        if cured_fname != stored.filename and stored.filename:
+            stored.filename = cured_fname
+            stored_mutated = True
+
         if clean_caption and not stored.description:
             stored.description = clean_caption
             stored_mutated = True
@@ -388,13 +626,11 @@ async def bridge_whatsapp_media_to_storage(
                 role_label="Conversa / WhatsApp",
                 user_id=sender_user_id,
             )
-        raw_bytes: bytes | None = None
-        if load_raw_bytes:
-            try:
-                raw_bytes = read_bytes(stored.storage_path)
-            except Exception:
-                raw_bytes = None
-        return stored, build_download_url(stored.id, stored.checksum_sha256), raw_bytes
+        return (
+            stored,
+            build_download_url(stored.id, stored.checksum_sha256),
+            raw_bytes if load_raw_bytes else None,
+        )
 
     # Caso 2: Bytes fornecidos via base64 (envio outbound)
     data_bytes, b64_mime = decode_base64_media_payload(media_data_b64)
@@ -454,14 +690,13 @@ async def bridge_whatsapp_media_to_storage(
         media_filename or gw_fname,
         media_mimetype or fetched_mime,
         media_type,
+        raw_bytes=data_bytes,
     )
-    raw_fname = (media_filename or gw_fname or "").strip()
-    if not raw_fname:
-        ext = default_extension_for_mime(eff_mime, media_type)
-        prefix = "figurinha" if media_type == "sticker" else (media_type or "midia")
-        raw_fname = f"{prefix}_{uuid.uuid4().hex[:8]}{ext}"
-    elif "." not in Path(raw_fname).name:
-        raw_fname = f"{raw_fname}{default_extension_for_mime(eff_mime, media_type)}"
+    raw_fname = ensure_filename_with_extension(
+        media_filename or gw_fname,
+        eff_mime,
+        media_type,
+    )
 
     tags = ["whatsapp", "conversa"]
     if media_type == "sticker" or (eff_mime == "image/webp" and raw_fname.lower().startswith("figurinha")):

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"os/signal"
@@ -722,6 +723,13 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 	var savedMediaURL string
 
 	if len(mediaBytes) > 0 {
+		req.Filename, req.MimeType = resolveOutboundMediaMeta(
+			req.MediaType,
+			req.Filename,
+			req.MimeType,
+			req.IsVoiceNote,
+			mediaBytes,
+		)
 		var uploadType whatsmeow.MediaType
 		switch req.MediaType {
 		case "image", "sticker":
@@ -1000,6 +1008,286 @@ func getMediaRootDir() string {
 		return "/app/data/media"
 	}
 	return "media"
+}
+
+var outboundExtToMime = map[string]string{
+	".pdf":  "application/pdf",
+	".doc":  "application/msword",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xls":  "application/vnd.ms-excel",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".ppt":  "application/vnd.ms-powerpoint",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".odt":  "application/vnd.oasis.opendocument.text",
+	".ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	".odp":  "application/vnd.oasis.opendocument.presentation",
+	".csv":  "text/csv",
+	".txt":  "text/plain",
+	".md":   "text/markdown",
+	".rtf":  "application/rtf",
+	".json": "application/json",
+	".xml":  "application/xml",
+	".html": "text/html",
+	".htm":  "text/html",
+	".zip":  "application/zip",
+	".rar":  "application/vnd.rar",
+	".7z":   "application/x-7z-compressed",
+	".tar":  "application/x-tar",
+	".gz":   "application/gzip",
+	".dwg":  "application/acad",
+	".dxf":  "application/dxf",
+	".kml":  "application/vnd.google-earth.kml+xml",
+	".kmz":  "application/vnd.google-earth.kmz",
+	".ofx":  "application/x-ofx",
+	".pfx":  "application/x-pkcs12",
+	".p12":  "application/x-pkcs12",
+	".cer":  "application/pkix-cert",
+	".crt":  "application/x-x509-ca-cert",
+	".apk":  "application/vnd.android.package-archive",
+	".sql":  "application/sql",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+	".svg":  "image/svg+xml",
+	".heic": "image/heic",
+	".mp4":  "video/mp4",
+	".m4v":  "video/mp4",
+	".mov":  "video/quicktime",
+	".webm": "video/webm",
+	".ogg":  "audio/ogg",
+	".opus": "audio/ogg",
+	".mp3":  "audio/mpeg",
+	".wav":  "audio/wav",
+	".m4a":  "audio/mp4",
+	".aac":  "audio/aac",
+}
+
+var outboundMimeToExt = map[string]string{
+	"application/pdf":                                                           ".pdf",
+	"application/x-pdf":                                                         ".pdf",
+	"application/msword":                                                        ".doc",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.ms-excel":                                                  ".xls",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+	"application/vnd.ms-powerpoint":                                             ".ppt",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/vnd.oasis.opendocument.text":                                   ".odt",
+	"application/vnd.oasis.opendocument.spreadsheet":                            ".ods",
+	"application/vnd.oasis.opendocument.presentation":                           ".odp",
+	"text/csv":                                                                  ".csv",
+	"application/csv":                                                           ".csv",
+	"text/plain":                                                                ".txt",
+	"text/markdown":                                                             ".md",
+	"application/rtf":                                                           ".rtf",
+	"text/rtf":                                                                  ".rtf",
+	"application/json":                                                          ".json",
+	"application/xml":                                                           ".xml",
+	"text/xml":                                                                  ".xml",
+	"text/html":                                                                 ".html",
+	"application/zip":                                                           ".zip",
+	"application/x-zip-compressed":                                              ".zip",
+	"application/vnd.rar":                                                       ".rar",
+	"application/x-rar-compressed":                                              ".rar",
+	"application/x-7z-compressed":                                               ".7z",
+	"application/x-tar":                                                         ".tar",
+	"application/gzip":                                                          ".gz",
+	"application/x-gzip":                                                        ".gz",
+	"application/acad":                                                          ".dwg",
+	"image/vnd.dwg":                                                             ".dwg",
+	"application/dxf":                                                           ".dxf",
+	"image/vnd.dxf":                                                             ".dxf",
+	"application/vnd.google-earth.kml+xml":                                      ".kml",
+	"application/vnd.google-earth.kmz":                                      ".kmz",
+	"application/x-ofx":                                                         ".ofx",
+	"application/x-pkcs12":                                                      ".pfx",
+	"application/pkix-cert":                                                     ".cer",
+	"application/x-x509-ca-cert":                                                ".crt",
+	"application/vnd.android.package-archive":                                   ".apk",
+	"application/sql":                                                           ".sql",
+	"image/jpeg":                                                                ".jpg",
+	"image/png":                                                                 ".png",
+	"image/webp":                                                                ".webp",
+	"image/gif":                                                                 ".gif",
+	"image/svg+xml":                                                             ".svg",
+	"image/heic":                                                                ".heic",
+	"video/mp4":                                                                 ".mp4",
+	"video/webm":                                                                ".webm",
+	"video/quicktime":                                                           ".mov",
+	"audio/ogg":                                                                 ".ogg",
+	"audio/opus":                                                                ".ogg",
+	"audio/mpeg":                                                                ".mp3",
+	"audio/wav":                                                                 ".wav",
+	"audio/x-wav":                                                               ".wav",
+	"audio/mp4":                                                                 ".m4a",
+	"audio/aac":                                                                 ".aac",
+}
+
+func isGenericMimeType(raw string) bool {
+	base := strings.ToLower(strings.TrimSpace(strings.SplitN(raw, ";", 2)[0]))
+	switch base {
+	case "", "application/octet-stream", "binary/octet-stream", "application/unknown", "application/x-download":
+		return true
+	default:
+		return false
+	}
+}
+
+func detectMimeFromMagicBytes(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	if bytes.HasPrefix(data, []byte("%PDF-")) {
+		return "application/pdf"
+	}
+	if bytes.HasPrefix(data, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+		return "image/png"
+	}
+	if bytes.HasPrefix(data, []byte{0xff, 0xd8, 0xff}) {
+		return "image/jpeg"
+	}
+	if bytes.HasPrefix(data, []byte("GIF87a")) || bytes.HasPrefix(data, []byte("GIF89a")) {
+		return "image/gif"
+	}
+	if len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) {
+		if bytes.Equal(data[8:12], []byte("WEBP")) {
+			return "image/webp"
+		}
+		if bytes.Equal(data[8:12], []byte("WAVE")) {
+			return "audio/wav"
+		}
+	}
+	if bytes.HasPrefix(data, []byte("OggS")) {
+		return "audio/ogg"
+	}
+	if bytes.HasPrefix(data, []byte("ID3")) || (len(data) >= 2 && data[0] == 0xff && (data[1]&0xe0) == 0xe0) {
+		return "audio/mpeg"
+	}
+	if bytes.HasPrefix(data, []byte{'R', 'a', 'r', '!', 0x1a, 0x07}) {
+		return "application/vnd.rar"
+	}
+	if bytes.HasPrefix(data, []byte{0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c}) {
+		return "application/x-7z-compressed"
+	}
+	if bytes.HasPrefix(data, []byte{'P', 'K', 0x03, 0x04}) {
+		limit := len(data)
+		if limit > 8192 {
+			limit = 8192
+		}
+		head := data[:limit]
+		switch {
+		case bytes.Contains(head, []byte("word/")):
+			return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+		case bytes.Contains(head, []byte("xl/")):
+			return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+		case bytes.Contains(head, []byte("ppt/")):
+			return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+		default:
+			return "application/zip"
+		}
+	}
+	detected := strings.SplitN(http.DetectContentType(data), ";", 2)[0]
+	if !isGenericMimeType(detected) {
+		return strings.TrimSpace(detected)
+	}
+	return ""
+}
+
+func defaultExtensionForMime(mimeType, mediaType string) string {
+	base := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+	if ext, ok := outboundMimeToExt[base]; ok {
+		return ext
+	}
+	if ext := strings.ToLower(strings.TrimSpace(mimeType)); strings.Contains(ext, "pdf") {
+		return ".pdf"
+	}
+	if exts, err := mime.ExtensionsByType(base); err == nil && len(exts) > 0 {
+		for _, e := range exts {
+			if e != ".bin" {
+				return e
+			}
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(mediaType)) {
+	case "sticker":
+		return ".webp"
+	case "image":
+		return ".jpg"
+	case "video":
+		return ".mp4"
+	case "audio":
+		return ".ogg"
+	default:
+		return ".bin"
+	}
+}
+
+func resolveOutboundMediaMeta(mediaType, rawFilename, rawMimeType string, isVoiceNote bool, mediaBytes []byte) (string, string) {
+	cleanName := strings.TrimSpace(rawFilename)
+	effMime := strings.TrimSpace(rawMimeType)
+
+	if isGenericMimeType(effMime) {
+		effMime = ""
+		if cleanName != "" {
+			ext := strings.ToLower(filepath.Ext(cleanName))
+			if mapped, ok := outboundExtToMime[ext]; ok {
+				effMime = mapped
+			} else if ext != "" {
+				if m := mime.TypeByExtension(ext); m != "" {
+					cand := strings.TrimSpace(strings.SplitN(m, ";", 2)[0])
+					if !isGenericMimeType(cand) {
+						effMime = cand
+					}
+				}
+			}
+		}
+		if effMime == "" && len(mediaBytes) > 0 {
+			effMime = detectMimeFromMagicBytes(mediaBytes)
+		}
+	} else {
+		effMime = strings.TrimSpace(strings.SplitN(effMime, ";", 2)[0])
+	}
+
+	mt := strings.ToLower(strings.TrimSpace(mediaType))
+	if effMime == "" {
+		switch mt {
+		case "sticker":
+			effMime = "image/webp"
+		case "image":
+			effMime = "image/jpeg"
+		case "video":
+			effMime = "video/mp4"
+		case "audio":
+			effMime = "audio/ogg; codecs=opus"
+		default:
+			effMime = "application/octet-stream"
+		}
+	} else if mt == "audio" && isVoiceNote && (strings.Contains(effMime, "ogg") || strings.Contains(effMime, "opus")) {
+		effMime = "audio/ogg; codecs=opus"
+	}
+
+	extForMime := defaultExtensionForMime(effMime, mt)
+	if cleanName == "" {
+		prefix := mt
+		if prefix == "" || prefix == "text" {
+			prefix = "arquivo"
+		}
+		cleanName = fmt.Sprintf("%s_%d%s", prefix, time.Now().UnixNano(), extForMime)
+	} else {
+		curExt := strings.ToLower(filepath.Ext(cleanName))
+		if curExt == "" {
+			cleanName = cleanName + extForMime
+		} else if curExt == ".bin" && !isGenericMimeType(effMime) {
+			stem := strings.TrimSuffix(cleanName, filepath.Ext(cleanName))
+			if stem == "" {
+				stem = "arquivo"
+			}
+			cleanName = stem + extForMime
+		}
+	}
+
+	return cleanName, effMime
 }
 
 func sanitizeFilename(name string) string {

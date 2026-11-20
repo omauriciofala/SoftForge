@@ -59,6 +59,7 @@ import {
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import {
   ChatDateDivider,
+  formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import {
@@ -594,10 +595,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                       />
                     )}
                     <div className="text-[10px] opacity-75 text-right font-mono">
-                      {new Date(entry.lastMessage.created_at).toLocaleTimeString("pt-BR", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+                      {formatChatBubbleTimestamp(entry.lastMessage.created_at)}
                     </div>
                   </div>
                 </div>
@@ -831,10 +829,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   />
                 )}
                 <div className="text-[10px] opacity-75 text-right font-mono">
-                  {new Date(m.created_at).toLocaleTimeString("pt-BR", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
+                  {formatChatBubbleTimestamp(m.created_at)}
                 </div>
               </div>
               </div>

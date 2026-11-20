@@ -29,6 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { AI_CHAT_OPEN_CONFIG_EVENT, setAiChatConnectionSnapshot } from "./settings";
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
@@ -313,14 +314,17 @@ export const AiChatView: React.FC = () => {
     return conversations.filter((c) => c.title.toLowerCase().includes(q));
   }, [conversations, historyFilter]);
 
-  const handleOpenConfigModal = (initialScope?: "workspace" | "user") => {
-    const targetScope =
-      initialScope ||
-      (settings?.active_source === "user_override" ? "user" : "workspace");
-    setConfigScope(targetScope);
-    syncFormWithScope(targetScope, settings);
-    setIsConfigModalOpen(true);
-  };
+  const handleOpenConfigModal = useCallback(
+    (initialScope?: "workspace" | "user") => {
+      const targetScope =
+        initialScope ||
+        (settings?.active_source === "user_override" ? "user" : "workspace");
+      setConfigScope(targetScope);
+      syncFormWithScope(targetScope, settings);
+      setIsConfigModalOpen(true);
+    },
+    [settings, syncFormWithScope]
+  );
 
   const handleCreateNewConversation = async () => {
     if (!wsId) return;
@@ -580,18 +584,45 @@ export const AiChatView: React.FC = () => {
     }
   };
 
-  const isConfigured = settings && settings.active_source !== "unconfigured";
+  const isConfigured = Boolean(settings && settings.active_source !== "unconfigured");
   const currentScopeConfig =
     configScope === "workspace" ? settings?.workspace_config : settings?.user_config;
 
+  useEffect(() => {
+    if (isConfigured) {
+      const modelSuffix = settings?.effective_model ? ` · ${settings.effective_model}` : "";
+      setAiChatConnectionSnapshot({
+        isConfigured: true,
+        statusText: `Conectado: ${providerDisplayName(settings?.effective_provider)}${modelSuffix}`,
+      });
+      return;
+    }
+    setAiChatConnectionSnapshot({
+      isConfigured: false,
+      statusText: isLoadingInitial
+        ? "Carregando configuração da IA..."
+        : "API Key pendente no Workspace",
+    });
+  }, [isConfigured, isLoadingInitial, settings?.effective_provider, settings?.effective_model]);
+
+  useEffect(() => {
+    const handleOpenFromDrawer = () => {
+      handleOpenConfigModal();
+    };
+    window.addEventListener(AI_CHAT_OPEN_CONFIG_EVENT, handleOpenFromDrawer);
+    return () => {
+      window.removeEventListener(AI_CHAT_OPEN_CONFIG_EVENT, handleOpenFromDrawer);
+    };
+  }, [handleOpenConfigModal]);
+
   return (
     <div className="flex-1 flex min-w-0">
-      {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico + Conexão IA */}
+      {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico */}
       <aside
         aria-label="Histórico de conversas de IA"
-        className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col justify-between shrink-0 z-10"
+        className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
       >
-        <div className="flex flex-col min-h-0">
+        <div className="flex-1 flex flex-col min-h-0">
           {/* Topo Direto: Botão + Nova Conversa & Busca Rápida */}
           <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
             <Button
@@ -614,7 +645,7 @@ export const AiChatView: React.FC = () => {
           </div>
 
           {/* Lista de Conversas */}
-          <nav className="px-2 py-2 space-y-1">
+          <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-1">
             <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
               Histórico Recente
             </div>
@@ -699,27 +730,6 @@ export const AiChatView: React.FC = () => {
               );
             })}
           </nav>
-        </div>
-
-        {/* Rodapé da Sub-Sidebar: Conexão de IA (único ponto de configuração na tela) */}
-        <div className="p-2.5 border-t border-border bg-card/50 space-y-1.5 shrink-0">
-          <div className="flex items-center justify-between gap-1.5 text-[10px] text-muted-foreground">
-            <span className="truncate font-mono" title={settings?.effective_model || ""}>
-              {isConfigured
-                ? `${providerDisplayName(settings?.effective_provider)} · ${settings?.effective_model}`
-                : "API Key pendente"}
-            </span>
-          </div>
-          <Button
-            type="button"
-            variant={isConfigured ? "outline" : "default"}
-            size="sm"
-            onClick={() => handleOpenConfigModal()}
-            className="w-full h-7 text-xs gap-1.5"
-          >
-            <IconKey size={13} stroke={1.9} />
-            <span>{isConfigured ? "Configurar IA" : "Conectar Chave de API"}</span>
-          </Button>
         </div>
       </aside>
 
@@ -1222,35 +1232,8 @@ export const AiChatView: React.FC = () => {
           open={isSliceDrawerOpen}
           onClose={() => setIsSliceDrawerOpen(false)}
           sliceId="ai_chat"
-          sliceLabel="Início (Chat IA)"
-          sliceSlug="inicio"
-          customSlot={
-            <div className="flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="font-semibold text-foreground">
-                  Provedor & Chave de API Global do Chat IA
-                </div>
-                <div className="text-[11px] text-muted-foreground">
-                  {isConfigured
-                    ? `Conectado: ${providerDisplayName(settings?.effective_provider)} (${settings?.effective_model})`
-                    : "Nenhuma chave configurada no Workspace"}
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setIsSliceDrawerOpen(false);
-                  handleOpenConfigModal("workspace");
-                }}
-                className="h-7 text-xs gap-1.5 shrink-0"
-              >
-                <IconKey size={13} />
-                <span>Configurar Chave</span>
-              </Button>
-            </div>
-          }
+          sliceLabel="Assistente IA"
+          sliceSlug="home/chat"
         />
       )}
     </div>
