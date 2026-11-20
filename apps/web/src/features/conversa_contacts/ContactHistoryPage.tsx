@@ -33,6 +33,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
   ChatDateDivider,
+  formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
@@ -683,7 +684,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                   />
                                 )}
                                 <div className="text-[10px] opacity-75 text-right font-mono">
-                                  {formatDateTimeStamp(entry.lastMessage.created_at)}
+                                  {formatChatBubbleTimestamp(entry.lastMessage.created_at)}
                                 </div>
                               </div>
                             </div>
@@ -870,7 +871,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             )}
 
                             <div className="text-[10px] opacity-75 text-right font-mono">
-                              {formatDateTimeStamp(m.created_at)}
+                              {formatChatBubbleTimestamp(m.created_at)}
                             </div>
                           </div>
                           </div>
