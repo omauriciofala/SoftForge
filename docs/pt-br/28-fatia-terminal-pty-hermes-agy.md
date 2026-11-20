@@ -47,6 +47,10 @@ TUIs modernas baseadas em Go/BubbleTea (`agy`) e Node.js (`hermes --tui`) emitem
    - Guarda contra delegação de eventos do React 18 em dead-keys/acentos (`ã`, `é`, `ç`, `ô`) e fallback `compositionend`.
    - Bloqueio de relatórios de mouse SGR (`SGR_MOUSE_RE`) e de respostas automáticas tardias do `xterm.js` (`TERM_PROBE_REPLY_RE`).
    - Canvas do terminal sempre escuro (`#0b0f17`) para legibilidade perfeita das paletas ANSI 24-bit tanto no Tema Claro quanto no Tema Escuro, com barra de controles compacta (Copiar, Colar, Redesenhar `SIGWINCH` e Tela Cheia).
-4. **Abas Numeradas (`#01`, `#02`...) e Abertura Direta Sem Modal (`+ Nova Aba`):**
-   - Cada Agente/Terminal na Sidebar do App `Agêntico` (`/app/agentico/agy`, `/app/agentico/hermes`, `/app/agentico/console`) possui seu cabeçalho fixo à esquerda da barra de abas e exibe as abas abertas exclusivamente com numeração sequencial de 2 dígitos (`#01`, `#02`, `#03`...).
+4. **Abas com Código de Tarefa (`XXX-XXX`) em Agentes, Numeração `#01` no Console e Abertura Sem Modal (`+ Nova Aba`):**
+   - Nas telas de **Agentes de IA** (`/ia/agy` e `/ia/hermes`), cada aba exibe o **código alfanumérico único `XXX-XXX`** da tarefa (sem caracteres ambíguos `0/O/1/I`):
+     - Ao abrir a aba, o código nasce **provisório em memória** (nunca gravado no banco durante conversas livres ou `/grill-me`; se fechar sem trabalho formal, nem a tarefa nem o código são salvos).
+     - Assim que o agente executa `dev_tasks.py create` ou `claim`, a tarefa é persistida/vinculada e a aba passa a acompanhar dinamicamente o código ativo (assumindo `R3D-7F8` no `claim` ou gerando novo `XXX-XXX` em uma 2ª tarefa na mesma aba).
+     - Ao tentar fechar uma aba com tarefa salva ainda em aberto, o modal pergunta se deseja **Manter Pendente** (para retomada posterior) ou **Cancelar Tarefa**.
+   - No **Console operacional** (`/ia/console` — Bash Host / Container), as abas mantêm a numeração sequencial local de 2 dígitos (`#01`, `#02`, `#03`...).
    - Clicar em **`+ Nova Aba`** abre instantaneamente uma nova sessão do respectivo Agente ou Console selecionado na Sidebar, sem abrir modal redundante de escolha de perfil ou diretório, utilizando o `default_cwd` configurado na engrenagem da fatia (`SliceSettingsDrawer`).

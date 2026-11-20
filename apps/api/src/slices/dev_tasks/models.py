@@ -1,10 +1,36 @@
 import enum
+import re
+import secrets
 import uuid
 
-from sqlalchemy import JSON, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
+
+TASK_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
+
+
+def generate_random_task_code() -> str:
+    """Gera um código alfanumérico único XXX-XXX sem caracteres ambíguos (0/O/1/I)."""
+    left = "".join(secrets.choice(TASK_CODE_ALPHABET) for _ in range(3))
+    right = "".join(secrets.choice(TASK_CODE_ALPHABET) for _ in range(3))
+    return f"{left}-{right}"
+
+
+def normalize_task_code(raw: str | None) -> str | None:
+    """Normaliza referências como 'k7m-9p2', '#K7M-9P2' ou 'k7m9p2' para 'K7M-9P2'."""
+    if not raw:
+        return None
+    cleaned = raw.strip().lstrip("#").strip().upper()
+    if TASK_CODE_RE.match(cleaned):
+        return cleaned
+    compact = re.sub(r"[\s-]+", "", cleaned)
+    if len(compact) == 6 and all(ch in TASK_CODE_ALPHABET for ch in compact):
+        if "-" in cleaned or not compact.isdigit():
+            return f"{compact[:3]}-{compact[3:]}"
+    return None
 
 
 class DevTaskStatus(enum.StrEnum):
@@ -42,6 +68,9 @@ class DevTaskNoteType(enum.StrEnum):
 
 class DevTask(Base):
     __tablename__ = "dev_tasks"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "code", name="uq_dev_tasks_workspace_code"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -60,6 +89,17 @@ class DevTask(Base):
         default=1,
         index=True,
         nullable=False,
+    )
+    code: Mapped[str] = mapped_column(
+        String(16),
+        default=generate_random_task_code,
+        index=True,
+        nullable=False,
+    )
+    terminal_session_id: Mapped[str | None] = mapped_column(
+        String(64),
+        index=True,
+        nullable=True,
     )
     slice_name: Mapped[str] = mapped_column(
         String(100),
@@ -83,7 +123,7 @@ class DevTask(Base):
 
     @property
     def formatted_number(self) -> str:
-        return f"#{self.task_number:03d}"
+        return self.code or f"#{self.task_number:03d}"
 
     target_files: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     acceptance_criteria: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)

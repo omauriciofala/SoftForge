@@ -45,6 +45,7 @@ import {
   ACTIVE_SPINNER_RE,
   PROMPT_SLASH_SHORTCUTS,
   SNIPPET_CATEGORY_LABELS,
+  type PendingCloseSessionInfo,
   type PromptHistoryEntry,
   type TerminalActivityState,
   type TerminalCatalogResponse,
@@ -59,6 +60,8 @@ import {
   encodeUtf8Base64,
   estimatePromptTokens,
   extractTabNumber,
+  extractTaskCode,
+  formatAgentTabTooltip,
   formatDisplayTabLabel,
   formatTabNumber,
   getDefaultProfileForSlice,
@@ -69,6 +72,8 @@ import {
   getSliceSettingsKeyForProfile,
   getTabStatusIndicatorProps,
   isAgentExecutorProfile,
+  isAgentSessionProfile,
+  isOpenDevTaskStatus,
   normalizeSessionsSequentialTitles,
   resolveActiveTerminalSlice,
   resolveXtermThemeFromDom,
@@ -221,13 +226,9 @@ export const TerminalView: React.FC = () => {
     [updateSessionActivityState]
   );
 
-  // Confirmação ao fechar aba com bolinha Amarela (working) ou Vermelha (waiting_input)
-  const [pendingCloseSession, setPendingCloseSession] = useState<{
-    id: string;
-    label: string;
-    state: TerminalActivityState;
-    pid: number;
-  } | null>(null);
+  // Confirmação ao fechar aba com tarefa em aberto, bolinha Amarela (working) ou Vermelha (waiting_input)
+  const [pendingCloseSession, setPendingCloseSession] =
+    useState<PendingCloseSessionInfo | null>(null);
 
   // Detecta se existe qualquer aba viva com bolinha diferente de Verde (Amarela = trabalhando ou Vermelha = aguardando interação)
   const hasNonGreenTabs = useMemo(() => {
@@ -549,11 +550,17 @@ export const TerminalView: React.FC = () => {
       if (!workspaceId) return null;
       const prof = profileOverride ?? getDefaultProfileForSlice(activeSlice);
       const cwd = cwdOverride || resolveDefaultCwdForProfile(prof);
-      const sequentialTitle = getNextSequentialTabTitle(sessions, prof);
+      const isAgentProf = isAgentSessionProfile(prof);
+      const sequentialTitle = isAgentProf
+        ? undefined
+        : getNextSequentialTabTitle(sessions, prof);
       const rawTitle = (titleOverride || "").trim();
-      const extractedNum = extractTabNumber(rawTitle);
-      const title =
-        extractedNum !== null ? formatTabNumber(extractedNum) : sequentialTitle;
+      const extractedNum = !isAgentProf ? extractTabNumber(rawTitle) : null;
+      const title = isAgentProf
+        ? extractTaskCode(rawTitle) ?? undefined
+        : extractedNum !== null
+          ? formatTabNumber(extractedNum)
+          : sequentialTitle;
 
       const estimatedCols =
         typeof window !== "undefined"
@@ -574,19 +581,27 @@ export const TerminalView: React.FC = () => {
           {
             profile: prof,
             cwd,
-            title,
+            title: title ?? null,
             cols,
             rows,
             skip_permissions: prof === "agy" ? agySkipPermissions : true,
           }
         );
-        const created: TerminalSessionItem = {
-          ...res.data,
-          title:
-            extractTabNumber(res.data.title) !== null
-              ? formatTabNumber(extractTabNumber(res.data.title)!)
-              : title,
-        };
+        const created: TerminalSessionItem = isAgentProf
+          ? {
+              ...res.data,
+              title:
+                extractTaskCode(res.data.task_code) ||
+                extractTaskCode(res.data.title) ||
+                res.data.title,
+            }
+          : {
+              ...res.data,
+              title:
+                extractTabNumber(res.data.title) !== null
+                  ? formatTabNumber(extractTabNumber(res.data.title)!)
+                  : title || "#01",
+            };
         setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
         setActiveSessionId(created.id);
         if (redirectToConsole) {
@@ -614,12 +629,19 @@ export const TerminalView: React.FC = () => {
   );
 
   const handleCloseSession = useCallback(
-    async (sessionId: string, e?: React.MouseEvent) => {
+    async (
+      sessionId: string,
+      unfinishedTaskAction?: "keep_pending" | "cancel",
+      e?: React.MouseEvent
+    ) => {
       e?.stopPropagation();
       if (!workspaceId) return;
       try {
+        const qs = unfinishedTaskAction
+          ? `?unfinished_task_action=${encodeURIComponent(unfinishedTaskAction)}`
+          : "";
         await AXIOS_INSTANCE.delete(
-          `/api/v1/workspaces/${workspaceId}/terminal/sessions/${sessionId}`
+          `/api/v1/workspaces/${workspaceId}/terminal/sessions/${sessionId}${qs}`
         );
       } catch {
         // Ignora erro caso já encerrada
@@ -644,12 +666,22 @@ export const TerminalView: React.FC = () => {
       const effectiveState: TerminalActivityState = !sess.is_alive
         ? "idle"
         : sessionActivityStates[sess.id] || sess.activity_state || "idle";
-      if (effectiveState === "working" || effectiveState === "waiting_input") {
+      const hasOpenTask =
+        Boolean(sess.task_persisted) && isOpenDevTaskStatus(sess.task_status);
+      if (
+        hasOpenTask ||
+        effectiveState === "working" ||
+        effectiveState === "waiting_input"
+      ) {
         setPendingCloseSession({
           id: sess.id,
           label: formatDisplayTabLabel(sess, fallbackIdx),
           state: effectiveState,
           pid: sess.pid,
+          taskCode: sess.task_code || formatDisplayTabLabel(sess, fallbackIdx),
+          taskPersisted: Boolean(sess.task_persisted),
+          taskTitle: sess.task_title || null,
+          taskStatus: sess.task_status || null,
         });
         return;
       }
@@ -1095,13 +1127,21 @@ export const TerminalView: React.FC = () => {
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === updatedSession.id
-                  ? {
-                      ...updatedSession,
-                      title:
-                        extractTabNumber(updatedSession.title) !== null
-                          ? formatTabNumber(extractTabNumber(updatedSession.title)!)
-                          : s.title,
-                    }
+                  ? isAgentSessionProfile(updatedSession.profile)
+                    ? {
+                        ...updatedSession,
+                        title:
+                          extractTaskCode(updatedSession.task_code) ||
+                          extractTaskCode(updatedSession.title) ||
+                          s.title,
+                      }
+                    : {
+                        ...updatedSession,
+                        title:
+                          extractTabNumber(updatedSession.title) !== null
+                            ? formatTabNumber(extractTabNumber(updatedSession.title)!)
+                            : s.title,
+                      }
                   : s
               )
             );
@@ -1852,9 +1892,9 @@ export const TerminalView: React.FC = () => {
       <CloseSessionConfirmModal
         pendingCloseSession={pendingCloseSession}
         onCancel={() => setPendingCloseSession(null)}
-        onConfirmClose={(targetId) => {
+        onConfirmClose={(targetId, unfinishedAction) => {
           setPendingCloseSession(null);
-          void handleCloseSession(targetId);
+          void handleCloseSession(targetId, unfinishedAction);
         }}
       />
       <PromptCuratorModal
@@ -1998,11 +2038,13 @@ export const TerminalView: React.FC = () => {
               effectiveState,
               sess.pid
             );
+            const tabTooltip = formatAgentTabTooltip(sess, statusTitle);
             return (
               <div
                 key={sess.id}
                 role="button"
                 tabIndex={0}
+                title={tabTooltip}
                 onClick={() => {
                   acknowledgeTabSelection(sess.id);
                   setActiveSessionId(sess.id);
@@ -2056,10 +2098,14 @@ export const TerminalView: React.FC = () => {
               void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
             }
             className="h-7 px-2.5 text-xs"
-            title={`Abrir nova aba ${getNextSequentialTabTitle(
-              sessions,
-              getDefaultProfileForSlice(activeSlice)
-            )} de ${sliceHeaderLabel}`}
+            title={
+              activeSlice === "console"
+                ? `Abrir nova aba ${getNextSequentialTabTitle(
+                    sessions,
+                    getDefaultProfileForSlice(activeSlice)
+                  )} de ${sliceHeaderLabel}`
+                : `Abrir nova aba de ${sliceHeaderLabel} com código único de tarefa`
+            }
           >
             <IconPlus className="mr-1 h-3.5 w-3.5" />
             {isSpawning ? "Abrindo..." : "Nova Aba"}
@@ -2317,7 +2363,9 @@ export const TerminalView: React.FC = () => {
                 </h2>
                 <p className="text-xs text-muted-foreground">
                   {isLoading || isSpawning
-                    ? `Iniciando sessão #01 de ${sliceHeaderLabel}...`
+                    ? activeSlice === "console"
+                      ? `Iniciando sessão #01 de ${sliceHeaderLabel}...`
+                      : `Iniciando sessão de ${sliceHeaderLabel}...`
                     : `Nenhuma aba aberta em ${sliceHeaderLabel}.`}
                 </p>
                 <p className="font-mono text-[11px] text-muted-foreground">
@@ -2338,7 +2386,13 @@ export const TerminalView: React.FC = () => {
                   className="h-8 px-4 text-xs"
                 >
                   <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                  {isSpawning ? "Abrindo #01..." : "Nova Aba (#01)"}
+                  {isSpawning
+                    ? activeSlice === "console"
+                      ? "Abrindo #01..."
+                      : "Abrindo..."
+                    : activeSlice === "console"
+                      ? "Nova Aba (#01)"
+                      : "Nova Aba"}
                 </Button>
               </div>
             </div>

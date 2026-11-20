@@ -11,7 +11,8 @@
 
 A fatia **DevTasks** (`dev_tasks`) foi projetada como um módulo independente no SoftForge que permite que tanto desenvolvedores humanos quanto **Agentes Autônomos de IA** (Google Antigravity, Claude Code, Cursor, Windsurf) gerenciem e executem o ciclo completo de tarefas técnicas.
 
-Diferente de listas de afazeres genéricas, as tarefas de desenvolvimento contêm:
+Diferente de listas de afazeres genéricas, as tarefas de desenvolvimento possuem **código alfanumérico único (`XXX-XXX`) sem caracteres ambíguos (`0/O/1/I`)** por workspace (com suporte retrocompatível a números legados `#001` e UUID) e contêm:
+- **Vínculo com Sessão de Agente (`terminal_session_id`):** Quando um agente em `/ia/agy` ou `/ia/hermes` cria (`create`) ou assume (`claim`) formalmente uma tarefa, ela herda o código provisório da aba (ou atualiza a aba dinamicamente para a tarefa assumida/criada). Abas fechadas sem execução formal não geram tarefas órfãs no banco.
 - **Arquivos-alvo (`target_files`):** Delimitação cirúrgica de quais partes da base serão tocadas.
 - **Critérios de aceite (`acceptance_criteria`):** Regras estritas de validação.
 - **Comando de verificação (`verification_command`):** Guardrail executável (ex: `pytest ...` ou `python tools/scripts/verify.py`).

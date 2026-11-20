@@ -47,7 +47,7 @@ SLICE_MCP_META = {
     "slice_id": "dev_tasks",
     "slice_label": "Tarefas Autônomas (DevTasks)",
     "category": "addon",
-    "description": "Orquestração de tarefas autônomas de desenvolvimento para agentes de IA (#001, claim, notas de progresso e verificação determinística).",
+    "description": "Orquestração de tarefas autônomas de desenvolvimento para agentes de IA (código único XXX-XXX, claim, notas de progresso e verificação determinística).",
 }
 
 
@@ -114,14 +114,14 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "get_dev_task",
-        "description": "Obtém todos os detalhes técnicos, instrução de execução e notas de progresso de uma tarefa pelo número (#001 / 1) ou UUID.",
+        "description": "Obtém todos os detalhes técnicos, instrução de execução e notas de progresso de uma tarefa pelo código (ex: K7M-9P2), número legado (#001 / 1) ou UUID.",
         "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "Número sequencial da tarefa (ex: '1' ou '#001') ou UUID",
+                    "description": "Código da tarefa (ex: 'K7M-9P2'), número legado ('1' ou '#001') ou UUID",
                 },
                 "workspace_id": {
                     "type": "string",
@@ -133,7 +133,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "create_dev_task",
-        "description": "Cria uma nova tarefa autônoma para o próprio agente executar (gera número sequencial automático #001, #002...).",
+        "description": "Cria uma nova tarefa autônoma para o próprio agente executar (gera código alfanumérico único XXX-XXX automaticamente).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -172,6 +172,8 @@ TOOLS_DEFINITIONS = [
                 },
                 "git_branch": {"type": "string", "description": "Branch git associada"},
                 "assigned_agent": {"type": "string", "description": "Identificador do agente alocado"},
+                "code": {"type": "string", "description": "Código XXX-XXX opcional (ex.: código provisório da aba)"},
+                "terminal_session_id": {"type": "string", "description": "UUID da sessão PTY vinculada (opcional)"},
                 "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
             },
             "required": ["title"],
@@ -179,13 +181,14 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "claim_dev_task",
-        "description": "Assume a execução de uma tarefa por um agente de IA pelo número (#001 / 1) ou UUID, alterando seu status para 'in_progress'.",
+        "description": "Assume a execução de uma tarefa por um agente de IA pelo código (K7M-9P2), número legado (#001) ou UUID, alterando seu status para 'in_progress'.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
+                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
                 "agent_name": {"type": "string", "description": "Nome ou identificador do agente (ex: 'antigravity')"},
+                "terminal_session_id": {"type": "string", "description": "UUID da sessão PTY vinculada (opcional)"},
                 "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
             },
             "required": ["task_id", "agent_name"],
@@ -198,7 +201,7 @@ TOOLS_DEFINITIONS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
+                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
                 "content": {"type": "string", "description": "Texto da anotação de progresso ou decisão"},
                 "author": {"type": "string", "default": "agent", "description": "Autor da nota"},
                 "note_type": {
@@ -213,12 +216,12 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "complete_dev_task",
-        "description": "Conclui a tarefa de desenvolvimento pelo número (#001 / 1) ou UUID. Executa estritamente o comando de verificação configurado e exige retorno código 0.",
+        "description": "Conclui a tarefa de desenvolvimento pelo código (K7M-9P2), número legado (#001) ou UUID. Executa estritamente o comando de verificação configurado e exige retorno código 0.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
+                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
                 "summary": {"type": "string", "description": "Resumo das alterações realizadas e justificativa"},
                 "execute_verification": {
                     "type": "boolean",
@@ -232,12 +235,12 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "fail_dev_task",
-        "description": "Reporta falha técnica ou impedimento irrecuperável na tarefa pelo número (#001 / 1) ou UUID, alterando status para 'blocked' ou 'failed'.",
+        "description": "Reporta falha técnica ou impedimento irrecuperável na tarefa pelo código (K7M-9P2), número legado (#001) ou UUID, alterando status para 'blocked' ou 'failed'.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Número da tarefa (ex: '1' ou '#001') ou UUID"},
+                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
                 "reason": {"type": "string", "description": "Motivo da falha ou impedimento"},
                 "is_blocked": {
                     "type": "boolean",
@@ -277,8 +280,10 @@ async def execute_slice_tool(
         payload = [
             {
                 "id": str(t.id),
+                "code": t.code,
                 "task_number": t.task_number,
                 "formatted_number": t.formatted_number,
+                "terminal_session_id": t.terminal_session_id,
                 "slice_name": t.slice_name,
                 "title": t.title,
                 "instruction": t.instruction,
@@ -314,6 +319,8 @@ async def execute_slice_tool(
             verification_command=arguments.get("verification_command"),
             git_branch=arguments.get("git_branch"),
             assigned_agent=arguments.get("assigned_agent") or "antigravity",
+            code=arguments.get("code"),
+            terminal_session_id=arguments.get("terminal_session_id"),
         )
         task = await create_dev_task(session, ws_id, req)
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
@@ -323,7 +330,13 @@ async def execute_slice_tool(
     elif tool_name == "claim_dev_task":
         task_ref = str(arguments["task_id"])
         agent_name = arguments["agent_name"]
-        task = await claim_dev_task(session, ws_id, task_ref, agent_name)
+        task = await claim_dev_task(
+            session,
+            ws_id,
+            task_ref,
+            agent_name,
+            terminal_session_id=arguments.get("terminal_session_id"),
+        )
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}

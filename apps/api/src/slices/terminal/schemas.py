@@ -92,6 +92,26 @@ class TerminalSessionResponse(BaseModel):
         default="idle",
         description="Estado operacional da aba: 'idle' (verde/liberado), 'working' (amarelo/trabalhando) ou 'waiting_input' (vermelho/aguardando interação)",
     )
+    task_code: str | None = Field(
+        default=None,
+        description="Código alfanumérico XXX-XXX da tarefa vinculada ou provisória (apenas perfis de agente)",
+    )
+    task_persisted: bool = Field(
+        default=False,
+        description="Indica se a tarefa vinculada já está salva no banco de dados (dev_tasks)",
+    )
+    task_id: str | None = Field(
+        default=None,
+        description="UUID da tarefa salva no banco quando task_persisted=True",
+    )
+    task_title: str | None = Field(
+        default=None,
+        description="Título da tarefa vinculada no banco quando task_persisted=True",
+    )
+    task_status: str | None = Field(
+        default=None,
+        description="Status da tarefa vinculada no banco (todo, in_progress, completed, etc.)",
+    )
 
 
 class TerminalSessionListResponse(BaseModel):

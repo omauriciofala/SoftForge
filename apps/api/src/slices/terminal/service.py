@@ -9,6 +9,7 @@ import logging
 import os
 import pty
 import re
+import secrets
 import shutil
 import signal
 import struct
@@ -17,7 +18,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect, status
 
@@ -35,7 +36,391 @@ from src.slices.terminal.schemas import (
     TerminalSnippetUpdateRequest,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
 logger = logging.getLogger(__name__)
+
+_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy"})
+_AGENT_TASK_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_AGENT_TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
+_provisional_agent_codes: dict[str, dict[str, str]] = {}
+
+
+def _is_agent_profile(profile: str) -> bool:
+    return profile in _AGENT_PROFILES
+
+
+def _provisional_codes_file() -> Path:
+    base_dir = Path(settings.STORAGE_LOCAL_DIR) / "_terminal_runtime"
+    try:
+        base_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        base_dir = Path("/tmp/softforge_terminal_runtime")
+        base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir / "provisional_agent_codes.json"
+
+
+def _load_provisional_store() -> dict[str, dict[str, str]]:
+    path = _provisional_codes_file()
+    data: dict[str, dict[str, str]] = {}
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for sid, entry in raw.items():
+                    if isinstance(entry, dict) and entry.get("code"):
+                        data[str(sid)] = {
+                            "workspace_id": str(entry.get("workspace_id", "")),
+                            "code": str(entry["code"]).upper(),
+                        }
+        except Exception:
+            pass
+    for sid, entry in _provisional_agent_codes.items():
+        data.setdefault(sid, entry)
+    return data
+
+
+def _save_provisional_store(data: dict[str, dict[str, str]]) -> None:
+    _provisional_agent_codes.clear()
+    _provisional_agent_codes.update(data)
+    path = _provisional_codes_file()
+    tmp_path = path.with_suffix(".json.tmp")
+    try:
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(path)
+    except OSError:
+        pass
+
+
+def _set_provisional_code(session_id: str, workspace_id: str, code: str) -> None:
+    data = _load_provisional_store()
+    data[session_id] = {"workspace_id": workspace_id, "code": code}
+    _save_provisional_store(data)
+
+
+def _clear_provisional_code(session_id: str) -> None:
+    data = _load_provisional_store()
+    if session_id in data:
+        del data[session_id]
+        _save_provisional_store(data)
+
+
+def _prune_provisional_codes(workspace_id: str, live_session_ids: set[str]) -> None:
+    data = _load_provisional_store()
+    to_remove = [
+        sid
+        for sid, entry in data.items()
+        if entry.get("workspace_id") == workspace_id and sid not in live_session_ids
+    ]
+    if to_remove:
+        for sid in to_remove:
+            data.pop(sid, None)
+        _save_provisional_store(data)
+
+
+def _get_stored_provisional_code(session_id: str, raw_title: str | None = None) -> str | None:
+    data = _load_provisional_store()
+    entry = data.get(session_id)
+    if entry and _AGENT_TASK_CODE_RE.match(entry.get("code", "")):
+        return entry["code"]
+    clean_title = (raw_title or "").strip().upper()
+    if _AGENT_TASK_CODE_RE.match(clean_title):
+        return clean_title
+    return None
+
+
+def _random_agent_task_code() -> str:
+    left = "".join(secrets.choice(_AGENT_TASK_CODE_ALPHABET) for _ in range(3))
+    right = "".join(secrets.choice(_AGENT_TASK_CODE_ALPHABET) for _ in range(3))
+    return f"{left}-{right}"
+
+
+async def get_active_provisional_codes(workspace_id: uuid.UUID) -> set[str]:
+    """Retorna os códigos provisórios XXX-XXX ativos em memória para o workspace."""
+    ws_str = str(workspace_id)
+    store = _load_provisional_store()
+    codes: set[str] = {
+        entry["code"]
+        for entry in store.values()
+        if entry.get("workspace_id") == ws_str and _AGENT_TASK_CODE_RE.match(entry.get("code", ""))
+    }
+    bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=1.2)
+    if bridge_res and bridge_res.get("ok"):
+        for raw in bridge_res.get("sessions", []):
+            prof = str(raw.get("profile", ""))
+            if _is_agent_profile(prof) and raw.get("is_alive", True):
+                title = str(raw.get("title") or "").strip().upper()
+                if _AGENT_TASK_CODE_RE.match(title):
+                    codes.add(title)
+    return codes
+
+
+async def find_agent_session_for_caller(
+    workspace_id: uuid.UUID,
+    *,
+    session_id: str | None = None,
+    caller_pids: list[int] | None = None,
+) -> tuple[str, str | None] | None:
+    """Identifica a sessão PTY de agente (session_id, provisional_code) associada ao chamador."""
+    ws_str = str(workspace_id)
+    bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=1.5)
+    if not bridge_res or not bridge_res.get("ok"):
+        return None
+
+    agent_sessions = [
+        raw
+        for raw in bridge_res.get("sessions", [])
+        if _is_agent_profile(str(raw.get("profile", ""))) and bool(raw.get("is_alive", True))
+    ]
+    if not agent_sessions:
+        return None
+
+    matched: dict[str, Any] | None = None
+    if session_id:
+        matched = next(
+            (s for s in agent_sessions if str(s.get("id", "")) == session_id),
+            None,
+        )
+
+    if matched is None and caller_pids:
+        by_pid: dict[int, dict[str, Any]] = {}
+        for s in agent_sessions:
+            try:
+                spid = int(s.get("pid", 0) or 0)
+            except (TypeError, ValueError):
+                spid = 0
+            if spid > 1:
+                by_pid[spid] = s
+        for cpid in caller_pids:
+            if cpid in by_pid:
+                matched = by_pid[cpid]
+                break
+
+    if not matched:
+        return None
+
+    sid = str(matched["id"])
+    prov = _get_stored_provisional_code(sid, str(matched.get("title") or ""))
+    return sid, prov
+
+
+async def _fetch_existing_db_task_codes(
+    db: AsyncSession | None,
+    workspace_id: uuid.UUID,
+) -> set[str]:
+    if db is None:
+        return set()
+    try:
+        from sqlalchemy import select
+
+        from src.slices.dev_tasks.models import DevTask
+
+        res = await db.execute(
+            select(DevTask.code).where(DevTask.workspace_id == workspace_id)
+        )
+        return {str(c).upper() for c in res.scalars().all() if c}
+    except ImportError:
+        return set()
+    except Exception:
+        return set()
+
+
+async def _generate_unique_provisional_code(
+    db: AsyncSession | None,
+    workspace_id: uuid.UUID,
+    extra_used: set[str] | None = None,
+) -> str:
+    ws_str = str(workspace_id)
+    db_codes = await _fetch_existing_db_task_codes(db, workspace_id)
+    store = _load_provisional_store()
+    prov_codes = {
+        entry["code"]
+        for entry in store.values()
+        if entry.get("workspace_id") == ws_str and entry.get("code")
+    }
+    used = db_codes | prov_codes | set(extra_used or ())
+    for _ in range(128):
+        cand = _random_agent_task_code()
+        if cand not in used:
+            return cand
+    return _random_agent_task_code()
+
+
+async def _fetch_bound_tasks_for_sessions(
+    db: AsyncSession | None,
+    workspace_id: uuid.UUID,
+    session_ids: list[str],
+    provisional_by_sid: dict[str, str],
+) -> dict[str, dict[str, Any]]:
+    if db is None or not session_ids:
+        return {}
+    try:
+        from sqlalchemy import or_, select
+
+        from src.slices.dev_tasks.models import DevTask
+
+        prov_codes = [c for c in provisional_by_sid.values() if c]
+        filters = [DevTask.terminal_session_id.in_(session_ids)]
+        if prov_codes:
+            filters.append(DevTask.code.in_(prov_codes))
+
+        stmt = (
+            select(DevTask)
+            .where(
+                DevTask.workspace_id == workspace_id,
+                or_(*filters),
+            )
+            .order_by(
+                DevTask.updated_at.desc(),
+                DevTask.task_number.desc(),
+                DevTask.created_at.desc(),
+            )
+        )
+        res = await db.execute(stmt)
+        rows = res.scalars().all()
+    except ImportError:
+        return {}
+    except Exception:
+        return {}
+
+    sid_set = set(session_ids)
+    sid_by_prov = {code: sid for sid, code in provisional_by_sid.items() if code}
+    open_statuses = {"todo", "in_progress", "review", "blocked"}
+
+    best_by_sid: dict[str, tuple[tuple[int, int, float, int], Any]] = {}
+    for task in rows:
+        target_sid: str | None = None
+        direct_match = 0
+        if task.terminal_session_id and task.terminal_session_id in sid_set:
+            target_sid = task.terminal_session_id
+            direct_match = 1
+        elif task.terminal_session_id is None and task.code in sid_by_prov:
+            target_sid = sid_by_prov[task.code]
+        if not target_sid:
+            continue
+
+        is_open = 1 if task.status in open_statuses else 0
+        updated_ts = task.updated_at.timestamp() if task.updated_at else 0.0
+        rank = (is_open, direct_match, updated_ts, int(task.task_number or 0))
+        prev = best_by_sid.get(target_sid)
+        if prev is None or rank > prev[0]:
+            best_by_sid[target_sid] = (rank, task)
+
+    return {
+        sid: {
+            "id": str(task.id),
+            "code": task.code,
+            "title": task.title,
+            "status": task.status,
+        }
+        for sid, (_, task) in best_by_sid.items()
+    }
+
+
+async def _handle_unfinished_task_on_close(
+    db: AsyncSession | None,
+    workspace_id: uuid.UUID,
+    session_id: str,
+    action: Literal["keep_pending", "cancel"],
+) -> None:
+    if db is None:
+        return
+    try:
+        from sqlalchemy import select
+
+        from src.slices.dev_tasks.models import (
+            DevTask,
+            DevTaskNote,
+            DevTaskNoteType,
+            DevTaskStatus,
+        )
+
+        stmt = select(DevTask).where(
+            DevTask.workspace_id == workspace_id,
+            DevTask.terminal_session_id == session_id,
+            DevTask.status.in_(["todo", "in_progress", "review", "blocked"]),
+        )
+        res = await db.execute(stmt)
+        open_tasks = res.scalars().all()
+        if not open_tasks:
+            return
+
+        for task in open_tasks:
+            if action == "keep_pending":
+                task.status = DevTaskStatus.TODO.value
+                task.terminal_session_id = None
+                session_note = DevTaskNote(
+                    task_id=task.id,
+                    author="Operador",
+                    note_type=DevTaskNoteType.PROGRESS.value,
+                    content=(
+                        f"Aba do agente encerrada antes da conclusão; tarefa {task.code} "
+                        "mantida pendente para retomada posterior."
+                    ),
+                )
+            else:
+                task.status = DevTaskStatus.CANCELLED.value
+                task.terminal_session_id = None
+                session_note = DevTaskNote(
+                    task_id=task.id,
+                    author="Operador",
+                    note_type=DevTaskNoteType.DECISION.value,
+                    content=(
+                        f"Aba do agente encerrada e tarefa {task.code} cancelada pelo operador."
+                    ),
+                )
+            db.add(session_note)
+
+        await db.flush()
+        await db.commit()
+    except ImportError:
+        return
+
+
+async def _enrich_host_session_dict(
+    db: AsyncSession | None,
+    workspace_id: uuid.UUID,
+    raw_session: dict[str, Any],
+) -> dict[str, Any]:
+    raw_copy = dict(raw_session)
+    sid = str(raw_copy.get("id", ""))
+    prof = str(raw_copy.get("profile", "host_bash"))
+    if not _is_agent_profile(prof):
+        raw_copy.setdefault("task_code", None)
+        raw_copy.setdefault("task_persisted", False)
+        raw_copy.setdefault("task_id", None)
+        raw_copy.setdefault("task_title", None)
+        raw_copy.setdefault("task_status", None)
+        return raw_copy
+
+    prov_code = _get_stored_provisional_code(sid, str(raw_copy.get("title") or ""))
+    bound_map = await _fetch_bound_tasks_for_sessions(
+        db,
+        workspace_id,
+        [sid],
+        {sid: prov_code} if prov_code else {},
+    )
+    bound = bound_map.get(sid)
+    if bound:
+        _clear_provisional_code(sid)
+        raw_copy["title"] = bound["code"]
+        raw_copy["task_code"] = bound["code"]
+        raw_copy["task_persisted"] = True
+        raw_copy["task_id"] = bound["id"]
+        raw_copy["task_title"] = bound["title"]
+        raw_copy["task_status"] = bound["status"]
+    else:
+        if not prov_code:
+            prov_code = await _generate_unique_provisional_code(db, workspace_id)
+            _set_provisional_code(sid, str(workspace_id), prov_code)
+        raw_copy["title"] = prov_code
+        raw_copy["task_code"] = prov_code
+        raw_copy["task_persisted"] = False
+        raw_copy["task_id"] = None
+        raw_copy["task_title"] = None
+        raw_copy["task_status"] = None
+    return raw_copy
 
 RING_BUFFER_CAPACITY = 1024 * 1024  # 1 MiB
 MAX_LOCAL_SESSIONS_PER_WORKSPACE = 12
@@ -656,14 +1041,39 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
     )
 
 
-async def list_terminal_sessions(workspace_id: uuid.UUID) -> list[TerminalSessionResponse]:
+async def list_terminal_sessions(
+    workspace_id: uuid.UUID,
+    db: AsyncSession | None = None,
+) -> list[TerminalSessionResponse]:
     ws_str = str(workspace_id)
     results: list[TerminalSessionResponse] = []
 
     bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=2.0)
     if bridge_res and bridge_res.get("ok"):
-        for raw in bridge_res.get("sessions", []):
-            raw_copy = dict(raw)
+        raw_sessions = [dict(r) for r in bridge_res.get("sessions", [])]
+        _prune_provisional_codes(ws_str, {str(r.get("id", "")) for r in raw_sessions})
+
+        agent_sids: list[str] = []
+        provisional_by_sid: dict[str, str] = {}
+        for raw_copy in raw_sessions:
+            sid = str(raw_copy.get("id", ""))
+            prof = str(raw_copy.get("profile", "host_bash"))
+            if _is_agent_profile(prof):
+                agent_sids.append(sid)
+                stored_prov = _get_stored_provisional_code(
+                    sid, str(raw_copy.get("title") or "")
+                )
+                if stored_prov:
+                    provisional_by_sid[sid] = stored_prov
+
+        bound_map = await _fetch_bound_tasks_for_sessions(
+            db, workspace_id, agent_sids, provisional_by_sid
+        )
+        used_prov_in_batch: set[str] = {
+            b["code"] for b in bound_map.values() if b.get("code")
+        }
+
+        for raw_copy in raw_sessions:
             sid = str(raw_copy.get("id", ""))
             prof = str(raw_copy.get("profile", "host_bash"))
             alive = bool(raw_copy.get("is_alive", True))
@@ -678,9 +1088,47 @@ async def list_terminal_sessions(workspace_id: uuid.UUID) -> list[TerminalSessio
                 created_at=created,
                 bridge_state=bridge_state,
             )
+
+            task_fields: dict[str, Any] = {
+                "task_code": None,
+                "task_persisted": False,
+                "task_id": None,
+                "task_title": None,
+                "task_status": None,
+            }
+            if _is_agent_profile(prof):
+                bound = bound_map.get(sid)
+                if bound:
+                    _clear_provisional_code(sid)
+                    raw_copy["title"] = bound["code"]
+                    task_fields = {
+                        "task_code": bound["code"],
+                        "task_persisted": True,
+                        "task_id": bound["id"],
+                        "task_title": bound["title"],
+                        "task_status": bound["status"],
+                    }
+                else:
+                    prov_code = provisional_by_sid.get(sid)
+                    if not prov_code or prov_code in used_prov_in_batch:
+                        prov_code = await _generate_unique_provisional_code(
+                            db, workspace_id, extra_used=used_prov_in_batch
+                        )
+                        _set_provisional_code(sid, ws_str, prov_code)
+                    used_prov_in_batch.add(prov_code)
+                    raw_copy["title"] = prov_code
+                    task_fields = {
+                        "task_code": prov_code,
+                        "task_persisted": False,
+                        "task_id": None,
+                        "task_title": None,
+                        "task_status": None,
+                    }
+
             results.append(
                 TerminalSessionResponse(
                     **raw_copy,
+                    **task_fields,
                     execution_target="host",
                     activity_state=state,
                 )
@@ -697,10 +1145,17 @@ async def create_terminal_session(
     user_id: uuid.UUID,
     user_email: str,
     req: TerminalSessionCreateRequest,
+    db: AsyncSession | None = None,
 ) -> TerminalSessionResponse:
     ws_str = str(workspace_id)
 
     if req.profile != "container_shell":
+        provisional_code: str | None = None
+        resolved_title = req.title
+        if _is_agent_profile(req.profile):
+            provisional_code = await _generate_unique_provisional_code(db, workspace_id)
+            resolved_title = provisional_code
+
         bridge_res = await _bridge_rpc(
             {
                 "cmd": "create",
@@ -708,7 +1163,7 @@ async def create_terminal_session(
                 "user_id": str(user_id),
                 "user_email": user_email,
                 "profile": req.profile,
-                "title": req.title,
+                "title": resolved_title,
                 "cwd": req.cwd,
                 "cols": req.cols,
                 "rows": req.rows,
@@ -722,7 +1177,18 @@ async def create_terminal_session(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=bridge_res.get("error", "Falha ao criar sessão PTY no host."),
                 )
-            return TerminalSessionResponse(**bridge_res["session"], execution_target="host")
+            sess_payload = dict(bridge_res["session"])
+            if provisional_code:
+                sid = str(sess_payload["id"])
+                _set_provisional_code(sid, ws_str, provisional_code)
+                sess_payload["title"] = provisional_code
+                return TerminalSessionResponse(
+                    **sess_payload,
+                    execution_target="host",
+                    task_code=provisional_code,
+                    task_persisted=False,
+                )
+            return TerminalSessionResponse(**sess_payload, execution_target="host")
 
         if req.profile in ("hermes", "agy"):
             raise HTTPException(
@@ -753,6 +1219,7 @@ async def resize_terminal_session(
     session_id: str,
     cols: int,
     rows: int,
+    db: AsyncSession | None = None,
 ) -> TerminalSessionResponse:
     ws_str = str(workspace_id)
     local_sess = local_pty_manager.get_session(ws_str, session_id)
@@ -771,7 +1238,8 @@ async def resize_terminal_session(
         timeout=2.5,
     )
     if bridge_res and bridge_res.get("ok"):
-        return TerminalSessionResponse(**bridge_res["session"], execution_target="host")
+        enriched = await _enrich_host_session_dict(db, workspace_id, bridge_res["session"])
+        return TerminalSessionResponse(**enriched, execution_target="host")
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -783,11 +1251,14 @@ async def close_terminal_session(
     *,
     workspace_id: uuid.UUID,
     session_id: str,
+    unfinished_task_action: Literal["keep_pending", "cancel"] | None = None,
+    db: AsyncSession | None = None,
 ) -> None:
     ws_str = str(workspace_id)
     local_sess = local_pty_manager.get_session(ws_str, session_id)
     if local_sess:
         local_pty_manager.close(local_sess)
+        _clear_provisional_code(session_id)
         return
 
     bridge_res = await _bridge_rpc(
@@ -799,6 +1270,11 @@ async def close_terminal_session(
         timeout=2.5,
     )
     if bridge_res and bridge_res.get("ok"):
+        if unfinished_task_action in ("keep_pending", "cancel"):
+            await _handle_unfinished_task_on_close(
+                db, workspace_id, session_id, unfinished_task_action
+            )
+        _clear_provisional_code(session_id)
         return
 
     raise HTTPException(
@@ -814,6 +1290,7 @@ async def stream_terminal_websocket(
     session_id: str,
     cols: int | None = None,
     rows: int | None = None,
+    db: AsyncSession | None = None,
 ) -> None:
     ws_str = str(workspace_id)
     local_sess = local_pty_manager.get_session(ws_str, session_id)
@@ -827,6 +1304,7 @@ async def stream_terminal_websocket(
         session_id=session_id,
         cols=cols,
         rows=rows,
+        db=db,
     )
 
 
@@ -900,6 +1378,7 @@ async def _stream_host_bridge_pty(
     session_id: str,
     cols: int | None,
     rows: int | None,
+    db: AsyncSession | None = None,
 ) -> None:
     host, port, token = _bridge_settings()
     if not token:
@@ -952,10 +1431,13 @@ async def _stream_host_bridge_pty(
     raw_replay = base64.b64decode(first_msg.get("data_b64", ""))
     if raw_replay:
         _record_session_output(session_id, raw_replay[-2048:], session_profile)
+    enriched_session = await _enrich_host_session_dict(
+        db, uuid.UUID(workspace_id), first_msg["session"]
+    )
     await websocket.send_json(
         {
             "type": "replay",
-            "session": {**first_msg["session"], "execution_target": "host"},
+            "session": {**enriched_session, "execution_target": "host"},
             "data": raw_replay.decode("utf-8", errors="replace"),
             "data_b64": first_msg.get("data_b64", ""),
         }
@@ -1390,6 +1872,7 @@ async def send_terminal_session_input(
     session_id: str,
     data: str,
     append_newline: bool = True,
+    db: AsyncSession | None = None,
 ) -> TerminalSessionResponse:
     ws_str = str(workspace_id)
     payload_str = data
@@ -1431,8 +1914,11 @@ async def send_terminal_session_input(
                     await writer.drain()
                     await asyncio.sleep(0.04)
                     writer.close()
+                    enriched = await _enrich_host_session_dict(
+                        db, workspace_id, first_msg["session"]
+                    )
                     return TerminalSessionResponse(
-                        **first_msg["session"], execution_target="host"
+                        **enriched, execution_target="host"
                     )
             writer.close()
         except Exception as exc:

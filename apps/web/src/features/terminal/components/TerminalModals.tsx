@@ -14,6 +14,7 @@ import {
   type TerminalSnippetItem,
   getProfileIcon,
   isAgentExecutorProfile,
+  isOpenDevTaskStatus,
 } from "../terminalUtils";
 
 interface SnippetFormModalProps {
@@ -331,7 +332,10 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
 interface CloseSessionConfirmModalProps {
   pendingCloseSession: PendingCloseSessionInfo | null;
   onCancel: () => void;
-  onConfirmClose: (sessionId: string) => void;
+  onConfirmClose: (
+    sessionId: string,
+    unfinishedTaskAction?: "keep_pending" | "cancel"
+  ) => void;
 }
 
 export const CloseSessionConfirmModal: React.FC<CloseSessionConfirmModalProps> = ({
@@ -340,65 +344,146 @@ export const CloseSessionConfirmModal: React.FC<CloseSessionConfirmModalProps> =
   onConfirmClose,
 }) => {
   if (!pendingCloseSession) return null;
+  const hasOpenTask =
+    Boolean(pendingCloseSession.taskPersisted) &&
+    isOpenDevTaskStatus(pendingCloseSession.taskStatus);
   const isWorking = pendingCloseSession.state === "working";
+  const isWaiting = pendingCloseSession.state === "waiting_input";
   const statusBadgeClass = isWorking
     ? "border-amber-500/40 bg-amber-500/12 text-amber-600 dark:text-amber-400"
-    : "border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400";
-  const statusDotClass = isWorking ? "bg-amber-400" : "bg-rose-500";
+    : isWaiting
+      ? "border-rose-500/40 bg-rose-500/12 text-rose-600 dark:text-rose-400"
+      : "border-emerald-500/40 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400";
+  const statusDotClass = isWorking
+    ? "bg-amber-400"
+    : isWaiting
+      ? "bg-rose-500"
+      : "bg-emerald-500";
   const statusLabel = isWorking
     ? "Trabalhando (Amarelo)"
-    : "Aguardando Interação (Vermelho)";
+    : isWaiting
+      ? "Aguardando Interação (Vermelho)"
+      : "Liberado (Verde)";
+  const taskCodeLabel = pendingCloseSession.taskCode || pendingCloseSession.label;
 
   return (
     <Modal
       open={Boolean(pendingCloseSession)}
       onClose={onCancel}
       title={`Encerrar aba ${pendingCloseSession.label}?`}
-      subtitle="Sessão ativa com atividade pendente no terminal."
+      subtitle={
+        hasOpenTask
+          ? `A tarefa ${taskCodeLabel} já está salva e ainda está em aberto.`
+          : "Sessão ativa com atividade pendente no terminal."
+      }
       size="sm"
       footer={
-        <>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={onCancel}
-            className="text-xs"
-          >
-            Manter Sessão Aberta
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            onClick={() => onConfirmClose(pendingCloseSession.id)}
-            className="text-xs"
-          >
-            Encerrar Mesmo Assim
-          </Button>
-        </>
+        hasOpenTask ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onCancel}
+              className="text-xs"
+            >
+              Manter Sessão Aberta
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => onConfirmClose(pendingCloseSession.id, "keep_pending")}
+              className="text-xs"
+            >
+              Manter Pendente
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={() => onConfirmClose(pendingCloseSession.id, "cancel")}
+              className="text-xs"
+            >
+              Cancelar Tarefa
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onCancel}
+              className="text-xs"
+            >
+              Manter Sessão Aberta
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              onClick={() => onConfirmClose(pendingCloseSession.id)}
+              className="text-xs"
+            >
+              Encerrar Mesmo Assim
+            </Button>
+          </>
+        )
       }
     >
       <div className="space-y-3 text-xs">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={cn(
               "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium",
               statusBadgeClass
             )}
           >
-            <span className={cn("h-2 w-2 rounded-full animate-pulse", statusDotClass)} />
+            <span
+              className={cn(
+                "h-2 w-2 rounded-full",
+                (isWorking || isWaiting) && "animate-pulse",
+                statusDotClass
+              )}
+            />
             {statusLabel}
           </span>
           <span className="font-mono font-semibold text-foreground">
             {pendingCloseSession.label}
           </span>
         </div>
-        <p className="text-muted-foreground leading-relaxed">
-          {isWorking
-            ? "O agente ou processo nesta aba ainda está executando comandos em tempo real. Encerrar agora interromperá imediatamente a execução em andamento."
-            : "Esta aba está aguardando uma resposta ou revisão sua no terminal. Encerrar agora descartará o estado atual da sessão."}
-        </p>
+
+        {hasOpenTask ? (
+          <div className="space-y-2">
+            {pendingCloseSession.taskTitle && (
+              <div className="rounded-md border border-border bg-muted/30 p-2.5">
+                <div className="font-mono text-[11px] font-semibold text-primary">
+                  {taskCodeLabel}
+                </div>
+                <div className="mt-0.5 font-medium text-foreground">
+                  {pendingCloseSession.taskTitle}
+                </div>
+              </div>
+            )}
+            <p className="text-muted-foreground leading-relaxed">
+              Esta aba já iniciou trabalho formal na tarefa{" "}
+              <strong className="font-mono text-foreground">{taskCodeLabel}</strong>.
+              Escolha se deseja mantê-la como{" "}
+              <strong className="text-foreground">Pendente</strong> em Tarefas para
+              retomar depois em outra aba ou marcá-la como{" "}
+              <strong className="text-foreground">Cancelada</strong>.
+            </p>
+          </div>
+        ) : (
+          <p className="text-muted-foreground leading-relaxed">
+            {isWorking
+              ? "O agente ou processo nesta aba ainda está executando comandos em tempo real. Encerrar agora interromperá imediatamente a execução em andamento."
+              : "Esta aba está aguardando uma resposta ou revisão sua no terminal. Encerrar agora descartará o estado atual da sessão."}
+            {!pendingCloseSession.taskPersisted &&
+              " Como nenhuma tarefa formal foi gravada, nem a tarefa nem o código provisório serão salvos."}
+          </p>
+        )}
       </div>
     </Modal>
   );

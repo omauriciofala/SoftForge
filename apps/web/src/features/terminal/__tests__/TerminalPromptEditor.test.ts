@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { resolveSliceSettings } from "@/features/settings-registry";
+import { compactPromptForTokenEconomy, estimatePromptTokens } from "../TerminalView";
 import {
-  compactPromptForTokenEconomy,
-  estimatePromptTokens,
-} from "../TerminalView";
+  type TerminalSessionItem,
+  extractTaskCode,
+  formatAgentTabTooltip,
+  formatDisplayTabLabel,
+  normalizeSessionsSequentialTitles,
+} from "../terminalUtils";
 
 describe("Terminal — SliceSettingsContribution autodiscovery", () => {
   it("resolve presets e bloco informativo de terminal_agy", () => {
@@ -57,5 +61,95 @@ describe("Editor de Prompt — Curadoria e Economia de Tokens", () => {
     );
     expect(result.savedChars).toBeGreaterThan(20);
     expect(result.savedTokens).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
+  const baseSession = (
+    overrides: Partial<TerminalSessionItem>
+  ): TerminalSessionItem => ({
+    id: "sess-1",
+    workspace_id: "ws-1",
+    user_id: "u-1",
+    user_email: "mol@redepronta.com",
+    profile: "agy",
+    title: "K7M-9P2",
+    cwd: "/var/www/dev-softforge.redepronta.com",
+    cols: 120,
+    rows: 34,
+    pid: 1234,
+    is_alive: true,
+    created_at: 1000,
+    last_activity_at: 1000,
+    attached_clients: 1,
+    execution_target: "host",
+    ...overrides,
+  });
+
+  it("valida códigos puros XXX-XXX sem caracteres ambíguos", () => {
+    expect(extractTaskCode("K7M-9P2")).toBe("K7M-9P2");
+    expect(extractTaskCode("#k7m-9p2")).toBe("K7M-9P2");
+    expect(extractTaskCode("O0I-1AA")).toBeNull();
+    expect(extractTaskCode("#01")).toBeNull();
+  });
+
+  it("preserva XXX-XXX em agy/hermes e mantém #01, #02 no Console", () => {
+    const normalized = normalizeSessionsSequentialTitles([
+      baseSession({
+        id: "agy-1",
+        profile: "agy",
+        title: "K7M-9P2",
+        task_code: "K7M-9P2",
+        created_at: 10,
+      }),
+      baseSession({
+        id: "hermes-1",
+        profile: "hermes",
+        title: "R3D-7F8",
+        task_code: "R3D-7F8",
+        created_at: 20,
+      }),
+      baseSession({
+        id: "bash-1",
+        profile: "host_bash",
+        title: "Bash Host",
+        created_at: 30,
+      }),
+      baseSession({
+        id: "bash-2",
+        profile: "container_shell",
+        title: "Container",
+        created_at: 40,
+      }),
+    ]);
+
+    expect(formatDisplayTabLabel(normalized[0], 0)).toBe("K7M-9P2");
+    expect(formatDisplayTabLabel(normalized[1], 1)).toBe("R3D-7F8");
+    expect(formatDisplayTabLabel(normalized[2], 2)).toBe("#01");
+    expect(formatDisplayTabLabel(normalized[3], 3)).toBe("#02");
+  });
+
+  it("gera tooltip contextual para aba provisória vs tarefa salva", () => {
+    const provisional = baseSession({
+      profile: "agy",
+      title: "K7M-9P2",
+      task_code: "K7M-9P2",
+      task_persisted: false,
+    });
+    const persisted = baseSession({
+      profile: "hermes",
+      title: "R3D-7F8",
+      task_code: "R3D-7F8",
+      task_persisted: true,
+      task_title: "Corrigir fila do worker",
+      task_status: "in_progress",
+    });
+
+    expect(formatAgentTabTooltip(provisional, "Liberado para usar (PID 1234)")).toContain(
+      "Prévia K7M-9P2"
+    );
+    expect(formatAgentTabTooltip(persisted, "Trabalhando... (PID 1234)")).toContain(
+      "Tarefa R3D-7F8 (Em Execução) — Corrigir fila do worker"
+    );
   });
 });

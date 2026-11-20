@@ -548,9 +548,6 @@ export const AuditView: React.FC = () => {
             `/api/v1/workspaces/${activeWorkspace.id}/terminal/sessions`,
             {
               profile: targetProfile,
-              title: `${
-                targetProfile === "agy" ? "Gemini (Agy)" : "Hermes"
-              } • Observador`,
               cols: 120,
               rows: 34,
               skip_permissions: true,

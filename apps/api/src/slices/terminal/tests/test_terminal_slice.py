@@ -251,3 +251,214 @@ def test_detect_waiting_for_interaction() -> None:
     )
 
 
+@pytest.mark.asyncio
+async def test_agent_tabs_provisional_code_persistence_and_close_actions(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    import uuid as _uuid
+
+    from src.slices.dev_tasks.models import TASK_CODE_RE
+    from src.slices.terminal import service as terminal_service
+
+    ws_id = test_workspace["id"]
+    fake_sessions: dict[str, dict] = {}
+    pid_counter = 50000
+
+    async def fake_bridge_rpc(payload: dict, timeout: float = 3.0) -> dict | None:
+        nonlocal pid_counter
+        _ = timeout
+        cmd = payload.get("cmd")
+        w_id = str(payload.get("workspace_id", ""))
+        if cmd == "profiles":
+            return {"ok": True, "allowed_cwds": []}
+        if cmd == "list":
+            items = [
+                dict(s)
+                for s in fake_sessions.values()
+                if s["workspace_id"] == w_id
+            ]
+            return {"ok": True, "sessions": items}
+        if cmd == "create":
+            pid_counter += 1
+            sid = str(_uuid.uuid4())
+            now = time.time()
+            sess = {
+                "id": sid,
+                "workspace_id": w_id,
+                "user_id": str(payload.get("user_id", "")),
+                "user_email": str(payload.get("user_email", "")),
+                "profile": str(payload.get("profile", "agy")),
+                "title": payload.get("title") or "#01",
+                "cwd": payload.get("cwd") or "/var/www/dev-softforge.redepronta.com",
+                "cols": int(payload.get("cols", 120)),
+                "rows": int(payload.get("rows", 34)),
+                "pid": pid_counter,
+                "is_alive": True,
+                "exit_code": None,
+                "created_at": now,
+                "last_activity_at": now,
+                "attached_clients": 0,
+                "activity_state": "idle",
+            }
+            fake_sessions[sid] = sess
+            return {"ok": True, "session": dict(sess)}
+        if cmd == "close":
+            sid = str(payload.get("session_id", ""))
+            if sid in fake_sessions:
+                del fake_sessions[sid]
+                return {"ok": True}
+            return {"ok": False, "error": "Sessão não encontrada"}
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge_rpc)
+
+    # 1. Abrir aba do agente Agy -> recebe código provisório XXX-XXX em memória, sem salvar em dev_tasks
+    res_agy = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "agy", "cols": 120, "rows": 34},
+    )
+    assert res_agy.status_code == 201
+    agy_sess = res_agy.json()
+    assert TASK_CODE_RE.match(agy_sess["task_code"])
+    assert agy_sess["title"] == agy_sess["task_code"]
+    assert agy_sess["task_persisted"] is False
+
+    res_tasks_empty = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+    )
+    assert res_tasks_empty.status_code == 200
+    assert res_tasks_empty.json()["total"] == 0
+
+    # 2. Fechar aba sem trabalho formal -> não grava nada em dev_tasks
+    res_close_empty = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{agy_sess['id']}",
+        headers=auth_headers,
+    )
+    assert res_close_empty.status_code == 204
+    res_tasks_still_empty = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+    )
+    assert res_tasks_still_empty.json()["total"] == 0
+
+    # 3. Abrir aba Hermes, criar tarefa vinculada ao código provisório e validar atualização em /sessions
+    res_hermes = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "hermes", "cols": 120, "rows": 34},
+    )
+    assert res_hermes.status_code == 201
+    hermes_sess = res_hermes.json()
+    prov_code = hermes_sess["task_code"]
+    assert TASK_CODE_RE.match(prov_code)
+
+    res_create_t1 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+        json={
+            "title": "Executar diagnóstico via Hermes",
+            "code": prov_code,
+            "terminal_session_id": hermes_sess["id"],
+        },
+    )
+    assert res_create_t1.status_code == 201
+    t1 = res_create_t1.json()
+    assert t1["code"] == prov_code
+
+    res_list_after_create = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+    )
+    assert res_list_after_create.status_code == 200
+    listed_hermes = next(
+        s for s in res_list_after_create.json()["items"] if s["id"] == hermes_sess["id"]
+    )
+    assert listed_hermes["task_persisted"] is True
+    assert listed_hermes["task_code"] == prov_code
+    assert listed_hermes["title"] == prov_code
+    assert listed_hermes["task_title"] == "Executar diagnóstico via Hermes"
+    assert listed_hermes["task_status"] == "todo"
+
+    # 4. Assumir tarefa já existente na mesma aba -> aba troca dinamicamente para o código da tarefa assumida
+    res_existing = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+        json={"title": "Tarefa pré-existente para assumir"},
+    )
+    assert res_existing.status_code == 201
+    existing_task = res_existing.json()
+
+    res_claim = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{existing_task['code']}/claim",
+        headers=auth_headers,
+        json={"agent_name": "hermes", "terminal_session_id": hermes_sess["id"]},
+    )
+    assert res_claim.status_code == 200
+
+    res_list_after_claim = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+    )
+    listed_after_claim = next(
+        s for s in res_list_after_claim.json()["items"] if s["id"] == hermes_sess["id"]
+    )
+    assert listed_after_claim["task_code"] == existing_task["code"]
+    assert listed_after_claim["title"] == existing_task["code"]
+    assert listed_after_claim["task_status"] == "in_progress"
+
+    # 5. Fechar aba escolhendo keep_pending -> volta status para 'todo' e desvincula sessão
+    res_close_keep = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{hermes_sess['id']}?unfinished_task_action=keep_pending",
+        headers=auth_headers,
+    )
+    assert res_close_keep.status_code == 204
+    res_check_keep = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{existing_task['code']}",
+        headers=auth_headers,
+    )
+    assert res_check_keep.status_code == 200
+    assert res_check_keep.json()["status"] == "todo"
+    assert res_check_keep.json()["terminal_session_id"] is None
+    assert len(res_check_keep.json()["notes"]) >= 1
+
+    # 6. Fechar aba escolhendo cancel -> marca tarefa aberta vinculada como 'cancelled'
+    res_agy2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "agy", "cols": 120, "rows": 34},
+    )
+    assert res_agy2.status_code == 201
+    agy2 = res_agy2.json()
+    res_t_cancel = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+        json={
+            "title": "Tarefa que será cancelada ao fechar aba",
+            "code": agy2["task_code"],
+            "terminal_session_id": agy2["id"],
+        },
+    )
+    assert res_t_cancel.status_code == 201
+    t_cancel = res_t_cancel.json()
+
+    res_close_cancel = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{agy2['id']}?unfinished_task_action=cancel",
+        headers=auth_headers,
+    )
+    assert res_close_cancel.status_code == 204
+    res_check_cancel = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{t_cancel['code']}",
+        headers=auth_headers,
+    )
+    assert res_check_cancel.status_code == 200
+    assert res_check_cancel.json()["status"] == "cancelled"
+    assert res_check_cancel.json()["terminal_session_id"] is None
+
+
+

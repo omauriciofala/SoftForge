@@ -167,6 +167,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0050_repair_bulk_message_timestamps_and_resolve_72h": "whatsapp",
     "0051_add_skills_hub_slice": "skills",
     "0052_add_skill_articles_blog": "skills",
+    "0053_add_dev_task_code_and_session_link": "dev_tasks",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
