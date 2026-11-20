@@ -640,11 +640,11 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             </a>
           </div>
 
-          {/* ZONA 1.2: Workspace Switcher - Altura exata 44px (h-11) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
+          {/* ZONA 1.2: Workspace Switcher - Altura exata 48px (h-12) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
           {!sidebarCollapsed && (
             <div
               className={`${
-                isCreatingWs ? "px-2.5 py-2" : "h-11 px-2.5 flex items-center"
+                isCreatingWs ? "px-2.5 py-2" : "h-12 px-2.5 flex items-center"
               } border-b border-border bg-background shrink-0`}
             >
               {isCreatingWs ? (
@@ -906,7 +906,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           isFixedViewportApp ? "h-screen overflow-hidden" : ""
         }`}
         style={{
-          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "100px" : "56px",
+          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "104px" : "56px",
         }}
       >
         {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
@@ -1109,7 +1109,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           </div>
         </header>
 
-        {/* ZONA 2.1: Barra de Abas Internas estilo menu dinâmico (44px / h-11, fixa abaixo da Topbar quando há outras abas abertas) */}
+        {/* ZONA 2.1: Barra de Abas Internas estilo menu dinâmico (48px / h-12, fixa abaixo da Topbar quando há outras abas abertas) */}
         <SessionAppTabBar
           sessionTabs={sessionTabs}
           activeAppId={activeAppId}
@@ -1148,7 +1148,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   }
                   className={
                     sessionTabs.length > 0
-                      ? "top-[100px] h-[calc(100vh-100px)]"
+                      ? "top-[104px] h-[calc(100vh-104px)]"
                       : undefined
                   }
                 />

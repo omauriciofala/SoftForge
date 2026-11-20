@@ -135,7 +135,7 @@ export interface SessionAppTabBarProps {
 }
 
 /**
- * ZONA 2.1 — Barra horizontal de abas da sessão estilo menu dinâmico (altura total 44px):
+ * ZONA 2.1 — Barra horizontal de abas da sessão estilo menu dinâmico (altura total 48px):
  * - Aba inativa limpa (fundo transparente, ícone e texto suaves)
  * - Aba ativa em destaque (fundo bg-card, ícone text-primary, texto escuro em negrito e linha inferior 2px bg-primary)
  * - Botão X em posição fixa discreta exibido apenas no hover (opacity-0 -> group-hover:opacity-100)
@@ -166,7 +166,7 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
     <div
       role="tablist"
       aria-label="Aplicativos abertos na sessão"
-      className="h-11 sticky top-14 z-20 border-b border-border bg-background px-3 flex items-stretch overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden shrink-0"
+      className="h-12 sticky top-14 z-20 border-b border-border bg-background px-3 flex items-stretch overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden shrink-0"
     >
       <div
         role="tab"

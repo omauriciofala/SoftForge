@@ -263,10 +263,11 @@ export const ProfileView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title="Meu Perfil & Credenciais"
         subtitle="Dados pessoais, foto de perfil, senha e escala da sessão."
+        hideSliceSettings
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">

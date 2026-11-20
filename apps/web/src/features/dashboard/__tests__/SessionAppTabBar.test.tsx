@@ -38,6 +38,10 @@ describe("SessionAppTabBar (ZONA 2.1) — Menu dinâmico com X no hover e contad
       />
     );
 
+    const tablist = screen.getByRole("tablist");
+    expect(tablist.className).toContain("h-12");
+    expect(tablist.className).not.toContain("h-11");
+
     const tabs = screen.getAllByRole("tab");
     expect(tabs).toHaveLength(3);
 
