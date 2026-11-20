@@ -1,32 +1,21 @@
 import React, { useState } from "react";
 import {
   IconAdjustmentsHorizontal,
-  IconExternalLink,
   IconLayout,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLayoutSidebarRight,
   IconSettings,
 } from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
-export interface WireframeBlueprintSectionProps {
-  showOpenDedicatedButton?: boolean;
-  onOpenDedicated?: () => void;
-}
-
-export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps> = ({
-  showOpenDedicatedButton = false,
-  onOpenDedicated,
-}) => {
+export const WireframeBlueprintSection: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showTabBar, setShowTabBar] = useState(true);
   const [showSubSidebar, setShowSubSidebar] = useState(false);
@@ -38,37 +27,14 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
   return (
     <div className="space-y-5">
       <Card className="border-border shadow-2xs overflow-hidden">
-        {/* CABEÇALHO EM DUAS LINHAS: 1) TÍTULO + DESCRIÇÃO | 2) BARRA DE SIMULAÇÃO INTERATIVA */}
+        {/* CABEÇALHO: TÍTULO CURTO | BARRA DE SIMULAÇÃO INTERATIVA */}
         <CardHeader className="space-y-4 border-b border-border bg-card pb-4">
-          {/* Linha 1: Título, Descrição e Link para Visão Dedicada */}
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-            <div className="space-y-1.5 min-w-0">
-              <CardTitle className="flex items-center gap-2 text-base font-bold tracking-tight text-foreground">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-                  <IconLayout size={16} stroke={2} />
-                </span>
-                <span>
-                  Wireframe Estrutural & Cotas do Esqueleto de Layout (Blueprint)
-                </span>
-              </CardTitle>
-              <CardDescription className="text-xs leading-relaxed text-muted-foreground max-w-4xl">
-                Planta baixa interativa com todas as zonas, larguras, alturas, margens e paddings do shell canônico (Sidebar Principal, Topbar Global, Sub-Sidebar Contextual, Área Útil com PageHeader, KPIs, Filtros, DataTableCard e Drawer Auxiliar).
-              </CardDescription>
-            </div>
-
-            {showOpenDedicatedButton && onOpenDedicated && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onOpenDedicated}
-                className="h-8 text-xs gap-1.5 shrink-0 self-start border-primary/30 text-primary hover:bg-primary/10"
-              >
-                <span>Abrir visão dedicada</span>
-                <IconExternalLink size={13} />
-              </Button>
-            )}
-          </div>
+          <CardTitle className="flex items-center gap-2 text-base font-bold tracking-tight text-foreground">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <IconLayout size={16} stroke={2} />
+            </span>
+            <span>Wireframe & Cotas do Esqueleto</span>
+          </CardTitle>
 
           {/* Linha 2: Barra de Controles de Simulação em Duas Áreas Claras */}
           <div className="rounded-lg border border-border bg-muted/30 p-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
@@ -459,6 +425,12 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                               <IconSettings size={12} />
                               <span>[32×32]</span>
                             </button>
+                            <span
+                              title="Menu Kebab de Página opt-in (<PageFullscreenMenu /> — Tela Cheia, Copiar link, Abrir em nova aba)"
+                              className="h-7 px-2 rounded border border-border bg-background text-muted-foreground flex items-center gap-1 font-semibold"
+                            >
+                              <span>[⋮ 32×32 Tela Cheia]</span>
+                            </span>
                           </div>
                         </div>
 
@@ -721,21 +693,23 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4</td>
                   <td className="py-2 px-3 font-semibold">Área Útil Principal (&lt;main&gt;)</td>
-                  <td className="py-2 px-3 font-mono">flex-1 (fluida)</td>
-                  <td className="py-2 px-3 font-mono">calc(100vw - Z1 - Z3)</td>
-                  <td className="py-2 px-3 font-mono">Padding: 24px (p-6) • Container: max-w-6xl space-y-6</td>
+                  <td className="py-2 px-3 font-mono">flex-1 / 100vh (Tela Cheia)</td>
+                  <td className="py-2 px-3 font-mono">calc(100vw - Z1 - Z3) / 100vw</td>
+                  <td className="py-2 px-3 font-mono">Padding: px-6 pt-4 pb-6 • max-w-6xl (w-full em Tela Cheia)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    flex-1 p-6 bg-background min-w-0
+                    relative flex-1 / fixed inset-0 m-0 z-[45] h-screen w-screen
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.1</td>
-                  <td className="py-2 px-3 font-semibold">Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt;)</td>
-                  <td className="py-2 px-3 font-mono">~56px (fluida)</td>
+                  <td className="py-2 px-3 font-semibold">
+                    Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt; + &lt;PageFullscreenMenu /&gt;)
+                  </td>
+                  <td className="py-2 px-3 font-mono">32px (h-8) ou 0px</td>
                   <td className="py-2 px-3 font-mono">100% do container</td>
-                  <td className="py-2 px-3 font-mono">Padding B: 16px (pb-4) • Gap: 16px • Sem Card</td>
+                  <td className="py-2 px-3 font-mono">Canto superior direito (justify-end gap-2) • Kebab 32×32 opt-in</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    flex items-center justify-between gap-4 border-b pb-4
+                    !mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
