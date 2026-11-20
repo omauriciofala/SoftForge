@@ -1,4 +1,4 @@
-import { IconPlugConnected } from "@tabler/icons-react";
+import { IconNews, IconPlugConnected } from "@tabler/icons-react";
 import type {
   AuxiliaryPageRouteLink,
   SliceSettingsContribution,
@@ -12,11 +12,18 @@ const SKILLS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
     href: "/ia/skills/catalogos",
     icon: IconPlugConnected,
   },
+  {
+    id: "skills_blog",
+    title: "Blog",
+    description: "Artigos e documentação publicados na vitrine de skills",
+    href: "/ia/skills/blog",
+    icon: IconNews,
+  },
 ];
 
 export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
-    sliceIds: ["skills", "skills_catalogos"],
+    sliceIds: ["skills", "skills_catalogos", "skills_blog"],
     auxiliaryRoutes: SKILLS_AUXILIARY_ROUTES,
   },
   {
@@ -30,7 +37,7 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
     ],
   },
   {
-    sliceIds: ["skills_catalogos"],
+    sliceIds: ["skills_catalogos", "skills_blog"],
     relatedLinks: [
       {
         title: "Skills",

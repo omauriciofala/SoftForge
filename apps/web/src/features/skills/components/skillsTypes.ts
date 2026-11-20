@@ -59,14 +59,60 @@ export interface SkillDetailItem extends SkillSummaryItem {
   files: SkillFileItem[];
 }
 
+export interface SkillArticleSummaryItem {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  title: string;
+  summary: string;
+  tags: string[];
+  is_published: boolean;
+  is_featured: boolean;
+  view_count: number;
+  published_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SkillArticleDetailItem extends SkillArticleSummaryItem {
+  content_md: string;
+}
+
+export interface PublicBlogArticleItem {
+  id: string;
+  slug: string;
+  title: string;
+  summary: string;
+  tags: string[];
+  is_featured: boolean;
+  view_count: number;
+  published_at?: string | null;
+  updated_at: string;
+}
+
+export interface PublicBlogArticleDetail extends PublicBlogArticleItem {
+  content_md: string;
+}
+
+export interface PublicBlogListResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  tags: string[];
+  items: PublicBlogArticleItem[];
+}
+
 export interface BootstrapResponse {
   workspace_id: string;
   total_skills: number;
   public_skills: number;
   total_catalogs: number;
   total_downloads: number;
+  total_articles?: number;
+  published_articles?: number;
   skills: SkillSummaryItem[];
   catalogs: SkillCatalogItem[];
+  articles?: SkillArticleSummaryItem[];
 }
 
 export interface SkillImportResult {

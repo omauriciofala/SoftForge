@@ -6,6 +6,7 @@ import {
   IconExternalLink,
   IconEye,
   IconLock,
+  IconPin,
   IconPlugConnected,
   IconTrash,
   IconUpload,
@@ -23,11 +24,14 @@ import { type BreadcrumbTrailItem, useBreadcrumbTrail } from "@/core/router/brea
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { CatalogEditorPage, CatalogPostPage } from "./components/CatalogPages";
+import { BlogEditorPage, BlogPostArticleView } from "./components/SkillBlogPages";
 import { SkillEditorPage } from "./components/SkillEditorPage";
 import { SkillImportPage } from "./components/SkillImportPage";
 import { SkillPostView } from "./components/SkillPostArticle";
 import type {
   BootstrapResponse,
+  SkillArticleDetailItem,
+  SkillArticleSummaryItem,
   SkillCatalogItem,
   SkillDetailItem,
   SkillSummaryItem,
@@ -36,6 +40,7 @@ import type {
 export { FEATURE_META } from "./meta";
 
 type VisibilityTab = "all" | "public" | "private";
+type ArticleStatusTab = "all" | "published" | "draft";
 
 export type SkillsAdminRoute =
   | { section: "acervo"; mode: "list" }
@@ -46,7 +51,11 @@ export type SkillsAdminRoute =
   | { section: "catalogos"; mode: "list" }
   | { section: "catalogos"; mode: "create" }
   | { section: "catalogos"; mode: "view"; slug: string }
-  | { section: "catalogos"; mode: "edit"; slug: string };
+  | { section: "catalogos"; mode: "edit"; slug: string }
+  | { section: "blog"; mode: "list" }
+  | { section: "blog"; mode: "create" }
+  | { section: "blog"; mode: "view"; slug: string }
+  | { section: "blog"; mode: "edit"; slug: string };
 
 export function parseSkillsAdminRoute(segments: string[]): SkillsAdminRoute {
   const parsed = parseAppRouteSegments(segments);
@@ -67,6 +76,22 @@ export function parseSkillsAdminRoute(segments: string[]): SkillsAdminRoute {
       return { section: "catalogos", mode: "edit", slug: second };
     }
     return { section: "catalogos", mode: "view", slug: second };
+  }
+
+  if (first === "blog") {
+    const second = rest[1] || "";
+    const secondLower = second.toLowerCase();
+    const thirdLower = (rest[2] || "").toLowerCase();
+    if (!second) {
+      return { section: "blog", mode: "list" };
+    }
+    if (secondLower === "novo" && !thirdLower) {
+      return { section: "blog", mode: "create" };
+    }
+    if (thirdLower === "editar") {
+      return { section: "blog", mode: "edit", slug: second };
+    }
+    return { section: "blog", mode: "view", slug: second };
   }
 
   const offset = first === "acervo" ? 1 : 0;
@@ -102,6 +127,19 @@ export function resolveSkillsHubOrigin(hostname: string): string {
   return "https://skills.redepronta.com";
 }
 
+function formatAdminDatePtBr(iso?: string | null): string {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleDateString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+  } catch {
+    return iso;
+  }
+}
+
 export const SkillsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { pathname, search, segments, navigate } = useRouter();
@@ -126,6 +164,7 @@ export const SkillsView: React.FC = () => {
   const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
   const [skills, setSkills] = useState<SkillSummaryItem[]>([]);
   const [catalogs, setCatalogs] = useState<SkillCatalogItem[]>([]);
+  const [articles, setArticles] = useState<SkillArticleSummaryItem[]>([]);
   const [kpis, setKpis] = useState({
     total_skills: 0,
     public_skills: 0,
@@ -135,6 +174,7 @@ export const SkillsView: React.FC = () => {
 
   // Filtros das listagens
   const [visibilityTab, setVisibilityTab] = useState<VisibilityTab>("all");
+  const [articleStatusTab, setArticleStatusTab] = useState<ArticleStatusTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [catalogFilter, setCatalogFilter] = useState("ALL");
 
@@ -142,6 +182,11 @@ export const SkillsView: React.FC = () => {
   const [detailSkill, setDetailSkill] = useState<SkillDetailItem | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailNotFound, setDetailNotFound] = useState(false);
+
+  // Detalhe do artigo ativo em /ia/skills/blog/<slug> e /ia/skills/blog/<slug>/editar
+  const [detailArticle, setDetailArticle] = useState<SkillArticleDetailItem | null>(null);
+  const [loadingArticleDetail, setLoadingArticleDetail] = useState(false);
+  const [articleDetailNotFound, setArticleDetailNotFound] = useState(false);
 
   const loadBootstrap = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -152,6 +197,7 @@ export const SkillsView: React.FC = () => {
       );
       setSkills(res.data.skills || []);
       setCatalogs(res.data.catalogs || []);
+      setArticles(res.data.articles || []);
       setKpis({
         total_skills: res.data.total_skills || 0,
         public_skills: res.data.public_skills || 0,
@@ -228,6 +274,64 @@ export const SkillsView: React.FC = () => {
     };
   }, [activeSkillSlug, activeWorkspace, skills, bootstrapLoaded]);
 
+  const activeArticleSlug =
+    adminRoute.section === "blog" && (adminRoute.mode === "view" || adminRoute.mode === "edit")
+      ? adminRoute.slug
+      : null;
+
+  const matchedSummaryArticle = useMemo(() => {
+    if (!activeArticleSlug) return null;
+    return articles.find((a) => a.slug.toLowerCase() === activeArticleSlug.toLowerCase()) || null;
+  }, [activeArticleSlug, articles]);
+
+  useEffect(() => {
+    if (!activeArticleSlug || !activeWorkspace) {
+      setDetailArticle(null);
+      setArticleDetailNotFound(false);
+      setLoadingArticleDetail(false);
+      return;
+    }
+
+    const matched = articles.find((a) => a.slug.toLowerCase() === activeArticleSlug.toLowerCase());
+    if (!matched) {
+      if (bootstrapLoaded) {
+        setDetailArticle(null);
+        setArticleDetailNotFound(true);
+        setLoadingArticleDetail(false);
+      } else {
+        setLoadingArticleDetail(true);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingArticleDetail(true);
+    setArticleDetailNotFound(false);
+
+    void AXIOS_INSTANCE.get<SkillArticleDetailItem>(
+      `/api/v1/workspaces/${activeWorkspace.id}/skills/articles/${matched.id}`
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setDetailArticle(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setArticleDetailNotFound(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingArticleDetail(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeArticleSlug, activeWorkspace, articles, bootstrapLoaded]);
+
   const catalogOptions: SearchableOption[] = useMemo(
     () => [
       { value: "ALL", label: "Todos os catálogos" },
@@ -268,6 +372,21 @@ export const SkillsView: React.FC = () => {
         c.description.toLowerCase().includes(q)
     );
   }, [catalogs, searchQuery]);
+
+  const filteredArticles = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return articles.filter((a) => {
+      if (articleStatusTab === "published" && !a.is_published) return false;
+      if (articleStatusTab === "draft" && a.is_published) return false;
+      if (!q) return true;
+      return (
+        a.title.toLowerCase().includes(q) ||
+        a.slug.toLowerCase().includes(q) ||
+        a.summary.toLowerCase().includes(q) ||
+        a.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [articles, articleStatusTab, searchQuery]);
 
   const activeCatalogSlug =
     adminRoute.section === "catalogos" &&
@@ -313,6 +432,18 @@ export const SkillsView: React.FC = () => {
     }
   };
 
+  const handleDeleteArticle = async (article: SkillArticleSummaryItem) => {
+    if (!activeWorkspace || !window.confirm(`Excluir o artigo "${article.title}"?`)) return;
+    try {
+      await AXIOS_INSTANCE.delete(
+        `/api/v1/workspaces/${activeWorkspace.id}/skills/articles/${article.id}`
+      );
+      await loadBootstrap();
+    } catch (err) {
+      console.error("Erro ao excluir artigo:", err);
+    }
+  };
+
   const handleSkillSaved = async (savedSkill: SkillDetailItem) => {
     setDetailSkill(savedSkill);
     await loadBootstrap();
@@ -328,6 +459,12 @@ export const SkillsView: React.FC = () => {
   const handleCatalogSaved = async (savedCatalog: SkillCatalogItem) => {
     await loadBootstrap();
     navigate(`/ia/skills/catalogos/${encodeURIComponent(savedCatalog.slug)}`);
+  };
+
+  const handleArticleSaved = async (savedArticle: SkillArticleDetailItem) => {
+    setDetailArticle(savedArticle);
+    await loadBootstrap();
+    navigate(`/ia/skills/blog/${encodeURIComponent(savedArticle.slug)}`);
   };
 
   const originUrl = resolveSkillsHubOrigin(
@@ -348,6 +485,34 @@ export const SkillsView: React.FC = () => {
           {
             label: skillTitle,
             href: `/ia/skills/${encodeURIComponent(skillSlug)}`,
+          },
+          { label: "Editar" },
+        ];
+      }
+      return [];
+    }
+
+    if (adminRoute.section === "blog") {
+      if (adminRoute.mode === "list") {
+        return [{ label: "Blog" }];
+      }
+      if (adminRoute.mode === "create") {
+        return [{ label: "Blog", href: "/ia/skills/blog" }, { label: "Novo Artigo" }];
+      }
+      if (adminRoute.mode === "view") {
+        return [
+          { label: "Blog", href: "/ia/skills/blog" },
+          { label: detailArticle?.title || matchedSummaryArticle?.title || adminRoute.slug },
+        ];
+      }
+      if (adminRoute.mode === "edit") {
+        const artTitle = detailArticle?.title || matchedSummaryArticle?.title || adminRoute.slug;
+        const artSlug = detailArticle?.slug || matchedSummaryArticle?.slug || adminRoute.slug;
+        return [
+          { label: "Blog", href: "/ia/skills/blog" },
+          {
+            label: artTitle,
+            href: `/ia/skills/blog/${encodeURIComponent(artSlug)}`,
           },
           { label: "Editar" },
         ];
@@ -380,7 +545,14 @@ export const SkillsView: React.FC = () => {
       ];
     }
     return [];
-  }, [adminRoute, detailSkill, matchedSummarySkill, matchedCatalog]);
+  }, [
+    adminRoute,
+    detailSkill,
+    matchedSummarySkill,
+    matchedCatalog,
+    detailArticle,
+    matchedSummaryArticle,
+  ]);
 
   useBreadcrumbTrail(breadcrumbItems);
 
@@ -528,6 +700,69 @@ export const SkillsView: React.FC = () => {
             }
             onSelectSkill={(slug) =>
               navigate(`/ia/skills/${encodeURIComponent(slug)}`)
+            }
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (adminRoute.section === "blog" && adminRoute.mode !== "list") {
+    return (
+      <div>
+        <PageHeader
+          title="Blog"
+          subtitle="Artigos e documentação publicados na vitrine"
+          hideSliceSettings
+        />
+
+        {adminRoute.mode === "create" ? (
+          <BlogEditorPage
+            workspaceId={activeWorkspace.id}
+            mode="create"
+            initialArticle={null}
+            loading={false}
+            notFound={false}
+            onSaved={handleArticleSaved}
+            onCancel={() => navigate("/ia/skills/blog")}
+          />
+        ) : adminRoute.mode === "edit" ? (
+          <BlogEditorPage
+            workspaceId={activeWorkspace.id}
+            mode="edit"
+            initialArticle={detailArticle}
+            loading={loadingArticleDetail}
+            notFound={articleDetailNotFound}
+            onSaved={handleArticleSaved}
+            onCancel={() =>
+              navigate(`/ia/skills/blog/${encodeURIComponent(adminRoute.slug)}`)
+            }
+            onViewPost={(slug) => navigate(`/ia/skills/blog/${encodeURIComponent(slug)}`)}
+          />
+        ) : (
+          <BlogPostArticleView
+            article={detailArticle}
+            loading={loadingArticleDetail}
+            notFound={articleDetailNotFound}
+            showStatus
+            shareUrl={
+              detailArticle?.is_published
+                ? `${originUrl}/blog/${encodeURIComponent(detailArticle.slug)}`
+                : typeof window !== "undefined"
+                  ? window.location.href
+                  : `/ia/skills/blog/${encodeURIComponent(adminRoute.slug)}`
+            }
+            onBack={() => navigate("/ia/skills/blog")}
+            onSelectTag={(tag) => {
+              setSearchQuery(tag);
+              navigate("/ia/skills/blog");
+            }}
+            onEdit={() =>
+              navigate(
+                `/ia/skills/blog/${encodeURIComponent(
+                  detailArticle?.slug || adminRoute.slug
+                )}/editar`
+              )
             }
           />
         )}
@@ -718,6 +953,155 @@ export const SkillsView: React.FC = () => {
                       </td>
                       <td className="py-2 px-3 align-middle font-mono text-xs text-foreground">
                         {skill.version}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </DataTableCard>
+        </>
+      ) : adminRoute.section === "blog" ? (
+        <>
+          <ListingHeader
+            title="Blog"
+            subtitle="Artigos e documentação publicados na vitrine"
+            sliceId="skills_blog"
+            sliceLabel="Blog"
+            sliceSlug="ia/skills/blog"
+            primaryActionLabel="Criar"
+            onPrimaryAction={() => navigate("/ia/skills/blog/novo")}
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => window.open(`${originUrl}/blog`, "_blank", "noopener,noreferrer")}
+                className="gap-1.5 h-8 text-xs"
+              >
+                <IconExternalLink size={14} />
+                <span>Vitrine</span>
+              </Button>
+            }
+          />
+
+          <ListingFilters
+            tableKey="skills-blog"
+            tabs={[
+              { id: "all", label: "Todos", count: articles.length },
+              {
+                id: "published",
+                label: "Publicados",
+                count: articles.filter((a) => a.is_published).length,
+              },
+              {
+                id: "draft",
+                label: "Rascunhos",
+                count: articles.filter((a) => !a.is_published).length,
+              },
+            ]}
+            activeTab={articleStatusTab}
+            onTabChange={(id) => setArticleStatusTab(id as ArticleStatusTab)}
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Buscar artigo por título, slug ou tag..."
+          />
+
+          <DataTableCard tableKey="skills-blog">
+            {loading && articles.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                Carregando artigos...
+              </div>
+            ) : filteredArticles.length === 0 ? (
+              <EmptyState
+                title="Nenhum artigo criado"
+                description="Crie um artigo ou guia de documentação para publicar no Blog da vitrine."
+                actionLabel="Criar"
+                onAction={() => navigate("/ia/skills/blog/novo")}
+              />
+            ) : (
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <th className="py-2.5 px-3 w-12">Ações</th>
+                    <th className="py-2.5 px-3">Artigo</th>
+                    <th className="py-2.5 px-3">Resumo</th>
+                    <th className="py-2.5 px-3">Destaque</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">Leituras</th>
+                    <th className="py-2.5 px-3">Publicado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {filteredArticles.map((art) => (
+                    <tr key={art.id} className="hover:bg-muted/25 transition-colors">
+                      <td className="py-2 px-3 align-middle">
+                        <ActionMenu align="left">
+                          <ActionMenuItem
+                            icon={<IconEye size={14} />}
+                            label="Visualizar"
+                            onClick={() =>
+                              navigate(`/ia/skills/blog/${encodeURIComponent(art.slug)}`)
+                            }
+                          />
+                          <ActionMenuItem
+                            icon={<IconEdit size={14} />}
+                            label="Editar"
+                            onClick={() =>
+                              navigate(`/ia/skills/blog/${encodeURIComponent(art.slug)}/editar`)
+                            }
+                          />
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconTrash size={14} />}
+                            label="Excluir"
+                            variant="danger"
+                            onClick={() => void handleDeleteArticle(art)}
+                          />
+                        </ActionMenu>
+                      </td>
+                      <td className="py-2 px-3 align-middle">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(`/ia/skills/blog/${encodeURIComponent(art.slug)}`)
+                          }
+                          className="text-left group"
+                        >
+                          <div className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                            {art.title}
+                          </div>
+                          <div className="font-mono text-[11px] text-primary">{art.slug}</div>
+                        </button>
+                      </td>
+                      <td className="py-2 px-3 align-middle max-w-md">
+                        <p className="text-xs text-muted-foreground truncate" title={art.summary}>
+                          {art.summary || "—"}
+                        </p>
+                      </td>
+                      <td className="py-2 px-3 align-middle">
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          {art.is_featured ? (
+                            <>
+                              <IconPin size={13} className="text-primary" />
+                              <span>Sim</span>
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 align-middle">
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          {art.is_published ? <IconWorld size={13} /> : <IconLock size={13} />}
+                          <span>{art.is_published ? "Publicado" : "Rascunho"}</span>
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 align-middle font-mono text-xs text-foreground">
+                        {art.view_count}
+                      </td>
+                      <td className="py-2 px-3 align-middle font-mono text-xs text-muted-foreground">
+                        {formatAdminDatePtBr(art.published_at || art.updated_at)}
                       </td>
                     </tr>
                   ))}
