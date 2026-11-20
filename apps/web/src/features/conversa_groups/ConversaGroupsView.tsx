@@ -1987,9 +1987,9 @@ export const ConversaGroupsView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
-            {/* Hero Estilo WhatsApp Web: Avatar Grande Acima do Nome + Zoom Lightbox */}
-            <div className="flex flex-col items-center text-center pt-2 pb-4 border-b border-border/60">
+          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 min-h-0">
+            {/* Hero Estilo WhatsApp Web: Avatar Acima do Nome + Zoom Lightbox */}
+            <div className="flex flex-col items-center text-center pb-2.5 border-b border-border/60">
               <FichaAvatarHero
                 entityKey={activeGroup.id}
                 workspaceId={activeWorkspace.id}
@@ -2003,10 +2003,10 @@ export const ConversaGroupsView: React.FC = () => {
                 emptyTitle="Grupo sem foto de perfil disponível"
               />
 
-              <h3 className="mt-3 text-base font-bold text-foreground leading-tight break-words max-w-full">
+              <h3 className="mt-2 text-sm sm:text-base font-bold text-foreground leading-tight break-words max-w-full">
                 {activeGroup.subject}
               </h3>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-0.5 text-xs text-muted-foreground">
                 Grupo · {activeGroup.participant_count} participantes
               </p>
               <p className="mt-0.5 text-[11px] font-mono text-muted-foreground/80 break-all">
@@ -2017,7 +2017,7 @@ export const ConversaGroupsView: React.FC = () => {
                 role="toolbar"
                 aria-label="Ações rápidas do grupo"
                 data-testid="group-ficha-toolbar"
-                className="mt-3 inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 shadow-2xs"
+                className="mt-2 inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-2xs"
               >
                 <Button
                   type="button"
@@ -2027,9 +2027,9 @@ export const ConversaGroupsView: React.FC = () => {
                   onClick={handleOpenRenameGroup}
                   title="Renomear Grupo"
                   aria-label="Renomear Grupo"
-                  className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
                 >
-                  <IconEdit size={16} />
+                  <IconEdit size={15} />
                 </Button>
 
                 <Button
@@ -2044,15 +2044,15 @@ export const ConversaGroupsView: React.FC = () => {
                       : "Galeria deste grupo"
                   }
                   aria-label="Abrir galeria pela Ficha"
-                  className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
                 >
-                  <IconPhoto size={16} />
+                  <IconPhoto size={15} />
                 </Button>
               </div>
             </div>
 
             {activeGroup.description && activeGroup.description.trim() && (
-              <div className="space-y-1.5 border-b border-border/60 pb-4">
+              <div className="space-y-1.5 border-b border-border/60 pb-3">
                 <div className="text-xs font-semibold text-foreground">
                   Descrição do Grupo
                 </div>

@@ -333,7 +333,7 @@ const FichaAvatarHeroInner: React.FC<Omit<FichaAvatarHeroProps, "entityKey">> = 
           seed={seed}
           avatarTarget={avatarTarget}
           avatarUrl={avatarUrl}
-          size="2xl"
+          size="xl"
           shape="circle"
           preferFullRes
           onImageStatusChange={handleImageStatusChange}
@@ -341,7 +341,7 @@ const FichaAvatarHeroInner: React.FC<Omit<FichaAvatarHeroProps, "entityKey">> = 
         />
         {hasAvatar && (
           <span className="pointer-events-none absolute inset-0 rounded-full bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1 text-white">
-            <IconZoomIn size={22} />
+            <IconZoomIn size={20} />
             <span className="text-[10px] font-semibold tracking-wide">
               Ver foto
             </span>

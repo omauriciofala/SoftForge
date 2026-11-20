@@ -128,6 +128,8 @@ describe("Drawer Ficha Estilo WhatsApp Web + Avatar Lightbox HD", () => {
       name: "Avatar de Maria Representações",
     });
     expect(avatarHeroBtn).toHaveProperty("disabled", true);
+    expect(avatarHeroBtn.querySelector(".h-24.w-24")).toBeTruthy();
+    expect(avatarHeroBtn.querySelector(".h-32.w-32")).toBeNull();
 
     // Simula carregamento da foto HD (?full=1) dentro do drawer para Contato A
     const imgsA = drawer.querySelectorAll("img");
@@ -220,6 +222,11 @@ describe("Drawer Ficha Estilo WhatsApp Web + Avatar Lightbox HD", () => {
     const groupDrawer = await screen.findByLabelText("Ficha do Grupo");
     expect(groupDrawer).toBeTruthy();
     expect(screen.getByText("Grupo oficial de pedidos")).toBeTruthy();
+    const groupAvatarBtn = screen.getByRole("button", {
+      name: "Avatar do grupo Equipe Comercial Sul",
+    });
+    expect(groupAvatarBtn.querySelector(".h-24.w-24")).toBeTruthy();
+    expect(groupAvatarBtn.querySelector(".h-32.w-32")).toBeNull();
   });
 
   it("permite clique de zoom sem triplo toggle e fallback automático de imagem no AvatarLightboxModal", async () => {

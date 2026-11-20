@@ -2128,15 +2128,15 @@ export const ConversaInboxView: React.FC = () => {
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
+          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 min-h-0">
             {!activeContact ? (
               <div className="text-xs text-muted-foreground text-center py-6">
                 Carregando dados do contato...
               </div>
             ) : (
               <>
-                {/* Hero Estilo WhatsApp Web: Avatar Grande Acima do Nome + Zoom Lightbox */}
-                <div className="flex flex-col items-center text-center pt-2 pb-4 border-b border-border/60">
+                {/* Hero Estilo WhatsApp Web: Avatar Acima do Nome + Zoom Lightbox */}
+                <div className="flex flex-col items-center text-center pb-2.5 border-b border-border/60">
                   <FichaAvatarHero
                     entityKey={activeContact.id}
                     workspaceId={activeWorkspace.id}
@@ -2156,7 +2156,7 @@ export const ConversaInboxView: React.FC = () => {
                     emptyTitle="Contato sem foto de perfil disponível"
                   />
 
-                  <h3 className="mt-3 text-base font-bold text-foreground leading-tight break-words max-w-full">
+                  <h3 className="mt-2 text-sm sm:text-base font-bold text-foreground leading-tight break-words max-w-full">
                     {activeContact.name}
                   </h3>
                   {linkedPersonName ? (
@@ -2183,7 +2183,7 @@ export const ConversaInboxView: React.FC = () => {
                       </p>
                     )
                   ) : null}
-                  <p className="mt-1 text-xs font-mono text-muted-foreground break-all">
+                  <p className="mt-0.5 text-xs font-mono text-muted-foreground break-all">
                     {activeContact.phone || activeContact.wa_identity}
                   </p>
                   {activeContact.phone &&
@@ -2193,7 +2193,7 @@ export const ConversaInboxView: React.FC = () => {
                         {activeContact.wa_identity}
                       </p>
                     )}
-                  <div className="mt-1.5 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+                  <div className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
                     {renderChannelIcon(activeContact.channel || activeThread.channel, "h-3.5 w-3.5")}
                     <span>{formatChannelLabel(activeContact.channel || activeThread.channel)}</span>
                     <span>·</span>
@@ -2206,7 +2206,7 @@ export const ConversaInboxView: React.FC = () => {
                     role="toolbar"
                     aria-label="Ações rápidas do contato"
                     data-testid="inbox-ficha-toolbar"
-                    className="mt-3 inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 shadow-2xs"
+                    className="mt-2 inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-2xs"
                   >
                     <Button
                       type="button"
@@ -2216,9 +2216,9 @@ export const ConversaInboxView: React.FC = () => {
                       onClick={() => setIsEditContactOpen(true)}
                       title="Editar Contato / Vincular Pessoa"
                       aria-label="Editar Contato / Vincular Pessoa"
-                      className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                      className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
                     >
-                      <IconUsers size={16} />
+                      <IconUsers size={15} />
                     </Button>
 
                     <Button
@@ -2231,9 +2231,9 @@ export const ConversaInboxView: React.FC = () => {
                       }
                       title="Histórico de Conversas do Contato"
                       aria-label="Histórico de Conversas do Contato"
-                      className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                      className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
                     >
-                      <IconHistory size={16} />
+                      <IconHistory size={15} />
                     </Button>
 
                     <Button
@@ -2248,9 +2248,9 @@ export const ConversaInboxView: React.FC = () => {
                           : "Galeria desta conversa"
                       }
                       aria-label="Abrir galeria pela Ficha"
-                      className="h-8 w-8 p-0 text-muted-foreground hover:text-primary"
+                      className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
                     >
-                      <IconPhoto size={16} />
+                      <IconPhoto size={15} />
                     </Button>
                   </div>
                 </div>
