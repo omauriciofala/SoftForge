@@ -22,7 +22,7 @@ const mockWs = {
   name: "SoftForge",
   slug: "softforge",
   owner_id: "user-1",
-  role: "member" as const,
+  role: "owner" as const,
   created_at: "2026-11-19T10:00:00Z",
 };
 
@@ -487,5 +487,37 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       expect(screen.getByTestId("catalog-editor-page")).toBeInTheDocument();
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("oculta botão de engrenagem (Configurações do Slice) e Drawer em todas as listagens e páginas internas mesmo para Owner", async () => {
+    const routesToCheck = [
+      { path: "/ia/skills/acervo", readyText: "Deploy Docker Swarm" },
+      { path: "/ia/skills/acervo/deploy-docker", readyTestId: "skill-post-page" },
+      { path: "/ia/skills/acervo/deploy-docker/editar", readyTestId: "skill-editor-page" },
+      { path: "/ia/skills/acervo/nova", readyTestId: "skill-editor-page" },
+      { path: "/ia/skills/acervo/importar", readyTestId: "skill-import-page" },
+      { path: "/ia/skills/catalogos", readyText: "Catálogo Público Rede Pronta" },
+      { path: "/ia/skills/catalogos/public", readyTestId: "catalog-post-page" },
+      { path: "/ia/skills/catalogos/novo", readyTestId: "catalog-editor-page" },
+    ];
+
+    for (const entry of routesToCheck) {
+      mockSkillsApis();
+      window.history.replaceState(null, "", entry.path);
+      const { unmount } = render(
+        <RouterProvider>
+          <SkillsView />
+        </RouterProvider>
+      );
+
+      if (entry.readyTestId) {
+        await screen.findByTestId(entry.readyTestId);
+      } else if (entry.readyText) {
+        await screen.findByText(entry.readyText);
+      }
+
+      expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
+      unmount();
+    }
   });
 });
