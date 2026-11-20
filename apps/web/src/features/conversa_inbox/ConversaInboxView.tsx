@@ -1261,6 +1261,22 @@ export const ConversaInboxView: React.FC = () => {
     return { open, unread };
   }, [threads]);
 
+  useEffect(() => {
+    if (!activeWorkspace || loadingThreads || channelFilter !== "all" || includeTests) {
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("softforge:conversa-unread-changed", {
+          detail: {
+            workspaceId: activeWorkspace.id,
+            inboxUnread: counts.unread,
+          },
+        })
+      );
+    }
+  }, [activeWorkspace, loadingThreads, channelFilter, includeTests, counts.unread]);
+
   const linkedPersonName =
     (activeContact && activeContact.id === activeThread?.contact_id
       ? activeContact.person_name

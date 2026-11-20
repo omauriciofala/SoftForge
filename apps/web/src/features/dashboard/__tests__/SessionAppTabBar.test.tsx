@@ -1,0 +1,158 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionAppTab } from "@/core/router";
+import {
+  CONVERSA_UNREAD_CHANGED_EVENT,
+  SessionAppTabBar,
+} from "@/features/dashboard/SessionAppTabBar";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+const SESSION_TABS_FIXTURE: SessionAppTab[] = [
+  { app_id: "conversa", last_path: "/crm/inbox" },
+  { app_id: "financas", last_path: "/fin/fluxo" },
+];
+
+describe("SessionAppTabBar (ZONA 2.1) — Menu dinâmico com X no hover e contador em Conversa", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renderiza menu dinâmico de altura total com destaque inferior na aba ativa e X exclusivo no hover sem mover vizinhas", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+    const onNavigate = vi.fn();
+    const onCloseTab = vi.fn();
+
+    render(
+      <SessionAppTabBar
+        sessionTabs={SESSION_TABS_FIXTURE}
+        activeAppId="financas"
+        workspaceId="ws-tab-1"
+        hasConversaInboxFeature
+        hasConversaGroupsFeature
+        onNavigate={onNavigate}
+        onCloseTab={onCloseTab}
+      />
+    );
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(3);
+
+    const homeTab = tabs[0];
+    const conversaTab = tabs[1];
+    const financasTab = tabs[2];
+
+    // Itens em altura total (h-full) sem bordas de caixa encaixotadas
+    expect(homeTab.className).toContain("h-full");
+    expect(homeTab.className).toContain("bg-transparent");
+    expect(homeTab.className).toContain("text-muted-foreground");
+    expect(homeTab.className).not.toContain("rounded-md border");
+
+    expect(conversaTab.className).toContain("h-full");
+    expect(conversaTab.className).toContain("bg-transparent");
+    expect(conversaTab.getAttribute("aria-selected")).toBe("false");
+
+    // Aba ativa: fundo bg-card, texto escuro negrito, borda inferior 2px bg-primary e ícone text-primary
+    expect(financasTab.getAttribute("aria-selected")).toBe("true");
+    expect(financasTab.className).toContain("bg-card");
+    expect(financasTab.className).toContain("text-foreground");
+    expect(financasTab.className).toContain("font-semibold");
+    expect(financasTab.className).toContain("after:h-[2px]");
+    expect(financasTab.className).toContain("after:bg-primary");
+    const activeSvg = financasTab.querySelector("svg");
+    expect(activeSvg?.getAttribute("class")).toContain("text-primary");
+
+    // Home não possui botão fechar; Conversa e Finanças têm posição fixa (h-5 w-5) com opacity-0 -> group-hover:opacity-100
+    expect(homeTab.querySelector("button")).toBeNull();
+    const closeConversaBtn = screen.getByRole("button", { name: "Fechar aba Conversa" });
+    const closeFinancasBtn = screen.getByRole("button", { name: "Fechar aba Finanças" });
+
+    expect(closeConversaBtn.className).toContain("opacity-0");
+    expect(closeConversaBtn.className).toContain("group-hover:opacity-100");
+    expect(closeConversaBtn.className).toContain("h-5 w-5");
+    expect(closeFinancasBtn.className).toContain("opacity-0");
+    expect(closeFinancasBtn.className).toContain("group-hover:opacity-100");
+
+    // Clicar no X aciona onCloseTab sem disparar onNavigate
+    fireEvent.click(closeConversaBtn);
+    expect(onCloseTab).toHaveBeenCalledTimes(1);
+    expect(onCloseTab.mock.calls[0][0]).toBe("conversa");
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    // Clicar na aba navega normalmente
+    fireEvent.click(homeTab);
+    expect(onNavigate).toHaveBeenCalledWith("/home/inicio");
+  });
+
+  it("exibe contador discreto na aba Conversa (1:1 abertas + grupos monitorados não lidos) e atualiza em tempo real via evento", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/threads")) {
+        return {
+          data: [
+            { id: "t-1", status: "open", closed_at: null, unread_count: 4 },
+            { id: "t-2", status: "open", closed_at: null, unread_count: 1 },
+            { id: "t-3", status: "open", closed_at: null, unread_count: 0 },
+            { id: "t-4", status: "closed", closed_at: "2026-11-20T10:00:00Z", unread_count: 2 },
+          ],
+        } as never;
+      }
+      if (url.includes("/conversa/groups")) {
+        return {
+          data: [
+            { id: "g-1", is_monitored: true, unread_count: 3 },
+            { id: "g-2", is_monitored: true, unread_count: 0 },
+            // Grupo arquivado não deve entrar na soma
+            { id: "g-3", is_monitored: false, unread_count: 5 },
+          ],
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    render(
+      <SessionAppTabBar
+        sessionTabs={SESSION_TABS_FIXTURE}
+        activeAppId="financas"
+        workspaceId="ws-tab-2"
+        hasConversaInboxFeature
+        hasConversaGroupsFeature
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+      />
+    );
+
+    // 2 threads abertas não lidas + 1 grupo monitorado não lido = 3
+    const counter = await screen.findByTestId("session-tab-conversa-unread", {}, { timeout: 4000 });
+    expect(counter.textContent).toBe("3");
+    expect(counter.className).toContain("bg-muted");
+    expect(counter.className).toContain("text-muted-foreground");
+
+    // Atualização instantânea via evento customizado (ex.: operou marcou 1 thread como lida)
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(CONVERSA_UNREAD_CHANGED_EVENT, {
+          detail: { workspaceId: "ws-tab-2", inboxUnread: 1 },
+        })
+      );
+    });
+    expect(screen.getByTestId("session-tab-conversa-unread").textContent).toBe("2");
+
+    // Quando zera inbox e grupos, oculta o contador completamente
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(CONVERSA_UNREAD_CHANGED_EVENT, {
+          detail: { workspaceId: "ws-tab-2", inboxUnread: 0, groupsUnread: 0 },
+        })
+      );
+    });
+    await waitFor(
+      () => {
+        expect(screen.queryByTestId("session-tab-conversa-unread")).toBeNull();
+      },
+      { timeout: 4000 }
+    );
+  });
+});

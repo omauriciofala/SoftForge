@@ -322,24 +322,21 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                         ZONA 2.1 • BARRA DE ABAS (sticky top-14 z-20)
                       </span>
                       <span className="text-[10px] text-muted-foreground">
-                        H: <strong className="text-foreground">44px (h-11)</strong> • Padding H:{" "}
-                        <strong className="text-foreground">24px (px-6)</strong> • 1ª aba fixa{" "}
+                        H: <strong className="text-foreground">44px (h-11)</strong> • Itens{" "}
+                        <strong className="text-foreground">h-full</strong> estilo menu dinâmico • 1ª aba fixa{" "}
                         <strong className="text-foreground">[🏠 Home]</strong> + abas da sessão (
-                        <code>workspace_members.open_tabs</code>)
+                        <code>workspace_members.open_tabs</code>) com <code>×</code> no hover
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0 text-[10px]">
-                      <span className="rounded border border-dashed border-border bg-background text-muted-foreground px-2 py-0.5">
-                        [🏠 Home]
+                    <div className="flex items-stretch gap-0 shrink-0 text-[10px] border-t border-border/60 rounded overflow-hidden">
+                      <span className="bg-background text-muted-foreground px-2.5 py-1">
+                        🏠 Home
                       </span>
-                      <span className="rounded border border-primary/50 bg-primary/10 text-primary font-semibold px-2 py-0.5">
-                        [👥 Pessoas ×]
+                      <span className="bg-background text-muted-foreground px-2.5 py-1">
+                        💬 Conversa <span className="rounded bg-muted px-1 text-[9px]">3</span>
                       </span>
-                      <span className="rounded border border-dashed border-border bg-background text-muted-foreground px-2 py-0.5">
-                        [💰 Finanças ×]
-                      </span>
-                      <span className="rounded border border-dashed border-border bg-background text-muted-foreground px-2 py-0.5">
-                        [🎫 Tickets ×]
+                      <span className="bg-card text-foreground font-semibold px-2.5 py-1 border-b-2 border-b-primary">
+                        💰 Finanças
                       </span>
                     </div>
                   </div>
@@ -704,9 +701,11 @@ export const WireframeBlueprintSection: React.FC<WireframeBlueprintSectionProps>
                   </td>
                   <td className="py-2 px-3 font-mono">44px (h-11) ou 0px</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
-                  <td className="py-2 px-3 font-mono">Padding H: 24px (px-6) • Abas: h-7 (28px) gap-1.5</td>
+                  <td className="py-2 px-3 font-mono">
+                    Padding H: 12px (px-3) • Itens h-full • × hover (opacity-0 group-hover:opacity-100)
+                  </td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-11 sticky top-14 z-20 border-b bg-card/95 backdrop-blur px-6
+                    h-11 sticky top-14 z-20 border-b bg-background px-3 flex items-stretch
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">

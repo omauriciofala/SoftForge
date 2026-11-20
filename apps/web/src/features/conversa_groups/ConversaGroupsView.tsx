@@ -1147,6 +1147,25 @@ export const ConversaGroupsView: React.FC = () => {
     };
   }, [groups, includeArchived, instanceFilter]);
 
+  const globalMonitoredUnread = useMemo(
+    () => groups.filter((g) => g.is_monitored && g.unread_count > 0).length,
+    [groups]
+  );
+
+  useEffect(() => {
+    if (!activeWorkspace || loadingGroups) return;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("softforge:conversa-unread-changed", {
+          detail: {
+            workspaceId: activeWorkspace.id,
+            groupsUnread: globalMonitoredUnread,
+          },
+        })
+      );
+    }
+  }, [activeWorkspace, loadingGroups, globalMonitoredUnread]);
+
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return groups.filter((g) => {

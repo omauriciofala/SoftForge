@@ -35,13 +35,13 @@ import {
   resolveFeatureBySlug,
 } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { SessionAppTabBar } from "./SessionAppTabBar";
 
 // Icones oficiais do Tabler (layout shell)
 import {
   IconBook,
   IconChevronRight,
   IconCode,
-  IconHome,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
@@ -50,7 +50,6 @@ import {
   IconSun,
   IconUpload,
   IconUserEdit,
-  IconX,
 } from "@tabler/icons-react";
 
 const LazyAttachmentModal = React.lazy(() =>
@@ -1110,83 +1109,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           </div>
         </header>
 
-        {/* ZONA 2.1: Barra de Abas Internas (44px / h-11, fundo #f8fafb / bg-background, fixa abaixo da Topbar quando há outras abas abertas) */}
-        {sessionTabs.length > 0 && (
-          <div
-            role="tablist"
-            aria-label="Aplicativos abertos na sessão"
-            className="h-11 sticky top-14 z-20 border-b border-border bg-background px-6 flex items-center gap-1.5 overflow-x-auto shrink-0 shadow-2xs"
-          >
-            {/* Aba fixa Home (exibida sempre que outras abas existirem abertas) */}
-            <div
-              role="tab"
-              aria-selected={activeAppId === "home"}
-              onClick={() => navigate("/home/inicio")}
-              title="Home (/home/inicio)"
-              className={`group inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
-                activeAppId === "home"
-                  ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
-                  : "border-border bg-card/80 text-muted-foreground hover:bg-card hover:text-foreground"
-              }`}
-            >
-              <IconHome
-                size={14}
-                stroke={activeAppId === "home" ? 2.1 : 1.75}
-                className={
-                  activeAppId === "home"
-                    ? "text-primary shrink-0"
-                    : "text-muted-foreground group-hover:text-foreground shrink-0"
-                }
-              />
-              <span>Home</span>
-            </div>
-
-            {sessionTabs.map((tab) => {
-              const appMeta = getAppMetadata(tab.app_id);
-              const TabIcon = appMeta.icon;
-              const isTabActive = activeAppId === tab.app_id;
-
-              return (
-                <div
-                  key={tab.app_id}
-                  role="tab"
-                  aria-selected={isTabActive}
-                  onClick={() => navigate(tab.last_path)}
-                  title={`${appMeta.label} (${tab.last_path})`}
-                  className={`group inline-flex h-7 items-center gap-2 rounded-md border pl-2.5 pr-1.5 text-xs transition-all cursor-pointer select-none shrink-0 ${
-                    isTabActive
-                      ? "border-primary/40 bg-card text-primary font-semibold shadow-2xs"
-                      : "border-border bg-card/80 text-muted-foreground hover:bg-card hover:text-foreground"
-                  }`}
-                >
-                  <TabIcon
-                    size={14}
-                    stroke={isTabActive ? 2.1 : 1.75}
-                    className={
-                      isTabActive
-                        ? "text-primary shrink-0"
-                        : "text-muted-foreground group-hover:text-foreground shrink-0"
-                    }
-                  />
-                  <span className="truncate max-w-[140px]">{appMeta.label}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => handleCloseAppTab(tab.app_id, e)}
-                    title={`Fechar aba ${appMeta.label}`}
-                    aria-label={`Fechar aba ${appMeta.label}`}
-                    className={`inline-flex h-5 w-5 items-center justify-center rounded transition-colors ${
-                      isTabActive
-                        ? "text-primary/70 hover:bg-primary/15 hover:text-primary"
-                        : "text-muted-foreground/70 hover:bg-muted hover:text-foreground"
-                    }`}
-                  >
-                    <IconX size={12} stroke={2} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {/* ZONA 2.1: Barra de Abas Internas estilo menu dinâmico (44px / h-11, fixa abaixo da Topbar quando há outras abas abertas) */}
+        <SessionAppTabBar
+          sessionTabs={sessionTabs}
+          activeAppId={activeAppId}
+          workspaceId={activeWorkspace?.id}
+          hasConversaInboxFeature={accessibleFeatures.some((f) => f.id === "conversa_inbox")}
+          hasConversaGroupsFeature={accessibleFeatures.some((f) => f.id === "conversa_groups")}
+          onNavigate={(to) => navigate(to)}
+          onCloseTab={handleCloseAppTab}
+        />
 
         {/* Área abaixo da Topbar e Barra de Abas: Sub-Sidebar Contextual + Dynamic Body */}
         <div
