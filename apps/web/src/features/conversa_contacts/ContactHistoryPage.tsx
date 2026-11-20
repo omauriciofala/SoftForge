@@ -37,6 +37,14 @@ import {
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
+import {
+  getChatBubbleSurfaceClass,
+  getChatDocumentCardClass,
+  getChatDocumentDownloadBtnClass,
+  getChatDocumentIconBoxClass,
+  getChatDocumentSecondaryBtnClass,
+  getChatStorageChipClass,
+} from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
@@ -617,9 +625,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                               <div
                                 className={cn(
                                   "max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                                  isOutbound
-                                    ? "bg-primary text-primary-foreground rounded-tr-xs"
-                                    : "bg-card border border-border text-foreground rounded-tl-xs"
+                                  getChatBubbleSurfaceClass(isOutbound)
                                 )}
                               >
                                 <ChatImageMosaic
@@ -632,7 +638,6 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                       `Imagem ${childIdx + 1} do álbum`,
                                     storedFileCode: child.stored_file_code,
                                   }))}
-                                  isOutbound={isOutbound}
                                   onSelectMessage={(clickedMsgId) => {
                                     const targetMsg = entry.messages.find(
                                       (x) => x.id === clickedMsgId
@@ -662,9 +667,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                         }
                                         className={cn(
                                           "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
-                                          isOutbound
-                                            ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
-                                            : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                                          getChatStorageChipClass(isOutbound)
                                         )}
                                       >
                                         <IconFolders size={11} />
@@ -721,9 +724,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                           <div
                             className={cn(
                               "max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                              isOutbound
-                                ? "bg-primary text-primary-foreground rounded-tr-xs"
-                                : "bg-card border border-border text-foreground rounded-tl-xs"
+                              getChatBubbleSurfaceClass(isOutbound)
                             )}
                           >
                             {m.message_type === "template" && (
@@ -785,21 +786,17 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                               <div
                                 className={cn(
                                   "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                                  isOutbound
-                                    ? "bg-primary-foreground/15 border-primary-foreground/25 text-primary-foreground"
-                                    : "bg-muted/50 border-border text-foreground"
+                                  getChatDocumentCardClass(isOutbound)
                                 )}
                               >
                                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                   <div
                                     className={cn(
                                       "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                                      isOutbound
-                                        ? "bg-primary-foreground/15 border-primary-foreground/25"
-                                        : "bg-background border-border"
+                                      getChatDocumentIconBoxClass(isOutbound)
                                     )}
                                   >
-                                    {renderChatDocumentIcon(docMeta.ext, isOutbound)}
+                                    {renderChatDocumentIcon(docMeta.ext)}
                                   </div>
                                   <div className="min-w-0 flex-1">
                                     <div
@@ -823,9 +820,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                       rel="noreferrer"
                                       className={cn(
                                         "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                        isOutbound
-                                          ? "bg-primary-foreground/15 border-primary-foreground/30 hover:bg-primary-foreground/25 text-primary-foreground"
-                                          : "bg-background border-border hover:bg-muted text-foreground"
+                                        getChatDocumentSecondaryBtnClass(isOutbound)
                                       )}
                                     >
                                       <IconExternalLink size={13} />
@@ -836,9 +831,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                       download={docMeta.displayTitle}
                                       className={cn(
                                         "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                        isOutbound
-                                          ? "bg-primary-foreground text-primary border-primary-foreground hover:opacity-90"
-                                          : "bg-primary text-primary-foreground border-primary hover:opacity-90"
+                                        getChatDocumentDownloadBtnClass(isOutbound)
                                       )}
                                     >
                                       <IconDownload size={13} />
@@ -860,9 +853,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                   }
                                   className={cn(
                                     "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono transition-colors",
-                                    isOutbound
-                                      ? "bg-primary-foreground/15 hover:bg-primary-foreground/25 text-primary-foreground"
-                                      : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground"
+                                    getChatStorageChipClass(isOutbound)
                                   )}
                                 >
                                   <IconFolders size={11} />

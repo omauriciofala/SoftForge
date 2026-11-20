@@ -249,7 +249,7 @@ export function renderTextWithGroupMentions(
         className={cn(
           "inline font-semibold rounded px-1 py-0.5 cursor-default",
           isOutbound
-            ? "bg-primary-foreground/20 text-primary-foreground"
+            ? "bg-primary/15 dark:bg-primary/25 text-primary"
             : "bg-primary/15 text-primary"
         )}
       >
@@ -399,11 +399,11 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
   const sharedClass = cn(
     "w-full text-left rounded-lg border-l-4 px-2.5 py-1.5 text-[11px] transition-colors",
     isOutbound
-      ? "bg-primary-foreground/15 border-l-primary-foreground/80 text-primary-foreground"
+      ? "bg-background/80 dark:bg-background/50 border-l-primary text-foreground"
       : "bg-muted/70 border-l-primary text-foreground",
     onClick &&
       (isOutbound
-        ? "hover:bg-primary-foreground/25 cursor-pointer"
+        ? "hover:bg-background cursor-pointer"
         : "hover:bg-muted cursor-pointer")
   );
 
@@ -493,7 +493,7 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
         className={cn(
           "h-5 w-5 rounded-md flex items-center justify-center shadow-2xs transition-colors",
           isOutbound
-            ? "bg-primary/90 text-primary-foreground hover:bg-primary-foreground/25"
+            ? "bg-card/90 border border-primary/25 text-muted-foreground hover:text-foreground hover:bg-card"
             : "bg-card/90 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted"
         )}
       >

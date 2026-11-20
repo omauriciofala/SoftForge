@@ -659,7 +659,7 @@ export const ChatContactCard: React.FC<ChatContactCardProps> = ({
         "w-full min-w-[220px] max-w-xs text-left rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors cursor-pointer",
         existsInBase
           ? isOutbound
-            ? "bg-background/95 text-foreground border-primary-foreground/25 hover:bg-background shadow-2xs"
+            ? "bg-card/95 dark:bg-card/85 text-foreground border-primary/20 hover:bg-card shadow-2xs"
             : "bg-muted/40 text-foreground border-border hover:bg-muted/70 shadow-2xs"
           : isOutbound
             ? "bg-zinc-100/95 dark:bg-zinc-800/90 text-zinc-700 dark:text-zinc-200 border-zinc-300/90 dark:border-zinc-600 hover:bg-zinc-200/90 dark:hover:bg-zinc-800"
