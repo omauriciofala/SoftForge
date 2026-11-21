@@ -28,6 +28,7 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
+import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
 import { cn } from "@/lib/utils";
 
 export type GalleryTab = "media" | "audios" | "docs" | "links";
@@ -716,10 +717,12 @@ export const ChatGalleryModal: React.FC<{
                               {formatFullDateTimePtBr(audio.createdAt)}
                             </span>
                           </div>
-                          <audio
-                            controls
+                          <ChatAudioPlayer
+                            messageId={audio.messageId}
                             src={audio.url}
-                            className="mt-1.5 h-8 w-full max-w-md"
+                            direction="outbound"
+                            compact
+                            className="mt-1.5 max-w-md"
                           />
                         </div>
                       </div>

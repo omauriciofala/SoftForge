@@ -87,6 +87,16 @@ import {
   ForwardMessageModal,
   type ForwardablePayload,
 } from "@/features/conversa_inbox/components/ForwardMessageModal";
+import {
+  ChatAudioPlayer,
+  type ChatAudioPlaybackHandle,
+} from "@/features/conversa_inbox/components/ChatAudioPlayer";
+import {
+  buildFriendlyMediaFilename,
+  ChatLastMessagePreview,
+  downloadChatMediaFile,
+  matchesLastMessageSearch,
+} from "@/features/conversa_inbox/components/chatMediaPresentation";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
@@ -350,7 +360,10 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
                       : "text-muted-foreground"
                   )}
                 >
-                  {t.last_message_preview || "Sem mensagens ainda"}
+                  <ChatLastMessagePreview
+                    preview={t.last_message_preview}
+                    fallback="Sem mensagens ainda"
+                  />
                 </p>
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
@@ -407,6 +420,7 @@ interface InboxMessageTimelineProps {
   visibleMessages: ConversaThreadMessageItem[];
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
+  contactName?: string | null;
   contactCards?: ChatBodyContactCardsConfig;
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
@@ -425,6 +439,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     visibleMessages,
     highlightedMsgId,
     mediaIndexByMessageId,
+    contactName,
     contactCards,
     onLoadOlderMessages,
     onOpenLightbox,
@@ -433,6 +448,39 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     onForwardMessage,
     onJumpToMessage,
   }) => {
+    const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
+    const registerAudioHandle = useCallback(
+      (msgId: string, handle: ChatAudioPlaybackHandle | null) => {
+        if (handle) {
+          audioHandlesRef.current.set(msgId, handle);
+        } else {
+          audioHandlesRef.current.delete(msgId);
+        }
+      },
+      []
+    );
+
+    const nextAutoPlayAudioById = useMemo(() => {
+      const map = new Map<string, string>();
+      for (let i = 0; i < visibleMessages.length - 1; i += 1) {
+        const curr = visibleMessages[i];
+        const next = visibleMessages[i + 1];
+        if (
+          curr.message_type === "audio" &&
+          curr.media_url &&
+          !curr.media_deleted &&
+          next.message_type === "audio" &&
+          next.media_url &&
+          !next.media_deleted &&
+          curr.direction === next.direction &&
+          curr.sender_type === next.sender_type
+        ) {
+          map.set(curr.id, next.id);
+        }
+      }
+      return map;
+    }, [visibleMessages]);
+
     const msgIdByRef = useMemo(() => {
       const map = new Map<string, string>();
       for (const item of allMessages) {
@@ -665,6 +713,25 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
+                  onDownload={
+                    m.media_url &&
+                    !m.media_deleted &&
+                    ["audio", "image", "video", "document"].includes(m.message_type)
+                      ? () => {
+                          void downloadChatMediaFile(
+                            m.media_url!,
+                            buildFriendlyMediaFilename({
+                              mediaType: m.message_type,
+                              contactName,
+                              createdAt: m.created_at,
+                              mediaFilename: m.media_filename,
+                              mediaMimeType: m.media_mime_type,
+                              mediaUrl: m.media_url,
+                            })
+                          );
+                        }
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
@@ -695,10 +762,17 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                 ) : (
                   <>
                     {m.media_url && m.message_type === "audio" && (
-                      <audio
-                        controls
+                      <ChatAudioPlayer
+                        messageId={m.id}
                         src={withAuthMediaUrl(m.media_url)}
-                        className="max-w-full h-8 my-1"
+                        direction={m.direction}
+                        registerHandle={registerAudioHandle}
+                        onEndedSequence={(activeRate) => {
+                          const nextId = nextAutoPlayAudioById.get(m.id);
+                          if (nextId) {
+                            audioHandlesRef.current.get(nextId)?.playFromSequence(activeRate);
+                          }
+                        }}
                       />
                     )}
                     {m.media_url && m.message_type === "image" && (
@@ -1254,7 +1328,7 @@ export const ConversaInboxView: React.FC = () => {
         t.contact_name.toLowerCase().includes(q) ||
         (t.contact_person_name && t.contact_person_name.toLowerCase().includes(q)) ||
         (t.contact_phone && t.contact_phone.toLowerCase().includes(q)) ||
-        (t.last_message_preview && t.last_message_preview.toLowerCase().includes(q))
+        matchesLastMessageSearch(t.last_message_preview, q)
       );
     });
   }, [threads, searchQuery, statusFilter]);
@@ -2021,6 +2095,7 @@ export const ConversaInboxView: React.FC = () => {
                   visibleMessages={visibleMessages}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
+                  contactName={activeThread?.contact_name}
                   contactCards={contactCardsConfig}
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
