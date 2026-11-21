@@ -39,6 +39,11 @@ import {
   parseAppRouteSegments,
   resolveFeatureBySlug,
 } from "@/features/registry";
+import {
+  type DynamicAppSidebarContribution,
+  getSidebarPluginForApp,
+  type RegisteredAppSidebarPlugin,
+} from "@/features/sidebar-registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { SessionAppTabBar } from "./SessionAppTabBar";
 import {
@@ -46,10 +51,16 @@ import {
   formatAgentRunningTasksTooltip,
   useAgentRunningTasksByFeature,
 } from "./agentWorkingTasks";
+import {
+  buildDevTasksSubNavCounters,
+  formatDevTasksAttentionTooltip,
+  useDevTasksStageCounts,
+} from "./devTasksCounts";
 
 // Icones oficiais do Tabler (layout shell)
 import {
   IconBook,
+  IconChevronDown,
   IconChevronRight,
   IconCode,
   IconLayoutSidebarLeftCollapse,
@@ -76,6 +87,25 @@ export type DashboardTab = string;
 export interface DashboardLayoutProps {
   onOpenDocs?: () => void;
 }
+
+const DynamicSidebarBridge: React.FC<{
+  plugin: RegisteredAppSidebarPlugin;
+  workspaceId?: string;
+  pathname: string;
+  navigate: (to: string, opts?: { replace?: boolean }) => void;
+  onChange: (next: DynamicAppSidebarContribution | null) => void;
+}> = ({ plugin, workspaceId, pathname, navigate, onChange }) => {
+  const contribution = plugin.useAppSidebarContribution({
+    workspaceId,
+    pathname,
+    navigate,
+  });
+  useEffect(() => {
+    onChange(contribution);
+  }, [contribution, onChange]);
+  useEffect(() => () => onChange(null), [onChange]);
+  return null;
+};
 
 const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) => {
   const { user, logout } = useAuth();
@@ -412,6 +442,43 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     workspaceId: activeWorkspace?.id,
     enabled: hasAgenticoWorkingSupport,
   });
+
+  const hasDevTasksFeature = useMemo(
+    () => accessibleFeatures.some((f) => f.id === "dev_tasks"),
+    [accessibleFeatures]
+  );
+  const hasAgenticoTab = useMemo(
+    () => sessionTabs.some((t) => t.app_id === "agentico"),
+    [sessionTabs]
+  );
+  const devTasksCounts = useDevTasksStageCounts({
+    workspaceId: activeWorkspace?.id,
+    enabled: hasDevTasksFeature && (activeAppId === "agentico" || hasAgenticoTab),
+  });
+  const devTasksAttentionTooltip = useMemo(
+    () => formatDevTasksAttentionTooltip(devTasksCounts),
+    [devTasksCounts]
+  );
+  const devTasksSubNavCounters = useMemo(
+    () => buildDevTasksSubNavCounters(devTasksCounts),
+    [devTasksCounts]
+  );
+
+  const activeSidebarPlugin = useMemo(() => getSidebarPluginForApp(activeAppId), [activeAppId]);
+  const [sidebarContribution, setSidebarContribution] =
+    useState<DynamicAppSidebarContribution | null>(null);
+  const [expandedSidebarItems, setExpandedSidebarItems] = useState<Record<string, boolean>>({});
+  const handleSidebarContributionChange = useCallback(
+    (next: DynamicAppSidebarContribution | null) => {
+      setSidebarContribution(next);
+    },
+    []
+  );
+  useEffect(() => {
+    if (!activeSidebarPlugin) {
+      setSidebarContribution(null);
+    }
+  }, [activeSidebarPlugin]);
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       return document.documentElement.classList.contains("dark");
@@ -573,6 +640,11 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           href: entry.href,
         });
       });
+    } else if (sidebarContribution?.breadcrumbSuffix) {
+      items.push({
+        key: `sidebar-suffix-${sidebarContribution.breadcrumbSuffix}`,
+        label: sidebarContribution.breadcrumbSuffix,
+      });
     } else {
       const extraSegments = activeSubItem
         ? routeResolution.subSegment?.toLowerCase() ===
@@ -611,6 +683,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     currentNav,
     activeSubItem,
     dynamicTrail,
+    sidebarContribution?.breadcrumbSuffix,
     routeResolution.subSegment,
     preservedRestSegments,
   ]);
@@ -621,6 +694,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         isFixedViewportApp ? "h-screen overflow-hidden" : "min-h-screen"
       } bg-background text-foreground font-sans`}
     >
+      {activeSidebarPlugin && (
+        <DynamicSidebarBridge
+          key={`${activeSidebarPlugin.appId}:${activeWorkspace?.id || ""}`}
+          plugin={activeSidebarPlugin}
+          workspaceId={activeWorkspace?.id}
+          pathname={pathname}
+          navigate={navigate}
+          onChange={handleSidebarContributionChange}
+        />
+      )}
       {/* Sidebar Navigation - Exibe exclusivamente os Slices do App ativo */}
       <aside
         aria-label="Navegação principal"
@@ -753,12 +836,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 const href = getFeatureBasePath(item);
+                const collapsedTitle =
+                  item.id === "dev_tasks" && devTasksAttentionTooltip
+                    ? `${item.label} — ${devTasksAttentionTooltip}`
+                    : item.label;
 
                 return (
                   <a
                     key={item.id}
                     href={href}
-                    title={item.label}
+                    title={collapsedTitle}
                     aria-label={item.label}
                     onClick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
@@ -797,8 +884,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   )}
                   {section.items.map((item) => {
                     const Icon = item.icon;
-                    const isActive = activeTab === item.id;
-                    const href = getFeatureBasePath(item);
+                    const itemState = sidebarContribution?.itemsByFeatureId?.[item.id];
+                    const href = itemState?.href || getFeatureBasePath(item);
+                    const subItems = itemState?.subItems || [];
+                    const hasSubItems = subItems.length > 0;
+                    const isExpanded =
+                      expandedSidebarItems[item.id] ?? (itemState?.defaultExpanded ?? true);
+                    const matchedSubItem = subItems.some(
+                      (sub) => pathname === sub.href || pathname.startsWith(`${sub.href}/`)
+                    );
+                    const isActive = activeTab === item.id && !matchedSubItem;
                     const isAgentSidebarItem =
                       item.id === "terminal_hermes" ||
                       item.id === "terminal_agy" ||
@@ -808,51 +903,247 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                       ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
                       : [];
                     const runningTooltip = formatAgentRunningTasksTooltip(itemRunningTasks);
+                    const devTasksTooltip =
+                      item.id === "dev_tasks" ? devTasksAttentionTooltip : "";
 
                     return (
-                      <a
-                        key={item.id}
-                        href={href}
-                        title={runningTooltip || undefined}
-                        onClick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            navigate(href);
-                          }
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md text-sm transition-all text-left group ${
-                          isActive
-                            ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
-                            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <Icon
-                            size={18}
-                            stroke={isActive ? 2 : 1.7}
-                            className={`shrink-0 transition-transform ${
-                              isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                            }`}
-                          />
-                          <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <span className="truncate leading-tight">{item.label}</span>
-                            {itemRunningTasks.length > 0 && (
+                      <div key={item.id} className="space-y-0.5">
+                        <a
+                          href={href}
+                          title={runningTooltip || devTasksTooltip || undefined}
+                          onClick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              navigate(href);
+                            }
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md text-sm transition-all text-left group ${
+                            isActive
+                              ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
+                              : activeTab === item.id
+                                ? "text-foreground font-medium hover:bg-muted/70"
+                                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon
+                              size={18}
+                              stroke={isActive ? 2 : 1.7}
+                              className={`shrink-0 transition-transform ${
+                                isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
+                              }`}
+                            />
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              <span className="truncate leading-tight">{item.label}</span>
+                              {itemRunningTasks.length > 0 && (
+                                <span
+                                  data-testid={`sidebar-agent-working-${item.id}`}
+                                  title={runningTooltip}
+                                  aria-label={runningTooltip}
+                                  className="inline-flex shrink-0 items-center text-primary"
+                                >
+                                  <IconLoader2 size={14} stroke={2} className="animate-spin" />
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1 shrink-0">
+                            {item.id === "dev_tasks" && devTasksCounts.attention_total > 0 && (
                               <span
-                                data-testid={`sidebar-agent-working-${item.id}`}
-                                title={runningTooltip}
-                                aria-label={runningTooltip}
-                                className="inline-flex shrink-0 items-center text-primary"
+                                data-testid="sidebar-dev-tasks-attention"
+                                title={devTasksAttentionTooltip}
+                                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground tabular-nums"
                               >
-                                <IconLoader2 size={14} stroke={2} className="animate-spin" />
+                                {devTasksCounts.attention_total}
                               </span>
                             )}
+                            {typeof itemState?.count === "number" && itemState.count > 0 && (
+                              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-muted text-foreground leading-none">
+                                {itemState.count}
+                              </span>
+                            )}
+                            {hasSubItems && (
+                              <button
+                                type="button"
+                                aria-label={
+                                  isExpanded
+                                    ? `Recolher contas de ${item.label}`
+                                    : `Expandir contas de ${item.label}`
+                                }
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setExpandedSidebarItems((prev) => ({
+                                    ...prev,
+                                    [item.id]: !isExpanded,
+                                  }));
+                                }}
+                                className="flex h-5 w-5 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                              >
+                                {isExpanded ? (
+                                  <IconChevronDown size={13} />
+                                ) : (
+                                  <IconChevronRight size={13} />
+                                )}
+                              </button>
+                            )}
                           </span>
-                        </span>
-                      </a>
+                        </a>
+
+                        {hasSubItems && isExpanded && (
+                          <div className="pl-6 space-y-0.5">
+                            {subItems.map((sub) => {
+                              const subActive =
+                                pathname === sub.href || pathname.startsWith(`${sub.href}/`);
+                              return (
+                                <a
+                                  key={sub.id}
+                                  href={sub.href}
+                                  title={sub.title || sub.label}
+                                  onClick={(e) => {
+                                    if (
+                                      !e.metaKey &&
+                                      !e.ctrlKey &&
+                                      !e.shiftKey &&
+                                      e.button === 0
+                                    ) {
+                                      e.preventDefault();
+                                      navigate(sub.href);
+                                    }
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                                    subActive
+                                      ? "bg-primary/10 text-primary font-semibold"
+                                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                                  }`}
+                                >
+                                  <span className="truncate">{sub.label}</span>
+                                  {typeof sub.count === "number" && sub.count > 0 && (
+                                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold bg-muted text-foreground leading-none">
+                                      {sub.count}
+                                    </span>
+                                  )}
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
               ))}
+
+              {(sidebarContribution?.extraSections || []).map((extraSec) => {
+                const HeaderActionIcon = extraSec.headerAction?.icon;
+                return (
+                  <div key={extraSec.id} className="space-y-0.5">
+                    <div className="flex items-center justify-between px-2.5 pb-0.5">
+                      <span
+                        data-testid="primary-sidebar-section-label"
+                        className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate select-none"
+                      >
+                        {extraSec.label}
+                      </span>
+                      {extraSec.headerAction && HeaderActionIcon && (
+                        <button
+                          type="button"
+                          onClick={extraSec.headerAction.onClick}
+                          title={extraSec.headerAction.title}
+                          aria-label={extraSec.headerAction.ariaLabel}
+                          className="flex h-5 w-5 items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground"
+                        >
+                          <HeaderActionIcon size={13} />
+                        </button>
+                      )}
+                    </div>
+
+                    {extraSec.items.length === 0 ? (
+                      extraSec.emptyMessage && (
+                        <div className="px-2.5 py-1 text-[11px] text-muted-foreground">
+                          {extraSec.emptyMessage}
+                        </div>
+                      )
+                    ) : (
+                      extraSec.items.map((extraItem) => {
+                        const ExtraIcon = extraItem.icon;
+                        const extraActive =
+                          pathname === extraItem.href ||
+                          pathname.startsWith(`${extraItem.href}/`);
+                        return (
+                          <div
+                            key={extraItem.id}
+                            className={`group flex w-full items-center justify-between gap-1 rounded-md px-2.5 py-1.5 text-sm transition-all ${
+                              extraActive
+                                ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
+                                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                            }`}
+                          >
+                            <a
+                              href={extraItem.href}
+                              title={extraItem.title || extraItem.label}
+                              onClick={(e) => {
+                                if (
+                                  !e.metaKey &&
+                                  !e.ctrlKey &&
+                                  !e.shiftKey &&
+                                  e.button === 0
+                                ) {
+                                  e.preventDefault();
+                                  navigate(extraItem.href);
+                                }
+                              }}
+                              className="flex flex-1 items-center gap-2.5 min-w-0 text-left"
+                            >
+                              <ExtraIcon
+                                size={17}
+                                stroke={extraActive ? 2 : 1.7}
+                                className={`shrink-0 ${
+                                  extraActive
+                                    ? "text-primary"
+                                    : "text-muted-foreground group-hover:text-foreground"
+                                }`}
+                              />
+                              <span className="truncate leading-tight">{extraItem.label}</span>
+                            </a>
+
+                            <span className="flex items-center gap-0.5 shrink-0">
+                              {typeof extraItem.count === "number" && extraItem.count > 0 && (
+                                <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-muted text-foreground leading-none">
+                                  {extraItem.count}
+                                </span>
+                              )}
+                              {(extraItem.actions || []).length > 0 && (
+                                <span className="hidden group-hover:flex items-center gap-0.5">
+                                  {extraItem.actions?.map((act) => {
+                                    const ActIcon = act.icon;
+                                    return (
+                                      <button
+                                        key={act.id}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          act.onClick();
+                                        }}
+                                        title={act.title}
+                                        aria-label={act.ariaLabel}
+                                        className="p-0.5 rounded hover:bg-background text-muted-foreground hover:text-foreground"
+                                      >
+                                        <ActIcon size={12} />
+                                      </button>
+                                    );
+                                  })}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                );
+              })}
             </nav>
           )}
         </div>
@@ -1197,6 +1488,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           workspaceId={activeWorkspace?.id}
           hasConversaInboxFeature={accessibleFeatures.some((f) => f.id === "conversa_inbox")}
           hasConversaGroupsFeature={accessibleFeatures.some((f) => f.id === "conversa_groups")}
+          hasDevTasksFeature={hasDevTasksFeature}
+          devTasksCounts={devTasksCounts}
           onNavigate={(to) => navigate(to)}
           onCloseTab={handleCloseAppTab}
         />
@@ -1227,6 +1520,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   searchPlaceholder={
                     activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
                   }
+                  itemCounters={
+                    activeFeature.id === "dev_tasks" ? devTasksSubNavCounters : undefined
+                  }
                   className={
                     sessionTabs.length > 0
                       ? "top-[94px] h-[calc(100vh-94px)]"
@@ -1243,11 +1539,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                     : "relative flex-1"
                 }`}
               >
-                <div
-                  className={`space-y-6 ${
-                    isPageFullscreen ? "w-full max-w-none" : "max-w-6xl mx-auto"
-                  }`}
-                >
+                <div className="w-full max-w-none space-y-6">
                   {!activeWorkspace ? (
                     <Card className="text-center py-16 border-border shadow-sm">
                       <CardHeader>

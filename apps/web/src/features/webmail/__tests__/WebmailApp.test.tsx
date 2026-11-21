@@ -41,13 +41,39 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.history.replaceState(null, "", "/mail/inbox");
-    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string, config?: unknown) => {
       if (url.endsWith("/webmail/state")) {
         return {
           data: {
             configured: true,
-            total_unread: 1,
-            accounts: [
+            total_unread: 2,
+            personal_unread: 1,
+            shared_unread: 1,
+            folder_unreads: { inbox: 1, drafts: 2, spam: 0 },
+            personal_accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            shared_accounts: [
               {
                 id: "acc-1",
                 workspace_id: "ws-mail-1",
@@ -70,44 +96,115 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
                 members: [],
               },
             ],
+            accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+              {
+                id: "acc-1",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "contato@uai21.com",
+                display_name: "Contato UAI21",
+                stalwart_account_id: "c",
+                account_type: "shared",
+                owner_user_id: null,
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            custom_mailboxes: [
+              {
+                id: "mb-proj",
+                account_id: "acc-pessoal",
+                account_email: "mauricio@redepronta.com",
+                name: "Projetos",
+                role: null,
+                parent_id: null,
+                total_emails: 1,
+                unread_emails: 0,
+                total_threads: 1,
+                unread_threads: 0,
+                is_system: false,
+              },
+            ],
+            personal_smtp: {
+              is_configured: false,
+              is_enabled: false,
+              from_email: "mauricio@redepronta.com",
+              from_name: "Mauricio",
+              smtp_host: null,
+              smtp_port: 587,
+              security: "starttls",
+              smtp_username: null,
+              last_tested_at: null,
+              last_test_status: null,
+              last_test_error: null,
+            },
           },
         } as never;
       }
-      if (url.includes("/webmail/mailboxes")) {
+      if (url.endsWith("/webmail/smtp-config")) {
         return {
-          data: [
-            {
-              id: "mb-inbox",
-              account_id: "acc-1",
-              account_email: "contato@uai21.com",
-              name: "Inbox",
-              role: "inbox",
-              parent_id: null,
-              total_emails: 1,
-              unread_emails: 1,
-              total_threads: 1,
-              unread_threads: 1,
-              is_system: true,
-            },
-          ],
+          data: {
+            is_configured: false,
+            is_enabled: true,
+            from_email: "mauricio@redepronta.com",
+            from_name: "Mauricio",
+            smtp_host: "",
+            smtp_port: 587,
+            security: "starttls",
+            smtp_username: "mauricio@redepronta.com",
+            has_password: false,
+            last_tested_at: null,
+            last_test_status: null,
+            last_test_error: null,
+          },
         } as never;
       }
-      if (url.includes("/webmail/threads/acc-1/th-1")) {
+      if (url.includes("/webmail/threads/")) {
         return {
           data: {
             thread_id: "th-1",
-            account_id: "acc-1",
-            account_email: "contato@uai21.com",
+            account_id: "acc-pessoal",
+            account_email: "mauricio@redepronta.com",
             subject: "Contrato Novo Cliente",
             messages: [
               {
                 id: "em-1",
                 thread_id: "th-1",
-                account_id: "acc-1",
-                account_email: "contato@uai21.com",
+                account_id: "acc-pessoal",
+                account_email: "mauricio@redepronta.com",
                 subject: "Contrato Novo Cliente",
                 from_addresses: [{ name: "Ana Silva", email: "ana@cliente.com" }],
-                to_addresses: [{ name: "Contato", email: "contato@uai21.com" }],
+                to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
                 cc_addresses: [],
                 bcc_addresses: [],
                 reply_to_addresses: [],
@@ -140,19 +237,26 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
         } as never;
       }
       if (url.includes("/webmail/threads")) {
+        const reqScope =
+          (config as { params?: { scope?: string } })?.params?.scope || "personal";
         return {
           data: {
             items: [
               {
                 thread_id: "th-1",
                 latest_email_id: "em-1",
-                account_id: "acc-1",
-                account_email: "contato@uai21.com",
-                account_display_name: "Contato UAI21",
-                subject: "Contrato Novo Cliente",
+                account_id: reqScope === "shared" ? "acc-1" : "acc-pessoal",
+                account_email:
+                  reqScope === "shared" ? "contato@uai21.com" : "mauricio@redepronta.com",
+                account_display_name:
+                  reqScope === "shared" ? "Contato UAI21" : "Mauricio",
+                subject:
+                  reqScope === "shared"
+                    ? "Atendimento Equipe"
+                    : "Contrato Novo Cliente",
                 preview: "Olá, segue documento.",
                 from_addresses: [{ name: "Ana Silva", email: "ana@cliente.com" }],
-                to_addresses: [{ name: "Contato", email: "contato@uai21.com" }],
+                to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
                 received_at: "2026-11-20T15:00:00Z",
                 sent_at: "2026-11-20T15:00:00Z",
                 is_unread: true,
@@ -200,17 +304,56 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     cleanup();
   });
 
-  it("registra App email no registry e propaga as views virtuais", () => {
+  it("registra App email no registry com Compartilhado e Pasta e propaga as views virtuais", () => {
     const apps = getRegisteredApps(getRegisteredFeatures());
     const emailApp = apps.find((a) => a.id === "email");
     expect(emailApp).toBeDefined();
     expect(emailApp?.slug).toBe("mail");
     expect(emailApp?.features.map((f) => f.id)).toContain("webmail");
+    expect(emailApp?.features.map((f) => f.id)).toContain("webmail_shared");
+    expect(emailApp?.features.map((f) => f.id)).toContain("webmail_folder");
     expect(emailApp?.features.map((f) => f.id)).toContain("webmail_starred");
     expect(emailApp?.features.map((f) => f.id)).toContain("webmail_config");
   });
 
-  it("renderiza Split-Pane com Todas as Caixas, painel de leitura com anexo e dock de escrita", async () => {
+  it("elimina sub-sidebar <aside> interna, exibe Escrever/Engrenagem no topo e alerta SMTP no Composer pessoal", async () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Contrato Novo Cliente")).toBeInTheDocument();
+    });
+
+    // Sub-sidebar redundante removida completamente do WebmailView
+    expect(container.querySelector("aside")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Escrever$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Configurações de E-mail/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Contrato Novo Cliente"));
+    await waitFor(() => {
+      expect(screen.getByText("contrato.pdf")).toBeInTheDocument();
+      expect(screen.getByText("Guardar em Arquivos")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Escrever$/i }));
+    expect(screen.getByText("Nova mensagem")).toBeInTheDocument();
+    expect(screen.getByText(/Configure e ative seu SMTP Pessoal/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Configurar SMTP" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enviar" })).toBeDisabled();
+    fireEvent.click(screen.getByTitle("Minimizar"));
+    expect(screen.getByTitle("Restaurar")).toBeInTheDocument();
+  });
+
+  it("renderiza abas rápidas de pasta em /mail/compartilhado e alternador Caixa Compartilhada vs Meu Usuário", async () => {
+    window.history.replaceState(null, "", "/mail/compartilhado");
     const qc = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -223,20 +366,37 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Todas as Caixas")).toBeInTheDocument();
-      expect(screen.getByText("Contrato Novo Cliente")).toBeInTheDocument();
+      expect(screen.getByText("Atendimento Equipe")).toBeInTheDocument();
     });
+    expect(screen.getByRole("tab", { name: "Entrada" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Enviados" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Rascunhos" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Arquivo" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Lixeira" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Contrato Novo Cliente"));
-    await waitFor(() => {
-      expect(screen.getByText("contrato.pdf")).toBeInTheDocument();
-      expect(screen.getByText("Guardar em Arquivos")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Escrever$/i }));
+    expect(screen.getByRole("button", { name: "Caixa Compartilhada" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Meu Usuário" })).toBeInTheDocument();
+  });
+
+  it("renderiza /mail/config/smtp com from_email travado no e-mail do usuário e botões Testar Conexão e Salvar", async () => {
+    window.history.replaceState(null, "", "/mail/config/smtp");
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
     });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: /Escrever E-mail/i }));
-    expect(screen.getByText("Nova mensagem")).toBeInTheDocument();
-    fireEvent.click(screen.getByTitle("Minimizar"));
-    expect(screen.getByTitle("Restaurar")).toBeInTheDocument();
+    const fromInput = (await screen.findByLabelText(/E-mail Remetente/i)) as HTMLInputElement;
+    expect(fromInput.value).toBe("mauricio@redepronta.com");
+    expect(fromInput.readOnly).toBe(true);
+    expect(screen.getByRole("button", { name: /Testar Conexão/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Salvar" })).toBeInTheDocument();
   });
 
   it("renderiza seletor E-mail Pega-Tudo (Catch-All) na aba Domínios & DKIM em /mail/config/dominios", async () => {

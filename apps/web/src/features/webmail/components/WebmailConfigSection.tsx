@@ -8,6 +8,7 @@ import {
   IconMailForward,
   IconMailPlus,
   IconRefresh,
+  IconSend,
   IconSignature,
   IconTrash,
   IconUserCheck,
@@ -15,6 +16,7 @@ import {
   IconWorldWww,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useAuth } from "@/features/auth/AuthContext";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -32,11 +34,13 @@ import {
   type WebmailAccountType,
   type WebmailDomainRead,
   type WebmailSignatureRead,
+  type WebmailSmtpSecurity,
+  type WebmailUserSmtpConfigRead,
   webmailApi,
 } from "../webmailApi";
 import { WebmailRichTextEditor } from "./WebmailRichTextEditor";
 
-export type WebmailConfigTab = "contas" | "dominios" | "assinaturas" | "ferias";
+export type WebmailConfigTab = "contas" | "dominios" | "smtp" | "assinaturas" | "ferias";
 
 interface WorkspaceMemberOption {
   id: string;
@@ -90,6 +94,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
   onDataChanged,
   onNotify,
 }) => {
+  const { user } = useAuth();
   const [adminAccounts, setAdminAccounts] = useState<WebmailAccountSummary[]>([]);
   const [domains, setDomains] = useState<WebmailDomainRead[]>([]);
   const [signatures, setSignatures] = useState<WebmailSignatureRead[]>([]);
@@ -158,6 +163,20 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
   const [loadingVac, setLoadingVac] = useState(false);
   const [savingVac, setSavingVac] = useState(false);
 
+  // SMTP Pessoal (Global por user_id com from_email travado em user.email)
+  const [smtpConfig, setSmtpConfig] = useState<WebmailUserSmtpConfigRead | null>(null);
+  const [smtpFromName, setSmtpFromName] = useState("");
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState("587");
+  const [smtpSecurity, setSmtpSecurity] = useState<WebmailSmtpSecurity>("starttls");
+  const [smtpUsername, setSmtpUsername] = useState("");
+  const [smtpPassword, setSmtpPassword] = useState("");
+  const [smtpEnabled, setSmtpEnabled] = useState(true);
+  const [sendTestEmailChecked, setSendTestEmailChecked] = useState(false);
+  const [loadingSmtp, setLoadingSmtp] = useState(false);
+  const [savingSmtp, setSavingSmtp] = useState(false);
+  const [testingSmtp, setTestingSmtp] = useState(false);
+
   const loadConfigData = async () => {
     try {
       const sigsPromise = webmailApi.listSignatures(workspaceId);
@@ -189,6 +208,34 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
   useEffect(() => {
     void loadConfigData();
   }, [workspaceId, isWorkspaceAdmin]);
+
+  useEffect(() => {
+    if (activeTab !== "smtp" || !workspaceId) return;
+    let cancelled = false;
+    setLoadingSmtp(true);
+    webmailApi
+      .getSmtpConfig(workspaceId)
+      .then((res) => {
+        if (cancelled) return;
+        setSmtpConfig(res);
+        setSmtpFromName(res.from_name || user?.full_name || "");
+        setSmtpHost(res.smtp_host || "");
+        setSmtpPort(String(res.smtp_port || 587));
+        setSmtpSecurity(res.security || "starttls");
+        setSmtpUsername(res.smtp_username || user?.email || "");
+        setSmtpPassword("");
+        setSmtpEnabled(res.is_enabled ?? true);
+      })
+      .catch(() => {
+        // Erros silenciosos tratados no envio
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSmtp(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, user?.email, user?.full_name, workspaceId]);
 
   useEffect(() => {
     if (!vacationAccountId && accounts.length > 0) {
@@ -558,6 +605,65 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
     }
   };
 
+  const handleSaveSmtpConfig = async () => {
+    if (!smtpHost.trim() || !smtpUsername.trim()) {
+      onNotify({ type: "error", text: "Informe servidor SMTP e usuário." });
+      return;
+    }
+    setSavingSmtp(true);
+    try {
+      const saved = await webmailApi.upsertSmtpConfig(workspaceId, {
+        from_name: smtpFromName.trim() || null,
+        smtp_host: smtpHost.trim(),
+        smtp_port: Math.max(1, Math.min(65535, Number(smtpPort) || 587)),
+        security: smtpSecurity,
+        smtp_username: smtpUsername.trim(),
+        smtp_password: smtpPassword.trim() || null,
+        is_enabled: smtpEnabled,
+      });
+      setSmtpConfig(saved);
+      setSmtpPassword("");
+      onDataChanged();
+      onNotify({ type: "success", text: "Configuração SMTP Pessoal salva." });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível salvar seu SMTP Pessoal.";
+      onNotify({ type: "error", text: msg });
+    } finally {
+      setSavingSmtp(false);
+    }
+  };
+
+  const handleTestSmtpConfig = async () => {
+    setTestingSmtp(true);
+    try {
+      const res = await webmailApi.testSmtpConfig(workspaceId, {
+        send_test_email: sendTestEmailChecked,
+        from_name: smtpFromName.trim() || null,
+        smtp_host: smtpHost.trim() || null,
+        smtp_port: Math.max(1, Math.min(65535, Number(smtpPort) || 587)),
+        security: smtpSecurity,
+        smtp_username: smtpUsername.trim() || null,
+        smtp_password: smtpPassword.trim() || null,
+      });
+      onNotify({ type: "success", text: res.message });
+      const refreshed = await webmailApi.getSmtpConfig(workspaceId);
+      setSmtpConfig(refreshed);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Falha ao testar conexão SMTP.";
+      onNotify({ type: "error", text: msg });
+    } finally {
+      setTestingSmtp(false);
+    }
+  };
+
   const displayedAccounts = isWorkspaceAdmin ? adminAccounts : accounts;
 
   return (
@@ -599,6 +705,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
         {[
           { id: "contas" as const, label: "Contas & Equipe", icon: IconUsersGroup, adminOnly: true },
           { id: "dominios" as const, label: "Domínios & DKIM", icon: IconWorldWww, adminOnly: true },
+          { id: "smtp" as const, label: "Saída (SMTP)", icon: IconSend, adminOnly: false },
           { id: "assinaturas" as const, label: "Assinaturas", icon: IconSignature, adminOnly: false },
           { id: "ferias" as const, label: "Férias", icon: IconBeach, adminOnly: false },
         ]
@@ -1055,6 +1162,188 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
             >
               <IconCheck size={14} />
               <span>{savingVac ? "Gravando..." : "Salvar"}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ABA: SAÍDA (SMTP PESSOAL) */}
+      {activeTab === "smtp" && (
+        <div className="max-w-2xl rounded-lg border border-border bg-card p-5 space-y-4">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                Saída Pessoal (SMTP do Usuário)
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Configuração pessoal global reutilizada em todos os seus Workspaces. As mensagens enviadas gravam cópia em Enviados do Stalwart.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-foreground">Ativo</span>
+              <Switch
+                checked={smtpEnabled}
+                onCheckedChange={setSmtpEnabled}
+                disabled={loadingSmtp}
+                aria-label="Ativar SMTP Pessoal"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-1">
+              <label htmlFor="smtp-from-email" className="font-medium text-foreground">
+                E-mail Remetente (Travado)
+              </label>
+              <input
+                id="smtp-from-email"
+                type="email"
+                readOnly
+                disabled
+                value={smtpConfig?.from_email || user?.email || ""}
+                className="flex h-9 w-full rounded-md border border-input bg-muted/50 px-3 py-1 text-xs font-mono text-muted-foreground cursor-not-allowed"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="smtp-from-name" className="font-medium text-foreground">
+                Nome de Exibição
+              </label>
+              <ClearableInput
+                id="smtp-from-name"
+                value={smtpFromName}
+                onChange={(e) => setSmtpFromName(e.target.value)}
+                onClear={() => setSmtpFromName("")}
+                placeholder="Seu nome completo"
+                disabled={loadingSmtp}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="space-y-1 md:col-span-2">
+              <label htmlFor="smtp-host" className="font-medium text-foreground">
+                Servidor SMTP (Host)
+              </label>
+              <ClearableInput
+                id="smtp-host"
+                value={smtpHost}
+                onChange={(e) => setSmtpHost(e.target.value)}
+                onClear={() => setSmtpHost("")}
+                placeholder="smtp.seu-dominio.com"
+                disabled={loadingSmtp}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="smtp-port" className="font-medium text-foreground">
+                Porta
+              </label>
+              <ClearableInput
+                id="smtp-port"
+                value={smtpPort}
+                onChange={(e) => setSmtpPort(e.target.value)}
+                onClear={() => setSmtpPort("587")}
+                placeholder="587"
+                disabled={loadingSmtp}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="space-y-1">
+              <label htmlFor="smtp-security" className="font-medium text-foreground">
+                Segurança
+              </label>
+              <SearchableSelect
+                value={smtpSecurity}
+                onChange={(val) =>
+                  setSmtpSecurity((val as WebmailSmtpSecurity) || "starttls")
+                }
+                options={[
+                  { value: "starttls", label: "STARTTLS (587)" },
+                  { value: "ssl", label: "SSL/TLS (465)" },
+                  { value: "none", label: "Sem criptografia (25)" },
+                ]}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="smtp-username" className="font-medium text-foreground">
+                Usuário SMTP
+              </label>
+              <ClearableInput
+                id="smtp-username"
+                value={smtpUsername}
+                onChange={(e) => setSmtpUsername(e.target.value)}
+                onClear={() => setSmtpUsername("")}
+                placeholder={user?.email || "usuario@dominio.com"}
+                disabled={loadingSmtp}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="smtp-password" className="font-medium text-foreground">
+                Senha SMTP
+              </label>
+              <input
+                id="smtp-password"
+                type="password"
+                value={smtpPassword}
+                onChange={(e) => setSmtpPassword(e.target.value)}
+                placeholder={
+                  smtpConfig?.has_password
+                    ? "•••••••• (vazio mantém a atual)"
+                    : "Informe a senha ou App Password"
+                }
+                disabled={loadingSmtp}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={sendTestEmailChecked}
+              onChange={(e) => setSendTestEmailChecked(e.target.checked)}
+              className="h-4 w-4 rounded border-input"
+            />
+            <span>Enviar e-mail de teste para {smtpConfig?.from_email || user?.email}</span>
+          </label>
+
+          {smtpConfig?.last_tested_at && (
+            <div className="rounded-md border border-border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+              Último teste:{" "}
+              <strong className="text-foreground">
+                {smtpConfig.last_test_status === "success" ? "Sucesso" : "Falha"}
+              </strong>{" "}
+              em {new Date(smtpConfig.last_tested_at).toLocaleString("pt-BR")}
+              {smtpConfig.last_test_error ? ` — ${smtpConfig.last_test_error}` : ""}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={testingSmtp || loadingSmtp}
+              onClick={() => void handleTestSmtpConfig()}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <IconSend size={14} />
+              <span>{testingSmtp ? "Testando..." : "Testar Conexão"}</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={savingSmtp || loadingSmtp}
+              onClick={() => void handleSaveSmtpConfig()}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <IconCheck size={14} />
+              <span>{savingSmtp ? "Salvando..." : "Salvar"}</span>
             </Button>
           </div>
         </div>

@@ -40,7 +40,12 @@ from src.slices.webmail.schemas import (
     WebmailSyncResponse,
     WebmailThreadDetailResponse,
     WebmailThreadListResponse,
+    WebmailThreadScope,
     WebmailUploadedBlob,
+    WebmailUserSmtpConfigRead,
+    WebmailUserSmtpConfigUpsert,
+    WebmailUserSmtpTestRequest,
+    WebmailUserSmtpTestResponse,
     WebmailVacationResponse,
     WebmailVacationUpdate,
 )
@@ -131,6 +136,7 @@ async def list_threads(
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     account_id: str = Query(default="all"),
+    scope: WebmailThreadScope = Query(default="personal"),
     folder: str = Query(default="inbox"),
     q: str | None = Query(default=None),
     unread_only: bool = Query(default=False),
@@ -144,6 +150,7 @@ async def list_threads(
         current_user,
         membership,
         account_id=account_id,
+        scope=scope,
         folder=folder,
         q=q,
         unread_only=unread_only,
@@ -289,6 +296,51 @@ async def send_email(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
 ) -> WebmailSendResponse:
     return await service.send_email_message(db, workspace_id, current_user, membership, payload)
+
+
+@router.get("/smtp-config", response_model=WebmailUserSmtpConfigRead)
+async def get_personal_smtp_config(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+) -> WebmailUserSmtpConfigRead:
+    _ = workspace_id
+    return await service.get_user_smtp_config(db, current_user)
+
+
+@router.put("/smtp-config", response_model=WebmailUserSmtpConfigRead)
+async def upsert_personal_smtp_config(
+    workspace_id: uuid.UUID,
+    payload: WebmailUserSmtpConfigUpsert,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+) -> WebmailUserSmtpConfigRead:
+    return await service.upsert_user_smtp_config(db, workspace_id, current_user, payload)
+
+
+@router.delete("/smtp-config", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_personal_smtp_config(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+) -> None:
+    _ = workspace_id
+    await service.delete_user_smtp_config(db, current_user)
+
+
+@router.post("/smtp-config/test", response_model=WebmailUserSmtpTestResponse)
+async def test_personal_smtp_config(
+    workspace_id: uuid.UUID,
+    payload: WebmailUserSmtpTestRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+) -> WebmailUserSmtpTestResponse:
+    _ = workspace_id
+    return await service.test_user_smtp_config(db, current_user, payload)
 
 
 @router.get("/recipients/autocomplete", response_model=list[WebmailRecipientSuggestion])

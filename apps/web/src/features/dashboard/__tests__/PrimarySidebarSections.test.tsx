@@ -91,7 +91,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     ).toEqual([
       {
         label: "Caixas",
-        ids: ["webmail", "webmail_starred", "webmail_sent", "webmail_drafts"],
+        ids: ["webmail", "webmail_shared", "webmail_starred", "webmail_sent", "webmail_drafts"],
       },
       {
         label: "Organização",

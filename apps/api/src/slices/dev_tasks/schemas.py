@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -237,7 +238,51 @@ class DevTaskListResponse(BaseModel):
     total: int
 
 
+class DevTaskStageCountsResponse(BaseModel):
+    interview: int = 0
+    planned: int = 0
+    in_progress: int = 0
+    review: int = 0
+    completed: int = 0
+    blocked: int = 0
+    attention_total: int = 0
+    total: int = 0
+
+
 class DevTaskPromoteReleaseResponse(BaseModel):
     promoted_count: int
     promoted_codes: list[str]
     items: list[DevTaskResponse]
+
+
+AgentExecutorProfile = Literal["agy", "claude", "codex", "hermes"]
+
+
+class DevTaskExecuteRequest(BaseModel):
+    agent_profile: AgentExecutorProfile = Field(
+        default="agy",
+        description="Perfil do agente PTY que executará a tarefa ('agy', 'claude', 'codex' ou 'hermes')",
+    )
+    cwd: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Diretório DEV alvo no servidor (padrão derivado de domain_target)",
+    )
+    skip_permissions: bool = Field(
+        default=True,
+        description="Executa em modo autônomo (--dangerously-skip-permissions / equivalente)",
+    )
+    extra_instruction: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Instrução adicional opcional fornecida pelo operador no disparo",
+    )
+
+
+class DevTaskExecuteResponse(BaseModel):
+    task: DevTaskResponse
+    session_id: str
+    agent_profile: AgentExecutorProfile
+    agent_route: str
+    cwd: str
+    prompt_preview: str

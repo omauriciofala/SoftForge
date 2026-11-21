@@ -3,6 +3,11 @@ import { IconHome, IconX } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { SessionAppTab } from "@/core/router";
 import { getAppMetadata } from "@/features/registry";
+import {
+  type DevTasksStageCounts,
+  formatDevTasksAttentionTooltip,
+  useDevTasksStageCounts,
+} from "./devTasksCounts";
 
 export const CONVERSA_UNREAD_CHANGED_EVENT = "softforge:conversa-unread-changed";
 
@@ -130,6 +135,8 @@ export interface SessionAppTabBarProps {
   workspaceId?: string;
   hasConversaInboxFeature?: boolean;
   hasConversaGroupsFeature?: boolean;
+  hasDevTasksFeature?: boolean;
+  devTasksCounts?: DevTasksStageCounts;
   onNavigate: (path: string) => void;
   onCloseTab: (appId: string, e?: React.MouseEvent) => void;
 }
@@ -140,6 +147,7 @@ export interface SessionAppTabBarProps {
  * - Aba ativa em destaque (fundo bg-card, ícone text-primary, texto escuro em negrito e linha inferior 2px bg-primary)
  * - Botão X em posição fixa discreta exibido apenas no hover (opacity-0 -> group-hover:opacity-100)
  * - Contador discreto na aba Conversa para conversas 1:1 e grupos monitorados com mensagens não lidas
+ * - Contador discreto na aba Agêntico para tarefas-raiz em atenção (Plano + Execução + Homologação)
  */
 export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
   sessionTabs,
@@ -147,6 +155,8 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
   workspaceId,
   hasConversaInboxFeature = false,
   hasConversaGroupsFeature = false,
+  hasDevTasksFeature = false,
+  devTasksCounts,
   onNavigate,
   onCloseTab,
 }) => {
@@ -157,6 +167,19 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
     hasInboxFeature: hasConversaInboxFeature,
     hasGroupsFeature: hasConversaGroupsFeature,
   });
+
+  const hasAgenticoTab = sessionTabs.some((t) => t.app_id === "agentico");
+  const fetchedDevTasksCounts = useDevTasksStageCounts({
+    workspaceId,
+    enabled: !devTasksCounts && hasAgenticoTab && hasDevTasksFeature,
+  });
+  const resolvedDevTasksCounts = devTasksCounts ?? fetchedDevTasksCounts;
+  const agenticoAttentionCount = hasDevTasksFeature
+    ? resolvedDevTasksCounts.attention_total
+    : 0;
+  const agenticoAttentionTooltip = formatDevTasksAttentionTooltip(
+    resolvedDevTasksCounts
+  );
 
   if (sessionTabs.length === 0) {
     return null;
@@ -246,6 +269,18 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
                 className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded bg-muted px-1.5 text-[11px] font-medium leading-none text-muted-foreground"
               >
                 {conversaUnreadCount}
+              </span>
+            )}
+            {tab.app_id === "agentico" && agenticoAttentionCount > 0 && (
+              <span
+                data-testid="session-tab-agentico-attention"
+                title={
+                  agenticoAttentionTooltip ||
+                  `${agenticoAttentionCount} tarefa(s) em atenção`
+                }
+                className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded bg-muted px-1.5 text-[11px] font-medium leading-none text-muted-foreground tabular-nums"
+              >
+                {agenticoAttentionCount}
               </span>
             )}
             <button

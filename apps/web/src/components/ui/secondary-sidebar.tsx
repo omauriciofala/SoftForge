@@ -4,6 +4,13 @@ import { cn } from "@/lib/utils";
 import type { SubNavGroup } from "@/features/registry";
 import { ClearableInput } from "./clearable-input";
 
+export interface SecondarySidebarItemCounter {
+  count: number;
+  className?: string;
+  title?: string;
+  testId?: string;
+}
+
 export interface SecondarySidebarProps {
   title: string;
   featureSlug: string;
@@ -12,6 +19,7 @@ export interface SecondarySidebarProps {
   activeSubId: string;
   onNavigate: (to: string) => void;
   searchPlaceholder?: string;
+  itemCounters?: Record<string, SecondarySidebarItemCounter>;
   className?: string;
 }
 
@@ -32,6 +40,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
   activeSubId,
   onNavigate,
   searchPlaceholder = "Filtrar...",
+  itemCounters,
   className,
 }) => {
   const [query, setQuery] = React.useState("");
@@ -150,6 +159,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                 : `/${featureSlug.replace(/^\/+|\/+$/g, "")}`;
               const href = `${base}/${item.id}`;
               const ItemIcon = item.icon;
+              const counter = itemCounters?.[item.id];
 
               return (
                 <a
@@ -185,6 +195,18 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                     ) : null}
                     <span className="truncate leading-tight">{item.title}</span>
                   </span>
+                  {counter && counter.count > 0 && (
+                    <span
+                      data-testid={counter.testId}
+                      title={counter.title}
+                      className={cn(
+                        "inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded px-1.5 text-[11px] font-semibold leading-none tabular-nums",
+                        counter.className || "bg-muted text-muted-foreground"
+                      )}
+                    >
+                      {counter.count}
+                    </span>
+                  )}
                 </a>
               );
             })}

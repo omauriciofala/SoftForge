@@ -50,7 +50,7 @@ const SimulatedZone4Shell: React.FC<{
           : "relative flex-1"
       }
     >
-      <div className={isFullscreen ? "w-full max-w-none" : "max-w-6xl mx-auto"}>
+      <div data-testid="zone4-inner" className="w-full max-w-none">
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between gap-3">
@@ -118,7 +118,9 @@ describe("Tarefas #190 & BKF-EA4 — Modo Tela Cheia e Menu Kebab interno à pá
     ).toBeInTheDocument();
 
     const mainEl = screen.getByTestId("zone4-main");
+    const innerEl = screen.getByTestId("zone4-inner");
     expect(mainEl).not.toHaveAttribute("data-fullscreen");
+    expect(innerEl).toHaveClass("w-full", "max-w-none");
     expect(screen.queryByTestId("page-fullscreen-restore-btn")).toBeNull();
 
     // Abre o Menu Kebab no canto superior direito (28x28px / h-7 w-7)
@@ -143,6 +145,7 @@ describe("Tarefas #190 & BKF-EA4 — Modo Tela Cheia e Menu Kebab interno à pá
     fireEvent.click(screen.getByRole("button", { name: "Tela Cheia" }));
 
     expect(mainEl).toHaveAttribute("data-fullscreen", "true");
+    expect(innerEl).toHaveClass("w-full", "max-w-none");
     expect(document.body.style.overflow).toBe("hidden");
     expect(
       screen.getByRole("button", { name: /Contador Vivo: 1/i })
@@ -158,6 +161,7 @@ describe("Tarefas #190 & BKF-EA4 — Modo Tela Cheia e Menu Kebab interno à pá
     // Sai em 1 clique pelo botão rápido Restaurar
     fireEvent.click(restoreBtn);
     expect(mainEl).not.toHaveAttribute("data-fullscreen");
+    expect(innerEl).toHaveClass("w-full", "max-w-none");
     expect(document.body.style.overflow).toBe("");
     expect(
       screen.getByRole("button", { name: /Contador Vivo: 1/i })

@@ -921,6 +921,42 @@ class StalwartClient:
         created = (body.get("created") or {}).get("d0") or {}
         return {"id": str(created.get("id") or ""), "threadId": created.get("threadId")}
 
+    async def store_sent_copy(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        sent_mailbox_id: str,
+        email_payload: dict[str, Any],
+        previous_draft_id: str | None = None,
+    ) -> dict[str, str]:
+        """Grava uma cópia marcada como lida na pasta Sent do Stalwart após envio via SMTP."""
+        set_args: dict[str, Any] = {
+            "accountId": stalwart_account_id,
+            "create": {
+                "sent0": {
+                    **email_payload,
+                    "mailboxIds": {sent_mailbox_id: True},
+                    "keywords": {"$seen": True},
+                }
+            },
+        }
+        if previous_draft_id:
+            set_args["destroy"] = [previous_draft_id]
+
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [["Email/set", set_args, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        body = res["methodResponses"][0][1]
+        if "sent0" in (body.get("notCreated") or {}):
+            raise AppException(
+                message=f"Erro ao salvar cópia em Enviados no Stalwart: {body['notCreated']['sent0']}",
+                status_code=400,
+            )
+        created = (body.get("created") or {}).get("sent0") or {}
+        return {"email_id": str(created.get("id") or "")}
+
     async def send_email(
         self,
         mailbox_email: str,

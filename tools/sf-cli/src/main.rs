@@ -548,6 +548,24 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                     .to_string(),
             );
         }
+        if dash_content.contains("max-w-6xl") || !dash_content.contains("w-full max-w-none") {
+            violations.push(
+                "apps/web/src/features/dashboard/DashboardLayout.tsx: Container da ZONA 4 (<main>) deve usar 'w-full max-w-none' (100% horizontal com 'px-6') sem 'max-w-6xl', conforme DESIGN.md Seção 5.1."
+                    .to_string(),
+            );
+        }
+    }
+    if let Ok(storage_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/features/storage/StorageView.tsx"))
+    {
+        if storage_content.contains("max-w-6xl mx-auto")
+            || !storage_content.contains("w-full max-w-none")
+        {
+            violations.push(
+                "apps/web/src/features/storage/StorageView.tsx: Container de conteúdo (<main>) deve usar 'w-full max-w-none' (100% horizontal com 'px-6') sem 'max-w-6xl mx-auto', conforme DESIGN.md Seção 5.1."
+                    .to_string(),
+            );
+        }
     }
     if let Ok(sub_content) =
         fs::read_to_string(repo_root.join("apps/web/src/components/ui/secondary-sidebar.tsx"))

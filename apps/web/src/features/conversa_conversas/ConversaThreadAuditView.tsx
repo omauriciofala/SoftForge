@@ -45,6 +45,7 @@ import {
   formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
+import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
@@ -934,10 +935,10 @@ export const ConversaThreadAuditView: React.FC = () => {
                           ) : (
                             <>
                               {m.media_url && m.message_type === "audio" && (
-                                <audio
-                                  controls
+                                <ChatAudioPlayer
+                                  messageId={m.id}
                                   src={withAuthMediaUrl(m.media_url)}
-                                  className="max-w-full h-8 my-1"
+                                  direction={m.direction}
                                 />
                               )}
                               {m.media_url && m.message_type === "image" && (

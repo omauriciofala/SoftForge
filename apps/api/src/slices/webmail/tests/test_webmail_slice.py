@@ -7,8 +7,14 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
+from src.core.errors import AppException
 from src.slices.webmail import service as webmail_service
+from src.slices.webmail import smtp_client
+from src.slices.webmail.models import WebmailUserSmtpConfig
 from src.slices.webmail.stalwart_client import (
     build_forwarding_sieve_script,
     parse_forwarding_sieve_script,
@@ -216,6 +222,7 @@ class FakeStalwartClient:
         }
         self.forwarding: dict[str, dict[str, Any]] = {}
         self.sent_calls: list[dict[str, Any]] = []
+        self.stored_sent_calls: list[dict[str, Any]] = []
 
     async def get_session(self, mailbox_email: str) -> dict[str, Any]:
         principal = self.principals.get(mailbox_email.strip().lower())
@@ -512,6 +519,25 @@ class FakeStalwartClient:
             "submission_id": f"sub-{len(self.sent_calls)}",
         }
 
+    async def store_sent_copy(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        sent_mailbox_id: str,
+        email_payload: dict[str, Any],
+        previous_draft_id: str | None = None,
+    ) -> dict[str, str]:
+        self.stored_sent_calls.append(
+            {
+                "mailbox_email": mailbox_email,
+                "stalwart_account_id": stalwart_account_id,
+                "sent_mailbox_id": sent_mailbox_id,
+                "email_payload": email_payload,
+                "previous_draft_id": previous_draft_id,
+            }
+        )
+        return {"email_id": f"stored-sent-{len(self.stored_sent_calls)}"}
+
     async def get_vacation_response(
         self, mailbox_email: str, stalwart_account_id: str
     ) -> dict[str, Any]:
@@ -658,6 +684,22 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     assert contato["account_type"] == "shared"
     assert dev_acc["account_type"] == "personal"
 
+    # Isolamento estrito: mesmo como Owner, owner_mail NÃO enxerga devuser@uai21.com na visão pessoal
+    owner_me = await client.get("/api/v1/auth/me", headers=owner_headers)
+    assert owner_me.status_code == 200
+    owner_user_id = owner_me.json()["id"]
+
+    owner_state = await client.get(f"/api/v1/workspaces/{ws_id}/webmail/state", headers=owner_headers)
+    assert owner_state.status_code == 200
+    assert owner_state.json()["personal_accounts"] == []
+    assert [a["email_address"] for a in owner_state.json()["shared_accounts"]] == ["contato@uai21.com"]
+    assert (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/webmail/threads/{dev_acc['id']}/th-2",
+            headers=owner_headers,
+        )
+    ).status_code == 403
+
     # Revoga acesso da equipe em contato@uai21.com: devuser passa a não vê-la e recebe 403 em get_thread
     revoke_res = await client.put(
         f"/api/v1/workspaces/{ws_id}/webmail/admin/accounts/{contato['id']}/members",
@@ -671,6 +713,10 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     )
     assert dev_state_before.status_code == 200
     assert [a["email_address"] for a in dev_state_before.json()["accounts"]] == ["devuser@uai21.com"]
+    assert [a["email_address"] for a in dev_state_before.json()["personal_accounts"]] == [
+        "devuser@uai21.com"
+    ]
+    assert dev_state_before.json()["shared_accounts"] == []
 
     blocked_thread = await client.get(
         f"/api/v1/workspaces/{ws_id}/webmail/threads/{contato['id']}/th-1",
@@ -678,7 +724,7 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     )
     assert blocked_thread.status_code == 403
 
-    # Concede acesso a devuser em contato@uai21.com sem can_send -> lê mas não envia
+    # Concede acesso a devuser em contato@uai21.com sem can_send -> lê mas não envia como shared_account
     dev_user_id = dev_acc["owner_user_id"]
     grant_ro = await client.put(
         f"/api/v1/workspaces/{ws_id}/webmail/admin/accounts/{contato['id']}/members",
@@ -690,6 +736,7 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     blocked_send = await client.post(
         f"/api/v1/workspaces/{ws_id}/webmail/send",
         json={
+            "send_mode": "shared_account",
             "account_id": contato["id"],
             "to": [{"email": "alguem@externo.com"}],
             "subject": "Teste bloqueio",
@@ -699,15 +746,38 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     )
     assert blocked_send.status_code == 403
 
-    # Concede can_send=True -> Unified Inbox mostra ambas as caixas
+    # Concede can_send=True para devuser e owner -> escopo personal/shared/all funciona
     await client.put(
         f"/api/v1/workspaces/{ws_id}/webmail/admin/accounts/{contato['id']}/members",
-        json={"members": [{"user_id": dev_user_id, "can_send": True, "can_manage": False}]},
+        json={
+            "members": [
+                {"user_id": dev_user_id, "can_send": True, "can_manage": False},
+                {"user_id": owner_user_id, "can_send": True, "can_manage": True},
+            ]
+        },
         headers=owner_headers,
     )
+    personal_only = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads",
+        params={"account_id": "all", "scope": "personal", "folder": "inbox"},
+        headers=dev_headers,
+    )
+    assert personal_only.status_code == 200
+    assert personal_only.json()["total"] == 1
+    assert personal_only.json()["items"][0]["account_email"] == "devuser@uai21.com"
+
+    shared_only = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads",
+        params={"account_id": "all", "scope": "shared", "folder": "inbox"},
+        headers=dev_headers,
+    )
+    assert shared_only.status_code == 200
+    assert shared_only.json()["total"] == 1
+    assert shared_only.json()["items"][0]["account_email"] == "contato@uai21.com"
+
     unified = await client.get(
         f"/api/v1/workspaces/{ws_id}/webmail/threads",
-        params={"account_id": "all", "folder": "inbox"},
+        params={"account_id": "all", "scope": "all", "folder": "inbox"},
         headers=dev_headers,
     )
     assert unified.status_code == 200
@@ -756,6 +826,7 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     send_res = await client.post(
         f"/api/v1/workspaces/{ws_id}/webmail/send",
         json={
+            "send_mode": "shared_account",
             "account_id": contato["id"],
             "to": [{"email": "cliente@empresa.com"}],
             "subject": "Re: Proposta Comercial",
@@ -860,3 +931,208 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     )
     assert fwd_get.status_code == 200
     assert fwd_get.json()["forward_to"] == ["mauricio@redepronta.com"]
+
+
+def test_smtp_password_encryption_roundtrip_and_tamper_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "SECRET_KEY", "unit-test-secret-key-for-webmail-smtp")
+    token = smtp_client.encrypt_smtp_password("S3nh4SuperSecreta!")
+    assert token.startswith("encv1:")
+    assert "S3nh4SuperSecreta!" not in token
+    assert smtp_client.decrypt_smtp_password(token) == "S3nh4SuperSecreta!"
+    assert smtp_client.decrypt_smtp_password(None) is None
+
+    tampered = token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
+    with pytest.raises(AppException):
+        smtp_client.decrypt_smtp_password(tampered)
+
+
+@pytest.mark.asyncio
+async def test_webmail_personal_smtp_global_config_send_and_sent_copy(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_stalwart = FakeStalwartClient()
+    monkeypatch.setattr(webmail_service, "get_stalwart_client", lambda: fake_stalwart)
+
+    smtp_sent_calls: list[dict[str, Any]] = []
+    smtp_test_calls: list[dict[str, Any]] = []
+
+    async def fake_test_smtp(**kwargs: Any) -> dict[str, str]:
+        smtp_test_calls.append(kwargs)
+        return {"message": f"Autenticado em {kwargs['host']}:{kwargs['port']}."}
+
+    async def fake_send_via_smtp(**kwargs: Any) -> dict[str, str]:
+        smtp_sent_calls.append(kwargs)
+        return {"email_id": "<smtp-msg-1@uai21.com>", "submission_id": "<smtp-msg-1@uai21.com>"}
+
+    monkeypatch.setattr(webmail_service, "test_smtp_connection", fake_test_smtp)
+    monkeypatch.setattr(webmail_service, "send_via_smtp", fake_send_via_smtp)
+
+    owner_headers = await _register_and_login(client, "owner_smtp@uai21.com", "Owner SMTP")
+    member_headers = await _register_and_login(client, "devuser@uai21.com", "Dev SMTP")
+
+    ws1 = (
+        await client.post("/api/v1/workspaces", json={"name": "WS Um"}, headers=owner_headers)
+    ).json()
+    ws1_id = ws1["id"]
+
+    # Segundo workspace do mesmo devuser (para validar SMTP pessoal global por user_id)
+    ws2 = (
+        await client.post("/api/v1/workspaces", json={"name": "WS Dois"}, headers=member_headers)
+    ).json()
+    ws2_id = ws2["id"]
+
+    inv = await client.post(
+        f"/api/v1/workspaces/{ws1_id}/invites",
+        json={"email": "devuser@uai21.com", "role": "member"},
+        headers=owner_headers,
+    )
+    assert inv.status_code == 201
+    assert (
+        await client.post(
+            "/api/v1/workspaces/invites/accept",
+            json={"token": inv.json()["token"]},
+            headers=member_headers,
+        )
+    ).status_code == 200
+
+    # Sync para criar a caixa pessoal devuser@uai21.com no WS1
+    assert (
+        await client.post(f"/api/v1/workspaces/{ws1_id}/webmail/admin/sync", headers=owner_headers)
+    ).status_code == 200
+
+    # 1. Envio pessoal sem SMTP configurado -> HTTP 400 WEBMAIL_PERSONAL_SMTP_REQUIRED
+    req_err = await client.post(
+        f"/api/v1/workspaces/{ws1_id}/webmail/send",
+        json={
+            "send_mode": "personal_smtp",
+            "to": [{"email": "destino@externo.com"}],
+            "subject": "Sem SMTP",
+            "text_body": "Corpo",
+        },
+        headers=member_headers,
+    )
+    assert req_err.status_code == 400
+    assert req_err.json()["error"] == "WEBMAIL_PERSONAL_SMTP_REQUIRED"
+
+    # 2. Configura SMTP no WS1 -> from_email é estritamente travado em devuser@uai21.com e senha vai cifrada
+    put_res = await client.put(
+        f"/api/v1/workspaces/{ws1_id}/webmail/smtp-config",
+        json={
+            "from_name": "Dev UAI21",
+            "smtp_host": "mail.uai21.com",
+            "smtp_port": 587,
+            "security": "starttls",
+            "smtp_username": "devuser@uai21.com",
+            "smtp_password": "app-password-123",
+            "is_enabled": True,
+        },
+        headers=member_headers,
+    )
+    assert put_res.status_code == 200, put_res.text
+    cfg_body = put_res.json()
+    assert cfg_body["from_email"] == "devuser@uai21.com"
+    assert cfg_body["has_password"] is True
+    assert cfg_body["is_configured"] is True
+    assert "smtp_password" not in cfg_body
+
+    db_cfg = (
+        await db_session.scalars(select(WebmailUserSmtpConfig))
+    ).first()
+    assert db_cfg is not None
+    assert db_cfg.smtp_password_encrypted is not None
+    assert db_cfg.smtp_password_encrypted.startswith("encv1:")
+    assert "app-password-123" not in db_cfg.smtp_password_encrypted
+
+    # 3. Edição sem informar senha preserva a senha cifrada anterior e fica visível globalmente no WS2
+    upd_ws2 = await client.put(
+        f"/api/v1/workspaces/{ws2_id}/webmail/smtp-config",
+        json={
+            "from_name": "Dev Global",
+            "smtp_host": "smtp.uai21.com",
+            "smtp_port": 465,
+            "security": "ssl",
+            "smtp_username": "devuser@uai21.com",
+            "is_enabled": True,
+        },
+        headers=member_headers,
+    )
+    assert upd_ws2.status_code == 200
+    assert upd_ws2.json()["has_password"] is True
+    get_ws1 = await client.get(
+        f"/api/v1/workspaces/{ws1_id}/webmail/smtp-config",
+        headers=member_headers,
+    )
+    assert get_ws1.status_code == 200
+    assert get_ws1.json()["smtp_host"] == "smtp.uai21.com"
+    assert get_ws1.json()["from_email"] == "devuser@uai21.com"
+
+    # 4. Teste de conexão SMTP registra sucesso e força from_email = devuser@uai21.com
+    test_res = await client.post(
+        f"/api/v1/workspaces/{ws1_id}/webmail/smtp-config/test",
+        json={"send_test_email": True},
+        headers=member_headers,
+    )
+    assert test_res.status_code == 200
+    assert test_res.json()["ok"] is True
+    assert len(smtp_test_calls) == 1
+    assert smtp_test_calls[0]["password"] == "app-password-123"
+    assert smtp_test_calls[0]["from_email"] == "devuser@uai21.com"
+
+    # 5. Bloqueia tentativa de falsificar from_email em envio pessoal -> HTTP 403
+    spoof_res = await client.post(
+        f"/api/v1/workspaces/{ws1_id}/webmail/send",
+        json={
+            "send_mode": "personal_smtp",
+            "from_email": "outro@uai21.com",
+            "to": [{"email": "destino@externo.com"}],
+            "subject": "Spoof",
+            "text_body": "Nope",
+        },
+        headers=member_headers,
+    )
+    assert spoof_res.status_code == 403
+
+    # 6. Envio via SMTP pessoal dispara e-mail e grava cópia na pasta Enviados (Sent) do Stalwart pessoal
+    send_personal = await client.post(
+        f"/api/v1/workspaces/{ws1_id}/webmail/send",
+        json={
+            "send_mode": "personal_smtp",
+            "to": [{"email": "cliente@externo.com"}],
+            "subject": "Via SMTP Pessoal",
+            "html_body": "<p>Olá pelo SMTP.</p>",
+            "text_body": "Olá pelo SMTP.",
+        },
+        headers=member_headers,
+    )
+    assert send_personal.status_code == 200, send_personal.text
+    assert send_personal.json()["from_email"] == "devuser@uai21.com"
+    assert len(smtp_sent_calls) == 1
+    assert smtp_sent_calls[0]["host"] == "smtp.uai21.com"
+    assert smtp_sent_calls[0]["port"] == 465
+    assert smtp_sent_calls[0]["security"] == "ssl"
+    assert len(fake_stalwart.stored_sent_calls) == 1
+    assert fake_stalwart.stored_sent_calls[0]["mailbox_email"] == "devuser@uai21.com"
+    assert fake_stalwart.stored_sent_calls[0]["sent_mailbox_id"] == "mb-sent-d"
+
+    # 7. Delete SMTP Pessoal volta a exigir configuração
+    assert (
+        await client.delete(
+            f"/api/v1/workspaces/{ws1_id}/webmail/smtp-config",
+            headers=member_headers,
+        )
+    ).status_code == 204
+    req_err_after = await client.post(
+        f"/api/v1/workspaces/{ws1_id}/webmail/send",
+        json={
+            "send_mode": "personal_smtp",
+            "to": [{"email": "destino@externo.com"}],
+            "subject": "Sem SMTP de novo",
+            "text_body": "Corpo",
+        },
+        headers=member_headers,
+    )
+    assert req_err_after.status_code == 400
