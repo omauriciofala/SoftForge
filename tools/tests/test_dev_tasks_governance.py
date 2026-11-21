@@ -198,3 +198,85 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
         empty_markers,
     )
     assert allow_readonly_shell["decision"] == "allow"
+
+
+def test_prod_mode_never_falls_back_to_dev_container(monkeypatch) -> None:
+    monkeypatch.delenv("SOFTFORGE_API_CONTAINER", raising=False)
+
+    class _FakeCompleted:
+        def __init__(self, returncode: int, stdout: str = "") -> None:
+            self.returncode = returncode
+            self.stdout = stdout
+
+    def fake_run(cmd, **_kwargs):
+        container_name = cmd[-1]
+        if container_name == "softforge-prod-api":
+            return _FakeCompleted(1, "")
+        if container_name == "softforge-dev-api":
+            return _FakeCompleted(0, "true\n")
+        return _FakeCompleted(1, "")
+
+    monkeypatch.setattr(dev_tasks.subprocess, "run", fake_run)
+
+    assert dev_tasks._detect_docker_api_container("prod") is None
+    assert dev_tasks._detect_docker_api_container("dev") == "softforge-dev-api"
+
+
+def test_softforge_mcp_defaults_and_markers(tmp_path: Path, monkeypatch) -> None:
+    mcp_script = Path("/home/mol/Dev/CoreDebian/scripts/softforge-mcp.py")
+    if not mcp_script.is_file():
+        return
+
+    mcp_mod = _load_module("softforge_mcp_bridge", mcp_script)
+    assert mcp_mod.DEFAULT_MCP_URL == "https://softforge.redepronta.com/api/v1/mcp"
+
+    markers_dir = tmp_path / "mcp_markers"
+    monkeypatch.setenv("SOFTFORGE_ACTIVE_TASKS_DIR", str(markers_dir))
+
+    claim_resp = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps(
+                        {
+                            "id": "uuid-mcp-1",
+                            "code": "K7M-9P2",
+                            "assigned_agent": "claude-code",
+                            "domain_target": "softforge.redepronta.com",
+                            "target_files": ["a.py"],
+                        }
+                    ),
+                }
+            ]
+        },
+    }
+    mcp_mod.sync_local_task_marker(
+        "claim_dev_task",
+        {"task_id": "K7M-9P2", "agent_name": "claude-code"},
+        claim_resp,
+    )
+    marker = markers_dir / "K7M-9P2.json"
+    assert marker.is_file()
+    assert json.loads(marker.read_text(encoding="utf-8"))["agent"] == "claude-code"
+
+    submit_resp = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+            "content": [
+                {
+                    "type": "text",
+                    "text": json.dumps({"id": "uuid-mcp-1", "code": "K7M-9P2", "status": "review"}),
+                }
+            ]
+        },
+    }
+    mcp_mod.sync_local_task_marker(
+        "submit_dev_task",
+        {"task_id": "K7M-9P2", "summary": "Entregue"},
+        submit_resp,
+    )
+    assert not marker.exists()

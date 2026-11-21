@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unicodedata
@@ -144,7 +145,7 @@ def _detect_docker_api_container(env_mode: str = "prod") -> str | None:
         if "softforge-dev-api" not in candidates:
             candidates.append("softforge-dev-api")
     else:
-        candidates.extend(["softforge-prod-api", "softforge-dev-api"])
+        candidates.append("softforge-prod-api")
 
     for candidate in candidates:
         try:
@@ -465,6 +466,121 @@ def _fetch_task_json_docker(container: str, env_flags: list[str], task_ref: str)
         return None
 
 
+def _legacy_plan_via_docker(
+    container: str,
+    env_flags: list[str],
+    argv: list[str],
+) -> tuple[int, dict | None]:
+    """Fallback transitório para container prod pré-0055 durante transição de CXC-5AX/CAA-PUH."""
+    task_ref, plan_markdown_arg = _extract_task_ref_and_option(argv, ("--plan-markdown",))
+    _, plan_file_arg = _extract_task_ref_and_option(argv, ("--plan-file",))
+    _, target_files_arg = _extract_task_ref_and_option(argv, ("--target-files", "--files"))
+    _, criteria_arg = _extract_task_ref_and_option(argv, ("--criteria",))
+    _, verify_cmd_arg = _extract_task_ref_and_option(argv, ("--verify-cmd",))
+    _, interview_summary_arg = _extract_task_ref_and_option(argv, ("--interview-summary",))
+    _, domain_arg = _extract_task_ref_and_option(argv, ("--domain",))
+
+    if not task_ref:
+        return 1, None
+
+    plan_md = (plan_markdown_arg or "").strip()
+    if not plan_md and plan_file_arg:
+        plan_path = Path(plan_file_arg)
+        if plan_path.is_file():
+            plan_md = plan_path.read_text(encoding="utf-8").strip()
+
+    target_files = [f.strip() for f in (target_files_arg or "").split(",") if f.strip()]
+    criteria = [c.strip() for c in (criteria_arg or "").split(",") if c.strip()]
+    verify_cmd = (verify_cmd_arg or "").strip()
+
+    if not plan_md or not target_files or not criteria or not verify_cmd:
+        print(
+            "Erro: contrato de plano incompleto (plan_markdown, target_files, acceptance_criteria e verification_command são obrigatórios).",
+            file=sys.stderr,
+        )
+        return 1, None
+
+    script = """
+import asyncio, json, sys
+from datetime import UTC, datetime
+from src.core.database import AsyncSessionLocal, discover_and_import_models
+from src.slices.dev_tasks.mcp import resolve_target_workspace_id
+from src.slices.dev_tasks.models import DevTaskNote, DevTaskNoteType
+from src.slices.dev_tasks.schemas import DevTaskResponse
+from src.slices.dev_tasks.service import resolve_dev_task_by_ref
+
+payload = json.loads(sys.stdin.read())
+async def run():
+    discover_and_import_models()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, None)
+        task = await resolve_dev_task_by_ref(session, ws_id, payload["task_ref"])
+        task.target_files = payload["target_files"]
+        task.acceptance_criteria = payload["criteria"]
+        task.verification_command = payload["verify_cmd"]
+        if not (task.description or "").strip():
+            task.description = payload["plan_markdown"]
+        task.updated_at = datetime.now(UTC)
+        session.add(DevTaskNote(
+            task_id=task.id,
+            author=task.assigned_agent or "antigravity",
+            note_type=DevTaskNoteType.DECISION.value,
+            content="Contrato de plano fechado (pré-0055):\\n" + payload["plan_markdown"][:1200],
+        ))
+        await session.commit()
+        await session.refresh(task)
+        data = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        data["plan_markdown"] = payload["plan_markdown"]
+        if payload.get("interview_summary"):
+            data["interview_summary"] = payload["interview_summary"]
+        data["domain_target"] = payload.get("domain_target") or "softforge.redepronta.com"
+        print(json.dumps(data, ensure_ascii=False))
+asyncio.run(run())
+"""
+    res = subprocess.run(
+        ["docker", "exec", "-i"] + env_flags + ["-w", "/app", container, "python", "-c", script],
+        input=json.dumps(
+            {
+                "task_ref": task_ref,
+                "plan_markdown": plan_md,
+                "target_files": target_files,
+                "criteria": criteria,
+                "verify_cmd": verify_cmd,
+                "interview_summary": (interview_summary_arg or "").strip() or None,
+                "domain_target": (domain_arg or "").strip() or "softforge.redepronta.com",
+            },
+            ensure_ascii=False,
+        ),
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        print(res.stderr or res.stdout, file=sys.stderr)
+        return res.returncode, None
+    try:
+        data = json.loads(res.stdout.strip())
+    except Exception:
+        data = None
+    print(f"🗂️ Contrato de plano salvo para {task_ref} no controlador {container}.")
+    return 0, data
+
+
+def _strip_cli_option(argv: list[str], opt_name: str) -> list[str]:
+    cleaned: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == opt_name and i + 1 < len(argv):
+            i += 2
+            continue
+        if arg.startswith(f"{opt_name}="):
+            i += 1
+            continue
+        cleaned.append(arg)
+        i += 1
+    return cleaned
+
+
 def _legacy_submit_via_docker(
     container: str,
     env_flags: list[str],
@@ -647,19 +763,52 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
         + argv
     )
 
-    capture_needed = subcmd in ("claim", "plan", "submit", "complete", "approve", "return", "fail", "promote-release") and subcmd != "mcp"
+    capture_needed = subcmd in (
+        "create",
+        "claim",
+        "plan",
+        "submit",
+        "complete",
+        "approve",
+        "return",
+        "fail",
+        "promote-release",
+    ) and subcmd != "mcp"
     res = subprocess.run(cmd, capture_output=capture_needed, text=capture_needed)
+
+    # Fallback transitório quando softforge-prod-api ainda roda versão pré-0055
+    if (
+        subcmd == "create"
+        and res.returncode != 0
+        and res.stderr
+        and "unrecognized arguments: --initial-status" in res.stderr
+    ):
+        argv = _strip_cli_option(argv, "--initial-status")
+        cmd = (
+            ["docker", "exec"]
+            + interactive_flags
+            + env_flags
+            + ["-w", "/app", container, "python", "-m", "src.slices.dev_tasks.cli"]
+            + argv
+        )
+        res = subprocess.run(cmd, capture_output=capture_needed, text=capture_needed)
+
     if capture_needed:
         if res.stdout:
             sys.stdout.write(res.stdout)
-        if res.stderr and not (
-            subcmd == "submit"
-            and res.returncode != 0
-            and "invalid choice: 'submit'" in res.stderr
-        ):
+        suppress_err = (
+            (subcmd == "submit" and res.returncode != 0 and "invalid choice: 'submit'" in (res.stderr or ""))
+            or (subcmd == "plan" and res.returncode != 0 and "invalid choice: 'plan'" in (res.stderr or ""))
+        )
+        if res.stderr and not suppress_err:
             sys.stderr.write(res.stderr)
 
-    # Fallback transitório quando softforge-prod-api ainda roda versão pré-0055
+    if subcmd == "plan" and res.returncode != 0 and res.stderr and "invalid choice: 'plan'" in res.stderr:
+        fb_code, fb_data = _legacy_plan_via_docker(container, env_flags, argv)
+        if fb_code == 0 and fb_data and touch_host:
+            sync_obsidian_plan_doc(fb_data)
+        return fb_code
+
     if subcmd == "submit" and res.returncode != 0 and res.stderr and "invalid choice: 'submit'" in res.stderr:
         task_ref, summary_val = _extract_task_ref_and_option(argv, ("--summary", "--note"))
         _, commit_val = _extract_task_ref_and_option(argv, ("--commit",))
@@ -712,6 +861,17 @@ def main_entry() -> None:
 
     env_mode, filtered_argv = _extract_env_and_args(sys.argv[1:])
 
+    if os.getenv("TESTING") != "1" and not Path("/.dockerenv").exists() and shutil.which("docker"):
+        container = _detect_docker_api_container(env_mode)
+        if container:
+            sys.exit(_run_via_docker(container, filtered_argv, env_mode))
+        if env_mode == "prod":
+            print(
+                "Erro: Controlador Único 'softforge-prod-api' indisponível. Operação abortada sem fallback para o ambiente dev.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
     venv_py_win = api_dir / ".venv" / "Scripts" / "python.exe"
     venv_py_nix = api_dir / ".venv" / "bin" / "python"
     venv_py = (
@@ -737,6 +897,12 @@ def main_entry() -> None:
         container = _detect_docker_api_container(env_mode)
         if container:
             sys.exit(_run_via_docker(container, filtered_argv, env_mode))
+        if env_mode == "prod":
+            print(
+                "Erro: Controlador Único 'softforge-prod-api' indisponível. Operação abortada sem fallback para o ambiente dev.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         print(
             "Erro: dependências locais (.venv) ausentes e container Docker da API não encontrado.",
             file=sys.stderr,
