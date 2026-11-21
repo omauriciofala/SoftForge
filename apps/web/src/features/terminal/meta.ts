@@ -23,5 +23,6 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "addon",
   order: 30,
   showInSidebar: true,
+  sidebarSection: "Operação",
   customShellLayout: true,
 };

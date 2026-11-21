@@ -42,6 +42,7 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "skills",
     "knowledge",
     "whatsapp",
+    "webmail",
     "billing",
     "financas",
     "suprimentos",
@@ -51,6 +52,8 @@ OPTIONAL_SLICES: tuple[str, ...] = (
 # Aliases aceitos em --keep (ex.: --keep conversa mapeia para whatsapp)
 OPTIONAL_SLICE_ALIASES: dict[str, str] = {
     "conversa": "whatsapp",
+    "email": "webmail",
+    "mail": "webmail",
 }
 
 # Dependências entre fatias opcionais (ex.: tickets possui FK para suprimentos_depots)
@@ -73,6 +76,9 @@ APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "conversa": (
         "whatsapp",
     ),
+    "email": (
+        "webmail",
+    ),
     "financas": (
         "financas",
     ),
@@ -94,6 +100,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "skills": ("skills",),
     "knowledge": ("knowledge",),
     "billing": ("billing",),
+    "webmail": ("webmail",),
     "whatsapp": (
         "whatsapp",
         "conversa_inbox",
@@ -168,6 +175,8 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0051_add_skills_hub_slice": "skills",
     "0052_add_skill_articles_blog": "skills",
     "0053_add_dev_task_code_and_session_link": "dev_tasks",
+    "0054_add_webmail_stalwart_slice": "webmail",
+    "0055_mature_dev_tasks_5stage_pipeline_and_subtasks": "dev_tasks",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

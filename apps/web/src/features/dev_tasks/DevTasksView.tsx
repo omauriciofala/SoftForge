@@ -4,9 +4,12 @@ import {
   IconCopy,
   IconEye,
   IconFileCode,
+  IconGitCommit,
   IconHistory,
+  IconListDetails,
   IconRefresh,
   IconRobot,
+  IconRotate2,
   IconTerminal2,
   IconX,
 } from "@tabler/icons-react";
@@ -24,15 +27,29 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
 
-type StatusFilterKey = "all" | "todo" | "in_progress" | "completed" | "blocked";
+type StatusFilterKey =
+  | "all"
+  | "interview"
+  | "planned"
+  | "in_progress"
+  | "review"
+  | "completed"
+  | "blocked";
 
 const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
   todas: "all",
   all: "all",
-  pendentes: "todo",
-  todo: "todo",
+  entrevista: "interview",
+  interview: "interview",
+  plano: "planned",
+  planned: "planned",
+  pendentes: "planned",
+  todo: "planned",
+  execucao: "in_progress",
   "em-execucao": "in_progress",
   in_progress: "in_progress",
+  homologacao: "review",
+  review: "review",
   concluidas: "completed",
   completed: "completed",
   bloqueadas: "blocked",
@@ -43,9 +60,29 @@ export interface DevTaskNote {
   id: string;
   task_id: string;
   author: string;
-  note_type: "progress" | "decision" | "blocker" | "verification";
+  note_type: "progress" | "decision" | "blocker" | "verification" | "homologation";
   content: string;
   created_at: string;
+}
+
+export interface DevTaskSubtask {
+  id: string;
+  task_number: number;
+  code?: string;
+  formatted_number: string;
+  parent_task_id?: string | null;
+  slice_name: string;
+  title: string;
+  instruction: string | null;
+  status: string;
+  priority: string;
+  task_type: string;
+  assigned_agent: string | null;
+  verification_command: string | null;
+  delivery_summary?: string | null;
+  dev_commit_sha?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface DevTask {
@@ -54,15 +91,31 @@ export interface DevTask {
   code?: string;
   formatted_number: string;
   terminal_session_id?: string | null;
+  parent_task_id?: string | null;
   slice_name: string;
   workspace_id: string;
   project_id: string | null;
   title: string;
   instruction: string | null;
   description: string | null;
+  interview_summary?: string | null;
+  plan_markdown?: string | null;
+  delivery_summary?: string | null;
+  dev_commit_sha?: string | null;
+  prod_version?: string | null;
+  domain_target?: string;
   task_type: "feature" | "bugfix" | "refactor" | "test" | "doc" | "chore";
   priority: "low" | "medium" | "high" | "urgent";
-  status: "todo" | "in_progress" | "review" | "completed" | "failed" | "blocked" | "cancelled";
+  status:
+    | "interview"
+    | "planned"
+    | "todo"
+    | "in_progress"
+    | "review"
+    | "completed"
+    | "failed"
+    | "blocked"
+    | "cancelled";
   target_files: string[];
   acceptance_criteria: string[];
   verification_command: string | null;
@@ -72,6 +125,9 @@ export interface DevTask {
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
+  subtasks_total?: number;
+  subtasks_completed?: number;
+  subtasks?: DevTaskSubtask[];
   notes: DevTaskNote[];
 }
 
@@ -84,37 +140,41 @@ const TASK_TYPE_LABELS: Record<string, string> = {
   chore: "Chore",
 };
 
-const PRIORITY_META: Record<
-  string,
-  { label: string; className: string }
-> = {
+const PRIORITY_META: Record<string, { label: string; className: string }> = {
   urgent: { label: "Urgente", className: "font-bold text-red-600 dark:text-red-400" },
   high: { label: "Alta", className: "font-semibold text-amber-600 dark:text-amber-400" },
   medium: { label: "Média", className: "font-medium text-primary" },
   low: { label: "Baixa", className: "text-muted-foreground" },
 };
 
-const STATUS_META: Record<
-  string,
-  { label: string; dotClass: string; textClass: string }
-> = {
+const STATUS_META: Record<string, { label: string; dotClass: string; textClass: string }> = {
+  interview: {
+    label: "1. Entrevista",
+    dotClass: "bg-sky-500",
+    textClass: "font-medium text-sky-600 dark:text-sky-400",
+  },
+  planned: {
+    label: "2. Plano",
+    dotClass: "bg-zinc-400",
+    textClass: "text-muted-foreground",
+  },
   todo: {
-    label: "Pendente",
+    label: "2. Plano",
     dotClass: "bg-zinc-400",
     textClass: "text-muted-foreground",
   },
   in_progress: {
-    label: "Em Execução",
+    label: "3. Em Execução",
     dotClass: "bg-blue-500 animate-pulse",
     textClass: "font-semibold text-blue-600 dark:text-blue-400",
   },
   review: {
-    label: "Em Revisão",
+    label: "4. Homologação",
     dotClass: "bg-amber-500",
     textClass: "font-semibold text-amber-600 dark:text-amber-400",
   },
   completed: {
-    label: "Concluída",
+    label: "5. Concluída",
     dotClass: "bg-emerald-500",
     textClass: "font-semibold text-emerald-600 dark:text-emerald-400",
   },
@@ -135,7 +195,15 @@ const STATUS_META: Record<
   },
 };
 
-function formatTaskNumber(task: DevTask): string {
+const PIPELINE_STAGES: { key: string; label: string }[] = [
+  { key: "interview", label: "1. Entrevista" },
+  { key: "planned", label: "2. Plano" },
+  { key: "in_progress", label: "3. Em Execução" },
+  { key: "review", label: "4. Homologação" },
+  { key: "completed", label: "5. Concluída" },
+];
+
+function formatTaskNumber(task: { code?: string; formatted_number?: string; task_number?: number }): string {
   if (task.code) return task.code;
   if (task.formatted_number) return task.formatted_number;
   const num = task.task_number || 1;
@@ -146,6 +214,12 @@ function getTaskInstruction(task: DevTask): string {
   return (task.instruction || task.description || "").trim();
 }
 
+function normalizeStatusKey(status: string): string {
+  if (status === "todo") return "planned";
+  if (status === "homologation") return "review";
+  return status;
+}
+
 export const DevTasksView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, navigate } = useRouter();
@@ -153,21 +227,26 @@ export const DevTasksView: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Filtro de Status controlado pela Sub-Sidebar esquerda (<SecondarySidebar />) via URL
-  // Suporta /ia/tarefas/<status>, /app/agentico/tarefas/<status> e /tarefas/<status>
   const activeSubRoute = parseAppRouteSegments(segments).subSegment || "todas";
   const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
 
-  // Filtros e Paginação Canônica
   const [sliceFilter, setSliceFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [page, setPage] = useState<number>(1);
   const pageSize = 15;
 
-  // Tarefa selecionada para inspeção detalhada (Instrução completa + Histórico)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskDetail, setSelectedTaskDetail] = useState<DevTask | null>(null);
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
+  const [copiedExecRef, setCopiedExecRef] = useState<string | null>(null);
+
+  // Estado de homologação (Concluir / Devolver)
+  const [isApproving, setIsApproving] = useState(false);
+  const [showReturnForm, setShowReturnForm] = useState(false);
+  const [returnReason, setReturnReason] = useState("");
+  const [isReturning, setIsReturning] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fetchTasks = async () => {
     if (!activeWorkspace) return;
@@ -175,9 +254,10 @@ export const DevTasksView: React.FC = () => {
     setErrorMsg(null);
     try {
       const res = await AXIOS_INSTANCE.get<{ items: DevTask[]; total: number }>(
-        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks?limit=100`
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks?limit=100&root_only=true`
       );
-      setTasks(res.data.items || []);
+      const items = res.data.items || [];
+      setTasks(items);
       window.dispatchEvent(
         new CustomEvent("softforge:dev-tasks-changed", {
           detail: { workspaceId: activeWorkspace.id },
@@ -185,17 +265,43 @@ export const DevTasksView: React.FC = () => {
       );
     } catch (err: unknown) {
       console.error("Erro ao listar tarefas autônomas do agente:", err);
-      setErrorMsg("Não foi possível carregar a fila de tarefas autônomas dos agentes.");
+      setErrorMsg("Não foi possível carregar a fila de tarefas.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchTasks();
+    void fetchTasks();
   }, [activeWorkspace?.id]);
 
-  // Opções dinâmicas de Slices baseadas nas tarefas + catálogo conhecido
+  // Carrega detalhes completos (incluindo subtasks[] e notes[]) ao abrir o Drawer
+  useEffect(() => {
+    if (!activeWorkspace || !selectedTaskId) {
+      setSelectedTaskDetail(null);
+      setShowReturnForm(false);
+      setReturnReason("");
+      setActionError(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<DevTask>(
+          `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${selectedTaskId}`
+        );
+        if (!cancelled) {
+          setSelectedTaskDetail(res.data);
+        }
+      } catch {
+        // Mantém os dados já carregados na listagem como fallback
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace?.id, selectedTaskId]);
+
   const sliceOptions: SearchableOption[] = useMemo(() => {
     const knownSlices = new Set<string>([
       "core",
@@ -209,6 +315,7 @@ export const DevTasksView: React.FC = () => {
       "projects",
       "knowledge",
       "whatsapp",
+      "webmail",
       "billing",
       "audit",
       "webhooks",
@@ -235,24 +342,16 @@ export const DevTasksView: React.FC = () => {
     []
   );
 
-  // Filtragem local instantânea
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((t) => {
-      if (statusTab === "todo" && t.status !== "todo") return false;
-      if (
-        statusTab === "in_progress" &&
-        t.status !== "in_progress" &&
-        t.status !== "review"
-      ) {
-        return false;
-      }
-      if (statusTab === "completed" && t.status !== "completed") return false;
-      if (
-        statusTab === "blocked" &&
-        t.status !== "blocked" &&
-        t.status !== "failed"
-      ) {
+      const normalized = normalizeStatusKey(t.status);
+      if (statusTab === "interview" && normalized !== "interview") return false;
+      if (statusTab === "planned" && normalized !== "planned") return false;
+      if (statusTab === "in_progress" && normalized !== "in_progress") return false;
+      if (statusTab === "review" && normalized !== "review") return false;
+      if (statusTab === "completed" && normalized !== "completed") return false;
+      if (statusTab === "blocked" && normalized !== "blocked" && normalized !== "failed") {
         return false;
       }
       if (sliceFilter && (t.slice_name || "core") !== sliceFilter) return false;
@@ -281,7 +380,6 @@ export const DevTasksView: React.FC = () => {
     });
   }, [tasks, statusTab, sliceFilter, typeFilter, searchQuery]);
 
-  // Paginação
   const paginatedTasks = useMemo(() => {
     const start = (page - 1) * pageSize;
     return filteredTasks.slice(start, start + pageSize);
@@ -291,12 +389,14 @@ export const DevTasksView: React.FC = () => {
     setPage(1);
   }, [statusTab, sliceFilter, typeFilter, searchQuery]);
 
-  const selectedTask = useMemo(
-    () => tasks.find((t) => t.id === selectedTaskId) || null,
-    [tasks, selectedTaskId]
-  );
+  const selectedTask = useMemo(() => {
+    const fromList = tasks.find((t) => t.id === selectedTaskId) || null;
+    if (selectedTaskDetail && selectedTaskDetail.id === selectedTaskId) {
+      return selectedTaskDetail;
+    }
+    return fromList;
+  }, [tasks, selectedTaskId, selectedTaskDetail]);
 
-  // Fecha o Drawer lateral ao pressionar a tecla ESC
   useEffect(() => {
     if (!selectedTaskId) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -311,9 +411,69 @@ export const DevTasksView: React.FC = () => {
   const handleCopyCliRef = (task: DevTask) => {
     const taskRef = formatTaskNumber(task) || task.id;
     const cmd = `python3 tools/scripts/dev_tasks.py get ${taskRef}`;
-    navigator.clipboard.writeText(cmd);
+    void navigator.clipboard.writeText(cmd);
     setCopiedRef(task.id);
     setTimeout(() => setCopiedRef(null), 2000);
+  };
+
+  const handleCopyExecuteCommand = (task: DevTask) => {
+    const taskRef = formatTaskNumber(task);
+    void navigator.clipboard.writeText(`executar ${taskRef}`);
+    setCopiedExecRef(task.id);
+    setTimeout(() => setCopiedExecRef(null), 2000);
+  };
+
+  const handleApproveTask = async (task: DevTask) => {
+    if (!activeWorkspace) return;
+    setIsApproving(true);
+    setActionError(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<DevTask>(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${task.id}/approve`,
+        {}
+      );
+      setSelectedTaskDetail(res.data);
+      await fetchTasks();
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível concluir a tarefa.";
+      setActionError(detail);
+    } finally {
+      setIsApproving(false);
+    }
+  };
+
+  const handleReturnTask = async (task: DevTask) => {
+    if (!activeWorkspace) return;
+    const cleanReason = returnReason.trim();
+    if (cleanReason.length < 2) {
+      setActionError("Informe o motivo da devolução.");
+      return;
+    }
+    setIsReturning(true);
+    setActionError(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<DevTask>(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${task.id}/return`,
+        { reason: cleanReason }
+      );
+      setSelectedTaskDetail(res.data);
+      setShowReturnForm(false);
+      setReturnReason("");
+      await fetchTasks();
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível devolver a tarefa.";
+      setActionError(detail);
+    } finally {
+      setIsReturning(false);
+    }
   };
 
   const resetFilters = () => {
@@ -327,10 +487,9 @@ export const DevTasksView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* 1. Topo Canônico Tabler (<PageHeader /> com border-b pb-4) */}
       <PageHeader
         title="Tarefas"
-        subtitle="Fila de tarefas e execuções autônomas dos agentes."
+        subtitle="Pipeline de tarefas agênticas."
         actions={
           <Button
             size="sm"
@@ -340,7 +499,7 @@ export const DevTasksView: React.FC = () => {
             className="h-8 text-xs gap-1.5"
           >
             <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
-            <span>Atualizar Fila</span>
+            <span>Atualizar</span>
           </Button>
         }
       />
@@ -351,11 +510,10 @@ export const DevTasksView: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Barra de Filtros Canônica (<ListingFilters /> — Status na Sub-Sidebar Esquerda) */}
       <ListingFilters
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Buscar por código (K7M-9P2), #001, título, instrução ou slice..."
+        searchPlaceholder="Buscar código, título ou slice..."
         rightSlot={
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
             <div className="w-44">
@@ -363,7 +521,7 @@ export const DevTasksView: React.FC = () => {
                 options={sliceOptions}
                 value={sliceFilter}
                 onChange={setSliceFilter}
-                placeholder="Filtrar Slice..."
+                placeholder="Slice"
                 searchPlaceholder="Buscar slice..."
               />
             </div>
@@ -372,7 +530,7 @@ export const DevTasksView: React.FC = () => {
                 options={typeOptions}
                 value={typeFilter}
                 onChange={setTypeFilter}
-                placeholder="Filtrar Tipo..."
+                placeholder="Tipo"
                 searchPlaceholder="Buscar tipo..."
               />
             </div>
@@ -382,14 +540,13 @@ export const DevTasksView: React.FC = () => {
           <ActionMenu align="right" title="Ações dos filtros">
             <ActionMenuItem
               icon={<IconX size={14} />}
-              label="Limpar Todos os Filtros"
+              label="Limpar"
               onClick={resetFilters}
             />
           </ActionMenu>
         }
       />
 
-      {/* 3. Tabela Canônica (<DataTableCard />) com as 6 informações obrigatórias */}
       <DataTableCard
         pagination={{
           page,
@@ -404,10 +561,10 @@ export const DevTasksView: React.FC = () => {
               <th className="w-12 px-3 py-2.5 text-center">Ações</th>
               <th className="w-24 px-3 py-2.5">Código</th>
               <th className="w-32 px-3 py-2.5">Slice</th>
-              <th className="w-28 px-3 py-2.5">Tipo</th>
+              <th className="w-24 px-3 py-2.5">Tipo</th>
               <th className="w-24 px-3 py-2.5">Prioridade</th>
-              <th className="px-3 py-2.5">Título & Instrução para o Agente Executar</th>
-              <th className="w-36 px-3 py-2.5">Status & Agente</th>
+              <th className="px-3 py-2.5">Título</th>
+              <th className="w-40 px-3 py-2.5">Estágio</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
@@ -416,8 +573,10 @@ export const DevTasksView: React.FC = () => {
               const numFormatted = formatTaskNumber(task);
               const instructionText = getTaskInstruction(task);
               const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
-              const statusInfo = STATUS_META[task.status] || STATUS_META.todo;
+              const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
               const typeLabel = TASK_TYPE_LABELS[task.task_type] || task.task_type;
+              const subTotal = task.subtasks_total || 0;
+              const subDone = task.subtasks_completed || 0;
 
               return (
                 <tr
@@ -431,7 +590,6 @@ export const DevTasksView: React.FC = () => {
                         : "bg-card hover:bg-muted/50"
                   }`}
                 >
-                  {/* 1ª Coluna Fixa à Esquerda: Menu Kebab Canônico (Ícone + Rótulo Obrigatórios) */}
                   <td
                     className="w-12 px-3 py-2.5 text-center align-top"
                     onClick={(e) => e.stopPropagation()}
@@ -439,11 +597,7 @@ export const DevTasksView: React.FC = () => {
                     <ActionMenu title={`Ações da tarefa ${numFormatted}`}>
                       <ActionMenuItem
                         icon={<IconEye size={14} />}
-                        label={
-                          isSelected
-                            ? "Ocultar Painel de Instrução"
-                            : "Inspecionar Instrução & Log"
-                        }
+                        label={isSelected ? "Fechar" : "Visualizar"}
                         onClick={() => setSelectedTaskId(isSelected ? null : task.id)}
                       />
                       <ActionMenuSeparator />
@@ -455,49 +609,47 @@ export const DevTasksView: React.FC = () => {
                             <IconCopy size={14} />
                           )
                         }
-                        label="Copiar Comando CLI da Tarefa"
+                        label="Copiar"
                         onClick={() => handleCopyCliRef(task)}
                       />
                     </ActionMenu>
                   </td>
 
-                  {/* 2ª Coluna: Número Sequencial da Tarefa (#001) */}
                   <td className="px-3 py-2.5 align-top font-mono font-bold text-primary whitespace-nowrap">
-                    {numFormatted}
+                    <div>{numFormatted}</div>
+                    {subTotal > 0 && (
+                      <div
+                        className="mt-0.5 text-[10px] font-medium text-muted-foreground"
+                        title={`Subtarefas concluídas: ${subDone} de ${subTotal}`}
+                      >
+                        {subDone}/{subTotal}
+                      </div>
+                    )}
                   </td>
 
-                  {/* 3ª Coluna: Slice Vertical */}
                   <td className="px-3 py-2.5 align-top font-mono text-[11px] font-semibold text-foreground whitespace-nowrap">
                     {task.slice_name || "core"}
                   </td>
 
-                  {/* 4ª Coluna: Tipo de Tarefa */}
                   <td className="px-3 py-2.5 align-top font-mono text-[11px] uppercase text-muted-foreground whitespace-nowrap">
                     {typeLabel}
                   </td>
 
-                  {/* 5ª Coluna: Prioridade da Tarefa */}
                   <td className={`px-3 py-2.5 align-top text-[11px] whitespace-nowrap ${priorityInfo.className}`}>
                     {priorityInfo.label}
                   </td>
 
-                  {/* 6ª Coluna: Título e Resumo de 1 Linha da Instrução (conteúdo completo abre no Drawer lateral) */}
                   <td className="px-3 py-2.5 align-top min-w-[280px]">
                     <div className="font-semibold text-foreground leading-snug break-words">
                       {task.title}
                     </div>
-                    {instructionText ? (
+                    {instructionText && (
                       <p className="mt-0.5 text-[11px] text-muted-foreground line-clamp-1 leading-relaxed">
                         {instructionText}
-                      </p>
-                    ) : (
-                      <p className="mt-0.5 text-[11px] italic text-muted-foreground/70">
-                        Sem instrução detalhada informada.
                       </p>
                     )}
                   </td>
 
-                  {/* 7ª Coluna: Status e Agente Executor */}
                   <td className="px-3 py-2.5 align-top whitespace-nowrap">
                     <div className="flex items-center gap-1.5">
                       <span className={`h-2 w-2 rounded-full shrink-0 ${statusInfo.dotClass}`} />
@@ -518,11 +670,11 @@ export const DevTasksView: React.FC = () => {
 
         {filteredTasks.length === 0 && !loading && (
           <EmptyState
-            title="Nenhuma tarefa autônoma registrada para este filtro"
-            description="As tarefas são criadas pelo próprio agente de IA via CLI ('python tools/scripts/dev_tasks.py create --slice ... --title ... --instruction ...') ou via servidor MCP ('create_dev_task')."
+            title="Nenhuma tarefa encontrada"
+            description="Crie ou avance tarefas pelas abas dos agentes via dev_tasks.py."
             actionLabel={
               statusTab !== "all" || sliceFilter || typeFilter || searchQuery
-                ? "Limpar Filtros"
+                ? "Limpar"
                 : undefined
             }
             onAction={
@@ -534,7 +686,6 @@ export const DevTasksView: React.FC = () => {
         )}
       </DataTableCard>
 
-      {/* 4. Drawer Lateral na Direita (Slide-Over sobreposto com backdrop suave) para visualizar o conteúdo da Tarefa */}
       {selectedTask && (
         <div
           role="dialog"
@@ -542,16 +693,13 @@ export const DevTasksView: React.FC = () => {
           aria-label={`Conteúdo da tarefa ${formatTaskNumber(selectedTask)}`}
           className="fixed inset-0 m-0 z-50 flex justify-end"
         >
-          {/* Backdrop suave — fecha ao clicar fora */}
           <div
             className="fixed inset-0 m-0 bg-black/50 backdrop-blur-xs transition-opacity animate-in fade-in-0 duration-150"
             onClick={() => setSelectedTaskId(null)}
           />
 
-          {/* Painel do Drawer Lateral Direito */}
-          <aside className="relative z-10 w-full max-w-xl h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
-            {/* Cabeçalho fixo do Drawer */}
-            <div className="p-4 border-b border-border bg-muted/20 shrink-0 space-y-2">
+          <aside className="relative z-10 w-full max-w-2xl h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+            <div className="p-4 border-b border-border bg-muted/20 shrink-0 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap text-xs">
                   <span className="font-mono text-sm font-bold text-primary">
@@ -561,24 +709,20 @@ export const DevTasksView: React.FC = () => {
                   <span className="inline-flex items-center gap-1.5">
                     <span
                       className={`h-2 w-2 rounded-full shrink-0 ${
-                        (STATUS_META[selectedTask.status] || STATUS_META.todo).dotClass
+                        (STATUS_META[selectedTask.status] || STATUS_META.planned).dotClass
                       }`}
                     />
                     <span
                       className={
-                        (STATUS_META[selectedTask.status] || STATUS_META.todo).textClass
+                        (STATUS_META[selectedTask.status] || STATUS_META.planned).textClass
                       }
                     >
-                      {(STATUS_META[selectedTask.status] || STATUS_META.todo).label}
+                      {(STATUS_META[selectedTask.status] || STATUS_META.planned).label}
                     </span>
                   </span>
                   <span className="text-muted-foreground">•</span>
                   <span className="font-mono font-semibold text-foreground">
-                    Slice: {selectedTask.slice_name || "core"}
-                  </span>
-                  <span className="text-muted-foreground">•</span>
-                  <span className="font-mono uppercase text-muted-foreground">
-                    {TASK_TYPE_LABELS[selectedTask.task_type] || selectedTask.task_type}
+                    {selectedTask.slice_name || "core"}
                   </span>
                   <span className="text-muted-foreground">•</span>
                   <span
@@ -591,6 +735,27 @@ export const DevTasksView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {normalizeStatusKey(selectedTask.status) === "planned" && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      onClick={() => handleCopyExecuteCommand(selectedTask)}
+                      title={`Copiar comando: executar ${formatTaskNumber(selectedTask)}`}
+                      className="h-7 px-2.5 text-[11px] gap-1"
+                    >
+                      {copiedExecRef === selectedTask.id ? (
+                        <>
+                          <IconCheck size={13} />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <IconCopy size={13} />
+                          <span>Executar</span>
+                        </>
+                      )}
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -600,12 +765,12 @@ export const DevTasksView: React.FC = () => {
                     {copiedRef === selectedTask.id ? (
                       <>
                         <IconCheck size={13} className="text-emerald-500" />
-                        <span>Copiado!</span>
+                        <span>Copiado</span>
                       </>
                     ) : (
                       <>
                         <IconCopy size={13} />
-                        <span>Copiar CLI ({formatTaskNumber(selectedTask)})</span>
+                        <span>CLI</span>
                       </>
                     )}
                   </Button>
@@ -614,7 +779,7 @@ export const DevTasksView: React.FC = () => {
                     variant="ghost"
                     onClick={() => setSelectedTaskId(null)}
                     className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                    title="Fechar Drawer (ESC)"
+                    title="Fechar (ESC)"
                     aria-label="Fechar Drawer"
                   >
                     <IconX size={15} />
@@ -626,37 +791,224 @@ export const DevTasksView: React.FC = () => {
                 {selectedTask.title}
               </h2>
 
-              <p className="text-[11px] font-mono text-muted-foreground break-words">
-                UUID: {selectedTask.id} • Criada em{" "}
-                {new Date(selectedTask.created_at).toLocaleString("pt-BR")} • Agente:{" "}
-                {selectedTask.assigned_agent || "autônomo"}
-              </p>
+              {/* Stepper horizontal dos 5 estágios */}
+              <div className="flex items-center gap-1.5 flex-wrap pt-1 text-[11px]">
+                {PIPELINE_STAGES.map((stage, sIdx) => {
+                  const currentNorm = normalizeStatusKey(selectedTask.status);
+                  const currentIdx = PIPELINE_STAGES.findIndex((s) => s.key === currentNorm);
+                  const isActive = stage.key === currentNorm;
+                  const isDone = currentIdx > sIdx;
+                  return (
+                    <span
+                      key={stage.key}
+                      className={`px-2 py-0.5 rounded border font-mono ${
+                        isActive
+                          ? "border-primary bg-primary/10 text-primary font-semibold"
+                          : isDone
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                            : "border-border bg-background text-muted-foreground"
+                      }`}
+                    >
+                      {stage.label}
+                    </span>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-muted-foreground">
+                <span>Agente: {selectedTask.assigned_agent || "autônomo"}</span>
+                {selectedTask.dev_commit_sha && (
+                  <span className="inline-flex items-center gap-1 text-foreground">
+                    <IconGitCommit size={12} className="text-primary" />
+                    Dev: {selectedTask.dev_commit_sha}
+                  </span>
+                )}
+                {selectedTask.prod_version && (
+                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                    Prod: {selectedTask.prod_version}
+                  </span>
+                )}
+              </div>
             </div>
 
-            {/* Corpo do Drawer com o conteúdo detalhado da Tarefa */}
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-              {/* Bloco Principal: Instrução Completa */}
+              {actionError && (
+                <div className="p-2.5 text-xs bg-destructive/10 border border-destructive/30 text-destructive rounded-md">
+                  {actionError}
+                </div>
+              )}
+
+              {/* Ações Exclusivas de Homologação (4. Homologação) */}
+              {normalizeStatusKey(selectedTask.status) === "review" && (
+                <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-semibold text-foreground">
+                      Decisão da Homologação
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        disabled={isApproving || isReturning}
+                        onClick={() => void handleApproveTask(selectedTask)}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <IconCheck size={14} />
+                        <span>{isApproving ? "Salvando..." : "Concluir"}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isApproving || isReturning}
+                        onClick={() => setShowReturnForm((prev) => !prev)}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <IconRotate2 size={14} />
+                        <span>Devolver</span>
+                      </Button>
+                    </div>
+                  </div>
+
+                  {showReturnForm && (
+                    <div className="space-y-2 pt-2 border-t border-border">
+                      <label
+                        htmlFor="dev-task-return-reason"
+                        className="block text-xs font-normal text-muted-foreground"
+                      >
+                        Motivo da devolução
+                      </label>
+                      <textarea
+                        id="dev-task-return-reason"
+                        rows={3}
+                        value={returnReason}
+                        onChange={(e) => setReturnReason(e.target.value)}
+                        placeholder="Descreva o ajuste necessário para retornar a 2. Plano..."
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setShowReturnForm(false);
+                            setReturnReason("");
+                          }}
+                          className="h-7 text-xs"
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          disabled={isReturning || returnReason.trim().length < 2}
+                          onClick={() => void handleReturnTask(selectedTask)}
+                          className="h-7 text-xs"
+                        >
+                          {isReturning ? "Salvando..." : "Confirmar"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedTask.plan_markdown && (
+                <div className="space-y-1.5">
+                  <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
+                    Plano
+                  </div>
+                  <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground">
+                    <MarkdownRenderer size="sm" content={selectedTask.plan_markdown} />
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
-                  Instrução & Conteúdo da Tarefa:
+                  Instrução
                 </div>
                 <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground">
                   <MarkdownRenderer
                     size="sm"
                     content={
                       getTaskInstruction(selectedTask) ||
-                      "Nenhuma instrução detalhada registrada para esta tarefa."
+                      "Nenhuma instrução detalhada registrada."
                     }
                   />
                 </div>
               </div>
 
-              {/* Arquivos-Alvo e Critérios de Aceite */}
+              {selectedTask.delivery_summary && (
+                <div className="space-y-1.5">
+                  <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
+                    Resumo da Entrega
+                  </div>
+                  <div className="rounded-md border border-emerald-500/25 bg-emerald-500/5 p-3.5 text-xs text-foreground">
+                    <MarkdownRenderer size="sm" content={selectedTask.delivery_summary} />
+                  </div>
+                </div>
+              )}
+
+              {/* Árvore de Subtarefas */}
+              {selectedTask.subtasks && selectedTask.subtasks.length > 0 && (
+                <div className="rounded-md border border-border bg-card p-3.5 space-y-2.5">
+                  <div className="font-semibold text-muted-foreground flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <IconListDetails size={14} className="text-primary" />
+                      <span>Subtarefas</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-foreground">
+                      {selectedTask.subtasks_completed || 0}/{selectedTask.subtasks_total || selectedTask.subtasks.length}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {selectedTask.subtasks.map((sub) => {
+                      const subStatus = STATUS_META[sub.status] || STATUS_META.planned;
+                      return (
+                        <div
+                          key={sub.id}
+                          className="rounded border border-border bg-muted/20 px-2.5 py-2 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono font-bold text-primary shrink-0">
+                                {formatTaskNumber(sub)}
+                              </span>
+                              <span className="font-medium text-foreground truncate">
+                                {sub.title}
+                              </span>
+                            </div>
+                            <span className={`inline-flex items-center gap-1 shrink-0 text-[11px] ${subStatus.textClass}`}>
+                              <span className={`h-1.5 w-1.5 rounded-full ${subStatus.dotClass}`} />
+                              {subStatus.label}
+                            </span>
+                          </div>
+                          {(sub.assigned_agent || sub.delivery_summary) && (
+                            <div className="text-[11px] text-muted-foreground flex flex-wrap gap-x-2">
+                              {sub.assigned_agent && (
+                                <span className="font-mono">Agente: {sub.assigned_agent}</span>
+                              )}
+                              {sub.delivery_summary && (
+                                <span className="truncate">{sub.delivery_summary}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {selectedTask.target_files && selectedTask.target_files.length > 0 && (
                 <div className="rounded-md border border-border bg-card p-3.5 space-y-2">
                   <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
                     <IconFileCode size={14} className="text-primary" />
-                    <span>Arquivos-Alvo Mapeados:</span>
+                    <span>Arquivos-Alvo</span>
                   </div>
                   <ul className="space-y-1 font-mono text-[11px] text-foreground">
                     {selectedTask.target_files.map((file, idx) => (
@@ -668,29 +1020,27 @@ export const DevTasksView: React.FC = () => {
                 </div>
               )}
 
-              {selectedTask.acceptance_criteria &&
-                selectedTask.acceptance_criteria.length > 0 && (
-                  <div className="rounded-md border border-border bg-card p-3.5 space-y-2">
-                    <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
-                      <IconCheck size={14} className="text-emerald-500" />
-                      <span>Critérios de Aceite:</span>
-                    </div>
-                    <ul className="space-y-1 text-foreground">
-                      {selectedTask.acceptance_criteria.map((crit, idx) => (
-                        <li key={idx} className="break-words">
-                          • {crit}
-                        </li>
-                      ))}
-                    </ul>
+              {selectedTask.acceptance_criteria && selectedTask.acceptance_criteria.length > 0 && (
+                <div className="rounded-md border border-border bg-card p-3.5 space-y-2">
+                  <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                    <IconCheck size={14} className="text-emerald-500" />
+                    <span>Critérios de Aceite</span>
                   </div>
-                )}
+                  <ul className="space-y-1 text-foreground">
+                    {selectedTask.acceptance_criteria.map((crit, idx) => (
+                      <li key={idx} className="break-words">
+                        • {crit}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-              {/* Comando de Verificação e Saída do Guardrail */}
               {selectedTask.verification_command && (
                 <div className="space-y-1.5">
                   <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
                     <IconTerminal2 size={14} className="text-primary" />
-                    <span>Comando de Verificação Estrita (Guardrail):</span>
+                    <span>Verificação (Guardrail)</span>
                   </div>
                   <pre className="whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-xs text-emerald-400 border border-zinc-800">
                     $ {selectedTask.verification_command}
@@ -701,7 +1051,7 @@ export const DevTasksView: React.FC = () => {
               {selectedTask.verification_output && (
                 <div className="space-y-1.5">
                   <div className="font-semibold text-muted-foreground">
-                    Saída da Última Verificação Automática:
+                    Saída da Verificação
                   </div>
                   <pre className="whitespace-pre-wrap break-words rounded-md bg-zinc-950 p-3 font-mono text-[11px] text-zinc-200 border border-zinc-800">
                     {selectedTask.verification_output}
@@ -709,28 +1059,24 @@ export const DevTasksView: React.FC = () => {
                 </div>
               )}
 
-              {/* Anexos & Evidências sincronizados com /arq/modulos */}
               <EntityAttachments
                 entityType="dev_tasks"
                 entityId={selectedTask.id}
                 entityLabel={`${formatTaskNumber(selectedTask)} — ${selectedTask.title}`}
                 contextGroup="tarefas_ia"
                 targetRoute="/ia/tarefas/todas"
-                title="Anexos & Artefatos da Tarefa"
+                title="Anexos"
                 compact={true}
               />
 
-              {/* Histórico de Notas de Progresso */}
               <div className="space-y-2 pt-3 border-t border-border">
                 <div className="font-semibold text-muted-foreground flex items-center gap-1.5">
                   <IconHistory size={14} className="text-primary" />
-                  <span>
-                    Log de Execução ({selectedTask.notes?.length || 0} registros):
-                  </span>
+                  <span>Log ({selectedTask.notes?.length || 0})</span>
                 </div>
                 {!selectedTask.notes || selectedTask.notes.length === 0 ? (
                   <p className="text-muted-foreground italic">
-                    Nenhuma nota de execução registrada para esta tarefa até o momento.
+                    Nenhuma nota registrada.
                   </p>
                 ) : (
                   <div className="space-y-2">
@@ -753,10 +1099,9 @@ export const DevTasksView: React.FC = () => {
               </div>
             </div>
 
-            {/* Rodapé do Drawer */}
             <div className="p-3.5 border-t border-border bg-muted/20 flex items-center justify-between shrink-0">
               <span className="text-[11px] text-muted-foreground font-mono">
-                Pressione ESC ou clique fora para fechar
+                ESC para fechar
               </span>
               <Button
                 type="button"

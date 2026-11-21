@@ -9,6 +9,7 @@ from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.dev_tasks.schemas import (
+    DevTaskApprove,
     DevTaskClaim,
     DevTaskComplete,
     DevTaskCreate,
@@ -16,18 +17,28 @@ from src.slices.dev_tasks.schemas import (
     DevTaskListResponse,
     DevTaskNoteCreate,
     DevTaskNoteResponse,
+    DevTaskPlan,
+    DevTaskPromoteRelease,
+    DevTaskPromoteReleaseResponse,
     DevTaskResponse,
+    DevTaskReturn,
+    DevTaskSubmit,
     DevTaskUpdate,
 )
 from src.slices.dev_tasks.service import (
     add_dev_task_note,
+    approve_dev_task,
     claim_dev_task,
     complete_dev_task,
     create_dev_task,
     delete_dev_task,
     fail_dev_task,
     list_dev_tasks,
+    plan_dev_task,
+    promote_release_tasks,
     resolve_dev_task_by_ref,
+    return_dev_task,
+    submit_dev_task,
     update_dev_task,
 )
 from src.slices.webhooks.service import trigger_webhook_event
@@ -65,6 +76,7 @@ async def create(
             "task_id": str(task.id),
             "code": task.code,
             "task_number": task.task_number,
+            "parent_task_id": str(task.parent_task_id) if task.parent_task_id else None,
             "slice_name": task.slice_name,
             "title": task.title,
             "task_type": task.task_type,
@@ -86,6 +98,8 @@ async def list_all(
     slice_name: str | None = Query(default=None, description="Filtrar por fatia vertical (slice)"),
     task_type: str | None = Query(default=None, description="Filtrar por tipo de tarefa"),
     project_id: uuid.UUID | None = Query(default=None, description="Filtrar por ID do projeto"),
+    parent_task_id: uuid.UUID | None = Query(default=None, description="Filtrar subtarefas de uma Tarefa-Mãe"),
+    root_only: bool = Query(default=True, description="Oculta subtarefas na listagem raiz quando true"),
     limit: int = Query(default=50, ge=1, le=100, description="Quantidade por página"),
     offset: int = Query(default=0, ge=0, description="Deslocamento para paginação"),
 ) -> DevTaskListResponse:
@@ -98,12 +112,30 @@ async def list_all(
         slice_name=slice_name,
         task_type=task_type,
         project_id=project_id,
+        parent_task_id=parent_task_id,
+        root_only=root_only,
         limit=limit,
         offset=offset,
     )
     return DevTaskListResponse(
         items=[DevTaskResponse.model_validate(i) for i in items],
         total=total,
+    )
+
+
+@router.post("/promote-release", response_model=DevTaskPromoteReleaseResponse)
+async def promote_release(
+    workspace_id: uuid.UUID,
+    req: DevTaskPromoteRelease,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskPromoteReleaseResponse:
+    _ = membership
+    promoted = await promote_release_tasks(session=session, workspace_id=workspace_id, req=req)
+    return DevTaskPromoteReleaseResponse(
+        promoted_count=len(promoted),
+        promoted_codes=[t.code for t in promoted],
+        items=[DevTaskResponse.model_validate(t) for t in promoted],
     )
 
 
@@ -143,6 +175,19 @@ async def delete_item(
     await delete_dev_task(session, workspace_id, task_id)
 
 
+@router.post("/{task_id}/plan", response_model=DevTaskResponse)
+async def plan(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskPlan,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskResponse:
+    _ = membership
+    task = await plan_dev_task(session, workspace_id, task_id, req)
+    return DevTaskResponse.model_validate(task)
+
+
 @router.post("/{task_id}/claim", response_model=DevTaskResponse)
 async def claim(
     workspace_id: uuid.UUID,
@@ -175,6 +220,45 @@ async def add_note(
     return DevTaskNoteResponse.model_validate(note)
 
 
+@router.post("/{task_id}/submit", response_model=DevTaskResponse)
+async def submit(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskSubmit,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskResponse:
+    _ = membership
+    task = await submit_dev_task(session=session, workspace_id=workspace_id, task_id=task_id, req=req)
+    return DevTaskResponse.model_validate(task)
+
+
+@router.post("/{task_id}/approve", response_model=DevTaskResponse)
+async def approve(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskApprove,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskResponse:
+    _ = membership
+    task = await approve_dev_task(session=session, workspace_id=workspace_id, task_id=task_id, req=req)
+    return DevTaskResponse.model_validate(task)
+
+
+@router.post("/{task_id}/return", response_model=DevTaskResponse)
+async def return_to_plan(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskReturn,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskResponse:
+    _ = membership
+    task = await return_dev_task(session=session, workspace_id=workspace_id, task_id=task_id, req=req)
+    return DevTaskResponse.model_validate(task)
+
+
 @router.post("/{task_id}/complete", response_model=DevTaskResponse)
 async def complete(
     workspace_id: uuid.UUID,
@@ -190,6 +274,8 @@ async def complete(
         task_id=task_id,
         summary=req.summary,
         execute_verification=req.execute_verification,
+        dev_commit_sha=req.dev_commit_sha,
+        verification_output=req.verification_output,
     )
     return DevTaskResponse.model_validate(task)
 

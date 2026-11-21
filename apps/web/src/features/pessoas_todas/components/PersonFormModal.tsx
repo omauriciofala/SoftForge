@@ -123,6 +123,8 @@ export interface PersonFormModalProps {
   personId?: string | null;
   presetRole?: "customer" | "supplier" | "employee" | "contact";
   initialTab?: PersonModalTab;
+  initialEmail?: string;
+  initialName?: string;
   groups?: PessoasGroup[];
   educationLevels?: string[];
   maritalStatuses?: string[];
@@ -254,6 +256,8 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   personId,
   presetRole,
   initialTab = "main",
+  initialEmail,
+  initialName,
   groups,
   educationLevels,
   maritalStatuses,
@@ -403,10 +407,17 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         });
     } else {
       setLoadedPerson(null);
-      setForm(makeEmptyPersonForm(presetRole));
+      const baseForm = makeEmptyPersonForm(presetRole);
+      if (initialName?.trim()) {
+        baseForm.name = initialName.trim();
+      }
+      if (initialEmail?.trim()) {
+        baseForm.ct_main_email = initialEmail.trim();
+      }
+      setForm(baseForm);
       setLoadingPerson(false);
     }
-  }, [open, person, personId, workspaceId, presetRole, initialTab, reloadPersonRecord]);
+  }, [open, person, personId, workspaceId, presetRole, initialTab, initialEmail, initialName, reloadPersonRecord]);
 
   useEffect(() => {
     if (!open || !workspaceId || groups !== undefined) return;

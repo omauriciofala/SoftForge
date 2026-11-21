@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy", "claude"})
+_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy", "claude", "codex"})
 _AGENT_TASK_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _AGENT_TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
 _provisional_agent_codes: dict[str, dict[str, str]] = {}
@@ -286,7 +286,8 @@ async def _fetch_bound_tasks_for_sessions(
 
     sid_set = set(session_ids)
     sid_by_prov = {code: sid for sid, code in provisional_by_sid.items() if code}
-    open_statuses = {"todo", "in_progress", "review", "blocked"}
+    high_open_statuses = {"interview", "in_progress"}
+    secondary_open_statuses = {"planned", "review", "blocked", "todo"}
 
     best_by_sid: dict[str, tuple[tuple[int, int, float, int], Any]] = {}
     for task in rows:
@@ -300,9 +301,14 @@ async def _fetch_bound_tasks_for_sessions(
         if not target_sid:
             continue
 
-        is_open = 1 if task.status in open_statuses else 0
+        if task.status in high_open_statuses:
+            open_priority = 2
+        elif task.status in secondary_open_statuses:
+            open_priority = 1
+        else:
+            open_priority = 0
         updated_ts = task.updated_at.timestamp() if task.updated_at else 0.0
-        rank = (is_open, direct_match, updated_ts, int(task.task_number or 0))
+        rank = (open_priority, direct_match, updated_ts, int(task.task_number or 0))
         prev = best_by_sid.get(target_sid)
         if prev is None or rank > prev[0]:
             best_by_sid[target_sid] = (rank, task)
@@ -339,7 +345,7 @@ async def _handle_unfinished_task_on_close(
         stmt = select(DevTask).where(
             DevTask.workspace_id == workspace_id,
             DevTask.terminal_session_id == session_id,
-            DevTask.status.in_(["todo", "in_progress", "review", "blocked"]),
+            DevTask.status.in_(["interview", "in_progress", "todo", "blocked"]),
         )
         res = await db.execute(stmt)
         open_tasks = res.scalars().all()
@@ -348,7 +354,15 @@ async def _handle_unfinished_task_on_close(
 
         for task in open_tasks:
             if action == "keep_pending":
-                task.status = DevTaskStatus.TODO.value
+                if task.status == DevTaskStatus.IN_PROGRESS.value:
+                    task.status = DevTaskStatus.PLANNED.value
+                    status_label = "em 2. Plano"
+                elif task.status == DevTaskStatus.INTERVIEW.value:
+                    task.status = DevTaskStatus.INTERVIEW.value
+                    status_label = "em 1. Entrevista"
+                else:
+                    task.status = DevTaskStatus.PLANNED.value
+                    status_label = "em 2. Plano"
                 task.terminal_session_id = None
                 session_note = DevTaskNote(
                     task_id=task.id,
@@ -356,7 +370,7 @@ async def _handle_unfinished_task_on_close(
                     note_type=DevTaskNoteType.PROGRESS.value,
                     content=(
                         f"Aba do agente encerrada antes da conclusão; tarefa {task.code} "
-                        "mantida pendente para retomada posterior."
+                        f"mantida {status_label} para retomada posterior."
                     ),
                 )
             else:
@@ -540,7 +554,7 @@ def detect_waiting_for_interaction(clean_tail: str, profile: str = "host_bash") 
     tail = clean_tail[-1400:]
     if _WAITING_INPUT_RE.search(tail):
         return True
-    if profile in ("agy", "hermes", "claude"):
+    if profile in ("agy", "hermes", "claude", "codex"):
         meaningful_lines: list[str] = []
         for raw_line in tail.splitlines():
             line = raw_line.strip()
@@ -762,7 +776,7 @@ class LocalPtyManager:
         for s in list(self._sessions.values()):
             if s.workspace_id != workspace_id or s.closed:
                 continue
-            if s.profile in ("hermes", "agy", "claude"):
+            if s.profile in ("hermes", "agy", "claude", "codex"):
                 self.close(s)
                 continue
             items.append(s.to_response())
@@ -1016,6 +1030,14 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
             available=True,
         ),
         TerminalProfileInfo(
+            id="codex",
+            label="Codex",
+            description="Agente autônomo OpenAI Codex CLI (codex) no servidor agy1 com suporte a AGENTS.md, Skills e MCP.",
+            default_cwd=default_root_cwd,
+            badge="Agente IA",
+            available=True,
+        ),
+        TerminalProfileInfo(
             id="host_bash",
             label="Bash Host (agy1)",
             description="Shell Bash interativo do operador mol no servidor agy1 (acesso a herdr, docker, git e scripts).",
@@ -1198,7 +1220,7 @@ async def create_terminal_session(
                 )
             return TerminalSessionResponse(**sess_payload, execution_target="host")
 
-        if req.profile in ("hermes", "agy", "claude"):
+        if req.profile in ("hermes", "agy", "claude", "codex"):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -1635,6 +1657,46 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "auto_execute": True,
     },
     {
+        "id": "builtin-codex-status",
+        "title": "Status da Sessão & Autenticação (/status)",
+        "command": "/status",
+        "description": "Exibe conta autenticada, modelo ativo e uso de tokens da sua sessão do OpenAI Codex CLI.",
+        "category": "servidor",
+        "target_profile": "codex",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-codex-audit-fix",
+        "title": "Auditar Design System e Guardrails",
+        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
+        "description": "Comanda o Codex a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
+        "category": "guardrails",
+        "target_profile": "codex",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-codex-code-review",
+        "title": "Revisão Estruturada de Código (/review)",
+        "command": "/review",
+        "description": "Executa revisão nativa do Codex nas alterações recentes antes do commit ou homologação.",
+        "category": "guardrails",
+        "target_profile": "codex",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-codex-tarefas",
+        "title": "Verificar Fila de Tarefas (/ia/tarefas)",
+        "command": "Liste as tarefas pendentes em python3 tools/scripts/dev_tasks.py list e resuma o status atual.",
+        "description": "Pede ao Codex para inspecionar a fila de tarefas técnicas do SoftForge.",
+        "category": "guardrails",
+        "target_profile": "codex",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
         "id": "builtin-sf-audit-design",
         "title": "Auditoria Estática de Design (sf audit-design)",
         "command": "./tools/sf-cli/target/release/sf audit-design",
@@ -1733,6 +1795,16 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "target_profile": "host_bash",
         "cwd": "/home/mol/Dev/CoreDebian",
         "auto_execute": False,
+    },
+    {
+        "id": "builtin-srv-codex-device-login",
+        "title": "Autenticar OpenAI Codex (codex login --device-auth)",
+        "command": "codex login --device-auth",
+        "description": "Autentica o OpenAI Codex CLI no servidor agy1 via código de dispositivo no navegador da sua conta ChatGPT.",
+        "category": "servidor",
+        "target_profile": "host_bash",
+        "cwd": "/home/mol",
+        "auto_execute": True,
     },
     {
         "id": "builtin-obsidian-sync",

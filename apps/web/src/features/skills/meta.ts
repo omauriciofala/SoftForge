@@ -11,4 +11,5 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "addon",
   order: 15,
   showInSidebar: true,
+  sidebarSection: "Orquestração",
 };

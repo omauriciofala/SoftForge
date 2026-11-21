@@ -1,8 +1,10 @@
 import {
   IconAlertTriangle,
   IconCircleCheck,
-  IconClock,
+  IconEyeCheck,
+  IconFileText,
   IconListCheck,
+  IconMessages,
   IconPlayerPlay,
 } from "@tabler/icons-react";
 import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
@@ -10,13 +12,15 @@ import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
 export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
   {
     id: "status-tarefa",
-    label: "Status da Tarefa",
+    label: "Estágios",
     items: [
       { id: "todas", title: "Todas", icon: IconListCheck },
-      { id: "pendentes", title: "Pendentes", icon: IconClock },
-      { id: "em-execucao", title: "Em Execução", icon: IconPlayerPlay },
+      { id: "entrevista", title: "Entrevista", icon: IconMessages },
+      { id: "plano", title: "Plano", icon: IconFileText },
+      { id: "execucao", title: "Execução", icon: IconPlayerPlay },
+      { id: "homologacao", title: "Homologação", icon: IconEyeCheck },
       { id: "concluidas", title: "Concluídas", icon: IconCircleCheck },
-      { id: "bloqueadas", title: "Bloqueadas / Falhas", icon: IconAlertTriangle },
+      { id: "bloqueadas", title: "Bloqueadas", icon: IconAlertTriangle },
     ],
   },
 ];
@@ -31,6 +35,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "addon",
   order: 5,
   showInSidebar: true,
-  subNavSearchPlaceholder: "Filtrar status...",
+  sidebarSection: "Orquestração",
+  subNavSearchPlaceholder: "Filtrar estágio...",
   subNav: DEV_TASKS_SUB_NAV,
 };

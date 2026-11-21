@@ -1,0 +1,342 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RouterProvider } from "@/core/router";
+import { DashboardLayout } from "@/features/dashboard/DashboardLayout";
+import {
+  getRegisteredApps,
+  getRegisteredFeatures,
+  groupSidebarNavItems,
+} from "@/features/registry";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+const mockWs = {
+  id: "ws-sidebar-sec-1",
+  name: "SoftForge",
+  slug: "softforge",
+  owner_id: "user-1",
+  role: "owner" as const,
+  created_at: "2026-11-20T10:00:00Z",
+};
+
+vi.mock("@/features/workspaces/WorkspaceContext", () => ({
+  useWorkspaces: () => ({
+    activeWorkspace: mockWs,
+    workspaces: [mockWs],
+    setActiveWorkspace: vi.fn(),
+    createWorkspace: vi.fn(),
+  }),
+  useOptionalWorkspaces: () => ({
+    activeWorkspace: mockWs,
+    workspaces: [mockWs],
+    setActiveWorkspace: vi.fn(),
+    createWorkspace: vi.fn(),
+  }),
+}));
+
+vi.mock("@/features/auth/AuthContext", () => ({
+  useAuth: () => ({
+    user: { id: "user-1", full_name: "Owner Teste", email: "owner@sf.com" },
+    logout: vi.fn(),
+  }),
+}));
+
+vi.mock("@/core/theme", () => ({
+  useTheme: () => ({ activeTheme: null }),
+}));
+
+vi.mock("@/core/i18n", () => ({
+  LanguageSwitcher: () => <div data-testid="mock-lang-switcher" />,
+}));
+
+vi.mock("@/features/notifications/NotificationBell", () => ({
+  NotificationBell: () => <div data-testid="mock-notif-bell" />,
+}));
+
+function getSidebarSectionsForApp(appId: string) {
+  const apps = getRegisteredApps(getRegisteredFeatures());
+  const app = apps.find((a) => a.id === appId);
+  const visible = (app?.features || []).filter((f) => f.showInSidebar !== false);
+  return groupSidebarNavItems(visible);
+}
+
+describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.3)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/session-tabs")) {
+        return { data: { tabs: [] } } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [], total: 0 } } as never;
+      }
+      return { data: [] } as never;
+    });
+    vi.spyOn(AXIOS_INSTANCE, "put").mockResolvedValue({ data: {} } as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("agrupa exatamente as seções semânticas de todos os Apps densos e mantém Home/Tickets sem rótulos", () => {
+    expect(groupSidebarNavItems([])).toEqual([]);
+
+    const email = getSidebarSectionsForApp("email");
+    expect(
+      email.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Caixas",
+        ids: ["webmail", "webmail_starred", "webmail_sent", "webmail_drafts"],
+      },
+      {
+        label: "Organização",
+        ids: ["webmail_archive", "webmail_spam", "webmail_trash"],
+      },
+    ]);
+
+    const agentico = getSidebarSectionsForApp("agentico");
+    expect(
+      agentico.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      { label: "Orquestração", ids: ["dev_tasks", "skills"] },
+      { label: "Agentes", ids: ["terminal_agy", "terminal_claude", "terminal_codex"] },
+      { label: "Agentes Autônomos", ids: ["terminal_hermes"] },
+      { label: "Operação", ids: ["terminal", "terminal_comandos", "terminal_perfis"] },
+    ]);
+
+    const core = getSidebarSectionsForApp("core");
+    expect(
+      core.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      { label: "Produto & IA", ids: ["projects", "mcp", "knowledge"] },
+      {
+        label: "Integrações & Cobrança",
+        ids: ["billing", "webhooks", "brasilapi", "apikeys"],
+      },
+      { label: "Governança", ids: ["audit"] },
+      {
+        label: "Identidade & UI",
+        ids: ["tenant_branding", "themes", "design_system"],
+      },
+    ]);
+
+    const conversa = getSidebarSectionsForApp("conversa");
+    expect(
+      conversa.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Atendimento",
+        ids: ["conversa_inbox", "conversa_groups", "conversa_social"],
+      },
+      {
+        label: "Comercial",
+        ids: ["conversa_pipeline", "conversa_contacts", "conversa_bookings"],
+      },
+      { label: "Inteligência", ids: ["conversa_results"] },
+    ]);
+
+    const suprimentos = getSidebarSectionsForApp("suprimentos");
+    expect(
+      suprimentos.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Operação",
+        ids: [
+          "suprimentos_saldos",
+          "suprimentos_movimentacoes",
+          "suprimentos_inventario",
+          "suprimentos_seriais",
+        ],
+      },
+      {
+        label: "Catálogo & Auditoria",
+        ids: [
+          "suprimentos_materiais",
+          "suprimentos_servicos",
+          "suprimentos_auditoria_rfo",
+        ],
+      },
+    ]);
+
+    const arquivos = getSidebarSectionsForApp("arquivos");
+    expect(
+      arquivos.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Acervo",
+        ids: [
+          "arquivos_inicio",
+          "arquivos_pessoais",
+          "storage",
+          "arquivos_repo",
+          "arquivos_modulos",
+        ],
+      },
+      { label: "Governança", ids: ["arquivos_links", "arquivos_lixeira"] },
+    ]);
+
+    const pessoas = getSidebarSectionsForApp("pessoas");
+    expect(
+      pessoas.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Cadastro Único",
+        ids: [
+          "pessoas_todas",
+          "pessoas_clientes",
+          "pessoas_fornecedores",
+          "pessoas_colaboradores",
+          "pessoas_contatos",
+        ],
+      },
+      { label: "Acesso", ids: ["members"] },
+    ]);
+
+    const financas = getSidebarSectionsForApp("financas");
+    expect(
+      financas.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      { label: "Caixa", ids: ["financas_cash_flow", "financas_statement"] },
+      { label: "Contas", ids: ["financas_payables", "financas_receivables"] },
+    ]);
+
+    const home = getSidebarSectionsForApp("home");
+    expect(home).toHaveLength(1);
+    expect(home[0].label).toBeUndefined();
+    expect(home[0].items.map((i) => i.id)).toEqual(["startpage", "ai_chat"]);
+
+    const tickets = getSidebarSectionsForApp("tickets");
+    expect(tickets).toHaveLength(1);
+    expect(tickets[0].label).toBeUndefined();
+    expect(tickets[0].items.map((i) => i.id)).toEqual([
+      "tickets_chamados",
+      "tickets_tarefas",
+      "tickets_acionamentos",
+    ]);
+  });
+
+  it("renderiza as 4 seções no App Agêntico aberto e lista contínua sem divisores quando recolhido (w-14)", () => {
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+
+    const sidebarAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    const sectionLabels = within(sidebarAside)
+      .getAllByTestId("primary-sidebar-section-label")
+      .map((el) => el.textContent);
+
+    expect(sectionLabels).toEqual([
+      "Orquestração",
+      "Agentes",
+      "Agentes Autônomos",
+      "Operação",
+    ]);
+
+    // Garante Gemini simplificado na seção Agentes (rota /ia/agy mantida) e Hermes em Agentes Autônomos
+    const geminiLink = within(sidebarAside).getByRole("link", { name: /^Gemini$/i });
+    expect(geminiLink.getAttribute("href")).toBe("/ia/agy");
+    expect(within(sidebarAside).getByRole("link", { name: /^Claude$/i })).toBeInTheDocument();
+    expect(within(sidebarAside).getByRole("link", { name: /^Codex$/i })).toBeInTheDocument();
+    expect(within(sidebarAside).getByRole("link", { name: /^Hermes$/i })).toBeInTheDocument();
+
+    // Recolhe a Sidebar Principal: deve ocultar rótulos de seção e NÃO renderizar divisores horizontais
+    fireEvent.click(
+      screen.getByRole("button", { name: "Recolher barra lateral principal" })
+    );
+
+    expect(
+      within(sidebarAside).queryAllByTestId("primary-sidebar-section-label")
+    ).toHaveLength(0);
+    const navEl = sidebarAside.querySelector("nav");
+    expect(navEl).not.toBeNull();
+    expect(navEl?.querySelectorAll("hr")).toHaveLength(0);
+    expect(within(sidebarAside).queryAllByRole("separator")).toHaveLength(0);
+    expect(
+      within(sidebarAside).getByRole("link", { name: "Gemini" }).getAttribute("href")
+    ).toBe("/ia/agy");
+  });
+
+  it("renderiza as 4 seções no App SoftForge (core) e oculta cabeçalhos de seção em Home e Tickets", () => {
+    window.history.replaceState(null, "", "/proj");
+
+    const { unmount } = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+
+    const coreAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    expect(
+      within(coreAside)
+        .getAllByTestId("primary-sidebar-section-label")
+        .map((el) => el.textContent)
+    ).toEqual([
+      "Produto & IA",
+      "Integrações & Cobrança",
+      "Governança",
+      "Identidade & UI",
+    ]);
+    unmount();
+
+    window.history.replaceState(null, "", "/home/inicio");
+    const homeRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    const homeAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    expect(
+      within(homeAside).queryAllByTestId("primary-sidebar-section-label")
+    ).toHaveLength(0);
+    homeRender.unmount();
+
+    window.history.replaceState(null, "", "/tkt/chamados");
+    render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    const tktAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    expect(
+      within(tktAside).queryAllByTestId("primary-sidebar-section-label")
+    ).toHaveLength(0);
+  });
+});

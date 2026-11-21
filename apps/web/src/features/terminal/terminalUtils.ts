@@ -1,4 +1,5 @@
 import {
+  IconBrandOpenai,
   IconCodeAsterisk,
   IconRobot,
   IconServer,
@@ -11,6 +12,7 @@ export type TerminalProfileType =
   | "hermes"
   | "agy"
   | "claude"
+  | "codex"
   | "host_bash"
   | "container_shell";
 export type TerminalActivityState = "idle" | "working" | "waiting_input";
@@ -26,6 +28,7 @@ export type TerminalAppSlice =
   | "hermes"
   | "agy"
   | "claude"
+  | "codex"
   | "comandos"
   | "perfis";
 
@@ -250,6 +253,9 @@ export function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice
   if (["claude", "claude-code", "anthropic", "claude-cli"].includes(raw)) {
     return "claude";
   }
+  if (["codex", "openai-codex", "openai", "codex-cli"].includes(raw)) {
+    return "codex";
+  }
   if (["cmd", "comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
     return "comandos";
   }
@@ -263,6 +269,7 @@ export function getSliceRouteForProfile(profile: TerminalProfileType): string {
   if (profile === "hermes") return "/ia/hermes";
   if (profile === "agy") return "/ia/agy";
   if (profile === "claude") return "/ia/claude";
+  if (profile === "codex") return "/ia/codex";
   return "/ia/console";
 }
 
@@ -270,6 +277,7 @@ export function getDefaultProfileForSlice(slice: TerminalAppSlice): TerminalProf
   if (slice === "hermes") return "hermes";
   if (slice === "agy") return "agy";
   if (slice === "claude") return "claude";
+  if (slice === "codex") return "codex";
   return "host_bash";
 }
 
@@ -277,6 +285,7 @@ export function getSliceSettingsKeyForProfile(profile: TerminalProfileType): str
   if (profile === "hermes") return "terminal_hermes";
   if (profile === "agy") return "terminal_agy";
   if (profile === "claude") return "terminal_claude";
+  if (profile === "codex") return "terminal_codex";
   return "terminal";
 }
 
@@ -290,9 +299,12 @@ export function isSameProfileGroup(a: TerminalProfileType, b: TerminalProfileTyp
 export const AGENT_TASK_CODE_RE = /^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$/;
 
 const TASK_STATUS_LABELS: Record<string, string> = {
-  todo: "Pendente",
+  interview: "Entrevista",
+  planned: "Plano",
+  todo: "Plano",
   in_progress: "Em Execução",
-  review: "Em Revisão",
+  review: "Homologação",
+  homologation: "Homologação",
   completed: "Concluída",
   blocked: "Bloqueada",
   failed: "Falhou",
@@ -300,7 +312,12 @@ const TASK_STATUS_LABELS: Record<string, string> = {
 };
 
 export function isAgentSessionProfile(profile: TerminalProfileType): boolean {
-  return profile === "hermes" || profile === "agy" || profile === "claude";
+  return (
+    profile === "hermes" ||
+    profile === "agy" ||
+    profile === "claude" ||
+    profile === "codex"
+  );
 }
 
 export function extractTaskCode(raw?: string | null): string | null {
@@ -310,7 +327,7 @@ export function extractTaskCode(raw?: string | null): string | null {
 }
 
 export function isOpenDevTaskStatus(status?: string | null): boolean {
-  return Boolean(status && ["todo", "in_progress", "review", "blocked"].includes(status));
+  return Boolean(status && (status === "interview" || status === "in_progress"));
 }
 
 export function formatTabNumber(num: number): string {
@@ -400,7 +417,7 @@ export function formatDisplayTabLabel(
 }
 
 export function isAgentTerminalSlice(slice: TerminalAppSlice): boolean {
-  return slice === "hermes" || slice === "agy" || slice === "claude";
+  return slice === "hermes" || slice === "agy" || slice === "claude" || slice === "codex";
 }
 
 export function getTerminalSpawnButtonLabel(slice: TerminalAppSlice): string {
@@ -485,7 +502,7 @@ export function detectWaitingForInteraction(
   if (WAITING_FOR_INTERACTION_RE.test(tail)) {
     return true;
   }
-  if (profile === "agy" || profile === "hermes" || profile === "claude") {
+  if (profile === "agy" || profile === "hermes" || profile === "claude" || profile === "codex") {
     const meaningfulLines: string[] = [];
     for (const rawLine of tail.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -575,6 +592,8 @@ export function getProfileIcon(profile: TerminalProfileType) {
       return IconSparkles;
     case "claude":
       return IconCodeAsterisk;
+    case "codex":
+      return IconBrandOpenai;
     case "host_bash":
       return IconServer;
     default:
@@ -590,6 +609,8 @@ export function getProfileLabel(profile: TerminalProfileType): string {
       return "Gemini (Agy)";
     case "claude":
       return "Claude (Claude Code)";
+    case "codex":
+      return "Codex (OpenAI)";
     case "host_bash":
       return "Console — Bash Host (agy1)";
     default:
@@ -605,7 +626,12 @@ export function isAgentExecutorProfile(
   if (found) {
     return found.badge.toLowerCase().includes("agente");
   }
-  return profile === "hermes" || profile === "agy" || profile === "claude";
+  return (
+    profile === "hermes" ||
+    profile === "agy" ||
+    profile === "claude" ||
+    profile === "codex"
+  );
 }
 
 export function getExecutorBadgeLabel(
@@ -617,6 +643,7 @@ export function getExecutorBadgeLabel(
     if (profile === "hermes") return "Agente: Hermes";
     if (profile === "agy") return "Agente: Gemini (Agy)";
     if (profile === "claude") return "Agente: Claude";
+    if (profile === "codex") return "Agente: Codex";
     return `Agente: ${found?.label || profile}`;
   }
   if (profile === "host_bash") return "Console: Bash Host";

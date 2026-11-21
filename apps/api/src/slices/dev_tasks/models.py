@@ -34,13 +34,35 @@ def normalize_task_code(raw: str | None) -> str | None:
 
 
 class DevTaskStatus(enum.StrEnum):
-    TODO = "todo"
+    INTERVIEW = "interview"
+    PLANNED = "planned"
     IN_PROGRESS = "in_progress"
     REVIEW = "review"
     COMPLETED = "completed"
     FAILED = "failed"
     BLOCKED = "blocked"
     CANCELLED = "cancelled"
+
+
+_STATUS_ALIASES: dict[str, str] = {
+    "todo": DevTaskStatus.PLANNED.value,
+    "homologation": DevTaskStatus.REVIEW.value,
+    "homologacao": DevTaskStatus.REVIEW.value,
+}
+
+
+def normalize_dev_task_status(raw: str | None) -> str | None:
+    """Normaliza aliases retroativos ('todo' -> 'planned', 'homologation' -> 'review')."""
+    if raw is None:
+        return None
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return None
+    mapped = _STATUS_ALIASES.get(cleaned, cleaned)
+    valid = {s.value for s in DevTaskStatus}
+    if mapped not in valid:
+        raise ValueError(f"Status inválido para tarefa de desenvolvimento: '{raw}'")
+    return mapped
 
 
 class DevTaskType(enum.StrEnum):
@@ -64,6 +86,7 @@ class DevTaskNoteType(enum.StrEnum):
     DECISION = "decision"
     BLOCKER = "blocker"
     VERIFICATION = "verification"
+    HOMOLOGATION = "homologation"
 
 
 class DevTask(Base):
@@ -81,6 +104,12 @@ class DevTask(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("projects.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("dev_tasks.id", ondelete="CASCADE"),
         index=True,
         nullable=True,
     )
@@ -109,9 +138,20 @@ class DevTask(Base):
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    interview_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    plan_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivery_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dev_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prod_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    domain_target: Mapped[str] = mapped_column(
+        String(120),
+        default="softforge.redepronta.com",
+        server_default="softforge.redepronta.com",
+        nullable=False,
+    )
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)
     priority: Mapped[str] = mapped_column(String(50), default=DevTaskPriority.MEDIUM.value, nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.TODO.value, index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.INTERVIEW.value, index=True, nullable=False)
 
     @property
     def instruction(self) -> str | None:
@@ -125,6 +165,24 @@ class DevTask(Base):
     def formatted_number(self) -> str:
         return self.code or f"#{self.task_number:03d}"
 
+    @property
+    def subtasks_total(self) -> int:
+        cached = getattr(self, "_subtasks_total", None)
+        if isinstance(cached, int):
+            return cached
+        subs = getattr(self, "subtasks", None)
+        return len(subs) if subs else 0
+
+    @property
+    def subtasks_completed(self) -> int:
+        cached = getattr(self, "_subtasks_completed", None)
+        if isinstance(cached, int):
+            return cached
+        subs = getattr(self, "subtasks", None)
+        if not subs:
+            return 0
+        return sum(1 for item in subs if item.status == DevTaskStatus.COMPLETED.value)
+
     target_files: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     acceptance_criteria: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     verification_command: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -136,6 +194,14 @@ class DevTask(Base):
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+    )
+
+    subtasks: Mapped[list["DevTask"]] = relationship(
+        "DevTask",
+        foreign_keys=[parent_task_id],
+        cascade="all, delete-orphan",
+        lazy="noload",
+        order_by="DevTask.task_number.asc(), DevTask.created_at.asc()",
     )
 
     notes: Mapped[list["DevTaskNote"]] = relationship(

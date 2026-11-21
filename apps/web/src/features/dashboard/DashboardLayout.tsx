@@ -35,6 +35,7 @@ import {
   getFeatureBasePath,
   getRegisteredApps,
   getRegisteredFeatures,
+  groupSidebarNavItems,
   parseAppRouteSegments,
   resolveFeatureBySlug,
 } from "@/features/registry";
@@ -186,6 +187,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
       ),
     [accessibleFeatures, activeAppId]
   );
+
+  const navSections = useMemo(() => groupSidebarNavItems(navItems), [navItems]);
 
   const defaultFeature =
     navItems[0] ||
@@ -493,7 +496,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     activeFeature?.id === "conversa_inbox" ||
     activeFeature?.id === "conversa_groups" ||
     activeFeature?.id === "terminal" ||
-    Boolean(activeFeature?.id?.startsWith("terminal_"));
+    Boolean(activeFeature?.id?.startsWith("terminal_")) ||
+    (activeFeature?.appId === "email" && activeFeature?.id !== "webmail_config");
 
   const isDevEnv = isDevelopmentEnvironment();
 
@@ -624,7 +628,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           sidebarCollapsed ? "w-14" : "w-60"
         } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-30`}
       >
-        <div className="flex flex-col min-h-0">
+        <div className="flex flex-col min-h-0 flex-1">
           {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
           <div
             className={`h-14 border-b flex items-center shrink-0 ${
@@ -742,14 +746,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             </div>
           )}
 
-          {/* Navigation Items - Slices exclusivos do App ativo */}
-          <nav className="px-2 py-1.5 space-y-0.5">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              const href = getFeatureBasePath(item);
+          {/* Navigation Items - Slices exclusivos do App ativo (agrupados por seção semântica quando aberta) */}
+          {sidebarCollapsed ? (
+            <nav className="flex-1 overflow-y-auto px-2 py-1.5 space-y-0.5">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                const href = getFeatureBasePath(item);
 
-              if (sidebarCollapsed) {
                 return (
                   <a
                     key={item.id}
@@ -777,60 +781,80 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                     />
                   </a>
                 );
-              }
+              })}
+            </nav>
+          ) : (
+            <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-3.5 [@media(max-height:860px)]:space-y-2.5">
+              {navSections.map((section) => (
+                <div key={section.id} className="space-y-0.5">
+                  {section.label && (
+                    <div
+                      data-testid="primary-sidebar-section-label"
+                      className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate select-none"
+                    >
+                      {section.label}
+                    </div>
+                  )}
+                  {section.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    const href = getFeatureBasePath(item);
+                    const isAgentSidebarItem =
+                      item.id === "terminal_hermes" ||
+                      item.id === "terminal_agy" ||
+                      item.id === "terminal_claude" ||
+                      item.id === "terminal_codex";
+                    const itemRunningTasks = isAgentSidebarItem
+                      ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
+                      : [];
+                    const runningTooltip = formatAgentRunningTasksTooltip(itemRunningTasks);
 
-              const isAgentSidebarItem =
-                item.id === "terminal_hermes" ||
-                item.id === "terminal_agy" ||
-                item.id === "terminal_claude";
-              const itemRunningTasks = isAgentSidebarItem
-                ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
-                : [];
-              const runningTooltip = formatAgentRunningTasksTooltip(itemRunningTasks);
-
-              return (
-                <a
-                  key={item.id}
-                  href={href}
-                  title={runningTooltip || undefined}
-                  onClick={(e) => {
-                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                      e.preventDefault();
-                      navigate(href);
-                    }
-                  }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md text-sm transition-all text-left group ${
-                    isActive
-                      ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
-                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      size={18}
-                      stroke={isActive ? 2 : 1.7}
-                      className={`shrink-0 transition-transform ${
-                        isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
-                      }`}
-                    />
-                    <span className="inline-flex items-center gap-1.5 min-w-0">
-                      <span className="truncate leading-tight">{item.label}</span>
-                      {itemRunningTasks.length > 0 && (
-                        <span
-                          data-testid={`sidebar-agent-working-${item.id}`}
-                          title={runningTooltip}
-                          aria-label={runningTooltip}
-                          className="inline-flex shrink-0 items-center text-primary"
-                        >
-                          <IconLoader2 size={14} stroke={2} className="animate-spin" />
+                    return (
+                      <a
+                        key={item.id}
+                        href={href}
+                        title={runningTooltip || undefined}
+                        onClick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            navigate(href);
+                          }
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md text-sm transition-all text-left group ${
+                          isActive
+                            ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
+                            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <Icon
+                            size={18}
+                            stroke={isActive ? 2 : 1.7}
+                            className={`shrink-0 transition-transform ${
+                              isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
+                            }`}
+                          />
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <span className="truncate leading-tight">{item.label}</span>
+                            {itemRunningTasks.length > 0 && (
+                              <span
+                                data-testid={`sidebar-agent-working-${item.id}`}
+                                title={runningTooltip}
+                                aria-label={runningTooltip}
+                                className="inline-flex shrink-0 items-center text-primary"
+                              >
+                                <IconLoader2 size={14} stroke={2} className="animate-spin" />
+                              </span>
+                            )}
+                          </span>
                         </span>
-                      )}
-                    </span>
-                  </span>
-                </a>
-              );
-            })}
-          </nav>
+                      </a>
+                    );
+                  })}
+                </div>
+              ))}
+            </nav>
+          )}
         </div>
 
         {/* Sidebar Footer - Menu Contextual de Perfil do Usuário + Docs + Logout */}

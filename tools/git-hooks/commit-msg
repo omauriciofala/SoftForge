@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Git commit-msg hook (Camada 3): exige código (XXX-XXX) ativo em '3. Em Execução'."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TASK_CODE_IN_MSG_RE = re.compile(r"\(([2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3})\)")
+
+
+def _active_tasks_dirs() -> list[Path]:
+    env_dir = os.environ.get("SOFTFORGE_ACTIVE_TASKS_DIR", "").strip()
+    if env_dir:
+        return [Path(env_dir)]
+    dirs = [Path(f"/run/user/{os.getuid()}/softforge-active-tasks")]
+    fallback = Path("/run/user/1001/softforge-active-tasks")
+    if fallback not in dirs:
+        dirs.append(fallback)
+    return dirs
+
+
+def _has_active_marker(code: str) -> bool:
+    for d in _active_tasks_dirs():
+        marker = d / f"{code}.json"
+        if marker.is_file():
+            try:
+                data = json.loads(marker.read_text(encoding="utf-8"))
+                if str(data.get("code") or data.get("task_code") or "").strip().upper() == code:
+                    return True
+            except Exception:
+                continue
+    return False
+
+
+def _is_in_progress_via_controller(repo_root: Path, code: str) -> bool:
+    cli_script = repo_root / "tools" / "scripts" / "dev_tasks.py"
+    if not cli_script.is_file():
+        return False
+    try:
+        res = subprocess.run(
+            ["python3", str(cli_script), "get", code, "--json"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode != 0:
+            return False
+        data = json.loads(res.stdout)
+        return str(data.get("status") or "").strip().lower() == "in_progress"
+    except Exception:
+        return False
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = argv if argv is not None else sys.argv[1:]
+    if not args:
+        print("❌ [commit-msg] Caminho da mensagem de commit não informado.", file=sys.stderr)
+        return 1
+
+    msg_path = Path(args[0])
+    msg_text = msg_path.read_text(encoding="utf-8", errors="replace")
+    clean_lines = [ln for ln in msg_text.splitlines() if not ln.lstrip().startswith("#")]
+    clean_msg = "\n".join(clean_lines)
+
+    # Permite commits automáticos de merge/revert sem bloquear git interno
+    first_line = clean_lines[0].strip() if clean_lines else ""
+    if first_line.startswith(("Merge ", "Revert ")):
+        return 0
+
+    match = TASK_CODE_IN_MSG_RE.search(clean_msg)
+    if not match:
+        print(
+            "❌ [Camada 3 — Git Hook] Todo commit em dev-softforge exige o código da tarefa "
+            "entre parênteses, ex.: feat(slice): resumo (XXX-XXX).",
+            file=sys.stderr,
+        )
+        return 1
+
+    code = match.group(1)
+    if _has_active_marker(code):
+        return 0
+
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    if _is_in_progress_via_controller(repo_root, code):
+        return 0
+
+    print(
+        f"❌ [Camada 3 — Git Hook] A tarefa {code} não está ativa em '3. Em Execução' "
+        "(marcador ausente ou status != in_progress). Assuma com "
+        f"`python3 tools/scripts/dev_tasks.py claim {code}` antes de commitar.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -64,7 +64,7 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     cleanup();
   });
 
-  it("resolve assigned_agent para os perfis Hermes, Gemini (Agy) e Claude", () => {
+  it("resolve assigned_agent para os perfis Hermes, Gemini (Agy), Claude e Codex", () => {
     expect(resolveAgentFeatureIdFromAssignedAgent("hermes")).toBe("terminal_hermes");
     expect(resolveAgentFeatureIdFromAssignedAgent("Hermes-Agent")).toBe("terminal_hermes");
     expect(resolveAgentFeatureIdFromAssignedAgent("antigravity")).toBe("terminal_agy");
@@ -74,6 +74,9 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     expect(resolveAgentFeatureIdFromAssignedAgent("claude")).toBe("terminal_claude");
     expect(resolveAgentFeatureIdFromAssignedAgent("claude-code")).toBe("terminal_claude");
     expect(resolveAgentFeatureIdFromAssignedAgent("anthropic")).toBe("terminal_claude");
+    expect(resolveAgentFeatureIdFromAssignedAgent("codex")).toBe("terminal_codex");
+    expect(resolveAgentFeatureIdFromAssignedAgent("openai-codex")).toBe("terminal_codex");
+    expect(resolveAgentFeatureIdFromAssignedAgent("openai")).toBe("terminal_codex");
     expect(resolveAgentFeatureIdFromAssignedAgent(null)).toBeNull();
     expect(resolveAgentFeatureIdFromAssignedAgent("")).toBeNull();
     expect(resolveAgentFeatureIdFromAssignedAgent("human-operator")).toBeNull();
@@ -230,10 +233,10 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     expect(agySvg).not.toBeNull();
     expect(agySvg?.getAttribute("class")).toContain("animate-spin");
 
-    // Verifica que o texto "Gemini (Agy)" aparece imediatamente antes do spinner no mesmo wrapper
+    // Verifica que o texto "Gemini" aparece imediatamente antes do spinner no mesmo wrapper
     const sidebarNav = screen.getByRole("complementary", { name: "Navegação principal" });
-    const agyLink = within(sidebarNav).getByRole("link", { name: /Gemini \(Agy\)/i });
-    const agyLabelSpan = within(agyLink).getByText("Gemini (Agy)");
+    const agyLink = within(sidebarNav).getByRole("link", { name: /^Gemini\b/i });
+    const agyLabelSpan = within(agyLink).getByText("Gemini");
     expect(
       agyLabelSpan.compareDocumentPosition(agySpinner) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
@@ -243,8 +246,9 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
       "Em execução: H9K-2M4 — Monitorar fila"
     );
 
-    // Claude tem apenas tarefa 'todo' e Tarefas/Console não são agentes: sem spinner
+    // Claude tem apenas tarefa 'todo' e Codex/Tarefas/Console não têm execução ativa: sem spinner
     expect(screen.queryByTestId("sidebar-agent-working-terminal_claude")).toBeNull();
+    expect(screen.queryByTestId("sidebar-agent-working-terminal_codex")).toBeNull();
     expect(screen.queryByTestId("sidebar-agent-working-dev_tasks")).toBeNull();
     expect(screen.queryByTestId("sidebar-agent-working-terminal")).toBeNull();
 

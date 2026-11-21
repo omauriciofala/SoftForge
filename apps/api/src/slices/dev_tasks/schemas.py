@@ -1,13 +1,13 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.slices.dev_tasks.models import (
     DevTaskNoteType,
     DevTaskPriority,
-    DevTaskStatus,
     DevTaskType,
+    normalize_dev_task_status,
 )
 
 
@@ -28,21 +28,59 @@ class DevTaskNoteResponse(BaseModel):
     created_at: datetime
 
 
+class DevTaskSubtaskResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    task_number: int = 1
+    code: str = ""
+    formatted_number: str = ""
+    parent_task_id: uuid.UUID | None = None
+    slice_name: str = "core"
+    title: str
+    instruction: str | None = None
+    status: str
+    priority: str
+    task_type: str
+    assigned_agent: str | None = None
+    verification_command: str | None = None
+    delivery_summary: str | None = None
+    dev_commit_sha: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class DevTaskCreate(BaseModel):
     title: str = Field(min_length=2, max_length=200, description="Título conciso da tarefa de desenvolvimento")
     instruction: str | None = Field(default=None, description="Instrução detalhada para o agente executar a tarefa")
     description: str | None = Field(default=None, description="Alias para instrução detalhada do agente")
     slice_name: str = Field(default="core", min_length=1, max_length=100, description="Fatia vertical (slice) alvo da tarefa")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
+    parent_task_id: str | uuid.UUID | None = Field(
+        default=None,
+        description="UUID ou código XXX-XXX da Tarefa-Mãe (quando for subtarefa para subagente)",
+    )
     task_type: DevTaskType = Field(default=DevTaskType.FEATURE, description="Tipo da tarefa")
     priority: DevTaskPriority = Field(default=DevTaskPriority.MEDIUM, description="Nível de prioridade")
     target_files: list[str] = Field(default_factory=list, description="Lista de caminhos de arquivos impactados")
     acceptance_criteria: list[str] = Field(default_factory=list, description="Checklist de critérios de aceite")
     verification_command: str | None = Field(default=None, max_length=500, description="Comando técnico a executar para verificar conclusão")
+    interview_summary: str | None = Field(default=None, description="Resumo consolidado da entrevista (/grill-me)")
+    plan_markdown: str | None = Field(default=None, description="Plano técnico estruturado em Markdown")
+    domain_target: str = Field(default="softforge.redepronta.com", max_length=120, description="Domínio alvo no servidor")
+    initial_status: str | None = Field(
+        default=None,
+        description="Estágio inicial ('interview' por padrão, ou 'planned' com contrato completo / subtarefa)",
+    )
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
     code: str | None = Field(default=None, max_length=16, description="Código XXX-XXX opcional (ex.: prévia provisória da aba do agente)")
     terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente vinculada à tarefa")
+
+    @field_validator("initial_status")
+    @classmethod
+    def validate_initial_status(cls, value: str | None) -> str | None:
+        return normalize_dev_task_status(value)
 
     @model_validator(mode="after")
     def reconcile_instruction_and_description(self) -> "DevTaskCreate":
@@ -61,13 +99,24 @@ class DevTaskUpdate(BaseModel):
     project_id: uuid.UUID | None = None
     task_type: DevTaskType | None = None
     priority: DevTaskPriority | None = None
-    status: DevTaskStatus | None = None
+    status: str | None = None
     target_files: list[str] | None = None
     acceptance_criteria: list[str] | None = None
     verification_command: str | None = Field(default=None, max_length=500)
+    interview_summary: str | None = None
+    plan_markdown: str | None = None
+    delivery_summary: str | None = None
+    dev_commit_sha: str | None = Field(default=None, max_length=64)
+    prod_version: str | None = Field(default=None, max_length=32)
+    domain_target: str | None = Field(default=None, max_length=120)
     git_branch: str | None = Field(default=None, max_length=100)
     assigned_agent: str | None = Field(default=None, max_length=100)
     terminal_session_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("status")
+    @classmethod
+    def validate_status(cls, value: str | None) -> str | None:
+        return normalize_dev_task_status(value)
 
     @model_validator(mode="after")
     def reconcile_instruction_and_description(self) -> "DevTaskUpdate":
@@ -78,14 +127,64 @@ class DevTaskUpdate(BaseModel):
         return self
 
 
+class DevTaskPlan(BaseModel):
+    plan_markdown: str = Field(min_length=2, description="Plano técnico completo de execução em Markdown")
+    target_files: list[str] = Field(min_length=1, description="Arquivos-alvo obrigatórios")
+    acceptance_criteria: list[str] = Field(min_length=1, description="Critérios de aceite obrigatórios")
+    verification_command: str = Field(min_length=2, max_length=500, description="Comando de verificação determinística")
+    interview_summary: str | None = Field(default=None, description="Resumo da entrevista alinhada com o operador")
+    instruction: str | None = Field(default=None, description="Instrução técnica consolidada")
+    domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
+    author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
+
+
 class DevTaskClaim(BaseModel):
     agent_name: str = Field(min_length=2, max_length=100, description="Nome ou identificador do agente que assume a tarefa")
     terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente que assumiu a tarefa")
 
 
+class DevTaskSubmit(BaseModel):
+    summary: str | None = Field(default=None, description="Resumo técnico da entrega executada")
+    delivery_summary: str | None = Field(default=None, description="Alias para summary")
+    dev_commit_sha: str | None = Field(default=None, max_length=64, description="SHA do commit na branch dev")
+    execute_verification: bool = Field(default=True, description="Se True, executa verification_command e exige retorno 0")
+    verification_output: str | None = Field(default=None, description="Saída capturada quando verificado previamente no host")
+
+    @model_validator(mode="after")
+    def validate_summary(self) -> "DevTaskSubmit":
+        resolved = (self.delivery_summary or self.summary or "").strip()
+        if len(resolved) < 2:
+            raise ValueError("Informe um resumo técnico da entrega (mínimo 2 caracteres).")
+        self.summary = resolved
+        self.delivery_summary = resolved
+        if self.dev_commit_sha is not None:
+            self.dev_commit_sha = self.dev_commit_sha.strip() or None
+        return self
+
+
 class DevTaskComplete(BaseModel):
     summary: str = Field(min_length=2, description="Resumo técnico das mudanças realizadas e verificação")
+    dev_commit_sha: str | None = Field(default=None, max_length=64, description="SHA do commit na branch dev")
     execute_verification: bool = Field(default=True, description="Se True, executa o comando de verificação e exige código 0")
+    verification_output: str | None = Field(default=None, description="Saída capturada quando verificado previamente no host")
+
+
+class DevTaskApprove(BaseModel):
+    prod_version: str | None = Field(default=None, max_length=32, description="Tag SemVer de produção opcional (ex: v1.1.18)")
+    note: str | None = Field(default=None, description="Nota opcional de homologação")
+    author: str = Field(default="Operador", min_length=1, max_length=100)
+
+
+class DevTaskReturn(BaseModel):
+    reason: str = Field(min_length=2, description="Motivo obrigatório para devolução ao estágio 2. Plano")
+    author: str = Field(default="Operador", min_length=1, max_length=100)
+
+
+class DevTaskPromoteRelease(BaseModel):
+    domain_target: str = Field(default="softforge.redepronta.com", max_length=120)
+    prod_version: str = Field(min_length=2, max_length=32, description="Versão SemVer publicada em produção")
+    commit_shas: list[str] | None = Field(default=None, description="Lista opcional de SHAs incluídos na release")
+    author: str = Field(default="atualizar-producao", min_length=1, max_length=100)
 
 
 class DevTaskFail(BaseModel):
@@ -102,12 +201,19 @@ class DevTaskResponse(BaseModel):
     code: str = ""
     formatted_number: str = ""
     terminal_session_id: str | None = None
+    parent_task_id: uuid.UUID | None = None
     slice_name: str = "core"
     workspace_id: uuid.UUID
     project_id: uuid.UUID | None
     title: str
     instruction: str | None = None
     description: str | None = None
+    interview_summary: str | None = None
+    plan_markdown: str | None = None
+    delivery_summary: str | None = None
+    dev_commit_sha: str | None = None
+    prod_version: str | None = None
+    domain_target: str = "softforge.redepronta.com"
     task_type: str
     priority: str
     status: str
@@ -120,9 +226,18 @@ class DevTaskResponse(BaseModel):
     created_by_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+    subtasks_total: int = 0
+    subtasks_completed: int = 0
+    subtasks: list[DevTaskSubtaskResponse] = []
     notes: list[DevTaskNoteResponse] = []
 
 
 class DevTaskListResponse(BaseModel):
     items: list[DevTaskResponse]
     total: int
+
+
+class DevTaskPromoteReleaseResponse(BaseModel):
+    promoted_count: int
+    promoted_codes: list[str]
+    items: list[DevTaskResponse]

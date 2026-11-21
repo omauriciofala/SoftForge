@@ -131,6 +131,8 @@ const LEGACY_APP_PATH_PREFIXES: Record<string, string> = {
   "/app/terminal": "/ia",
   "/app/agentico": "/ia",
   "/app/conversa": "/crm",
+  "/app/email": "/mail",
+  "/app/webmail": "/mail",
   "/app/financas": "/fin",
   "/app/pessoas": "/pes",
   "/app/suprimentos": "/sup",

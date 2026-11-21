@@ -1,109 +1,65 @@
 # 22. Fatia: Gestor de Tarefas de Desenvolvimento & Servidor MCP para IA
 
-> **Módulo Nativo:** `apps/api/src/slices/dev_tasks/` (`https://<dominio>/app/agentico/tarefas/todas`)  
-> **Comando de Atalho:** `python tools/scripts/dev_tasks.py`  
-> **Protocolo MCP:** JSON-RPC 2.0 nativo sobre `stdio` (zero dependências externas)  
-> **Filosofia:** Andrej Karpathy Principle 4 (*Goal-Driven Execution & Automated Verification*)
+> **Módulo Nativo:** `apps/api/src/slices/dev_tasks/` (`https://<dominio>/ia/tarefas/todas`)  
+> **Controlador Único:** `python3 tools/scripts/dev_tasks.py` (aponta por padrão para `softforge-prod-api`, com `--env dev` para testes)  
+> **Protocolo MCP:** JSON-RPC 2.0 nativo sobre `stdio` e HTTP `/api/v1/mcp`  
+> **Filosofia:** Separação Definição × Execução (`ADR-0011`) + *Goal-Driven Execution*
 
 ---
 
-## 1. Visão Geral
+## 1. Pipeline Canônico de 5 Estágios e Subtarefas
 
-A fatia **DevTasks** (`dev_tasks`) foi projetada como um módulo independente no SoftForge que permite que tanto desenvolvedores humanos quanto **Agentes Autônomos de IA** (Google Antigravity, Claude Code, Cursor, Windsurf) gerenciem e executem o ciclo completo de tarefas técnicas.
+A fatia **DevTasks** (`dev_tasks`) orquestra o ciclo completo das tarefas agênticas entre **Gemini**, **Claude**, **Codex** e **Hermes** com código alfanumérico único **`XXX-XXX`** sem caracteres ambíguos (`0/O/1/I`):
 
-Diferente de listas de afazeres genéricas, as tarefas de desenvolvimento possuem **código alfanumérico único (`XXX-XXX`) sem caracteres ambíguos (`0/O/1/I`)** por workspace (com suporte retrocompatível a números legados `#001` e UUID) e contêm:
-- **Vínculo com Sessão de Agente (`terminal_session_id`):** Quando um agente em `/ia/agy` ou `/ia/hermes` cria (`create`) ou assume (`claim`) formalmente uma tarefa, ela herda o código provisório da aba (ou atualiza a aba dinamicamente para a tarefa assumida/criada). Abas fechadas sem execução formal não geram tarefas órfãs no banco.
-- **Arquivos-alvo (`target_files`):** Delimitação cirúrgica de quais partes da base serão tocadas.
-- **Critérios de aceite (`acceptance_criteria`):** Regras estritas de validação.
-- **Comando de verificação (`verification_command`):** Guardrail executável (ex: `pytest ...` ou `python tools/scripts/verify.py`).
-- **Histórico de notas técnicas (`notes`):** Registro de progresso, decisões de design e eventuais bloqueios.
-
----
-
-## 2. Acesso Direto ao Banco (Zero Dependência de Uvicorn)
-
-Uma das maiores vantagens para agentes de IA é que tanto o **CLI** quanto o **Servidor MCP** acessam o banco de dados diretamente via SQLAlchemy assíncrono.
-- O desenvolvedor ou agente **não precisa** manter o servidor FastAPI ativo na porta 8000 para consultar ou avançar tarefas.
-- As tabelas e workspaces locais são inicializados sob demanda transparentemente.
+1. **`1. Entrevista` (`interview`):** Estágio inicial de alinhamento de escopo (`/grill-me`).
+2. **`2. Plano` (`planned`):** Contrato completo validado (`plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`), espelhado automaticamente para `Planos/` no Obsidian. O agente encerra o turno neste estágio aguardando `executar XXX-XXX`.
+3. **`3. Em Execução` (`in_progress`):** Iniciado apenas via `claim` a partir de `planned` (ou `blocked`), criando marcador ativo local para liberar edições no ambiente `dev`.
+4. **`4. Homologação` (`review`):** Destino obrigatório do `submit` de Tarefas-Mãe após guardrail código `0`, 100% das subtarefas concluídas e commit em `dev` (`dev_commit_sha`), gerando relatório automático em `Relatórios/` no Obsidian. Na UI, o operador pode **Concluir** ou **Devolver** para `2. Plano`.
+5. **`5. Concluída` (`completed`):** Alcançada automaticamente pelo `/atualizar-produção` (`promote-release`, gravando `prod_version`), pelo botão **Concluir** na UI ou diretamente por subagentes ao concluir **Subtarefas** (`parent_task_id`).
 
 ---
 
-## 3. O Guardrail de Verificação Estrita
+## 2. Trava Determinística em 3 Camadas
 
-Seguindo o princípio inegociável do SoftForge (*"NUNCA declare vitória sem a aprovação de 100% dos testes"*):
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Agent as Agente de IA
-    participant DevTasks as Módulo DevTasks (MCP / CLI)
-    participant Subprocess as Subprocesso Isolado (Pytest / Verify)
-
-    Agent->>DevTasks: complete_dev_task(task_id, summary)
-    DevTasks->>DevTasks: Verifica se task possui verification_command
-    DevTasks->>Subprocess: Dispara comando de teste
-    alt Código de retorno == 0
-        Subprocess-->>DevTasks: Sucesso (Código 0)
-        DevTasks->>DevTasks: Anexa nota de verificação & Status = COMPLETED
-        DevTasks-->>Agent: Retorna 200 OK com tarefa concluída
-    else Código de retorno != 0
-        Subprocess-->>DevTasks: Falha (Código != 0)
-        DevTasks->>DevTasks: Anexa trace de erro & Mantém em TODO/IN_PROGRESS
-        DevTasks-->>Agent: Erro 400 (A verificação estrita falhou)
-    end
-```
+1. **Camada 1 (API / CLI):** `claim` rejeita `interview`; `plan` exige contrato completo; `submit` exige guardrail `0`, subtarefas 100% concluídas e `dev_commit_sha`.
+2. **Camada 2 (`PreToolUse` `safety-gate.py`):** Bloqueia edição direta em produção e bloqueia edições em `/var/www/dev-softforge.redepronta.com/` sem marcador ativo de tarefa `in_progress` em `/run/user/1001/softforge-active-tasks/`.
+3. **Camada 3 (Git Hook `commit-msg`):** Exige código `(XXX-XXX)` ativo em `in_progress` na mensagem de commit.
 
 ---
 
-## 4. Uso via Terminal (CLI)
+## 3. Uso via Terminal (CLI)
 
 ```bash
-# Listar tarefas pendentes
-python tools/scripts/dev_tasks.py list --status todo
+# Criar em entrevista e fechar contrato em 2. Plano (espelha Planos/ no Obsidian)
+python3 tools/scripts/dev_tasks.py create --slice "storage" --title "Validar upload SHA-256" --initial-status interview
+python3 tools/scripts/dev_tasks.py plan XXX-XXX --plan-file /tmp/plano.md --target-files "apps/api/src/slices/storage/service.py" --criteria "Testes aprovados" --verify-cmd "pytest src/slices/storage/tests/ -q"
 
-# Criar nova tarefa
-python tools/scripts/dev_tasks.py create \
-  --title "Implementar autenticação WebAuthn" \
-  --desc "Adicionar suporte a passkeys" \
-  --target-files "apps/api/src/slices/auth/passkeys.py" \
-  --criteria "Passar no teste unitário,Validar contrato OpenAPI" \
-  --verify-cmd "pytest apps/api/src/slices/auth/tests/test_passkeys.py"
+# Criar subtarefa vinculada à Tarefa-Mãe (nasce direto em 2. Plano)
+python3 tools/scripts/dev_tasks.py create --parent XXX-XXX --title "Subtarefa de testes" --target-files "test.py" --criteria "Pytest ok" --verify-cmd "pytest" --agent "subagente"
 
-# Assumir tarefa por um agente
-python tools/scripts/dev_tasks.py claim <TASK_ID> --agent "antigravity"
+# Assumir após 'executar XXX-XXX' e entregar após commit em dev
+python3 tools/scripts/dev_tasks.py claim XXX-XXX --agent "antigravity"
+python3 tools/scripts/dev_tasks.py submit XXX-XXX --commit HEAD --summary "Entrega validada com guardrail."
 
-# Anotar progresso
-python tools/scripts/dev_tasks.py note <TASK_ID> --content "Esqueleto de rotas pronto."
-
-# Concluir tarefa (roda a verificação estrita automaticamente)
-python tools/scripts/dev_tasks.py complete <TASK_ID> --summary "Passkeys implementadas e verificadas."
-
-# Reportar impedimento (bloqueio)
-python tools/scripts/dev_tasks.py fail <TASK_ID> --reason "Dependência externa indisponível" --blocked
+# Homologação e Promoção em Lote
+python3 tools/scripts/dev_tasks.py approve XXX-XXX --version v1.1.18
+python3 tools/scripts/dev_tasks.py return XXX-XXX --reason "Ajustar detalhe visual"
+python3 tools/scripts/dev_tasks.py promote-release --domain softforge.redepronta.com --version v1.1.18
 ```
 
 ---
 
-## 5. Integração com Model Context Protocol (MCP)
+## 4. Integração com Model Context Protocol (MCP)
 
-Para integrar a assistentes como Google Antigravity, Claude Code ou Cursor, adicione a configuração MCP:
-
-```json
-{
-  "mcpServers": {
-    "softforge-dev-tasks": {
-      "command": "python",
-      "args": ["tools/scripts/dev_tasks.py", "mcp"]
-    }
-  }
-}
-```
-
-O servidor expõe nativamente as ferramentas:
-- `list_dev_tasks`
-- `get_dev_task`
-- `create_dev_task`
+Tools nativas expostas em `/api/v1/mcp` e `python3 tools/scripts/dev_tasks.py mcp`:
+- `list_dev_tasks` (`root_only`, filtros por estágio/slice/prioridade)
+- `get_dev_task` (inclui plano, commit, versão e árvore `subtasks`)
+- `create_dev_task` (suporta `parent_task_id` e `initial_status`)
+- `plan_dev_task`
 - `claim_dev_task`
 - `log_dev_task_progress`
+- `submit_dev_task`
+- `approve_dev_task`
+- `return_dev_task`
 - `complete_dev_task`
 - `fail_dev_task`

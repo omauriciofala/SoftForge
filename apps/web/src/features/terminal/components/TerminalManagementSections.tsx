@@ -1,6 +1,7 @@
 import React from "react";
 import {
   IconBolt,
+  IconBrandOpenai,
   IconCheck,
   IconCodeAsterisk,
   IconCopy,
@@ -194,6 +195,16 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                   type="button"
                   size="sm"
                   variant="outline"
+                  onClick={() => navigate("/ia/codex")}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <IconBrandOpenai className="h-3.5 w-3.5 text-primary" />
+                  <span>Codex</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   onClick={() => navigate("/ia/console")}
                   className="h-8 gap-1.5 text-xs"
                 >
@@ -234,7 +245,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
               <EmptyState
                 icon={<IconBolt size={24} stroke={1.6} />}
                 title="Nenhum comando rápido encontrado para este filtro"
-                description="Cadastre um novo Comando Rápido vinculado a um Agente (Hermes, Agy, Claude) ou ao Console (Bash)."
+                description="Cadastre um novo Comando Rápido vinculado a um Agente (Hermes, Agy, Claude, Codex) ou ao Console (Bash)."
                 actionLabel="Novo Comando Rápido"
                 onAction={openCreateSnippetModal}
               />
@@ -391,7 +402,9 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                                 ? "Executar no Gemini (Agy)"
                                 : snip.target_profile === "claude"
                                   ? "Executar no Claude"
-                                  : "Executar no Console"}
+                                  : snip.target_profile === "codex"
+                                    ? "Executar no Codex"
+                                    : "Executar no Console"}
                         </Button>
                       </div>
                     </div>
@@ -604,6 +617,19 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                                 >
                                   <IconCodeAsterisk className="mr-1 h-3.5 w-3.5 text-primary" />
                                   Abrir Claude
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isSpawning}
+                                  onClick={() =>
+                                    onSpawnSession("codex", item.path, undefined, true)
+                                  }
+                                  className="h-7 px-2.5 text-xs"
+                                >
+                                  <IconBrandOpenai className="mr-1 h-3.5 w-3.5 text-primary" />
+                                  Abrir Codex
                                 </Button>
                               </>
                             )}
