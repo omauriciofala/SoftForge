@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.security import get_password_hash
 from src.slices.auth.models import User
@@ -201,6 +202,15 @@ async def create_dev_task(
     req: DevTaskCreate,
     created_by_id: uuid.UUID | None = None,
 ) -> DevTask:
+    if not settings.is_production and os.getenv("TESTING") != "1":
+        raise AppException(
+            message=(
+                "Criação bloqueada: a Fábrica de Software opera exclusivamente em Produção "
+                "(https://softforge.redepronta.com). O ambiente de desenvolvimento é restrito a testes automatizados."
+            ),
+            status_code=403,
+        )
+
     parent_task: DevTask | None = None
     if req.parent_task_id is not None:
         parent_task = await resolve_dev_task_by_ref(session, workspace_id, req.parent_task_id)

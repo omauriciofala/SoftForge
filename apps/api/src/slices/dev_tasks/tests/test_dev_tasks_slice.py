@@ -4,6 +4,8 @@ import sys
 import pytest
 from httpx import AsyncClient
 
+from src.config import settings
+from src.core.errors import AppException
 from src.slices.dev_tasks.mcp import handle_tool_call
 from src.slices.dev_tasks.models import TASK_CODE_RE
 
@@ -531,3 +533,40 @@ async def test_dev_tasks_pty_session_linking_and_second_task(
     )
     assert claim_res.status_code == 200
     assert claim_res.json()["terminal_session_id"] == "sess-pty-002"
+
+
+@pytest.mark.asyncio
+async def test_create_dev_task_blocked_outside_production_and_pytest(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers, workspace_id = await _setup_workspace(
+        client, "prod_guard_tester@softforge.com", "Prod Guard Workspace"
+    )
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "staging")
+
+    blocked_http = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={"title": "Tentativa espúria em dev"},
+        headers=headers,
+    )
+    assert blocked_http.status_code == 403
+    assert "produção" in blocked_http.json()["message"].lower()
+
+    with pytest.raises(AppException) as exc_info:
+        await handle_tool_call(
+            "create_dev_task",
+            {"workspace_id": workspace_id, "title": "Tentativa espúria via MCP em dev"},
+        )
+    assert exc_info.value.status_code == 403
+    assert "produção" in exc_info.value.message.lower()
+
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    allowed_prod = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={"title": "Tarefa permitida em produção"},
+        headers=headers,
+    )
+    assert allowed_prod.status_code == 201
