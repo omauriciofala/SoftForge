@@ -18,10 +18,13 @@ from src.slices.webmail.schemas import (
     WebmailAdminAccountCreate,
     WebmailAdminAccountUpdate,
     WebmailAttachFromStorageRequest,
+    WebmailDomainCatchAllUpdate,
     WebmailDomainCreate,
     WebmailDomainRead,
     WebmailDraftRequest,
     WebmailDraftResponse,
+    WebmailForwardingRuleRead,
+    WebmailForwardingRuleUpdate,
     WebmailMailboxCreate,
     WebmailMailboxItem,
     WebmailMailboxUpdate,
@@ -367,6 +370,33 @@ async def update_vacation(
     )
 
 
+@router.get("/accounts/{account_id}/forwarding", response_model=WebmailForwardingRuleRead)
+async def get_forwarding(
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+) -> WebmailForwardingRuleRead:
+    return await service.get_account_forwarding(
+        db, workspace_id, account_id, current_user, membership
+    )
+
+
+@router.put("/accounts/{account_id}/forwarding", response_model=WebmailForwardingRuleRead)
+async def update_forwarding(
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+    payload: WebmailForwardingRuleUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+) -> WebmailForwardingRuleRead:
+    return await service.update_account_forwarding(
+        db, workspace_id, account_id, current_user, membership, payload
+    )
+
+
 # ----------------------------------------------------------------------
 # Admin Endpoints (ADMIN / OWNER)
 # ----------------------------------------------------------------------
@@ -410,6 +440,20 @@ async def admin_refresh_domain_dns(
     _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
 ) -> WebmailDomainRead:
     return await service.refresh_domain_dns(db, workspace_id, domain_id)
+
+
+@router.put("/admin/domains/{domain_id}/catch-all", response_model=WebmailDomainRead)
+async def admin_update_domain_catch_all(
+    workspace_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    payload: WebmailDomainCatchAllUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+) -> WebmailDomainRead:
+    return await service.update_domain_catch_all(
+        db, workspace_id, domain_id, payload.catch_all_address, current_user
+    )
 
 
 @router.get("/admin/accounts", response_model=list[WebmailAccountSummary])

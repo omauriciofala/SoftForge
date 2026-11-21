@@ -282,6 +282,21 @@ class WebmailVacationUpdate(BaseModel):
     html_body: str | None = None
 
 
+class WebmailForwardingRuleRead(BaseModel):
+    account_id: uuid.UUID
+    is_enabled: bool = False
+    forward_to: list[str] = Field(default_factory=list)
+    keep_copy: bool = True
+    skip_spam: bool = True
+
+
+class WebmailForwardingRuleUpdate(BaseModel):
+    is_enabled: bool
+    forward_to: list[str] = Field(default_factory=list)
+    keep_copy: bool = True
+    skip_spam: bool = True
+
+
 class WebmailDnsRecordItem(BaseModel):
     record_type: str
     host: str
@@ -295,6 +310,7 @@ class WebmailDomainRead(BaseModel):
     domain_name: str
     stalwart_domain_id: str | None = None
     description: str | None = None
+    catch_all_address: str | None = None
     dns_zone_cache: str | None = None
     dns_records: list[WebmailDnsRecordItem] = Field(default_factory=list)
     is_active: bool = True
@@ -304,6 +320,10 @@ class WebmailDomainRead(BaseModel):
 class WebmailDomainCreate(BaseModel):
     domain_name: str = Field(min_length=3, max_length=255)
     description: str | None = Field(default=None, max_length=255)
+
+
+class WebmailDomainCatchAllUpdate(BaseModel):
+    catch_all_address: str | None = Field(default=None, max_length=255)
 
 
 class WebmailAdminAccountCreate(BaseModel):

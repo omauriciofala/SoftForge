@@ -5,6 +5,7 @@ import {
   IconCheck,
   IconCopy,
   IconEdit,
+  IconMailForward,
   IconMailPlus,
   IconRefresh,
   IconSignature,
@@ -116,12 +117,23 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
   >({});
   const [savingMembers, setSavingMembers] = useState(false);
 
-  // Modal Domínio
+  // Modal Domínio & Catch-All
   const [domainModalOpen, setDomainModalOpen] = useState(false);
   const [newDomainName, setNewDomainName] = useState("");
   const [newDomainDesc, setNewDomainDesc] = useState("");
   const [savingDomain, setSavingDomain] = useState(false);
   const [refreshingDomainId, setRefreshingDomainId] = useState<string | null>(null);
+  const [catchAllDrafts, setCatchAllDrafts] = useState<Record<string, string>>({});
+  const [savingCatchAllDomainId, setSavingCatchAllDomainId] = useState<string | null>(null);
+
+  // Modal Encaminhamento Automático (Sieve)
+  const [forwardingAccount, setForwardingAccount] = useState<WebmailAccountSummary | null>(null);
+  const [fwdEnabled, setFwdEnabled] = useState(false);
+  const [fwdTargetsText, setFwdTargetsText] = useState("");
+  const [fwdKeepCopy, setFwdKeepCopy] = useState(true);
+  const [fwdSkipSpam, setFwdSkipSpam] = useState(true);
+  const [loadingFwd, setLoadingFwd] = useState(false);
+  const [savingFwd, setSavingFwd] = useState(false);
 
   // Assinaturas
   const [sigModalOpen, setSigModalOpen] = useState(false);
@@ -159,6 +171,9 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
           sigsPromise,
         ]);
         setDomains(doms);
+        setCatchAllDrafts(
+          Object.fromEntries(doms.map((d) => [d.id, d.catch_all_address || ""]))
+        );
         setAdminAccounts(accs);
         setWorkspaceMembers(mems);
         setSignatures(sigs);
@@ -385,6 +400,77 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
     }
   };
 
+  const handleSaveCatchAll = async (dom: WebmailDomainRead) => {
+    setSavingCatchAllDomainId(dom.id);
+    try {
+      const targetAddr = (catchAllDrafts[dom.id] || "").trim() || null;
+      await webmailApi.adminUpdateDomainCatchAll(workspaceId, dom.id, targetAddr);
+      await loadConfigData();
+      onNotify({
+        type: "success",
+        text: targetAddr
+          ? `Pega-Tudo de ${dom.domain_name} configurado para ${targetAddr}.`
+          : `Pega-Tudo de ${dom.domain_name} desativado.`,
+      });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Erro ao salvar regra Pega-Tudo no Stalwart.";
+      onNotify({ type: "error", text: msg });
+    } finally {
+      setSavingCatchAllDomainId(null);
+    }
+  };
+
+  const openForwardingModal = async (acc: WebmailAccountSummary) => {
+    setForwardingAccount(acc);
+    setFwdEnabled(false);
+    setFwdTargetsText("");
+    setFwdKeepCopy(true);
+    setFwdSkipSpam(true);
+    setLoadingFwd(true);
+    try {
+      const rule = await webmailApi.getForwarding(workspaceId, acc.id);
+      setFwdEnabled(rule.is_enabled);
+      setFwdTargetsText((rule.forward_to || []).join(", "));
+      setFwdKeepCopy(rule.keep_copy);
+      setFwdSkipSpam(rule.skip_spam);
+    } catch {
+      onNotify({ type: "error", text: "Não foi possível carregar regra Sieve da caixa." });
+    } finally {
+      setLoadingFwd(false);
+    }
+  };
+
+  const handleSaveForwarding = async () => {
+    if (!forwardingAccount) return;
+    setSavingFwd(true);
+    try {
+      const forwardTo = fwdTargetsText
+        .split(/[,;\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await webmailApi.updateForwarding(workspaceId, forwardingAccount.id, {
+        is_enabled: fwdEnabled,
+        forward_to: forwardTo,
+        keep_copy: fwdKeepCopy,
+        skip_spam: fwdSkipSpam,
+      });
+      setForwardingAccount(null);
+      onNotify({
+        type: "success",
+        text: `Encaminhamento Sieve atualizado para ${forwardingAccount.email_address}.`,
+      });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Erro ao gravar encaminhamento Sieve no Stalwart.";
+      onNotify({ type: "error", text: msg });
+    } finally {
+      setSavingFwd(false);
+    }
+  };
+
   const openNewSignatureModal = () => {
     setEditingSig(null);
     setSigName("");
@@ -596,6 +682,11 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
                             onClick={() => openMembersModal(acc)}
                           />
                           <ActionMenuItem
+                            icon={<IconMailForward size={14} />}
+                            label="Encaminhamento Automático"
+                            onClick={() => void openForwardingModal(acc)}
+                          />
+                          <ActionMenuItem
                             icon={<IconUserCheck size={14} />}
                             label={acc.is_active ? "Desativar Conta" : "Ativar Conta"}
                             onClick={() => void handleToggleAccountActive(acc)}
@@ -700,6 +791,59 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
                       />
                       <span>Atualizar DNS</span>
                     </Button>
+                  </div>
+
+                  {/* Pega-Tudo (Catch-All) do domínio */}
+                  <div className="rounded-md border border-border bg-muted/20 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-foreground">
+                          E-mail Pega-Tudo (Catch-All)
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Endereços ainda não criados em {dom.domain_name} serão entregues na caixa escolhida abaixo.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex-1 min-w-[240px]">
+                        <SearchableSelect
+                          value={catchAllDrafts[dom.id] ?? dom.catch_all_address ?? ""}
+                          onChange={(val) =>
+                            setCatchAllDrafts((prev) => ({ ...prev, [dom.id]: val }))
+                          }
+                          options={[
+                            {
+                              value: "",
+                              label: "Desativado (rejeitar endereços inexistentes)",
+                            },
+                            ...displayedAccounts
+                              .filter(
+                                (a) =>
+                                  a.is_active &&
+                                  a.email_address
+                                    .toLowerCase()
+                                    .endsWith(`@${dom.domain_name.toLowerCase()}`)
+                              )
+                              .map((a) => ({
+                                value: a.email_address,
+                                label: `${a.display_name} (${a.email_address})`,
+                              })),
+                          ]}
+                        />
+                      </div>
+                      <Button
+                        size="sm"
+                        disabled={savingCatchAllDomainId === dom.id}
+                        onClick={() => void handleSaveCatchAll(dom)}
+                        className="h-8 gap-1.5 text-xs"
+                      >
+                        <IconCheck size={14} />
+                        <span>
+                          {savingCatchAllDomainId === dom.id ? "Gravando..." : "Salvar"}
+                        </span>
+                      </Button>
+                    </div>
                   </div>
 
                   {dom.dns_records.length > 0 ? (
@@ -1275,6 +1419,86 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
             }}
             minHeightClass="min-h-[160px]"
           />
+        </div>
+      </Modal>
+
+      {/* MODAL: ENCAMINHAMENTO AUTOMÁTICO (SIEVE) */}
+      <Modal
+        open={Boolean(forwardingAccount)}
+        onClose={() => setForwardingAccount(null)}
+        title={`Encaminhamento Automático — ${forwardingAccount?.email_address || ""}`}
+        size="md"
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setForwardingAccount(null)}
+              className="h-8 text-xs"
+            >
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              disabled={savingFwd || loadingFwd}
+              onClick={() => void handleSaveForwarding()}
+              className="h-8 text-xs"
+            >
+              {savingFwd ? "Gravando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+            <div>
+              <div className="font-medium text-foreground">
+                Ativar encaminhamento automático
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                Executa script JMAP Sieve diretamente no Stalwart ao receber novas mensagens.
+              </div>
+            </div>
+            <Switch
+              checked={fwdEnabled}
+              onCheckedChange={setFwdEnabled}
+              disabled={loadingFwd}
+              aria-label="Ativar encaminhamento automático"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-medium text-foreground">
+              Destinos de encaminhamento (separados por vírgula)
+            </label>
+            <ClearableInput
+              value={fwdTargetsText}
+              onChange={(e) => setFwdTargetsText(e.target.value)}
+              onClear={() => setFwdTargetsText("")}
+              placeholder="mauricio@redepronta.com"
+              disabled={loadingFwd}
+            />
+          </div>
+
+          <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+            <span>Manter cópia na caixa local</span>
+            <Switch
+              checked={fwdKeepCopy}
+              onCheckedChange={setFwdKeepCopy}
+              disabled={loadingFwd}
+              aria-label="Manter cópia na caixa local"
+            />
+          </div>
+
+          <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+            <span>Ignorar mensagens classificadas como Spam</span>
+            <Switch
+              checked={fwdSkipSpam}
+              onCheckedChange={setFwdSkipSpam}
+              disabled={loadingFwd}
+              aria-label="Ignorar mensagens classificadas como Spam"
+            />
+          </div>
         </div>
       </Modal>
     </div>

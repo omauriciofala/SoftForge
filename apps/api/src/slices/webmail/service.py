@@ -42,6 +42,8 @@ from src.slices.webmail.schemas import (
     WebmailDomainRead,
     WebmailDraftRequest,
     WebmailDraftResponse,
+    WebmailForwardingRuleRead,
+    WebmailForwardingRuleUpdate,
     WebmailMailboxCreate,
     WebmailMailboxItem,
     WebmailMessageActionRequest,
@@ -148,7 +150,10 @@ def _serialize_signature(sig: WebmailSignature) -> WebmailSignatureRead:
     )
 
 
-def _serialize_domain(dom: WebmailDomain) -> WebmailDomainRead:
+def _serialize_domain(
+    dom: WebmailDomain,
+    catch_all_address: str | None = None,
+) -> WebmailDomainRead:
     raw_records = parse_dns_zone_records(dom.domain_name, dom.dns_zone_cache)
     return WebmailDomainRead(
         id=dom.id,
@@ -156,6 +161,7 @@ def _serialize_domain(dom: WebmailDomain) -> WebmailDomainRead:
         domain_name=dom.domain_name,
         stalwart_domain_id=dom.stalwart_domain_id,
         description=dom.description,
+        catch_all_address=catch_all_address,
         dns_zone_cache=dom.dns_zone_cache,
         dns_records=[WebmailDnsRecordItem(**r) for r in raw_records],
         is_active=dom.is_active,
@@ -1417,6 +1423,57 @@ async def update_account_vacation(
     )
 
 
+async def get_account_forwarding(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+    user: User,
+    membership: WorkspaceMember,
+) -> WebmailForwardingRuleRead:
+    acc = await _assert_account_access(session, workspace_id, account_id, user, membership)
+    client = get_stalwart_client()
+    rule = await client.get_forwarding_rule(acc.email_address, acc.stalwart_account_id)
+    return WebmailForwardingRuleRead(account_id=acc.id, **rule)
+
+
+async def update_account_forwarding(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+    user: User,
+    membership: WorkspaceMember,
+    payload: WebmailForwardingRuleUpdate,
+) -> WebmailForwardingRuleRead:
+    acc = await _assert_account_access(
+        session, workspace_id, account_id, user, membership, require_manage=True
+    )
+    normalized_targets = [t.strip().lower() for t in payload.forward_to if t.strip()]
+    if acc.email_address.strip().lower() in normalized_targets:
+        raise AppException(
+            message="Não é possível configurar encaminhamento da caixa para o próprio endereço.",
+            status_code=400,
+            code="WEBMAIL_FORWARD_SELF_LOOP",
+        )
+    client = get_stalwart_client()
+    saved = await client.set_forwarding_rule(
+        acc.email_address,
+        acc.stalwart_account_id,
+        is_enabled=payload.is_enabled,
+        forward_to=normalized_targets,
+        keep_copy=payload.keep_copy,
+        skip_spam=payload.skip_spam,
+    )
+    await log_audit_event(
+        action="webmail.account.forwarding_updated",
+        resource_type="webmail_account",
+        resource_id=str(acc.id),
+        workspace_id=workspace_id,
+        user_id=user.id,
+        user_email=user.email,
+    )
+    return WebmailForwardingRuleRead(account_id=acc.id, **saved)
+
+
 # ----------------------------------------------------------------------
 # Admin (Domínios, Contas, Cotas, Permissões & Sync Stalwart)
 # ----------------------------------------------------------------------
@@ -1435,7 +1492,33 @@ async def list_admin_domains(
             )
         ).all()
     )
-    return [_serialize_domain(d) for d in rows]
+    catch_all_by_id: dict[str, str | None] = {}
+    catch_all_by_name: dict[str, str | None] = {}
+    if rows:
+        try:
+            client = get_stalwart_client()
+            remote_domains = await client.admin_list_domains()
+            for rd in remote_domains:
+                ca_raw = rd.get("catchAllAddress")
+                ca_val = str(ca_raw).strip().lower() if ca_raw else None
+                if rd.get("id"):
+                    catch_all_by_id[str(rd["id"])] = ca_val
+                if rd.get("name"):
+                    catch_all_by_name[str(rd["name"]).strip().lower()] = ca_val
+        except Exception as exc:
+            logger.warning(f"[Webmail] Falha ao enriquecer catchAllAddress dos domínios: {exc}")
+
+    return [
+        _serialize_domain(
+            d,
+            catch_all_address=(
+                catch_all_by_id.get(d.stalwart_domain_id or "")
+                if (d.stalwart_domain_id or "") in catch_all_by_id
+                else catch_all_by_name.get(d.domain_name.lower())
+            ),
+        )
+        for d in rows
+    ]
 
 
 async def create_admin_domain(
@@ -1484,7 +1567,72 @@ async def create_admin_domain(
         user_id=actor.id,
         user_email=actor.email,
     )
-    return _serialize_domain(dom)
+    ca_raw = matched_remote.get("catchAllAddress")
+    return _serialize_domain(dom, catch_all_address=str(ca_raw).strip().lower() if ca_raw else None)
+
+
+async def update_domain_catch_all(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    domain_id: uuid.UUID,
+    catch_all_address: str | None,
+    actor: User,
+) -> WebmailDomainRead:
+    dom = (
+        await session.execute(
+            select(WebmailDomain).where(
+                WebmailDomain.id == domain_id,
+                WebmailDomain.workspace_id == workspace_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not dom:
+        raise NotFoundException(message="Domínio não encontrado.")
+    if not dom.stalwart_domain_id:
+        raise AppException(
+            message="Domínio ainda não sincronizado com o Stalwart.",
+            status_code=400,
+        )
+
+    normalized_addr: str | None = None
+    if catch_all_address and catch_all_address.strip():
+        normalized_addr = catch_all_address.strip().lower()
+        target_acc = (
+            await session.execute(
+                select(WebmailAccount).where(
+                    WebmailAccount.workspace_id == workspace_id,
+                    WebmailAccount.email_address == normalized_addr,
+                    WebmailAccount.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if not target_acc or not (
+            target_acc.domain_id == dom.id
+            or target_acc.email_address.endswith(f"@{dom.domain_name.lower()}")
+        ):
+            raise AppException(
+                message=(
+                    f"A conta de destino '{normalized_addr}' deve estar ativa neste Workspace e pertencer ao domínio '{dom.domain_name}'."
+                ),
+                status_code=400,
+                code="WEBMAIL_CATCHALL_INVALID_ACCOUNT",
+            )
+
+    client = get_stalwart_client()
+    updated_remote = await client.admin_update_domain_catch_all(
+        dom.stalwart_domain_id, normalized_addr
+    )
+    await log_audit_event(
+        action="webmail.domain.catch_all_updated",
+        resource_type="webmail_domain",
+        resource_id=str(dom.id),
+        workspace_id=workspace_id,
+        user_id=actor.id,
+        user_email=actor.email,
+    )
+    ca_raw = updated_remote.get("catchAllAddress")
+    resolved = str(ca_raw).strip().lower() if ca_raw else normalized_addr
+    return _serialize_domain(dom, catch_all_address=resolved)
 
 
 async def refresh_domain_dns(
@@ -1518,7 +1666,8 @@ async def refresh_domain_dns(
         dom.dns_zone_cache = matched.get("dnsZoneFile") or dom.dns_zone_cache
         await session.commit()
         await session.refresh(dom)
-    return _serialize_domain(dom)
+    ca_raw = matched.get("catchAllAddress") if matched else None
+    return _serialize_domain(dom, catch_all_address=str(ca_raw).strip().lower() if ca_raw else None)
 
 
 async def list_admin_accounts(
@@ -1843,7 +1992,11 @@ async def sync_workspace_with_stalwart(
         aliases_dict = ra.get("aliases") or {}
         aliases = sorted([k for k, v in aliases_dict.items() if v]) if isinstance(aliases_dict, dict) else []
         quotas = ra.get("quotas") or {}
-        quota_disk = int(quotas.get("disk") or 0) if isinstance(quotas, dict) else 0
+        quota_disk = (
+            int(quotas.get("maxDiskQuota") or quotas.get("disk") or 0)
+            if isinstance(quotas, dict)
+            else 0
+        )
         used_disk = int(ra.get("usedDiskQuota") or 0)
 
         acc = (
