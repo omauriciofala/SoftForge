@@ -27,6 +27,15 @@ def _load_module(name: str, file_path: Path):
 def test_obsidian_mirror_and_markers(tmp_path: Path, monkeypatch) -> None:
     markers_dir = tmp_path / "markers"
     vault_dir = tmp_path / "vault"
+    legacy_plan_dir = vault_dir / "5. Agêntico" / "Projetos" / "softforge.redepronta.com" / "Planos"
+    legacy_rel_dir = vault_dir / "5. Agêntico" / "Projetos" / "softforge.redepronta.com" / "Relatórios"
+    legacy_plan_dir.mkdir(parents=True, exist_ok=True)
+    legacy_rel_dir.mkdir(parents=True, exist_ok=True)
+    legacy_plan = legacy_plan_dir / "2026-10-21 - Plano Legado Sem Codigo.md"
+    legacy_rel = legacy_rel_dir / "2026-10-21 - Relatorio Legado Sem Codigo.md"
+    legacy_plan.write_text("PLANO_INTACTO", encoding="utf-8")
+    legacy_rel.write_text("RELATORIO_INTACTO", encoding="utf-8")
+
     monkeypatch.setenv("SOFTFORGE_ACTIVE_TASKS_DIR", str(markers_dir))
     monkeypatch.setenv("SOFTFORGE_OBSIDIAN_VAULT_DIR", str(vault_dir))
     monkeypatch.setenv("SOFTFORGE_SKIP_OBSIDIAN_SYNC", "1")
@@ -71,6 +80,8 @@ def test_obsidian_mirror_and_markers(tmp_path: Path, monkeypatch) -> None:
     assert report_doc and report_doc.exists()
     assert "[K7M-9P2]" in report_doc.name
     assert "abc1234" in report_doc.read_text(encoding="utf-8")
+    assert legacy_plan.read_text(encoding="utf-8") == "PLANO_INTACTO"
+    assert legacy_rel.read_text(encoding="utf-8") == "RELATORIO_INTACTO"
 
     dev_tasks.remove_active_task_marker("K7M-9P2", task_data)
     assert not marker.exists()
@@ -174,3 +185,16 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
         active_markers,
     )
     assert allow_dev["decision"] == "allow"
+
+    # 5. Permite comando somente-leitura com 2>&1 sem falso positivo de redirecionamento
+    allow_readonly_shell = run_gate(
+        {
+            "cwd": "/var/www/dev-softforge.redepronta.com",
+            "toolCall": {
+                "name": "run_command",
+                "args": {"CommandLine": "git log -n 2; echo '---'; ls 2>&1"},
+            },
+        },
+        empty_markers,
+    )
+    assert allow_readonly_shell["decision"] == "allow"

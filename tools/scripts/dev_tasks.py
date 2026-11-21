@@ -313,7 +313,9 @@ def _find_existing_obsidian_note(folder: Path, code: str) -> Path | None:
     if not folder.exists():
         return None
     needle = f"[{code}]"
-    matches = sorted(folder.glob(f"*{needle}*.md"))
+    matches = sorted(
+        p for p in folder.iterdir() if p.is_file() and p.suffix == ".md" and needle in p.name
+    )
     return matches[0] if matches else None
 
 
