@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     WHATSAPP_GATEWAY_URL: str = "http://127.0.0.1:8085"
     WHATSAPP_WEBHOOK_SECRET: str = "whatsapp-webhook-secret-dev"
 
+    # Stalwart Mail Server (JMAP + Admin API)
+    STALWART_BASE_URL: str = "http://172.18.0.1:18080"
+    STALWART_ADMIN_USER: str = ""
+    STALWART_ADMIN_PASSWORD: str = ""
+
     # Logging
     LOG_LEVEL: str = "DEBUG"
     LOG_FORMAT: Literal["colored", "json"] = "colored"

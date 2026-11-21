@@ -496,7 +496,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     activeFeature?.id === "conversa_inbox" ||
     activeFeature?.id === "conversa_groups" ||
     activeFeature?.id === "terminal" ||
-    Boolean(activeFeature?.id?.startsWith("terminal_"));
+    Boolean(activeFeature?.id?.startsWith("terminal_")) ||
+    (activeFeature?.appId === "email" && activeFeature?.id !== "webmail_config");
 
   const isDevEnv = isDevelopmentEnvironment();
 

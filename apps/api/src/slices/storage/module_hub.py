@@ -65,6 +65,14 @@ CANONICAL_MODULES: tuple[CanonicalModuleSpec, ...] = (
         ),
     ),
     CanonicalModuleSpec(
+        key="email",
+        slug="mail",
+        label="E-mail",
+        order=15,
+        slice_dirs=("webmail",),
+        aliases=("email", "webmail", "mail"),
+    ),
+    CanonicalModuleSpec(
         key="suprimentos",
         slug="sup",
         label="Suprimentos",
@@ -154,6 +162,7 @@ CONTEXT_GROUP_LABELS: dict[str, str] = {
     "direct": "Conversas 1:1",
     "groups": "Grupos",
     "instances": "Instâncias WhatsApp API",
+    "email_threads": "Conversas de E-mail",
     "deals": "Negócios (Pipeline)",
     "bookings": "Agendamentos",
     "social": "Redes Sociais",
@@ -182,6 +191,8 @@ def normalize_module_key(raw: str | None) -> str:
     for prefix, canonical in (
         ("conversa", "conversa"),
         ("whatsapp", "conversa"),
+        ("webmail", "email"),
+        ("email", "email"),
         ("suprimentos", "suprimentos"),
         ("tickets", "tickets"),
         ("ticket_", "tickets"),
@@ -271,6 +282,8 @@ def infer_default_context_group_and_route(
         cg = explicit_group
     elif mod_key == "conversa":
         cg = "groups" if "group" in raw_et or meta.get("origin_kind") == "group" else "direct"
+    elif mod_key == "email":
+        cg = "email_threads"
     elif mod_key == "tickets":
         if "tarefa" in raw_et:
             cg = "tarefas"
@@ -306,6 +319,8 @@ def infer_default_context_group_and_route(
                 explicit_route = f"/crm/inbox?thread={eid}"
             else:
                 explicit_route = "/crm/inbox"
+        elif mod_key == "email":
+            explicit_route = "/mail/inbox"
         elif mod_key == "tickets":
             explicit_route = (
                 "/tkt/tarefas"
