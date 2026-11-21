@@ -21,6 +21,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
 import { applySeamlessAutoGrow } from "@/features/conversa_inbox/components/ChatMessageComposer";
 import {
   ChatMentionAutocompletePopover,
@@ -553,10 +554,11 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
                   </div>
                 </div>
                 {activeItem.previewUrl ? (
-                  <audio
+                  <ChatAudioPlayer
                     key={activeItem.id}
-                    controls
+                    messageId={activeItem.id}
                     src={activeItem.previewUrl}
+                    direction="outbound"
                     className="w-full mt-1"
                   />
                 ) : null}

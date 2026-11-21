@@ -3,6 +3,7 @@ import {
   IconArrowBackUp,
   IconArrowForwardUp,
   IconChevronDown,
+  IconDownload,
   IconUserPlus,
   IconX,
 } from "@tabler/icons-react";
@@ -433,6 +434,7 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
 export interface ChatBubbleHoverMenuProps {
   onReply: () => void;
   onForward?: () => void;
+  onDownload?: () => void;
   unregisteredContacts?: DetectedMessageContact[];
   onInsertContact?: (contact: DetectedMessageContact) => void;
   isOutbound: boolean;
@@ -441,6 +443,7 @@ export interface ChatBubbleHoverMenuProps {
 export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onReply,
   onForward,
+  onDownload,
   unregisteredContacts,
   onInsertContact,
   isOutbound,
@@ -533,6 +536,22 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
             >
               <IconArrowForwardUp size={14} className="text-primary shrink-0" />
               <span>Encaminhar</span>
+            </button>
+          )}
+          {onDownload && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpen(false);
+                onDownload();
+              }}
+              data-testid="chat-bubble-download-action"
+              className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
+            >
+              <IconDownload size={14} className="text-primary shrink-0" />
+              <span>Baixar</span>
             </button>
           )}
           {unregisteredContacts &&

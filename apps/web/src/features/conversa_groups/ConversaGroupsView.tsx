@@ -80,6 +80,16 @@ import {
   ChatDateDivider,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
+import {
+  ChatAudioPlayer,
+  type ChatAudioPlaybackHandle,
+} from "@/features/conversa_inbox/components/ChatAudioPlayer";
+import {
+  buildFriendlyMediaFilename,
+  ChatLastMessagePreview,
+  downloadChatMediaFile,
+  matchesLastMessageSearch,
+} from "@/features/conversa_inbox/components/chatMediaPresentation";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
@@ -268,7 +278,10 @@ const GroupListItems: React.FC<GroupListItemsProps> = React.memo(
                       : "text-muted-foreground"
                   )}
                 >
-                  {g.last_message_preview || g.group_jid}
+                  <ChatLastMessagePreview
+                    preview={g.last_message_preview}
+                    fallback={g.group_jid}
+                  />
                 </p>
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
@@ -311,6 +324,7 @@ interface GroupMessageTimelineProps {
   participants: GroupMentionParticipant[];
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
+  groupSubject?: string | null;
   contactCards?: ChatBodyContactCardsConfig;
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
@@ -330,6 +344,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     participants,
     highlightedMsgId,
     mediaIndexByMessageId,
+    groupSubject,
     contactCards,
     onLoadOlderMessages,
     onOpenLightbox,
@@ -338,6 +353,41 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onForwardMessage,
     onJumpToMessage,
   }) => {
+    const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
+    const registerAudioHandle = useCallback(
+      (msgId: string, handle: ChatAudioPlaybackHandle | null) => {
+        if (handle) {
+          audioHandlesRef.current.set(msgId, handle);
+        } else {
+          audioHandlesRef.current.delete(msgId);
+        }
+      },
+      []
+    );
+
+    const nextAutoPlayAudioById = useMemo(() => {
+      const map = new Map<string, string>();
+      for (let i = 0; i < visibleMessages.length - 1; i += 1) {
+        const curr = visibleMessages[i];
+        const next = visibleMessages[i + 1];
+        const currAuthor = (curr.sender_jid || curr.sender_name || "").trim();
+        const nextAuthor = (next.sender_jid || next.sender_name || "").trim();
+        if (
+          curr.message_type === "audio" &&
+          curr.media_url &&
+          !curr.media_deleted &&
+          next.message_type === "audio" &&
+          next.media_url &&
+          !next.media_deleted &&
+          curr.direction === next.direction &&
+          currAuthor === nextAuthor
+        ) {
+          map.set(curr.id, next.id);
+        }
+      }
+      return map;
+    }, [visibleMessages]);
+
     const msgIdByRef = useMemo(() => {
       const map = new Map<string, string>();
       for (const item of allMessages) {
@@ -574,6 +624,25 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
+                  onDownload={
+                    m.media_url &&
+                    !m.media_deleted &&
+                    ["audio", "image", "video", "document"].includes(m.message_type)
+                      ? () => {
+                          void downloadChatMediaFile(
+                            m.media_url!,
+                            buildFriendlyMediaFilename({
+                              mediaType: m.message_type,
+                              contactName: m.sender_name || groupSubject,
+                              createdAt: m.created_at,
+                              mediaFilename: m.media_filename,
+                              mediaMimeType: m.media_mime_type,
+                              mediaUrl: m.media_url,
+                            })
+                          );
+                        }
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
@@ -601,10 +670,17 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 ) : (
                   <>
                     {m.media_url && m.message_type === "audio" && (
-                      <audio
-                        controls
+                      <ChatAudioPlayer
+                        messageId={m.id}
                         src={withAuthMediaUrl(m.media_url)}
-                        className="max-w-full h-8 my-1"
+                        direction={m.direction}
+                        registerHandle={registerAudioHandle}
+                        onEndedSequence={(activeRate) => {
+                          const nextId = nextAutoPlayAudioById.get(m.id);
+                          if (nextId) {
+                            audioHandlesRef.current.get(nextId)?.playFromSequence(activeRate);
+                          }
+                        }}
                       />
                     )}
                     {m.media_url && m.message_type === "image" && (
@@ -1186,7 +1262,7 @@ export const ConversaGroupsView: React.FC = () => {
         g.subject.toLowerCase().includes(q) ||
         g.group_jid.toLowerCase().includes(q) ||
         g.instance_name.toLowerCase().includes(q) ||
-        (g.last_message_preview || "").toLowerCase().includes(q)
+        matchesLastMessageSearch(g.last_message_preview, q)
       );
     });
   }, [groups, searchQuery, statusFilter, includeArchived, instanceFilter]);
@@ -1910,6 +1986,7 @@ export const ConversaGroupsView: React.FC = () => {
                   participants={participants}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
+                  groupSubject={activeGroup?.subject}
                   contactCards={contactCardsConfig}
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}

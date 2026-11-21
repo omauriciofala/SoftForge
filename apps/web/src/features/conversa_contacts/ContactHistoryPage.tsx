@@ -36,6 +36,11 @@ import {
   formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
+import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
+import {
+  ChatLastMessagePreview,
+  matchesLastMessageSearch,
+} from "@/features/conversa_inbox/components/chatMediaPresentation";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
@@ -277,7 +282,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
       return (
         stamp.includes(q) ||
         (s.code && s.code.toLowerCase().includes(q)) ||
-        (s.last_message_preview && s.last_message_preview.toLowerCase().includes(q))
+        matchesLastMessageSearch(s.last_message_preview, q)
       );
     });
   }, [sessions, sessionFilter]);
@@ -507,7 +512,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
 
                     {sess.last_message_preview && (
                       <p className="text-xs text-muted-foreground truncate">
-                        {sess.last_message_preview}
+                        <ChatLastMessagePreview preview={sess.last_message_preview} />
                       </p>
                     )}
 
@@ -743,10 +748,10 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             ) : (
                               <>
                                 {m.media_url && m.message_type === "audio" && (
-                                  <audio
-                                    controls
+                                  <ChatAudioPlayer
+                                    messageId={m.id}
                                     src={withAuthMediaUrl(m.media_url)}
-                                    className="max-w-full h-8 my-1"
+                                    direction={m.direction}
                                   />
                                 )}
                                 {m.media_url && m.message_type === "image" && (
