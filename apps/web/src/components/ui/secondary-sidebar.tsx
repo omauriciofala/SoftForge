@@ -136,10 +136,10 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
       </div>
 
       {/* Lista de Grupos e Sub-rotas compactada responsivamente para caber em calc(100vh-3.5rem) */}
-      <nav className="px-2 py-2 space-y-2">
+      <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-5 [@media(max-height:860px)]:space-y-4">
         {filteredGroups.map((group) => (
           <div key={group.id} className="space-y-0.5">
-            <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
+            <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate">
               {group.label}
             </div>
 
@@ -163,7 +163,8 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                     }
                   }}
                   className={cn(
-                    "flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 [@media(max-height:860px)]:py-1 text-[13px] transition-all group",
+                    "flex items-center justify-between gap-1.5 rounded-md py-1.5 [@media(max-height:860px)]:py-1 text-[13px] transition-all group",
+                    ItemIcon ? "px-2.5" : "pl-4 pr-2.5",
                     isActive
                       ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary shadow-2xs"
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -181,14 +182,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
                             : "text-muted-foreground group-hover:text-foreground"
                         )}
                       />
-                    ) : (
-                      <span
-                        className={cn(
-                          "h-1.5 w-1.5 rounded-full shrink-0",
-                          isActive ? "bg-primary" : "bg-muted-foreground/40"
-                        )}
-                      />
-                    )}
+                    ) : null}
                     <span className="truncate leading-tight">{item.title}</span>
                   </span>
                 </a>

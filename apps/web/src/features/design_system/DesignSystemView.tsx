@@ -645,7 +645,7 @@ export const DesignSystemView: React.FC = () => {
                             region: "DataTable (<DataTableCard />) — Células de Dados (<td>)",
                             fileRef: "data-table-card.tsx",
                             sizeSpec: "12px–13px (0.75rem–0.8125rem) • Regular",
-                            iconSpec: "15px (Kebab 32x32px)",
+                            iconSpec: "15px (Kebab 28x28px)",
                             tailwindClass: "text-xs text-foreground",
                             preview: (
                               <span className="text-xs text-foreground">

@@ -21,7 +21,7 @@ Guia oficial de construção de componentes (`apps/web/src/components/ui/`) e Vi
 2. **Cabeçalhos Tabler Desencaixotados (`border-b pb-4`):**
    - Toda View inicia com `<PageHeader />` ou `<ListingHeader />` (borda inferior sutil `border-b pb-4`, **sem** `<Card>` encaixotando o título).
 3. **Listagens e Filtros Canônicos:**
-   - Use `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` (`DD/MM/AAAA`), `<SearchableSelect />`, `<Switch />` e `<ActionMenu />` (Kebab `32x32` com ícone + rótulo).
+   - Use `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` (`DD/MM/AAAA`), `<SearchableSelect />`, `<Switch />` e `<ActionMenu />` (Kebab `28x28` com ícone + rótulo).
    - **Proibido** espalhar `<Badge>` decorativos de categoria/tipo em tabelas; reserve indicadores visuais para estados acionáveis reais.
 4. **Tokens Semânticos de Tema (White-Labeling):**
    - Use tokens CSS mapeados no Tailwind (`bg-primary text-primary-foreground`, `bg-muted text-muted-foreground`, `bg-card`, `border-border`, `text-destructive`) para que a personalização por tenant (`/temas`) reflita automaticamente.

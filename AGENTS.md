@@ -57,7 +57,7 @@
 5. **Acervo Persistente em `/var/repo/`:**
    - Arquivos binários, uploads, sessões de WhatsApp e backups residem em `/var/repo/dev-<dominio>/` (dev) e `/var/repo/<dominio>/` (prod).
 6. **Design System Canônico (`DESIGN.md` — Padrão Tabler e `/design-system`):**
-   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) são a **Fonte Única da Verdade Visual** (Padrão Tabler: `<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 32x32 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
+   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) são a **Fonte Única da Verdade Visual** (Padrão Tabler: `<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
 
 ---
 

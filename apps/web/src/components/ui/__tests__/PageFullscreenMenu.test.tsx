@@ -121,8 +121,11 @@ describe("Tarefas #190 & BKF-EA4 — Modo Tela Cheia e Menu Kebab interno à pá
     expect(mainEl).not.toHaveAttribute("data-fullscreen");
     expect(screen.queryByTestId("page-fullscreen-restore-btn")).toBeNull();
 
-    // Abre o Menu Kebab no canto superior direito
+    // Abre o Menu Kebab no canto superior direito (28x28px / h-7 w-7)
     const kebabBtn = screen.getByRole("button", { name: "Opções da página" });
+    expect(kebabBtn.className).toContain("h-7");
+    expect(kebabBtn.className).toContain("w-7");
+    expect(kebabBtn.className).not.toContain("h-8");
     fireEvent.click(kebabBtn);
 
     expect(screen.getByRole("button", { name: "Tela Cheia" })).toBeInTheDocument();
@@ -145,9 +148,12 @@ describe("Tarefas #190 & BKF-EA4 — Modo Tela Cheia e Menu Kebab interno à pá
       screen.getByRole("button", { name: /Contador Vivo: 1/i })
     ).toBeInTheDocument();
 
-    // Exibe botão rápido de Restaurar ao lado do Kebab enquanto maximizado
+    // Exibe botão rápido de Restaurar ao lado do Kebab enquanto maximizado (28x28px / h-7 w-7)
     const restoreBtn = screen.getByTestId("page-fullscreen-restore-btn");
     expect(restoreBtn).toBeInTheDocument();
+    expect(restoreBtn.className).toContain("h-7");
+    expect(restoreBtn.className).toContain("w-7");
+    expect(restoreBtn.className).not.toContain("h-8");
 
     // Sai em 1 clique pelo botão rápido Restaurar
     fireEvent.click(restoreBtn);
