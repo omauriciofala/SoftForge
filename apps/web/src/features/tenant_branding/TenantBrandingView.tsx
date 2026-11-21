@@ -201,7 +201,7 @@ export function TenantBrandingView() {
         </div>
       )}
 
-      <form onSubmit={handleSave} className="max-w-3xl">
+      <form onSubmit={handleSave} className="w-full">
         <Card className="border-border">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">

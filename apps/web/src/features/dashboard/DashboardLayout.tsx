@@ -1243,11 +1243,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                     : "relative flex-1"
                 }`}
               >
-                <div
-                  className={`space-y-6 ${
-                    isPageFullscreen ? "w-full max-w-none" : "max-w-6xl mx-auto"
-                  }`}
-                >
+                <div className="w-full max-w-none space-y-6">
                   {!activeWorkspace ? (
                     <Card className="text-center py-16 border-border shadow-sm">
                       <CardHeader>

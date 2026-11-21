@@ -65,7 +65,7 @@ export const SkillImportPage: React.FC<SkillImportPageProps> = ({
   return (
     <section className="space-y-4" data-testid="skill-import-page">
       <form id="skill-import-form" onSubmit={(e) => void handleSubmit(e)}>
-        <Card className="max-w-2xl">
+        <Card className="w-full">
           <CardHeader className="border-b border-border pb-4">
             <CardTitle className="text-lg sm:text-xl font-bold tracking-tight">
               Importar Pacote .zip
