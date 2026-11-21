@@ -267,6 +267,7 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
       /Abrir sessão do agente automaticamente/i
     ) as HTMLInputElement;
     expect(autoOpenCheckbox.checked).toBe(true);
+    expect(screen.getByRole("button", { name: /OpenCode/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
 

@@ -3,9 +3,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 TerminalProfileType = Literal[
-    "hermes", "agy", "claude", "codex", "host_bash", "container_shell"
+    "hermes", "agy", "claude", "codex", "opencode", "host_bash", "container_shell"
 ]
-AgentExecutorProfile = Literal["agy", "claude", "codex", "hermes"]
+AgentExecutorProfile = Literal["agy", "claude", "codex", "opencode", "hermes"]
 TerminalActivityState = Literal["idle", "working", "waiting_input"]
 TerminalSnippetCategory = Literal[
     "guardrails", "docker", "git", "servidor", "obsidian", "custom"
@@ -50,7 +50,7 @@ class TerminalSessionCreateRequest(BaseModel):
     rows: int = Field(default=34, ge=5, le=200, description="Altura inicial em linhas")
     skip_permissions: bool = Field(
         default=True,
-        description="Quando verdadeiro nos perfis 'agy', 'claude' e 'codex', inicia respectivamente com '--dangerously-skip-permissions' ou '--dangerously-bypass-approvals-and-sandbox'",
+        description="Quando verdadeiro nos perfis 'agy', 'claude', 'codex' e 'opencode', inicia respectivamente com '--dangerously-skip-permissions', '--dangerously-bypass-approvals-and-sandbox' ou '--auto'",
     )
 
 

@@ -10,7 +10,7 @@ import { Modal } from "@/components/ui/modal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { DevTask } from "./DevTasksView";
 
-export type AgentExecutorProfile = "agy" | "claude" | "codex" | "hermes";
+export type AgentExecutorProfile = "agy" | "claude" | "codex" | "opencode" | "hermes";
 
 export interface DevTaskExecuteResponse {
   task: DevTask;
@@ -34,6 +34,7 @@ const AGENT_OPTIONS: {
   { id: "agy", label: "Gemini (Agy)", hint: "CLI /ia/agy" },
   { id: "claude", label: "Claude", hint: "Claude Code CLI" },
   { id: "codex", label: "Codex", hint: "OpenAI Codex CLI" },
+  { id: "opencode", label: "OpenCode", hint: "OpenCode CLI" },
   { id: "hermes", label: "Hermes", hint: "Hermes TUI" },
 ];
 
@@ -41,6 +42,7 @@ export function resolveDefaultAgentProfile(assignedAgent?: string | null): Agent
   const norm = (assignedAgent || "").trim().toLowerCase();
   if (norm === "claude") return "claude";
   if (norm === "codex") return "codex";
+  if (norm === "opencode") return "opencode";
   if (norm === "hermes") return "hermes";
   return "agy";
 }
@@ -275,7 +277,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
             <IconRobot size={14} className="text-primary" />
             <span>Agente Executor</span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             {AGENT_OPTIONS.map((opt) => {
               const selected = agentProfile === opt.id;
               return (

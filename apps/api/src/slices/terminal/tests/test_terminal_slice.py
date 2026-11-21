@@ -22,6 +22,7 @@ async def test_terminal_catalog_and_session_lifecycle(
     assert "agy" in profile_ids
     assert "claude" in profile_ids
     assert "codex" in profile_ids
+    assert "opencode" in profile_ids
     assert "host_bash" in profile_ids
     assert "container_shell" in profile_ids
     assert len(cat_data["allowed_cwds"]) >= 1
@@ -149,6 +150,12 @@ async def test_terminal_catalog_and_session_lifecycle(
             json={"profile": "codex", "cols": 100, "rows": 30},
         )
         assert res_codex_offline.status_code == 503
+        res_opencode_offline = await client.post(
+            f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+            headers=auth_headers,
+            json={"profile": "opencode", "cols": 100, "rows": 30},
+        )
+        assert res_opencode_offline.status_code == 503
     finally:
         monkeypatch_token.undo()
 
@@ -172,6 +179,8 @@ async def test_terminal_snippets_crud(
     assert any(s["id"] == "builtin-agy-grill-me" and s["target_profile"] == "agy" for s in snippets)
     assert any(s["id"] == "builtin-claude-audit-fix" and s["target_profile"] == "claude" for s in snippets)
     assert any(s["id"] == "builtin-codex-audit-fix" and s["target_profile"] == "codex" for s in snippets)
+    assert any(s["id"] == "builtin-opencode-audit-fix" and s["target_profile"] == "opencode" for s in snippets)
+    assert any(s["id"] == "builtin-opencode-mcp-list" and s["target_profile"] == "opencode" for s in snippets)
     assert any(s["id"] == "builtin-srv-codex-device-login" and s["target_profile"] == "host_bash" for s in snippets)
     assert any(s["id"] == "builtin-hermes-diagnostico" and s["target_profile"] == "hermes" for s in snippets)
 
@@ -265,6 +274,10 @@ def test_detect_waiting_for_interaction() -> None:
     assert detect_waiting_for_interaction(
         "Deseja aplicar a migração agora?",
         "codex",
+    )
+    assert detect_waiting_for_interaction(
+        "Qual abordagem arquitetural devemos adotar neste módulo?",
+        "opencode",
     )
     assert not detect_waiting_for_interaction(
         "Build concluído com sucesso em 2.3s.\nmol@agy1:~$ ",
@@ -378,6 +391,22 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
     assert codex_sess["task_persisted"] is False
     await client.delete(
         f"/api/v1/workspaces/{ws_id}/terminal/sessions/{codex_sess['id']}",
+        headers=auth_headers,
+    )
+
+    # 1.3 Abrir aba do agente OpenCode -> também recebe código provisório XXX-XXX em memória
+    res_opencode = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "opencode", "cols": 120, "rows": 34},
+    )
+    assert res_opencode.status_code == 201
+    opencode_sess = res_opencode.json()
+    assert TASK_CODE_RE.match(opencode_sess["task_code"])
+    assert opencode_sess["title"] == opencode_sess["task_code"]
+    assert opencode_sess["task_persisted"] is False
+    await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{opencode_sess['id']}",
         headers=auth_headers,
     )
 
