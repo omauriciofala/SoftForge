@@ -186,7 +186,24 @@ function inspectAndTransformNode(
     const discoveredById = new Map(discovered.map((d) => [d.id, d]));
     let activeIndices: number[] = [];
 
-    if (resolvedColumns.length > 0) {
+    const hasUnregisteredDiscoveredCol =
+      resolvedColumns.length > 0 &&
+      discovered.some((d) => !resolvedColumns.some((rc) => rc.id === d.id));
+    const isNaturalSubsetWithoutHidden =
+      hasUnregisteredDiscoveredCol &&
+      resolvedColumns.every((rc) => rc.visible) &&
+      (() => {
+        let prevIdx = -1;
+        for (const rc of resolvedColumns) {
+          const d = discoveredById.get(rc.id);
+          if (!d) continue;
+          if (d.originalIndex < prevIdx) return false;
+          prevIdx = d.originalIndex;
+        }
+        return true;
+      })();
+
+    if (resolvedColumns.length > 0 && !isNaturalSubsetWithoutHidden) {
       const seen = new Set<string>();
       for (const rc of resolvedColumns) {
         const d = discoveredById.get(rc.id);

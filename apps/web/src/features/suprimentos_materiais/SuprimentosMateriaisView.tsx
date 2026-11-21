@@ -70,6 +70,20 @@ export function SuprimentosMateriaisView() {
     setLoading(true);
     try {
       const res = await fetchSuprimentosBootstrap(activeWorkspace.id);
+      if (!autoSelectedRequesterRef.current) {
+        const requesterIdsWithDepot = new Set(
+          (res.depots || [])
+            .filter((d) => d.is_active !== false && d.requester_person_id)
+            .map((d) => String(d.requester_person_id))
+        );
+        const matchingRequesters = (res.persons || []).filter((p) =>
+          requesterIdsWithDepot.has(String(p.id))
+        );
+        if (matchingRequesters.length === 1) {
+          autoSelectedRequesterRef.current = true;
+          setSelectedRequesterId(matchingRequesters[0].id);
+        }
+      }
       setData(res);
     } finally {
       setLoading(false);

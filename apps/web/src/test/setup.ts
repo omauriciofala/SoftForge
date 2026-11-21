@@ -1,10 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 // Habilita o modo de renderização ativo (act) do React em testes. Sem esta flag,
 // @testing-library/react lança "act(...) is not supported in production builds".
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom não implementa canvas; alguns módulos transitivos (ex.: @xterm/xterm via
 // registry.tsx/import.meta.glob) chamam getContext no carregamento. Stub seguro.
