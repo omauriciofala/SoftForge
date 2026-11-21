@@ -9,7 +9,11 @@ import pytest
 from httpx import AsyncClient
 
 from src.slices.webmail import service as webmail_service
-from src.slices.webmail.stalwart_client import sanitize_email_html
+from src.slices.webmail.stalwart_client import (
+    build_forwarding_sieve_script,
+    parse_forwarding_sieve_script,
+    sanitize_email_html,
+)
 
 
 class FakeStalwartClient:
@@ -210,6 +214,7 @@ class FakeStalwartClient:
                 "htmlBody": None,
             }
         }
+        self.forwarding: dict[str, dict[str, Any]] = {}
         self.sent_calls: list[dict[str, Any]] = []
 
     async def get_session(self, mailbox_email: str) -> dict[str, Any]:
@@ -522,6 +527,53 @@ class FakeStalwartClient:
         current.update(patch)
         self.vacation[stalwart_account_id] = current
 
+    async def admin_update_domain_catch_all(
+        self,
+        stalwart_domain_id: str,
+        catch_all_address: str | None,
+    ) -> dict[str, Any]:
+        for dom in self.domains.values():
+            if dom["id"] == stalwart_domain_id:
+                dom["catchAllAddress"] = catch_all_address
+                return dom
+        return {"id": stalwart_domain_id, "catchAllAddress": catch_all_address}
+
+    async def get_forwarding_rule(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+    ) -> dict[str, Any]:
+        return dict(
+            self.forwarding.get(
+                stalwart_account_id,
+                {"is_enabled": False, "forward_to": [], "keep_copy": True, "skip_spam": True},
+            )
+        )
+
+    async def set_forwarding_rule(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        *,
+        is_enabled: bool,
+        forward_to: list[str],
+        keep_copy: bool = True,
+        skip_spam: bool = True,
+    ) -> dict[str, Any]:
+        script = build_forwarding_sieve_script(
+            forward_to, keep_copy=keep_copy, skip_spam=skip_spam
+        )
+        parsed = parse_forwarding_sieve_script(script)
+        state = {
+            "is_enabled": bool(is_enabled),
+            "forward_to": parsed["forward_to"],
+            "keep_copy": parsed["keep_copy"],
+            "skip_spam": parsed["skip_spam"],
+            "sieve_script": script,
+        }
+        self.forwarding[stalwart_account_id] = state
+        return {k: v for k, v in state.items() if k != "sieve_script"}
+
 
 async def _register_and_login(client: AsyncClient, email: str, full_name: str) -> dict[str, str]:
     await client.post(
@@ -759,3 +811,52 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     assert mcp_res.status_code == 200
     assert mcp_res.json()["is_error"] is False
     assert mcp_res.json()["parsed_json"]["total"] >= 1
+
+    # Pega-Tudo (Catch-All) por domínio + Encaminhamento Sieve (redirect :copy) + anti-loop
+    doms_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/domains", headers=owner_headers
+    )
+    assert doms_res.status_code == 200
+    uai_dom_id = doms_res.json()[0]["id"]
+
+    catch_all_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/domains/{uai_dom_id}/catch-all",
+        json={"catch_all_address": "contato@uai21.com"},
+        headers=owner_headers,
+    )
+    assert catch_all_res.status_code == 200
+    assert catch_all_res.json()["catch_all_address"] == "contato@uai21.com"
+
+    self_loop_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/webmail/accounts/{contato['id']}/forwarding",
+        json={
+            "is_enabled": True,
+            "forward_to": ["contato@uai21.com"],
+            "keep_copy": True,
+            "skip_spam": True,
+        },
+        headers=owner_headers,
+    )
+    assert self_loop_res.status_code == 400
+
+    fwd_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/webmail/accounts/{contato['id']}/forwarding",
+        json={
+            "is_enabled": True,
+            "forward_to": ["usuario@example.com"],
+            "keep_copy": True,
+            "skip_spam": True,
+        },
+        headers=owner_headers,
+    )
+    assert fwd_res.status_code == 200
+    assert fwd_res.json()["is_enabled"] is True
+    assert fwd_res.json()["forward_to"] == ["usuario@example.com"]
+    assert 'redirect :copy "usuario@example.com"' in fake_stalwart.forwarding["c"]["sieve_script"]
+
+    fwd_get = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/accounts/{contato['id']}/forwarding",
+        headers=owner_headers,
+    )
+    assert fwd_get.status_code == 200
+    assert fwd_get.json()["forward_to"] == ["usuario@example.com"]

@@ -225,6 +225,14 @@ export interface WebmailVacationResponse {
   html_body: string | null;
 }
 
+export interface WebmailForwardingRule {
+  account_id: string;
+  is_enabled: boolean;
+  forward_to: string[];
+  keep_copy: boolean;
+  skip_spam: boolean;
+}
+
 export interface WebmailDnsRecordItem {
   record_type: string;
   host: string;
@@ -238,6 +246,7 @@ export interface WebmailDomainRead {
   domain_name: string;
   stalwart_domain_id: string | null;
   description: string | null;
+  catch_all_address: string | null;
   dns_zone_cache: string | null;
   dns_records: WebmailDnsRecordItem[];
   is_active: boolean;
@@ -608,6 +617,45 @@ export const webmailApi = {
   ): Promise<WebmailDomainRead> => {
     const res = await AXIOS_INSTANCE.post<WebmailDomainRead>(
       `${base(workspaceId)}/admin/domains/${domainId}/refresh-dns`
+    );
+    return res.data;
+  },
+
+  adminUpdateDomainCatchAll: async (
+    workspaceId: string,
+    domainId: string,
+    catchAllAddress: string | null
+  ): Promise<WebmailDomainRead> => {
+    const res = await AXIOS_INSTANCE.put<WebmailDomainRead>(
+      `${base(workspaceId)}/admin/domains/${domainId}/catch-all`,
+      { catch_all_address: catchAllAddress }
+    );
+    return res.data;
+  },
+
+  getForwarding: async (
+    workspaceId: string,
+    accountId: string
+  ): Promise<WebmailForwardingRule> => {
+    const res = await AXIOS_INSTANCE.get<WebmailForwardingRule>(
+      `${base(workspaceId)}/accounts/${accountId}/forwarding`
+    );
+    return res.data;
+  },
+
+  updateForwarding: async (
+    workspaceId: string,
+    accountId: string,
+    payload: {
+      is_enabled: boolean;
+      forward_to: string[];
+      keep_copy: boolean;
+      skip_spam: boolean;
+    }
+  ): Promise<WebmailForwardingRule> => {
+    const res = await AXIOS_INSTANCE.put<WebmailForwardingRule>(
+      `${base(workspaceId)}/accounts/${accountId}/forwarding`,
+      payload
     );
     return res.data;
   },

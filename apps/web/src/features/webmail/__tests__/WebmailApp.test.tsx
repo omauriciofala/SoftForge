@@ -169,7 +169,24 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
           },
         } as never;
       }
-      if (url.includes("/webmail/admin/domains")) return { data: [] } as never;
+      if (url.includes("/webmail/admin/domains")) {
+        return {
+          data: [
+            {
+              id: "dom-1",
+              workspace_id: "ws-mail-1",
+              domain_name: "uai21.com",
+              stalwart_domain_id: "b",
+              description: "UAI21",
+              catch_all_address: "contato@uai21.com",
+              dns_zone_cache: null,
+              dns_records: [],
+              is_active: true,
+              created_at: "2026-11-20T10:00:00Z",
+            },
+          ],
+        } as never;
+      }
       if (url.includes("/webmail/admin/accounts")) return { data: [] } as never;
       if (url.includes("/webmail/signatures")) return { data: [] } as never;
       return { data: [] } as never;
@@ -220,5 +237,24 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     expect(screen.getByText("Nova mensagem")).toBeInTheDocument();
     fireEvent.click(screen.getByTitle("Minimizar"));
     expect(screen.getByTitle("Restaurar")).toBeInTheDocument();
+  });
+
+  it("renderiza seletor E-mail Pega-Tudo (Catch-All) na aba Domínios & DKIM em /mail/config/dominios", async () => {
+    window.history.replaceState(null, "", "/mail/config/dominios");
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("uai21.com")).toBeInTheDocument();
+      expect(screen.getByText("E-mail Pega-Tudo (Catch-All)")).toBeInTheDocument();
+    });
   });
 });
