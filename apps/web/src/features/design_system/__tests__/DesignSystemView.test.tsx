@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DesignSystemView } from "@/features/design_system/DesignSystemView";
 
@@ -68,22 +68,96 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(container.firstElementChild?.className || "").not.toContain("space-y-5");
   });
 
-  it("habilita o Menu Kebab (<PageFullscreenMenu />) dentro do CardHeader apenas em /design/wireframe e mantém desativado em /design/topos-filtros", () => {
+  it("exibe wireframe limpo e selecionável com molduras pai ZONA 1 e ZONA 2 (2.1/2.2), toggle do miolo da Zona 4 e <PageFullscreenMenu /> no CardHeader", () => {
     mockSegments = ["design", "wireframe"];
-    const { unmount } = render(<DesignSystemView />);
+    const { container, unmount } = render(<DesignSystemView />);
 
     const wireframeTitle = screen.getByRole("heading", {
       name: /Wireframe & Cotas do Esqueleto/i,
     });
     const kebabBtn = screen.getByRole("button", { name: "Opções da página" });
     expect(wireframeTitle.parentElement?.contains(kebabBtn)).toBe(true);
+
+    const blueprint = screen.getByTestId("wireframe-blueprint");
+    const specTable = screen.getByTestId("wireframe-spec-table");
+
+    // Texto 100% selecionável (zero select-none, select-text presente) e sem botões dentro do desenho
+    expect(container.querySelector(".select-none")).toBeNull();
+    expect(blueprint.className).toContain("select-text");
+    expect(specTable.className).toContain("select-text");
+    expect(within(blueprint).queryAllByRole("button")).toHaveLength(0);
+
+    // Molduras pai ZONA 1 e ZONA 2 com sub-zonas 1.1..1.4 e 2.1..2.2
+    const zone1 = screen.getByTestId("wireframe-zone-1");
+    expect(within(zone1).getByText("ZONA 1 • Sidebar Principal")).toBeInTheDocument();
+    expect(within(zone1).getByText("240px × 100vh")).toBeInTheDocument();
+    expect(within(zone1).getByText("ZONA 1.1 • Brand")).toBeInTheDocument();
+    expect(within(zone1).getByText("ZONA 1.2 • Workspace")).toBeInTheDocument();
+    expect(within(zone1).getByText("ZONA 1.3 • Navegação")).toBeInTheDocument();
+    expect(within(zone1).getByText("ZONA 1.4 • Rodapé")).toBeInTheDocument();
+
+    const zone2 = screen.getByTestId("wireframe-zone-2");
+    expect(within(zone2).getByText("ZONA 2 • Barra Superior")).toBeInTheDocument();
+    expect(within(zone2).getByText("ZONA 2.1 • Topbar Global")).toBeInTheDocument();
+    expect(within(zone2).getByText("ZONA 2.2 • Barra de Abas")).toBeInTheDocument();
+
+    // Desenho ultra-limpo: sem classes Tailwind nem réguas de padding internas
+    expect(blueprint.textContent || "").not.toMatch(
+      /pt-4|px-6|pb-6|w-full max-w-none|workspace_members\.open_tabs|max-w-6xl/i
+    );
+
+    // Tabela técnica sincronizada com ZONA 2, ZONA 2.1, ZONA 2.2 e ZONA 1.2 alinhada à ZONA 2.2
+    expect(within(specTable).getByText("ZONA 2")).toBeInTheDocument();
+    expect(within(specTable).getByText("ZONA 2.1")).toBeInTheDocument();
+    expect(within(specTable).getByText("ZONA 2.2")).toBeInTheDocument();
     expect(
-      screen.getByText(/w-full max-w-none space-y-6 \(100% horizontal • 24px entre seções\)/i)
+      within(specTable).getByText("Seletor de Workspace (Alinhado à ZONA 2.2)")
     ).toBeInTheDocument();
-    expect(screen.getByText(/16px \(pt-4\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Padding Esq: 24px \(px-6\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/Padding Dir: 24px \(px-6\)/i)).toBeInTheDocument();
-    expect(screen.queryByText(/max-w-6xl/i)).toBeNull();
+
+    // Estado inicial: ZONA 4 limpa por padrão, sem ZONA 4.1–4.4 no desenho nem na tabela
+    expect(within(blueprint).getByText("ZONA 4 • Área Útil (<main>)")).toBeInTheDocument();
+    expect(within(specTable).getByText("ZONA 4")).toBeInTheDocument();
+    for (const subZone of ["ZONA 4.1", "ZONA 4.2", "ZONA 4.3", "ZONA 4.4"]) {
+      expect(within(blueprint).queryByText(new RegExp(subZone))).toBeNull();
+      expect(within(specTable).queryByText(subZone)).toBeNull();
+    }
+
+    // Toggle Zona 4 • Miolo (4.1–4.4) exibe 4.1–4.4 no desenho e na tabela e volta a ocultar
+    const zone4ToggleBtn = screen.getByRole("button", { name: /Zona 4 • Miolo \(4\.1–4\.4\)/i });
+    fireEvent.click(zone4ToggleBtn);
+    for (const subZone of ["ZONA 4.1", "ZONA 4.2", "ZONA 4.3", "ZONA 4.4"]) {
+      expect(within(blueprint).getByText(new RegExp(subZone))).toBeInTheDocument();
+      expect(within(specTable).getByText(subZone)).toBeInTheDocument();
+    }
+    fireEvent.click(zone4ToggleBtn);
+    for (const subZone of ["ZONA 4.1", "ZONA 4.2", "ZONA 4.3", "ZONA 4.4"]) {
+      expect(within(blueprint).queryByText(new RegExp(subZone))).toBeNull();
+      expect(within(specTable).queryByText(subZone)).toBeNull();
+    }
+
+    // Simulação dos demais painéis continua funcionando normalmente e sem botões internos
+    fireEvent.click(screen.getByRole("button", { name: /Recolhida \(56px\)/i }));
+    expect(within(zone1).queryByText("ZONA 1.2 • Workspace")).toBeNull();
+    expect(within(zone1).getByText("56px × 100vh")).toBeInTheDocument();
+    expect(within(zone2).getByText(/calc\(100vw - 56px\) × 94px/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Zona 2\.2 • Barra de Abas \(38px\)/i }));
+    expect(within(zone2).queryByText("ZONA 2.2 • Barra de Abas")).toBeNull();
+    expect(within(zone2).getByText(/56px \(sem abas\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Zona 3 • Sub-Sidebar \(224px\)/i }));
+    const zone3 = screen.getByTestId("wireframe-zone-3");
+    expect(within(zone3).getByText("ZONA 3 • Sub-Sidebar")).toBeInTheDocument();
+    expect(within(zone3).getByText("ZONA 3.1 • Busca")).toBeInTheDocument();
+    expect(within(zone3).getByText("ZONA 3.2 • Sub-rotas")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Zona 5 • Drawer Auxiliar \(512px\)/i }));
+    const zone5 = screen.getByTestId("wireframe-zone-5");
+    expect(within(zone5).getByText("ZONA 5 • Drawer Auxiliar")).toBeInTheDocument();
+    expect(within(zone5).getByText("ZONA 5.1 • Cadastros Auxiliares")).toBeInTheDocument();
+    expect(within(zone5).getByText("ZONA 5.2 • Links & Módulos")).toBeInTheDocument();
+    expect(within(blueprint).queryAllByRole("button")).toHaveLength(0);
+
     unmount();
 
     mockSegments = ["design", "topos-filtros"];

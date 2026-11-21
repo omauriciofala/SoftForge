@@ -142,7 +142,7 @@ export interface SessionAppTabBarProps {
 }
 
 /**
- * ZONA 2.1 — Barra horizontal de abas da sessão estilo menu dinâmico (altura total 38px):
+ * ZONA 2.2 — Barra horizontal de abas da sessão estilo menu dinâmico (altura total 38px):
  * - Aba inativa limpa (fundo transparente, ícone e texto suaves)
  * - Aba ativa em destaque (fundo bg-card, ícone text-primary, texto escuro em negrito e linha inferior 2px bg-primary)
  * - Botão X em posição fixa discreta exibido apenas no hover (opacity-0 -> group-hover:opacity-100)

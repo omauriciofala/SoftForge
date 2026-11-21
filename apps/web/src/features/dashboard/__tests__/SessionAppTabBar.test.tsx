@@ -13,7 +13,7 @@ const SESSION_TABS_FIXTURE: SessionAppTab[] = [
   { app_id: "financas", last_path: "/fin/fluxo" },
 ];
 
-describe("SessionAppTabBar (ZONA 2.1) — Menu dinâmico com X no hover e contador em Conversa", () => {
+describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contador em Conversa", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });

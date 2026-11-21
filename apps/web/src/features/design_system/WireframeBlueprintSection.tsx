@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import {
   IconAdjustmentsHorizontal,
+  IconGridDots,
   IconLayout,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLayoutSidebarRight,
-  IconSettings,
 } from "@tabler/icons-react";
 import {
   Card,
@@ -20,10 +20,16 @@ export const WireframeBlueprintSection: React.FC = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showTabBar, setShowTabBar] = useState(true);
   const [showSubSidebar, setShowSubSidebar] = useState(false);
+  const [showPageContent, setShowPageContent] = useState(false);
   const [showSliceDrawer, setShowSliceDrawer] = useState(false);
 
   const sidebarWidthPx = sidebarCollapsed ? 56 : 240;
+  const topBarHeightPx = showTabBar ? 94 : 56;
   const subSidebarWidthPx = showSubSidebar ? 224 : 0;
+  const zone2WidthFormula = `calc(100vw - ${sidebarWidthPx}px)`;
+  const zone4WidthFormula = showSubSidebar
+    ? `calc(100vw - ${sidebarWidthPx}px - ${subSidebarWidthPx}px)`
+    : `calc(100vw - ${sidebarWidthPx}px)`;
 
   return (
     <div className="space-y-5">
@@ -41,7 +47,7 @@ export const WireframeBlueprintSection: React.FC = () => {
             <PageFullscreenMenu enableFullscreen />
           </div>
 
-          {/* Linha 2: Barra de Controles de Simulação em Duas Áreas Claras */}
+          {/* Barra de Controles de Simulação */}
           <div className="rounded-lg border border-border bg-muted/30 p-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
             {/* Controle Segmented da Sidebar Principal (Zona 1) */}
             <div className="flex flex-wrap items-center gap-2">
@@ -51,6 +57,7 @@ export const WireframeBlueprintSection: React.FC = () => {
               <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 shadow-2xs">
                 <button
                   type="button"
+                  aria-pressed={!sidebarCollapsed}
                   onClick={() => setSidebarCollapsed(false)}
                   className={cn(
                     "inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all",
@@ -64,6 +71,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-pressed={sidebarCollapsed}
                   onClick={() => setSidebarCollapsed(true)}
                   className={cn(
                     "inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all",
@@ -78,13 +86,14 @@ export const WireframeBlueprintSection: React.FC = () => {
               </div>
             </div>
 
-            {/* Controles de Painéis Contextuais (Zona 2.1, Zona 3 e Zona 5) */}
+            {/* Controles de Painéis Opcionais (Zona 2.2, Zona 3, Zona 4 Miolo e Zona 5) */}
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground px-1">
                 Painéis Opcionais:
               </span>
               <button
                 type="button"
+                aria-pressed={showTabBar}
                 onClick={() => setShowTabBar((v) => !v)}
                 className={cn(
                   "inline-flex items-center gap-2 h-8 px-3 rounded-lg border text-xs font-medium transition-all",
@@ -100,11 +109,12 @@ export const WireframeBlueprintSection: React.FC = () => {
                   )}
                 />
                 <IconLayout size={14} />
-                <span>Zona 2.1 • Barra de Abas (38px)</span>
+                <span>Zona 2.2 • Barra de Abas (38px)</span>
               </button>
 
               <button
                 type="button"
+                aria-pressed={showSubSidebar}
                 onClick={() => setShowSubSidebar((v) => !v)}
                 className={cn(
                   "inline-flex items-center gap-2 h-8 px-3 rounded-lg border text-xs font-medium transition-all",
@@ -125,6 +135,28 @@ export const WireframeBlueprintSection: React.FC = () => {
 
               <button
                 type="button"
+                aria-pressed={showPageContent}
+                onClick={() => setShowPageContent((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-2 h-8 px-3 rounded-lg border text-xs font-medium transition-all",
+                  showPageContent
+                    ? "border-primary bg-primary/10 text-primary shadow-2xs"
+                    : "border-border bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                )}
+              >
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full",
+                    showPageContent ? "bg-primary" : "bg-muted-foreground/40"
+                  )}
+                />
+                <IconGridDots size={14} />
+                <span>Zona 4 • Miolo (4.1–4.4)</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={showSliceDrawer}
                 onClick={() => setShowSliceDrawer((v) => !v)}
                 className={cn(
                   "inline-flex items-center gap-2 h-8 px-3 rounded-lg border text-xs font-medium transition-all",
@@ -147,443 +179,251 @@ export const WireframeBlueprintSection: React.FC = () => {
         </CardHeader>
 
         <CardContent className="p-4 sm:p-5 space-y-6">
-          {/* PLANTA BAIXA EM LINHAS DEMARCADORAS (BLUEPRINT COM SCROLL HORIZONTAL SEGURO) */}
-          <div className="overflow-x-auto rounded-xl border-2 border-foreground/80 bg-background shadow-xs">
-            <div className="flex w-full min-w-[880px] min-h-[600px] font-mono text-xs select-none">
-              {/* =================================================================
-                  ZONA 1: SIDEBAR PRINCIPAL (sticky top-0 h-screen • w-60 / w-14)
-                 ================================================================= */}
+          {/* PLANTA ARQUITETÔNICA LIMPA DO ESQUELETO EXTERNO (100% SELECIONÁVEL) */}
+          <div
+            data-testid="wireframe-blueprint"
+            className="overflow-x-auto rounded-xl border-2 border-foreground/80 bg-background shadow-xs select-text"
+          >
+            <div className="flex w-full min-w-[880px] min-h-[540px] font-mono text-xs select-text">
+              {/* ZONA 1 • SIDEBAR PRINCIPAL */}
               <div
+                data-testid="wireframe-zone-1"
                 className={cn(
-                  "border-r-2 border-foreground/80 bg-card/60 flex flex-col justify-between transition-all duration-200 shrink-0",
-                  sidebarCollapsed ? "w-24" : "w-60"
+                  "border-r-2 border-foreground/80 bg-card/50 flex flex-col shrink-0 transition-all duration-200",
+                  sidebarCollapsed ? "w-56" : "w-72"
                 )}
               >
-                <div className="flex flex-col">
-                  {/* ZONA 1.1: BRAND HEADER DO APP ATIVO (56px / h-14) */}
-                  <div className="min-h-14 border-b-2 border-dashed border-foreground/70 px-3 py-2 flex flex-col justify-center bg-primary/5">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-bold text-[11px] text-primary">
-                        ZONA 1.1 • BRAND
+                <div className="h-11 border-b-2 border-foreground/80 px-3 flex flex-col justify-center bg-primary/10 shrink-0">
+                  <div className="font-bold text-[11px] leading-tight text-primary">
+                    ZONA 1 • Sidebar Principal
+                  </div>
+                  <div className="text-[10px] leading-tight text-foreground font-semibold">
+                    {sidebarWidthPx}px × 100vh
+                  </div>
+                </div>
+
+                {/* ZONA 1.1 • BRAND */}
+                <div className="h-14 border-b border-dashed border-foreground/60 px-3 flex items-center justify-between gap-2 bg-background/60 shrink-0">
+                  <span className="font-bold text-[11px] text-foreground">
+                    ZONA 1.1 • Brand
+                  </span>
+                  <span className="text-[10px] font-semibold text-muted-foreground">
+                    56px
+                  </span>
+                </div>
+
+                {/* ZONA 1.2 • WORKSPACE */}
+                {!sidebarCollapsed && (
+                  <div className="h-[38px] border-b border-dashed border-foreground/60 px-3 flex items-center justify-between gap-2 bg-muted/25 shrink-0">
+                    <span className="font-bold text-[11px] text-foreground">
+                      ZONA 1.2 • Workspace
+                    </span>
+                    <span className="text-[10px] font-semibold text-muted-foreground">
+                      38px
+                    </span>
+                  </div>
+                )}
+
+                {/* ZONA 1.3 • NAVEGAÇÃO */}
+                <div className="flex-1 px-3 py-4 flex flex-col items-center justify-center text-center bg-card/30">
+                  <span className="font-bold text-[11px] text-foreground">
+                    ZONA 1.3 • Navegação
+                  </span>
+                  <span className="text-[10px] font-semibold text-muted-foreground mt-1">
+                    flex-1
+                  </span>
+                </div>
+
+                {/* ZONA 1.4 • RODAPÉ */}
+                <div className="h-[45px] border-t border-dashed border-foreground/60 px-3 flex items-center justify-between gap-2 bg-muted/20 shrink-0">
+                  <span className="font-bold text-[11px] text-foreground">
+                    ZONA 1.4 • Rodapé
+                  </span>
+                  <span className="text-[10px] font-semibold text-muted-foreground">
+                    ~45px
+                  </span>
+                </div>
+              </div>
+
+              {/* COLUNA DIREITA: ZONA 2 + [ZONA 3 | ZONA 4 | ZONA 5] */}
+              <div className="flex-1 flex flex-col min-w-0">
+                {/* ZONA 2 • BARRA SUPERIOR */}
+                <div
+                  data-testid="wireframe-zone-2"
+                  className="w-full border-b-2 border-foreground/80 bg-card/50 shrink-0"
+                >
+                  <div className="h-11 border-b-2 border-foreground/80 px-4 flex items-center justify-between gap-2 bg-primary/10">
+                    <span className="font-bold text-[11px] text-primary">
+                      ZONA 2 • Barra Superior
+                    </span>
+                    <span className="text-[10px] font-semibold text-foreground">
+                      {zone2WidthFormula} × {topBarHeightPx}px
+                      {!showTabBar ? " (sem abas)" : ""}
+                    </span>
+                  </div>
+
+                  {/* ZONA 2.1 • TOPBAR GLOBAL */}
+                  <div
+                    className={cn(
+                      "h-14 px-4 flex items-center justify-between gap-2 bg-background/60",
+                      showTabBar && "border-b border-dashed border-foreground/60"
+                    )}
+                  >
+                    <span className="font-bold text-[11px] text-foreground">
+                      ZONA 2.1 • Topbar Global
+                    </span>
+                    <span className="text-[10px] font-semibold text-muted-foreground">
+                      56px
+                    </span>
+                  </div>
+
+                  {/* ZONA 2.2 • BARRA DE ABAS */}
+                  {showTabBar && (
+                    <div className="h-[38px] px-4 flex items-center justify-between gap-2 bg-muted/25">
+                      <span className="font-bold text-[11px] text-foreground">
+                        ZONA 2.2 • Barra de Abas
                       </span>
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-background border border-border text-foreground">
-                        h-14 (56px)
+                      <span className="text-[10px] font-semibold text-muted-foreground">
+                        38px • opcional
                       </span>
                     </div>
-                    {!sidebarCollapsed ? (
-                      <div className="text-[10px] text-muted-foreground leading-snug mt-1">
-                        [Ícone 28×28] + Nome do Módulo (sem subtítulo)
+                  )}
+                </div>
+
+                {/* ÁREA INFERIOR: ZONA 3 + ZONA 4 + ZONA 5 */}
+                <div className="flex-1 flex min-w-0">
+                  {/* ZONA 3 • SUB-SIDEBAR */}
+                  {showSubSidebar && (
+                    <div
+                      data-testid="wireframe-zone-3"
+                      className="w-52 border-r-2 border-foreground/80 bg-muted/20 flex flex-col shrink-0"
+                    >
+                      <div className="border-b-2 border-foreground/80 px-3 py-2 bg-primary/5">
+                        <div className="font-bold text-[11px] text-primary">
+                          ZONA 3 • Sub-Sidebar
+                        </div>
+                        <div className="text-[10px] font-semibold text-foreground">
+                          224px × calc(100vh - {topBarHeightPx}px)
+                        </div>
+                      </div>
+
+                      <div className="border-b border-dashed border-foreground/60 px-3 py-2.5 flex items-center justify-between gap-2 bg-background/60">
+                        <span className="font-bold text-[11px] text-foreground">
+                          ZONA 3.1 • Busca
+                        </span>
+                        <span className="text-[10px] font-semibold text-muted-foreground">
+                          ~48px
+                        </span>
+                      </div>
+
+                      <div className="flex-1 px-3 py-4 flex flex-col items-center justify-center text-center">
+                        <span className="font-bold text-[11px] text-foreground">
+                          ZONA 3.2 • Sub-rotas
+                        </span>
+                        <span className="text-[10px] font-semibold text-muted-foreground mt-1">
+                          flex-1
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ZONA 4 • ÁREA ÚTIL (<main>) */}
+                  <div
+                    data-testid="wireframe-zone-4"
+                    className="flex-1 flex flex-col min-w-0 bg-background"
+                  >
+                    {!showPageContent ? (
+                      <div className="flex-1 p-6 flex flex-col items-center justify-center text-center">
+                        <span className="font-bold text-xs text-primary">
+                          ZONA 4 • Área Útil (&lt;main&gt;)
+                        </span>
+                        <span className="text-[11px] font-semibold text-foreground mt-1">
+                          {zone4WidthFormula} × flex-1
+                        </span>
                       </div>
                     ) : (
-                      <div className="text-[10px] text-muted-foreground text-center mt-1">
-                        [Ícone 28×28]
+                      <div className="flex-1 p-4 flex flex-col gap-3 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-foreground/60 pb-2">
+                          <span className="font-bold text-[11px] text-primary">
+                            ZONA 4 • Área Útil (&lt;main&gt;)
+                          </span>
+                          <span className="text-[10px] font-semibold text-foreground">
+                            {zone4WidthFormula} × flex-1
+                          </span>
+                        </div>
+
+                        <div className="border border-dashed border-foreground/60 rounded-md px-3 py-2 flex items-center justify-between gap-2 bg-primary/5">
+                          <span className="font-bold text-[11px] text-foreground">
+                            ZONA 4.1 • Topo (&lt;PageHeader /&gt;)
+                          </span>
+                          <span className="text-[10px] font-semibold text-muted-foreground">
+                            32px
+                          </span>
+                        </div>
+
+                        <div className="border border-dashed border-foreground/60 rounded-md px-3 py-2.5 flex items-center justify-between gap-2 bg-card/60">
+                          <span className="font-bold text-[11px] text-foreground">
+                            ZONA 4.2 • Indicadores (&lt;KpiGrid /&gt;)
+                          </span>
+                          <span className="text-[10px] font-semibold text-muted-foreground">
+                            ~68px
+                          </span>
+                        </div>
+
+                        <div className="border border-dashed border-foreground/60 rounded-md px-3 py-2 flex items-center justify-between gap-2 bg-card/60">
+                          <span className="font-bold text-[11px] text-foreground">
+                            ZONA 4.3 • Filtros (&lt;ListingFilters /&gt;)
+                          </span>
+                          <span className="text-[10px] font-semibold text-muted-foreground">
+                            ~48px
+                          </span>
+                        </div>
+
+                        <div className="flex-1 min-h-[120px] border border-dashed border-foreground/60 rounded-md px-3 py-3 flex items-center justify-between gap-2 bg-card/60">
+                          <span className="font-bold text-[11px] text-foreground">
+                            ZONA 4.4 • Tabela (&lt;DataTableCard /&gt;)
+                          </span>
+                          <span className="text-[10px] font-semibold text-muted-foreground">
+                            Fluida
+                          </span>
+                        </div>
                       </div>
                     )}
                   </div>
 
-                  {/* ZONA 1.2: SELETOR DE WORKSPACE (38px / h-[38px], alinhado à ZONA 2.1) */}
-                  {!sidebarCollapsed && (
-                    <div className="h-[38px] border-b-2 border-dashed border-foreground/80 px-3 flex items-center justify-between gap-2 bg-muted/30">
-                      <span className="font-bold text-[10px] text-foreground shrink-0">
-                        ZONA 1.2 • WORKSPACE
-                      </span>
-                      <span className="text-[10px] text-muted-foreground truncate">
-                        38px (h-[38px]) • Select h-7 + [+]
-                      </span>
-                    </div>
-                  )}
-
-                  {/* ZONA 1.3: NAVEGAÇÃO DE SLICES DO APP ATIVO (<nav>) */}
-                  <div className="p-3 space-y-2">
-                    <div className="rounded-md border border-dashed border-border p-2.5 space-y-2 bg-background/50">
-                      <div className="space-y-0.5">
-                        <div className="font-bold text-[11px] text-foreground">
-                          ZONA 1 • SIDEBAR (&lt;aside&gt;)
-                        </div>
-                        <div className="text-[10px] text-muted-foreground">
-                          Largura:{" "}
-                          <strong className="text-foreground">
-                            {sidebarCollapsed ? "56px (w-14)" : "240px (w-60)"}
-                          </strong>
-                        </div>
-                        <div className="text-[10px] text-muted-foreground">
-                          Altura: <strong className="text-foreground">100vh (h-screen)</strong>
-                        </div>
-                      </div>
-
-                      {!sidebarCollapsed ? (
-                        <div className="pt-1 space-y-1.5 text-[10px] text-muted-foreground">
-                          <div className="rounded border border-dashed border-border px-2 py-1 bg-card">
-                            ZONA 1.3 • &lt;nav&gt;: px-2 py-2 space-y-3.5
-                          </div>
-                          <div className="px-1 text-[9px] font-bold uppercase tracking-wider text-muted-foreground/85">
-                            SEÇÃO SEMÂNTICA (10px)
-                          </div>
-                          <div className="rounded border border-primary/50 bg-primary/10 text-primary px-2 py-1.5 font-semibold">
-                            • Slice Ativo (14px • Ícone 18px)
-                          </div>
-                          <div className="rounded border border-dashed border-border px-2 py-1.5">
-                            • Slice Inativo (gap-2.5 / 10px)
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="pt-1 space-y-1.5 text-[10px] text-muted-foreground text-center">
-                          <div className="rounded border border-primary/50 bg-primary/10 text-primary py-1 font-semibold">
-                            [32×32]
-                          </div>
-                          <div className="rounded border border-dashed border-border py-1">
-                            [32×32]
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* ZONA 1.4: RODAPÉ DE PERFIL & SESSÃO */}
-                <div className="border-t-2 border-dashed border-foreground/70 px-3 py-2.5 bg-muted/20">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-foreground">
-                      ZONA 1.4 • RODAPÉ
-                    </span>
-                    <span className="text-[10px] text-muted-foreground">~45px</span>
-                  </div>
-                  <div className="text-[10px] text-muted-foreground mt-0.5 leading-snug">
-                    {sidebarCollapsed
-                      ? "Avatar 28×28 + Menu 28×28"
-                      : "px-2.5 py-2 • Avatar 28×28 + ActionMenu 28×28"}
-                  </div>
-                </div>
-              </div>
-
-              {/* =================================================================
-                  COLUNA À DIREITA DA SIDEBAR (ZONA 2 TOPBAR + [ZONA 3 | ZONA 4])
-                 ================================================================= */}
-              <div className="flex-1 flex flex-col min-w-0">
-                {/* ZONA 2: TOPBAR GLOBAL (<header> • h-14 / 56px) */}
-                <div className="min-h-14 w-full border-b-2 border-foreground/80 px-4 py-2 flex flex-wrap items-center justify-between gap-2 bg-card/80">
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded border border-primary bg-primary/10 font-bold text-[11px] text-primary shrink-0">
-                      ZONA 2 • TOPBAR (&lt;header&gt;)
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      H: <strong className="text-foreground">56px (h-14)</strong> • Padding H:{" "}
-                      <strong className="text-foreground">24px (px-6)</strong> • Breadcrumb:{" "}
-                      <strong className="text-foreground">
-                        {sidebarCollapsed ? "Workspace > " : ""}App &gt; Slice
-                        {showSubSidebar ? " > Sub-rota" : ""}
-                      </strong>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0 text-[10px] text-muted-foreground">
-                    <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
-                      [⠿ Apps Ctrl+K]
-                    </span>
-                    <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
-                      [☀/🌙 32×32]
-                    </span>
-                    <span className="rounded border border-dashed border-border bg-background px-2 py-0.5">
-                      [🔔 32×32]
-                    </span>
-                  </div>
-                </div>
-
-                {/* ZONA 2.1: BARRA DE ABAS DE APLICATIVOS (sticky top-14 z-20 • h-[38px] / 38px) */}
-                {showTabBar && (
-                  <div className="min-h-[38px] w-full border-b-2 border-dashed border-foreground/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-card/95">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="inline-flex items-center px-2 py-0.5 rounded border border-primary bg-primary/10 font-bold text-[10px] text-primary shrink-0">
-                        ZONA 2.1 • BARRA DE ABAS (sticky top-14 z-20)
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        H: <strong className="text-foreground">38px (h-[38px])</strong> • Itens{" "}
-                        <strong className="text-foreground">h-full</strong> estilo menu dinâmico • 1ª aba fixa{" "}
-                        <strong className="text-foreground">[🏠 Home]</strong> + abas da sessão (
-                        <code>workspace_members.open_tabs</code>) com <code>×</code> no hover
-                      </span>
-                    </div>
-                    <div className="flex items-stretch gap-0 shrink-0 text-[10px] border-t border-border/60 rounded overflow-hidden">
-                      <span className="bg-background text-muted-foreground px-2.5 py-1">
-                        🏠 Home
-                      </span>
-                      <span className="bg-background text-muted-foreground px-2.5 py-1">
-                        💬 Conversa <span className="rounded bg-muted px-1 text-[9px]">3</span>
-                      </span>
-                      <span className="bg-card text-foreground font-semibold px-2.5 py-1 border-b-2 border-b-primary">
-                        💰 Finanças
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* ÁREA ABAIXO DA TOPBAR: [ZONA 3 SUB-SIDEBAR CONTEXTUAL | ZONA 4 MAIN] */}
-                <div className="flex-1 flex min-w-0 relative">
-                  {/* ZONA 3: SUB-SIDEBAR CONTEXTUAL (<SecondarySidebar /> • w-56 / 224px) */}
-                  {showSubSidebar && (
-                    <div className="w-56 border-r-2 border-foreground/80 bg-muted/20 flex flex-col justify-between shrink-0">
-                      <div>
-                        {/* ZONA 3.1: BUSCA DA SUB-SIDEBAR */}
-                        <div className="p-3 border-b border-dashed border-foreground/60 bg-card/40 space-y-1.5">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-bold text-primary">
-                              ZONA 3.1 • BUSCA
-                            </span>
-                            <span className="text-[10px] text-muted-foreground">p-2.5</span>
-                          </div>
-                          <div className="h-7 border border-dashed border-border rounded px-2 flex items-center justify-between text-[10px] text-muted-foreground bg-background">
-                            <span>🔍 Filtrar... (h-7 / 28px)</span>
-                            <span>[×]</span>
-                          </div>
-                        </div>
-
-                        {/* ZONA 3.2: GRUPOS E SUB-ROTAS */}
-                        <div className="p-3 space-y-2">
-                          <div className="rounded-md border border-dashed border-border p-2.5 space-y-2 bg-background/50">
-                            <div className="space-y-0.5">
-                              <div className="font-bold text-[11px] text-foreground">
-                                ZONA 3 • SUB-SIDEBAR
-                              </div>
-                              <div className="text-[10px] text-muted-foreground">
-                                Largura: <strong className="text-foreground">224px (w-56)</strong>
-                              </div>
-                              <div className="text-[10px] text-muted-foreground">
-                                Altura: <strong className="text-foreground">calc(100vh - 56px)</strong>
-                              </div>
-                            </div>
-                            <div className="pt-1 space-y-1.5 text-[10px] text-muted-foreground">
-                              <div className="font-bold uppercase tracking-wider text-muted-foreground">
-                                1. GRUPO (10px uppercase)
-                              </div>
-                              <div className="rounded border border-primary/50 bg-primary/10 text-primary pl-4 pr-2 py-1 font-semibold">
-                                Sub-rota Ativa (13px • pl-4)
-                              </div>
-                              <div className="rounded border border-dashed border-border pl-4 pr-2 py-1">
-                                Sub-rota Inativa (pl-4 py-1.5)
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="p-2.5 border-t border-dashed border-border text-[10px] text-muted-foreground text-center">
-                        ← Largura Fixa: 224px (w-56) →
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ZONA 4: ÁREA ÚTIL PRINCIPAL (<main className="relative flex-1 px-6 pt-4 pb-6">) */}
-                  <div className="flex-1 flex flex-col justify-between min-w-0 bg-background">
-                    {/* Guia de Padding Superior de <main>: 16px (pt-4) */}
-                    <div className="h-6 border-b border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15">
-                      ↕ Padding Superior de &lt;main&gt;: 16px (pt-4)
-                    </div>
-
-                    {/* Corpo Central com Guias de Margem Esquerda (24px) e Direita (24px) */}
-                    <div className="flex-1 flex items-stretch min-w-0">
-                      {/* Guia de Padding Esquerdo de <main>: 24px (px-6) */}
-                      <div className="w-6 border-r border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15 [writing-mode:vertical-lr] rotate-180 shrink-0">
-                        Padding Esq: 24px (px-6)
-                      </div>
-
-                      {/* CONTAINER INTERNO (w-full max-w-none space-y-6) */}
-                      <div className="flex-1 p-3.5 flex flex-col justify-between gap-3 min-w-0">
-                        {/* Cabeçalho Informativo da Zona 4 */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground border border-dashed border-border rounded-md px-3 py-1.5 bg-muted/20">
-                          <span>
-                            <strong className="text-foreground">ZONA 4 • CONTAINER (&lt;main&gt;)</strong>{" "}
-                            • <code>w-full max-w-none space-y-6 (100% horizontal • 24px entre seções)</code>
-                          </span>
-                          <span>
-                            Largura Útil ={" "}
-                            <code className="font-bold text-foreground">
-                              100vw - {sidebarWidthPx}px
-                              {showSubSidebar ? ` - ${subSidebarWidthPx}px` : ""} - 48px
-                            </code>
-                          </span>
-                        </div>
-
-                        {/* ZONA 4.1: PAGE HEADER / LISTING HEADER (border-b pb-4 • Sem Card!) */}
-                        <div className="border-b-2 border-foreground/80 pb-3 pt-2 px-3 rounded-t-md flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 bg-primary/5">
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded border border-primary bg-background text-[10px] font-bold text-primary">
-                                ZONA 4.1 • &lt;PageHeader /&gt; | &lt;ListingHeader /&gt;
-                              </span>
-                              <span className="text-[11px] font-bold text-foreground">
-                                h1 (20px/24px) • Sem Card • border-b pb-4 (16px)
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-muted-foreground">
-                              subtitle em 1 linha (text-xs/sm • truncate • máx. ~65 caracteres)
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0 text-[10px]">
-                            <span className="h-7 px-2.5 rounded border border-dashed border-border bg-background flex items-center">
-                              [↻ Atualizar h-8]
-                            </span>
-                            <span className="h-7 px-2.5 rounded border border-primary bg-primary text-primary-foreground font-semibold flex items-center">
-                              [+ Ação Primária h-8 (32px)]
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setShowSliceDrawer((v) => !v)}
-                              title="Clique para simular abertura do Drawer Auxiliar (Zona 5)"
-                              className="h-7 px-2 rounded border border-primary text-primary bg-background hover:bg-primary/10 flex items-center gap-1 font-bold transition-colors"
-                            >
-                              <IconSettings size={12} />
-                              <span>[32×32]</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* ZONA 4.2: KPI GRID (<KpiGrid /> / <KpiCard />) */}
-                        <div className="border border-dashed border-foreground/60 rounded-md p-2.5 bg-card/50 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
-                            <span className="font-bold text-foreground">
-                              ZONA 4.2 • BARRA DE INDICADORES (&lt;KpiGrid /&gt; / &lt;KpiCard /&gt;)
-                            </span>
-                            <span className="text-[10px] text-muted-foreground">
-                              Gap: 12px (gap-3) • Card: px-4 py-3 (16×12px) • Ícone: 36×36px (h-9 w-9)
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[10px]">
-                            {["KPI 1 (Default)", "KPI 2 (Info)", "KPI 3 (Warning)", "KPI 4 (Success)"].map(
-                              (kpi) => (
-                                <div
-                                  key={kpi}
-                                  className="border border-border rounded px-2.5 py-1.5 bg-card flex items-center justify-between gap-1"
-                                >
-                                  <span className="font-medium text-foreground">{kpi}</span>
-                                  <span className="text-muted-foreground shrink-0">[36×36]</span>
-                                </div>
-                              )
-                            )}
-                          </div>
-                        </div>
-
-                        {/* ZONA 4.3: BARRA DE FILTROS (<ListingFilters />) */}
-                        <div className="border border-foreground/70 rounded-md px-3 py-2 bg-card flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-[11px] text-foreground">
-                              ZONA 4.3 • &lt;ListingFilters /&gt;
-                            </span>
-                            <span className="text-[10px] text-muted-foreground">
-                              px-3.5 (14px) py-2 (8px) • Abas Segmented (p-1)
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                            <span className="rounded border border-dashed border-border px-2 py-0.5 bg-background">
-                              [🔍 ClearableInput h-8 w-64 ×]
-                            </span>
-                            <span className="rounded border border-dashed border-border px-2 py-0.5 bg-background">
-                              [SearchableSelect 🔍]
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* ZONA 4.4: TABELA CANÔNICA (<DataTableCard />) + PAGINAÇÃO EXTERNA */}
-                        <div className="space-y-2">
-                          <div className="border-2 border-foreground/80 rounded-md bg-card p-3 space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-dashed border-border pb-1.5">
-                              <span className="font-bold text-[11px] text-foreground">
-                                ZONA 4.4 • MOLDURA DA TABELA (&lt;DataTableCard /&gt;)
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
-                                1ª Coluna Fixa: Ações [⋮ 28×28 em Portal fixed] • W: 48px (w-12)
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-12 border border-dashed border-border text-[10px]">
-                              <div className="col-span-2 border-r border-dashed border-border p-1.5 text-center font-bold bg-muted/40">
-                                Ações (w-12)
-                              </div>
-                              <div className="col-span-2 border-r border-dashed border-border p-1.5 font-bold bg-muted/40">
-                                Código
-                              </div>
-                              <div className="col-span-5 border-r border-dashed border-border p-1.5 font-bold bg-muted/40">
-                                Descrição Principal (py-2 px-3)
-                              </div>
-                              <div className="col-span-3 p-1.5 text-right font-bold bg-muted/40">
-                                Valor / Saldo (text-right)
-                              </div>
-                            </div>
-
-                            <div className="text-[10px] text-muted-foreground flex flex-wrap items-center justify-between gap-1 pt-0.5">
-                              <span>
-                                Cabeçalho &lt;th&gt;: 11px uppercase py-2.5 px-3 • Células &lt;td&gt;: 12px py-2 px-3
-                              </span>
-                              <span>Moldura fecha exatamente na última linha de dados</span>
-                            </div>
-                          </div>
-
-                          {/* Rodapé de Paginação Fora da Moldura */}
-                          <div className="border border-dashed border-primary/60 rounded-md px-3 py-1.5 bg-primary/5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                            <span className="font-semibold text-primary">
-                              RODAPÉ DE PAGINAÇÃO EXTERNO (Fora da moldura • space-y-2.5 / 10px)
-                            </span>
-                            <span className="text-muted-foreground">
-                              Exibindo 1 a 10 de N • [&lt; Anterior h-7] [Pág. 1/N] [Próxima &gt; h-7]
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Guia de Padding Direito de <main>: 24px (px-6) */}
-                      <div className="w-6 border-l border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15 [writing-mode:vertical-lr] shrink-0">
-                        Padding Dir: 24px (px-6)
-                      </div>
-                    </div>
-
-                    {/* Guia de Padding Inferior de <main>: 24px (pb-6) */}
-                    <div className="h-6 border-t border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15">
-                      ↕ Padding Inferior de &lt;main&gt;: 24px (pb-6)
-                    </div>
-                  </div>
-
-                  {/* ZONA 5: MENU DRAWER DO SLICE (<SliceSettingsDrawer /> • max-w-lg / 512px) */}
+                  {/* ZONA 5 • DRAWER AUXILIAR */}
                   {showSliceDrawer && (
-                    <div className="w-72 border-l-2 border-primary bg-card shadow-2xl flex flex-col justify-between shrink-0 z-10">
-                      <div className="p-3 border-b border-dashed border-primary/50 bg-primary/10 flex items-center justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-[11px] text-primary">
-                            ZONA 5 • &lt;SliceSettingsDrawer /&gt;
-                          </div>
-                          <div className="text-[10px] text-muted-foreground">
-                            fixed inset-y-0 right-0 • W: <strong>512px (max-w-lg)</strong>
-                          </div>
+                    <div
+                      data-testid="wireframe-zone-5"
+                      className="w-60 border-l-2 border-primary bg-card flex flex-col shrink-0"
+                    >
+                      <div className="border-b-2 border-primary/70 px-3 py-2 bg-primary/10">
+                        <div className="font-bold text-[11px] text-primary">
+                          ZONA 5 • Drawer Auxiliar
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowSliceDrawer(false)}
-                          className="px-2 py-0.5 border border-primary text-primary text-[10px] font-semibold rounded hover:bg-primary/10 shrink-0"
-                        >
-                          [× Fechar]
-                        </button>
-                      </div>
-
-                      <div className="p-3 space-y-2.5 flex-1">
-                        <div className="border border-dashed border-primary/50 rounded-md p-2.5 bg-primary/5 space-y-1">
-                          <div className="font-bold text-[11px] text-foreground">
-                            5.1 • Cadastros Auxiliares do App
-                          </div>
-                          <div className="text-[10px] text-muted-foreground leading-relaxed">
-                            Concentra as rotas auxiliares (showInSidebar: false) de Finanças, Pessoas, Suprimentos e Tickets sem poluir a Sidebar.
-                          </div>
-                        </div>
-
-                        <div className="border border-dashed border-border rounded-md p-2.5 space-y-1">
-                          <div className="font-bold text-[11px] text-foreground">
-                            5.2 • Links & Módulos Relacionados
-                          </div>
-                          <div className="text-[10px] text-muted-foreground leading-relaxed">
-                            Body: p-4 (16px) • Atalhos para Trilha de Auditoria (/auditoria), Matriz Global RBAC (/pes/usuarios/permissoes) e módulos relacionados.
-                          </div>
+                        <div className="text-[10px] font-semibold text-foreground">
+                          512px × 100vh
                         </div>
                       </div>
 
-                      <div className="p-2.5 border-t border-dashed border-border bg-muted/20 flex items-center justify-between text-[10px] text-muted-foreground">
-                        <span>Footer: p-4 (16px)</span>
-                        <span>[Fechar] [Salvar]</span>
+                      <div className="p-3 flex-1 flex flex-col gap-2.5">
+                        <div className="border border-dashed border-primary/50 rounded-md p-2.5 bg-primary/5 flex items-center justify-between gap-2">
+                          <span className="font-bold text-[11px] text-foreground">
+                            ZONA 5.1 • Cadastros Auxiliares
+                          </span>
+                          <span className="text-[10px] font-semibold text-muted-foreground shrink-0">
+                            100% do Drawer
+                          </span>
+                        </div>
+
+                        <div className="border border-dashed border-border rounded-md p-2.5 flex items-center justify-between gap-2">
+                          <span className="font-bold text-[11px] text-foreground">
+                            ZONA 5.2 • Links & Módulos
+                          </span>
+                          <span className="text-[10px] font-semibold text-muted-foreground shrink-0">
+                            100% do Drawer
+                          </span>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -593,13 +433,16 @@ export const WireframeBlueprintSection: React.FC = () => {
           </div>
 
           {/* TABELA DE ESPECIFICAÇÕES TÉCNICAS DE MEDIDAS, MARGENS E PADDINGS POR ZONA */}
-          <div className="overflow-x-auto rounded-lg border border-border bg-card">
+          <div
+            data-testid="wireframe-spec-table"
+            className="overflow-x-auto rounded-lg border border-border bg-card select-text"
+          >
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   <th className="py-2.5 px-3 w-28">Zona</th>
                   <th className="py-2.5 px-3">Componente / Área do Esqueleto</th>
-                  <th className="py-2.5 px-3 w-36">Altura (H)</th>
+                  <th className="py-2.5 px-3 w-40">Altura (H)</th>
                   <th className="py-2.5 px-3 w-48">Largura (W)</th>
                   <th className="py-2.5 px-3">Margens, Paddings e Gaps</th>
                   <th className="py-2.5 px-3">Classes Tailwind Oficiais</th>
@@ -630,7 +473,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 1.2</td>
-                  <td className="py-2 px-3 font-semibold">Seletor de Workspace (Alinhado à ZONA 2.1)</td>
+                  <td className="py-2 px-3 font-semibold">Seletor de Workspace (Alinhado à ZONA 2.2)</td>
                   <td className="py-2 px-3 font-mono">38px (h-[38px])</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
                   <td className="py-2 px-3 font-mono">Padding H: 10px (px-2.5) • Select: 28px (h-7)</td>
@@ -660,16 +503,26 @@ export const WireframeBlueprintSection: React.FC = () => {
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2</td>
+                  <td className="py-2 px-3 font-semibold">Barra Superior (Topbar Global + Barra de Abas)</td>
+                  <td className="py-2 px-3 font-mono">94px (com abas) / 56px (sem abas)</td>
+                  <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
+                  <td className="py-2 px-3 font-mono">Container superior fixo (--sf-shell-top-offset)</td>
+                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                    sticky top-0 z-40 w-full
+                  </td>
+                </tr>
+                <tr className="hover:bg-muted/30">
+                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2.1</td>
                   <td className="py-2 px-3 font-semibold">Topbar Global (&lt;header&gt;)</td>
                   <td className="py-2 px-3 font-mono">56px (h-14)</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
                   <td className="py-2 px-3 font-mono">Padding H: 24px (px-6) • Botões: 32×32px (h-8 w-8)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-14 sticky top-0 z-20 border-b bg-card/95 px-6
+                    h-14 sticky top-0 z-40 border-b bg-card/95 px-6
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
-                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2.1</td>
+                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2.2</td>
                   <td className="py-2 px-3 font-semibold">
                     Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)
                   </td>
@@ -702,48 +555,52 @@ export const WireframeBlueprintSection: React.FC = () => {
                     relative flex-1 / fixed inset-0 m-0 z-[45] h-screen w-screen
                   </td>
                 </tr>
-                <tr className="hover:bg-muted/30">
-                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.1</td>
-                  <td className="py-2 px-3 font-semibold">
-                    Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt;)
-                  </td>
-                  <td className="py-2 px-3 font-mono">32px (h-8) ou 0px</td>
-                  <td className="py-2 px-3 font-mono">100% do container</td>
-                  <td className="py-2 px-3 font-mono">Canto superior direito (justify-end gap-2)</td>
-                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    !mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2
-                  </td>
-                </tr>
-                <tr className="hover:bg-muted/30">
-                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.2</td>
-                  <td className="py-2 px-3 font-semibold">Indicadores (&lt;KpiGrid /&gt; / &lt;KpiCard /&gt;)</td>
-                  <td className="py-2 px-3 font-mono">~68px</td>
-                  <td className="py-2 px-3 font-mono">100% (2 a 5 colunas)</td>
-                  <td className="py-2 px-3 font-mono">Gap: 12px (gap-3) • Card: px-4 py-3 (16×12px)</td>
-                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3
-                  </td>
-                </tr>
-                <tr className="hover:bg-muted/30">
-                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.3</td>
-                  <td className="py-2 px-3 font-semibold">Barra de Filtros (&lt;ListingFilters /&gt;)</td>
-                  <td className="py-2 px-3 font-mono">~48px</td>
-                  <td className="py-2 px-3 font-mono">100% do container</td>
-                  <td className="py-2 px-3 font-mono">Padding: 14px × 8px (px-3.5 py-2) • Busca: h-8 w-64</td>
-                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    rounded-lg border border-border bg-card px-3.5 py-2
-                  </td>
-                </tr>
-                <tr className="hover:bg-muted/30">
-                  <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.4</td>
-                  <td className="py-2 px-3 font-semibold">Tabela (&lt;DataTableCard /&gt;) + Paginação</td>
-                  <td className="py-2 px-3 font-mono">Fluida</td>
-                  <td className="py-2 px-3 font-mono">100% do container</td>
-                  <td className="py-2 px-3 font-mono">1ª Col Ações: 48px (w-12) • Paginação fora: space-y-2.5</td>
-                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    overflow-x-auto rounded-lg border border-border bg-card
-                  </td>
-                </tr>
+                {showPageContent && (
+                  <>
+                    <tr className="hover:bg-muted/30">
+                      <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.1</td>
+                      <td className="py-2 px-3 font-semibold">
+                        Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt;)
+                      </td>
+                      <td className="py-2 px-3 font-mono">32px (h-8) ou 0px</td>
+                      <td className="py-2 px-3 font-mono">100% do container</td>
+                      <td className="py-2 px-3 font-mono">Canto superior direito (justify-end gap-2)</td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                        !mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2
+                      </td>
+                    </tr>
+                    <tr className="hover:bg-muted/30">
+                      <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.2</td>
+                      <td className="py-2 px-3 font-semibold">Indicadores (&lt;KpiGrid /&gt; / &lt;KpiCard /&gt;)</td>
+                      <td className="py-2 px-3 font-mono">~68px</td>
+                      <td className="py-2 px-3 font-mono">100% (2 a 5 colunas)</td>
+                      <td className="py-2 px-3 font-mono">Gap: 12px (gap-3) • Card: px-4 py-3 (16×12px)</td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                        grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3
+                      </td>
+                    </tr>
+                    <tr className="hover:bg-muted/30">
+                      <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.3</td>
+                      <td className="py-2 px-3 font-semibold">Barra de Filtros (&lt;ListingFilters /&gt;)</td>
+                      <td className="py-2 px-3 font-mono">~48px</td>
+                      <td className="py-2 px-3 font-mono">100% do container</td>
+                      <td className="py-2 px-3 font-mono">Padding: 14px × 8px (px-3.5 py-2) • Busca: h-8 w-64</td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                        rounded-lg border border-border bg-card px-3.5 py-2
+                      </td>
+                    </tr>
+                    <tr className="hover:bg-muted/30">
+                      <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.4</td>
+                      <td className="py-2 px-3 font-semibold">Tabela (&lt;DataTableCard /&gt;) + Paginação</td>
+                      <td className="py-2 px-3 font-mono">Fluida</td>
+                      <td className="py-2 px-3 font-mono">100% do container</td>
+                      <td className="py-2 px-3 font-mono">1ª Col Ações: 48px (w-12) • Paginação fora: space-y-2.5</td>
+                      <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+                        overflow-x-auto rounded-lg border border-border bg-card
+                      </td>
+                    </tr>
+                  </>
+                )}
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 5</td>
                   <td className="py-2 px-3 font-semibold">Drawer Auxiliar (&lt;SliceSettingsDrawer /&gt;)</td>
