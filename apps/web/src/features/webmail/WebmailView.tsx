@@ -1,27 +1,17 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  IconAlertOctagon,
-  IconArchive,
-  IconEdit,
-  IconFilePencil,
-  IconFolder,
-  IconFolderPlus,
-  IconInbox,
   IconMail,
   IconMailPlus,
   IconPaperclip,
   IconRefresh,
-  IconSend,
   IconSettings,
-  IconStar,
   IconStarFilled,
-  IconTrash,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { Modal } from "@/components/ui/modal";
-import { SearchableSelect } from "@/components/ui/searchable-select";
+import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { useRouter } from "@/core/router";
 import { useAuth } from "@/features/auth/AuthContext";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
@@ -46,22 +36,13 @@ import {
   type WebmailAttachmentItem,
   type WebmailMailboxItem,
   type WebmailMessageDetail,
+  type WebmailThreadScope,
   type WebmailThreadSummary,
   webmailApi,
   webmailKeys,
 } from "./webmailApi";
 
 export { FEATURE_META };
-
-const SYSTEM_FOLDERS = [
-  { key: "inbox", slug: "inbox", label: "Entrada", icon: IconInbox },
-  { key: "starred", slug: "favoritos", label: "Favoritos", icon: IconStar },
-  { key: "sent", slug: "enviados", label: "Enviados", icon: IconSend },
-  { key: "drafts", slug: "rascunhos", label: "Rascunhos", icon: IconFilePencil },
-  { key: "archive", slug: "arquivo", label: "Arquivo", icon: IconArchive },
-  { key: "spam", slug: "spam", label: "Spam", icon: IconAlertOctagon },
-  { key: "trash", slug: "lixeira", label: "Lixeira", icon: IconTrash },
-] as const;
 
 const SLUG_TO_FOLDER_KEY: Record<string, string> = {
   inbox: "inbox",
@@ -72,6 +53,26 @@ const SLUG_TO_FOLDER_KEY: Record<string, string> = {
   spam: "spam",
   lixeira: "trash",
 };
+
+const SLUG_TO_TITLE: Record<string, string> = {
+  inbox: "Entrada",
+  compartilhado: "Compartilhado",
+  favoritos: "Favoritos",
+  enviados: "Enviados",
+  rascunhos: "Rascunhos",
+  arquivo: "Arquivo",
+  spam: "Spam",
+  lixeira: "Lixeira",
+  pasta: "Pasta",
+};
+
+const SHARED_QUICK_FOLDERS = [
+  { key: "inbox", label: "Entrada" },
+  { key: "sent", label: "Enviados" },
+  { key: "drafts", label: "Rascunhos" },
+  { key: "archive", label: "Arquivo" },
+  { key: "trash", label: "Lixeira" },
+] as const;
 
 function formatShortTime(iso: string | null): string {
   if (!iso) return "";
@@ -96,21 +97,43 @@ export const WebmailView: React.FC = () => {
 
   const parsedRoute = useMemo(() => parseAppRouteSegments(segments), [segments]);
   const currentSlug = (parsedRoute.sliceSegment || "inbox").toLowerCase();
+  const restSegs = parsedRoute.restSegments || [];
+
   const isConfigRoute = currentSlug === "config";
-  const configSubSlug = (parsedRoute.subSegment || "contas").toLowerCase();
+  const isSharedRoute = currentSlug === "compartilhado";
+  const isFolderRoute = currentSlug === "pasta";
+
+  const configSubSlug = (parsedRoute.subSegment || "").toLowerCase();
   const activeConfigTab: WebmailConfigTab =
+    configSubSlug === "smtp" ||
     configSubSlug === "dominios" ||
     configSubSlug === "assinaturas" ||
-    configSubSlug === "ferias"
-      ? configSubSlug
+    configSubSlug === "ferias" ||
+    (configSubSlug === "contas" && isWorkspaceAdmin)
+      ? (configSubSlug as WebmailConfigTab)
       : isWorkspaceAdmin
-      ? "contas"
-      : "assinaturas";
+        ? "contas"
+        : "smtp";
 
-  const routeFolderKey = SLUG_TO_FOLDER_KEY[currentSlug] || "inbox";
+  const routeAccountId = useMemo(() => {
+    if ((currentSlug === "inbox" || isSharedRoute || isFolderRoute) && restSegs[0]) {
+      return restSegs[0];
+    }
+    return "all";
+  }, [currentSlug, isFolderRoute, isSharedRoute, restSegs]);
 
-  const [selectedAccountId, setSelectedAccountId] = useState<string>("all");
-  const [customFolderId, setCustomFolderId] = useState<string | null>(null);
+  const routeCustomFolderId = useMemo(() => {
+    if (isFolderRoute && restSegs[1]) {
+      try {
+        return decodeURIComponent(restSegs[1]);
+      } catch {
+        return restSegs[1];
+      }
+    }
+    return null;
+  }, [isFolderRoute, restSegs]);
+
+  const [sharedFolderTab, setSharedFolderTab] = useState<string>("inbox");
   const [searchQuery, setSearchQuery] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [hasAttachment, setHasAttachment] = useState(false);
@@ -124,9 +147,10 @@ export const WebmailView: React.FC = () => {
     {}
   );
 
-  // Composer dock persistente
+  // Composer dock persistente & Settings Drawer
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerDraft, setComposerDraft] = useState<ComposerDraftState | null>(null);
+  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
 
   // Modal Criar/Renomear Pasta
   const [folderModalOpen, setFolderModalOpen] = useState(false);
@@ -145,20 +169,30 @@ export const WebmailView: React.FC = () => {
     null
   );
 
-  const notify = (feedback: { type: "success" | "error"; text: string }) => {
+  const notify = useCallback((feedback: { type: "success" | "error"; text: string }) => {
     setToast(feedback);
     window.setTimeout(() => {
       setToast((curr) => (curr?.text === feedback.text ? null : curr));
     }, 4500);
-  };
+  }, []);
 
-  const effectiveFolder = customFolderId ? `custom:${customFolderId}` : routeFolderKey;
+  const activeScope: WebmailThreadScope = isSharedRoute ? "shared" : "personal";
+  const effectiveFolder = useMemo(() => {
+    if (isSharedRoute) return sharedFolderTab;
+    if (routeCustomFolderId) return `custom:${routeCustomFolderId}`;
+    return SLUG_TO_FOLDER_KEY[currentSlug] || "inbox";
+  }, [currentSlug, isSharedRoute, routeCustomFolderId, sharedFolderTab]);
 
   useEffect(() => {
-    setCustomFolderId(null);
     setSelectedThreadRef(null);
     setCheckedEmails({});
-  }, [routeFolderKey, workspaceId]);
+  }, [currentSlug, routeAccountId, routeCustomFolderId, workspaceId]);
+
+  useEffect(() => {
+    if (isSharedRoute) {
+      setSharedFolderTab("inbox");
+    }
+  }, [isSharedRoute, routeAccountId]);
 
   const stateQuery = useQuery({
     queryKey: webmailKeys.state(workspaceId),
@@ -167,18 +201,34 @@ export const WebmailView: React.FC = () => {
     refetchInterval: 12000,
   });
 
-  const accounts = stateQuery.data?.accounts || [];
-  const totalUnread = stateQuery.data?.total_unread || 0;
+  const accounts = useMemo(() => stateQuery.data?.accounts || [], [stateQuery.data?.accounts]);
+  const personalAccounts = useMemo(
+    () =>
+      stateQuery.data?.personal_accounts ??
+      accounts.filter((a) => a.account_type === "personal"),
+    [accounts, stateQuery.data?.personal_accounts]
+  );
+  const sharedAccounts = useMemo(
+    () =>
+      stateQuery.data?.shared_accounts ??
+      accounts.filter((a) => a.account_type === "shared"),
+    [accounts, stateQuery.data?.shared_accounts]
+  );
+  const customMailboxes = useMemo(
+    () => stateQuery.data?.custom_mailboxes || [],
+    [stateQuery.data?.custom_mailboxes]
+  );
 
-  const mailboxesQuery = useQuery({
-    queryKey: webmailKeys.mailboxes(workspaceId, selectedAccountId),
-    queryFn: () => webmailApi.listMailboxes(workspaceId, selectedAccountId),
-    enabled: Boolean(workspaceId) && !isConfigRoute && accounts.length > 0,
-  });
+  const scopedAccounts = isSharedRoute ? sharedAccounts : personalAccounts;
+  const shouldFetchThreads =
+    Boolean(workspaceId) &&
+    !isConfigRoute &&
+    (routeAccountId !== "all" || scopedAccounts.length > 0);
 
   const threadsQuery = useQuery({
     queryKey: webmailKeys.threads(workspaceId, {
-      accountId: selectedAccountId,
+      accountId: routeAccountId,
+      scope: activeScope,
       folder: effectiveFolder,
       q: searchQuery.trim(),
       unreadOnly,
@@ -186,14 +236,15 @@ export const WebmailView: React.FC = () => {
     }),
     queryFn: () =>
       webmailApi.listThreads(workspaceId, {
-        accountId: selectedAccountId,
+        accountId: routeAccountId,
+        scope: activeScope,
         folder: effectiveFolder,
         q: searchQuery.trim() || undefined,
         unreadOnly,
         hasAttachment,
         limit: threadLimit,
       }),
-    enabled: Boolean(workspaceId) && !isConfigRoute && accounts.length > 0,
+    enabled: shouldFetchThreads,
   });
 
   const threadDetailQuery = useQuery({
@@ -214,28 +265,81 @@ export const WebmailView: React.FC = () => {
       Boolean(selectedThreadRef?.accountId && selectedThreadRef?.threadId),
   });
 
-  const mailboxes = mailboxesQuery.data || [];
-  const customMailboxes = mailboxes.filter((m) => !m.is_system);
   const threads = threadsQuery.data?.items || [];
 
-  const invalidateAllWebmail = () => {
+  const invalidateAllWebmail = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: webmailKeys.all(workspaceId) });
-  };
+  }, [queryClient, workspaceId]);
+
+  const handleDeleteFolderRef = useRef<(mb: WebmailMailboxItem) => Promise<void>>(async () => {});
+  const handleDeleteFolder = useCallback(
+    async (mb: WebmailMailboxItem) => {
+      if (!mb.account_id) return;
+      try {
+        await webmailApi.deleteMailbox(workspaceId, mb.account_id, mb.id);
+        if (routeCustomFolderId === mb.id) {
+          navigate("/mail/inbox");
+        }
+        invalidateAllWebmail();
+        notify({ type: "success", text: `Pasta "${mb.name}" removida.` });
+      } catch {
+        notify({ type: "error", text: "Não foi possível excluir a pasta." });
+      }
+    },
+    [invalidateAllWebmail, navigate, notify, routeCustomFolderId, workspaceId]
+  );
+  handleDeleteFolderRef.current = handleDeleteFolder;
+
+  useEffect(() => {
+    const onCreate = () => {
+      setEditingFolder(null);
+      setFolderNameInput("");
+      setFolderModalOpen(true);
+    };
+    const onRename = (e: Event) => {
+      const mb = (e as CustomEvent<WebmailMailboxItem>).detail;
+      if (!mb) return;
+      setEditingFolder(mb);
+      setFolderNameInput(mb.name);
+      setFolderModalOpen(true);
+    };
+    const onDelete = (e: Event) => {
+      const mb = (e as CustomEvent<WebmailMailboxItem>).detail;
+      if (!mb) return;
+      void handleDeleteFolderRef.current(mb);
+    };
+    window.addEventListener("softforge:webmail-create-folder", onCreate);
+    window.addEventListener("softforge:webmail-rename-folder", onRename);
+    window.addEventListener("softforge:webmail-delete-folder", onDelete);
+    return () => {
+      window.removeEventListener("softforge:webmail-create-folder", onCreate);
+      window.removeEventListener("softforge:webmail-rename-folder", onRename);
+      window.removeEventListener("softforge:webmail-delete-folder", onDelete);
+    };
+  }, []);
+
+  const headerTitle = useMemo(() => {
+    if (isFolderRoute && routeCustomFolderId) {
+      const matched = customMailboxes.find((m) => m.id === routeCustomFolderId);
+      if (matched) return matched.name;
+    }
+    if (routeAccountId !== "all") {
+      const acc = accounts.find((a) => a.id === routeAccountId);
+      if (acc) return acc.display_name || acc.email_address;
+    }
+    return SLUG_TO_TITLE[currentSlug] || "Entrada";
+  }, [accounts, currentSlug, customMailboxes, isFolderRoute, routeAccountId, routeCustomFolderId]);
 
   const openBlankComposer = () => {
+    const pool = isSharedRoute ? sharedAccounts : personalAccounts;
     const defaultAcc =
-      accounts.find((a) => a.id === selectedAccountId && a.can_send) ||
-      accounts.find((a) => a.can_send) ||
+      pool.find((a) => a.id === routeAccountId && a.can_send) ||
+      pool.find((a) => a.can_send) ||
+      pool[0] ||
       accounts[0];
-    if (!defaultAcc) {
-      notify({
-        type: "error",
-        text: "Nenhuma conta habilitada para envio neste Workspace.",
-      });
-      return;
-    }
     setComposerDraft({
-      accountId: defaultAcc.id,
+      accountId: defaultAcc?.id || "",
+      sendMode: isSharedRoute ? "shared_account" : "personal_smtp",
       to: [],
       cc: [],
       bcc: [],
@@ -264,9 +368,13 @@ export const WebmailView: React.FC = () => {
       msg.html_body || msg.text_body || ""
     }</blockquote>`;
 
+    const isMsgShared = sharedAccounts.some((a) => a.id === msg.account_id) || isSharedRoute;
+    const targetSendMode = isMsgShared ? "shared_account" : "personal_smtp";
+
     if (mode === "forward") {
       setComposerDraft({
         accountId: msg.account_id,
+        sendMode: targetSendMode,
         to: [],
         cc: [],
         bcc: [],
@@ -287,6 +395,7 @@ export const WebmailView: React.FC = () => {
       );
       setComposerDraft({
         accountId: msg.account_id,
+        sendMode: targetSendMode,
         to: replyTargets,
         cc: extraCc,
         bcc: [],
@@ -300,6 +409,7 @@ export const WebmailView: React.FC = () => {
     } else {
       setComposerDraft({
         accountId: msg.account_id,
+        sendMode: targetSendMode,
         to: msg.reply_to_addresses.length > 0 ? msg.reply_to_addresses : fromFirst ? [fromFirst] : [],
         cc: [],
         bcc: [],
@@ -425,8 +535,16 @@ export const WebmailView: React.FC = () => {
   const handleSaveFolder = async () => {
     if (!folderNameInput.trim()) return;
     const targetAccId =
-      selectedAccountId !== "all" ? selectedAccountId : accounts[0]?.id || "";
-    if (!targetAccId) return;
+      routeAccountId !== "all"
+        ? routeAccountId
+        : personalAccounts[0]?.id || accounts[0]?.id || "";
+    if (!targetAccId) {
+      notify({
+        type: "error",
+        text: "Nenhuma conta pessoal vinculada para criar pasta personalizada no Stalwart.",
+      });
+      return;
+    }
     try {
       if (editingFolder) {
         await webmailApi.renameMailbox(
@@ -449,18 +567,6 @@ export const WebmailView: React.FC = () => {
       invalidateAllWebmail();
     } catch {
       notify({ type: "error", text: "Erro ao atualizar pasta personalizada." });
-    }
-  };
-
-  const handleDeleteFolder = async (mb: WebmailMailboxItem) => {
-    if (!mb.account_id) return;
-    try {
-      await webmailApi.deleteMailbox(workspaceId, mb.account_id, mb.id);
-      if (customFolderId === mb.id) setCustomFolderId(null);
-      invalidateAllWebmail();
-      notify({ type: "success", text: `Pasta "${mb.name}" removida.` });
-    } catch {
-      notify({ type: "error", text: "Não foi possível excluir a pasta." });
     }
   };
 
@@ -492,283 +598,101 @@ export const WebmailView: React.FC = () => {
           onDataChanged={invalidateAllWebmail}
           onNotify={notify}
         />
-      ) : accounts.length === 0 && !stateQuery.isLoading ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-          <div className="h-14 w-14 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-4">
-            <IconMail size={28} stroke={1.6} />
-          </div>
-          <h2 className="text-base font-bold text-foreground">
-            Nenhuma caixa de e-mail vinculada ao seu usuário
-          </h2>
-          <p className="mt-1.5 max-w-md text-xs text-muted-foreground">
-            Sincronize os domínios e contas do Stalwart ou solicite a um administrador do
-            Workspace acesso a uma caixa corporativa compartilhada ou pessoal.
-          </p>
-          {isWorkspaceAdmin && (
-            <div className="mt-4 flex items-center gap-2">
-              <Button
-                size="sm"
-                onClick={() => navigate("/mail/config/contas")}
-                className="h-8 gap-1.5 text-xs"
-              >
-                <IconSettings size={14} />
-                <span>Configurar Contas & Stalwart</span>
-              </Button>
-            </div>
-          )}
-        </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
-          {/* COLUNA 1: Contas & Pastas Customizadas */}
-          <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-border bg-card/60 overflow-y-auto p-3 space-y-4">
-            <Button
-              size="sm"
-              onClick={openBlankComposer}
-              className="w-full h-9 gap-2 text-xs font-semibold justify-center"
-            >
-              <IconMailPlus size={15} />
-              <span>Escrever E-mail</span>
-            </Button>
-
-            {/* Contas */}
-            <div className="space-y-1">
-              <div className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Caixas Corporativas
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedAccountId("all");
-                  setCustomFolderId(null);
-                  setSelectedThreadRef(null);
-                }}
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
-                  selectedAccountId === "all"
-                    ? "bg-primary/10 text-primary font-semibold"
-                    : "text-foreground hover:bg-muted"
-                )}
-              >
-                <span className="truncate">Todas as Caixas</span>
-                {totalUnread > 0 && (
-                  <span className="rounded bg-primary text-primary-foreground px-1.5 py-0.2 text-[10px] font-bold">
-                    {totalUnread}
-                  </span>
-                )}
-              </button>
-
-              {accounts.map((acc) => (
-                <button
-                  key={acc.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedAccountId(acc.id);
-                    setCustomFolderId(null);
-                    setSelectedThreadRef(null);
-                  }}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                    selectedAccountId === acc.id
-                      ? "bg-primary/10 text-primary font-semibold"
-                      : "text-foreground hover:bg-muted"
-                  )}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate">{acc.display_name}</div>
-                    <div className="truncate text-[10px] text-muted-foreground">
-                      {acc.email_address}
-                    </div>
-                  </div>
-                  {acc.unread_count > 0 && (
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-foreground">
-                      {acc.unread_count}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-
-            {/* Pastas Padrão */}
-            <div className="space-y-0.5">
-              <div className="px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                Pastas
-              </div>
-              {SYSTEM_FOLDERS.map((folder) => {
-                const Icon = folder.icon;
-                const isActive = !customFolderId && routeFolderKey === folder.key;
-                const unreadForRole = mailboxes
-                  .filter(
-                    (mb) =>
-                      mb.role === (folder.key === "spam" ? "junk" : folder.key)
-                  )
-                  .reduce((sum, mb) => sum + (mb.unread_emails || 0), 0);
-
-                return (
-                  <button
-                    key={folder.key}
-                    type="button"
-                    onClick={() => {
-                      setCustomFolderId(null);
-                      setSelectedThreadRef(null);
-                      navigate(`/mail/${folder.slug}`);
-                    }}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
-                      isActive
-                        ? "bg-muted font-semibold text-foreground"
-                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                    )}
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <Icon size={15} />
-                      <span>{folder.label}</span>
-                    </span>
-                    {unreadForRole > 0 && folder.key !== "sent" && (
-                      <span className="text-[11px] font-semibold text-primary">
-                        {unreadForRole}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Pastas Customizadas */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between px-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Pastas Personalizadas
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingFolder(null);
-                    setFolderNameInput("");
-                    setFolderModalOpen(true);
-                  }}
-                  title="Nova pasta"
-                  className="text-muted-foreground hover:text-primary"
-                >
-                  <IconFolderPlus size={14} />
-                </button>
-              </div>
-              {customMailboxes.length === 0 ? (
-                <p className="px-2 text-[11px] text-muted-foreground">
-                  {selectedAccountId === "all"
-                    ? "Selecione uma conta para gerenciar pastas."
-                    : "Nenhuma pasta personalizada."}
-                </p>
-              ) : (
-                customMailboxes.map((mb) => (
-                  <div
-                    key={mb.id}
-                    className={cn(
-                      "group flex items-center justify-between gap-1 rounded-md px-2 py-1 text-xs",
-                      customFolderId === mb.id
-                        ? "bg-muted font-semibold text-foreground"
-                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCustomFolderId(mb.id);
-                        setSelectedThreadRef(null);
-                      }}
-                      className="flex flex-1 items-center gap-2 min-w-0 text-left"
-                    >
-                      <IconFolder size={14} />
-                      <span className="truncate">{mb.name}</span>
-                    </button>
-                    <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingFolder(mb);
-                          setFolderNameInput(mb.name);
-                          setFolderModalOpen(true);
-                        }}
-                        className="p-0.5 hover:text-primary"
-                        title="Renomear"
-                      >
-                        <IconEdit size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteFolder(mb)}
-                        className="p-0.5 hover:text-destructive"
-                        title="Excluir"
-                      >
-                        <IconTrash size={12} />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="mt-auto pt-2 border-t border-border">
-              <button
-                type="button"
-                onClick={() =>
-                  navigate(isWorkspaceAdmin ? "/mail/config/contas" : "/mail/config/assinaturas")
-                }
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <IconSettings size={15} />
-                <span>Configurações & Equipe</span>
-              </button>
-            </div>
-          </aside>
-
-          {/* COLUNA 2: Lista de Conversas */}
+          {/* COLUNA 1 (Split-Pane): Lista de Conversas */}
           <section
             className={cn(
               "w-full md:w-[360px] xl:w-[390px] shrink-0 border-r border-border flex flex-col min-h-0 bg-background",
               selectedThreadRef ? "hidden md:flex" : "flex"
             )}
           >
-            {/* Barra de Filtros */}
-            <div className="shrink-0 border-b border-border p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2 lg:hidden">
-                <SearchableSelect
-                  value={selectedAccountId}
-                  onChange={(val) => {
-                    setSelectedAccountId(val || "all");
-                    setCustomFolderId(null);
-                  }}
-                  options={[
-                    { value: "all", label: `Todas as Caixas (${totalUnread})` },
-                    ...accounts.map((a) => ({ value: a.id, label: a.email_address })),
-                  ]}
-                  className="h-8 text-xs flex-1"
-                />
-                <Button size="sm" onClick={openBlankComposer} className="h-8 gap-1 text-xs">
-                  <IconMailPlus size={14} />
-                  <span>Escrever</span>
-                </Button>
+            {/* Cabeçalho da Lista: Título Contextual + Escrever + Sync + Engrenagem */}
+            <div className="shrink-0 border-b border-border p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex items-center gap-2">
+                  <h1 className="text-sm font-semibold text-foreground truncate">{headerTitle}</h1>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Button
+                    size="sm"
+                    onClick={openBlankComposer}
+                    className="h-8 gap-1.5 text-xs font-semibold"
+                  >
+                    <IconMailPlus size={14} />
+                    <span>Escrever</span>
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={invalidateAllWebmail}
+                    title="Sincronizar caixa agora"
+                    aria-label="Sincronizar caixa agora"
+                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
+                  >
+                    <IconRefresh
+                      size={14}
+                      className={threadsQuery.isFetching ? "animate-spin" : ""}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isWorkspaceAdmin) {
+                        setSettingsDrawerOpen(true);
+                      } else {
+                        navigate("/mail/config/smtp");
+                      }
+                    }}
+                    title="Configurações de E-mail"
+                    aria-label="Configurações de E-mail"
+                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
+                  >
+                    <IconSettings size={14} />
+                  </button>
+                </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                <ClearableInput
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onClear={() => setSearchQuery("")}
-                  placeholder="Buscar assunto, remetente ou texto..."
-                  className="h-8 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={invalidateAllWebmail}
-                  title="Sincronizar caixa agora"
-                  className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
+              {/* Abas rápidas de pasta exclusivamente em Compartilhado */}
+              {isSharedRoute && (
+                <div
+                  role="tablist"
+                  aria-label="Pastas da caixa compartilhada"
+                  className="flex flex-wrap items-center gap-1"
                 >
-                  <IconRefresh
-                    size={14}
-                    className={threadsQuery.isFetching ? "animate-spin" : ""}
-                  />
-                </button>
-              </div>
+                  {SHARED_QUICK_FOLDERS.map((tab) => {
+                    const active = sharedFolderTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setSharedFolderTab(tab.key);
+                          setSelectedThreadRef(null);
+                        }}
+                        className={cn(
+                          "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                          active
+                            ? "bg-primary/10 text-primary font-semibold"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                        )}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <ClearableInput
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onClear={() => setSearchQuery("")}
+                placeholder="Buscar assunto, remetente ou texto..."
+                className="h-8 text-xs"
+              />
 
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5">
@@ -821,21 +745,37 @@ export const WebmailView: React.FC = () => {
               </div>
             </div>
 
-            {/* Lista */}
+            {/* Lista de threads */}
             <div className="flex-1 overflow-y-auto divide-y divide-border">
               {threadsQuery.isLoading ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">
                   Carregando conversas...
                 </div>
               ) : threads.length === 0 ? (
-                <div className="p-8 text-center space-y-2">
+                <div className="p-8 text-center space-y-2.5">
                   <IconMail size={26} className="mx-auto text-muted-foreground" stroke={1.5} />
                   <p className="text-xs font-medium text-foreground">
-                    Nenhuma conversa encontrada
+                    {isSharedRoute && sharedAccounts.length === 0
+                      ? "Nenhuma caixa compartilhada disponível"
+                      : !isSharedRoute && personalAccounts.length === 0
+                        ? "Nenhuma caixa de entrada pessoal vinculada"
+                        : "Nenhuma conversa encontrada"}
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    Ajuste os filtros ou aguarde novas mensagens no Stalwart.
+                    {!isSharedRoute && !stateQuery.data?.personal_smtp?.is_configured
+                      ? "Configure seu SMTP Pessoal para enviar e-mails como seu usuário ou peça acesso a uma caixa."
+                      : "Ajuste os filtros ou aguarde novas mensagens no Stalwart."}
                   </p>
+                  {!stateQuery.data?.personal_smtp?.is_configured && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate("/mail/config/smtp")}
+                      className="h-7 text-xs"
+                    >
+                      Configurar Saída (SMTP)
+                    </Button>
+                  )}
                 </div>
               ) : (
                 threads.map((item) => {
@@ -860,8 +800,8 @@ export const WebmailView: React.FC = () => {
                         isSelected
                           ? "bg-primary/10 border-l-2 border-l-primary"
                           : item.is_unread
-                          ? "bg-card hover:bg-muted/40"
-                          : "bg-background hover:bg-muted/30"
+                            ? "bg-card hover:bg-muted/40"
+                            : "bg-background hover:bg-muted/30"
                       )}
                     >
                       <input
@@ -914,7 +854,7 @@ export const WebmailView: React.FC = () => {
                             {item.preview || "—"}
                           </p>
                           <div className="flex items-center gap-1 shrink-0">
-                            {selectedAccountId === "all" && (
+                            {routeAccountId === "all" && (
                               <span className="rounded bg-muted px-1 py-0.2 text-[10px] text-muted-foreground max-w-[110px] truncate">
                                 {item.account_email.split("@")[0]}
                               </span>
@@ -935,7 +875,7 @@ export const WebmailView: React.FC = () => {
                               {item.is_starred ? (
                                 <IconStarFilled size={13} className="text-amber-500" />
                               ) : (
-                                <IconStar size={13} />
+                                <IconStarFilled size={13} className="opacity-35" />
                               )}
                             </button>
                           </div>
@@ -961,7 +901,7 @@ export const WebmailView: React.FC = () => {
             </div>
           </section>
 
-          {/* COLUNA 3: Painel de Leitura */}
+          {/* COLUNA 2 (Split-Pane): Painel de Leitura */}
           <div
             className={cn(
               "flex-1 min-w-0 flex flex-col min-h-0",
@@ -1009,11 +949,24 @@ export const WebmailView: React.FC = () => {
         open={composerOpen}
         workspaceId={workspaceId}
         accounts={accounts}
+        sharedAccounts={sharedAccounts}
+        contextScope={isSharedRoute ? "shared" : "personal"}
+        personalSmtp={stateQuery.data?.personal_smtp}
         initialDraft={composerDraft}
         onClose={() => setComposerOpen(false)}
+        onOpenSmtpConfig={() => navigate("/mail/config/smtp")}
         onSent={invalidateAllWebmail}
         onDraftSaved={invalidateAllWebmail}
         onNotify={notify}
+      />
+
+      {/* Drawer Oficial de Configurações da Fatia (para Owner/Admin) */}
+      <SliceSettingsDrawer
+        open={settingsDrawerOpen}
+        onClose={() => setSettingsDrawerOpen(false)}
+        sliceId="webmail"
+        sliceLabel="E-mail Corporativo"
+        sliceSlug="inbox"
       />
 
       {/* Modal Criar/Renomear Pasta Personalizada */}
@@ -1070,3 +1023,4 @@ export const WebmailView: React.FC = () => {
     </div>
   );
 };
+export default WebmailView;

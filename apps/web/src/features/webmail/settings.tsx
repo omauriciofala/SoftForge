@@ -1,5 +1,6 @@
 import {
   IconBeach,
+  IconSend,
   IconSignature,
   IconUsersGroup,
   IconWorldWww,
@@ -9,6 +10,13 @@ import type { SliceSettingsContribution } from "@/features/settings-registry";
 export const SLICE_SETTINGS: SliceSettingsContribution = {
   matchSlice: (sliceId) => sliceId === "webmail" || sliceId.startsWith("webmail_"),
   auxiliaryRoutes: [
+    {
+      id: "webmail-smtp",
+      title: "Saída (SMTP Pessoal)",
+      description: "Servidor SMTP pessoal global por usuário, segurança TLS e teste de envio.",
+      href: "/mail/config/smtp",
+      icon: IconSend,
+    },
     {
       id: "webmail-contas",
       title: "Contas & Equipe",

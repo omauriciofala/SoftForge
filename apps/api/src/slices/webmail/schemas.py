@@ -7,6 +7,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 WebmailAccountType = Literal["personal", "shared"]
+WebmailSmtpSecurity = Literal["starttls", "ssl", "none"]
+WebmailSendMode = Literal["personal_smtp", "shared_account"]
+WebmailThreadScope = Literal["personal", "shared", "all"]
 WebmailActionType = Literal[
     "mark_read",
     "mark_unread",
@@ -79,10 +82,73 @@ class WebmailAccountSummary(BaseModel):
     members: list[WebmailAccountMemberInfo] = Field(default_factory=list)
 
 
+class WebmailPersonalSmtpSummary(BaseModel):
+    is_configured: bool = False
+    is_enabled: bool = False
+    from_email: str
+    from_name: str | None = None
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    security: WebmailSmtpSecurity = "starttls"
+    smtp_username: str | None = None
+    last_tested_at: datetime | None = None
+    last_test_status: str | None = None
+    last_test_error: str | None = None
+
+
+class WebmailUserSmtpConfigRead(BaseModel):
+    is_configured: bool = False
+    is_enabled: bool = False
+    from_email: str
+    from_name: str | None = None
+    smtp_host: str = ""
+    smtp_port: int = 587
+    security: WebmailSmtpSecurity = "starttls"
+    smtp_username: str = ""
+    has_password: bool = False
+    last_tested_at: datetime | None = None
+    last_test_status: str | None = None
+    last_test_error: str | None = None
+
+
+class WebmailUserSmtpConfigUpsert(BaseModel):
+    from_name: str | None = Field(default=None, max_length=160)
+    smtp_host: str = Field(min_length=1, max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    security: WebmailSmtpSecurity = "starttls"
+    smtp_username: str = Field(min_length=1, max_length=255)
+    smtp_password: str | None = Field(default=None, max_length=512)
+    is_enabled: bool = True
+
+
+class WebmailUserSmtpTestRequest(BaseModel):
+    send_test_email: bool = False
+    from_name: str | None = Field(default=None, max_length=160)
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    security: WebmailSmtpSecurity | None = None
+    smtp_username: str | None = Field(default=None, max_length=255)
+    smtp_password: str | None = Field(default=None, max_length=512)
+
+
+class WebmailUserSmtpTestResponse(BaseModel):
+    ok: bool
+    status: str
+    message: str
+    tested_at: datetime
+
+
 class WebmailStateResponse(BaseModel):
     configured: bool
     total_unread: int = 0
+    personal_unread: int = 0
+    shared_unread: int = 0
+    folder_unreads: dict[str, int] = Field(default_factory=dict)
+    personal_accounts: list[WebmailAccountSummary] = Field(default_factory=list)
+    shared_accounts: list[WebmailAccountSummary] = Field(default_factory=list)
     accounts: list[WebmailAccountSummary] = Field(default_factory=list)
+    custom_mailboxes: list[WebmailMailboxItem] = Field(default_factory=list)
+    personal_smtp: WebmailPersonalSmtpSummary | None = None
 
 
 class WebmailMailboxItem(BaseModel):
@@ -235,7 +301,8 @@ class WebmailDraftResponse(BaseModel):
 
 
 class WebmailSendRequest(BaseModel):
-    account_id: uuid.UUID
+    send_mode: WebmailSendMode = "personal_smtp"
+    account_id: uuid.UUID | None = None
     from_email: str | None = None
     draft_email_id: str | None = None
     to: list[EmailAddressEntry] = Field(min_length=1)
@@ -247,6 +314,7 @@ class WebmailSendRequest(BaseModel):
     in_reply_to: list[str] = Field(default_factory=list)
     references: list[str] = Field(default_factory=list)
     attachments: list[WebmailUploadedBlob] = Field(default_factory=list)
+    storage_file_ids: list[uuid.UUID] = Field(default_factory=list)
     append_signature: bool = True
 
 
