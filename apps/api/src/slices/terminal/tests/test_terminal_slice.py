@@ -21,6 +21,7 @@ async def test_terminal_catalog_and_session_lifecycle(
     assert "hermes" in profile_ids
     assert "agy" in profile_ids
     assert "claude" in profile_ids
+    assert "codex" in profile_ids
     assert "host_bash" in profile_ids
     assert "container_shell" in profile_ids
     assert len(cat_data["allowed_cwds"]) >= 1
@@ -142,6 +143,12 @@ async def test_terminal_catalog_and_session_lifecycle(
             json={"profile": "claude", "cols": 100, "rows": 30},
         )
         assert res_claude_offline.status_code == 503
+        res_codex_offline = await client.post(
+            f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+            headers=auth_headers,
+            json={"profile": "codex", "cols": 100, "rows": 30},
+        )
+        assert res_codex_offline.status_code == 503
     finally:
         monkeypatch_token.undo()
 
@@ -164,6 +171,8 @@ async def test_terminal_snippets_crud(
     assert any(s["id"] == "builtin-sf-audit-design" and s["target_profile"] == "host_bash" for s in snippets)
     assert any(s["id"] == "builtin-agy-grill-me" and s["target_profile"] == "agy" for s in snippets)
     assert any(s["id"] == "builtin-claude-audit-fix" and s["target_profile"] == "claude" for s in snippets)
+    assert any(s["id"] == "builtin-codex-audit-fix" and s["target_profile"] == "codex" for s in snippets)
+    assert any(s["id"] == "builtin-srv-codex-device-login" and s["target_profile"] == "host_bash" for s in snippets)
     assert any(s["id"] == "builtin-hermes-diagnostico" and s["target_profile"] == "hermes" for s in snippets)
 
     # 2. Criar snippet customizado no workspace
@@ -252,6 +261,10 @@ def test_detect_waiting_for_interaction() -> None:
     assert detect_waiting_for_interaction(
         "[sudo] password for mol: ",
         "host_bash",
+    )
+    assert detect_waiting_for_interaction(
+        "Deseja aplicar a migração agora?",
+        "codex",
     )
     assert not detect_waiting_for_interaction(
         "Build concluído com sucesso em 2.3s.\nmol@agy1:~$ ",
@@ -349,6 +362,22 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
     assert claude_sess["task_persisted"] is False
     await client.delete(
         f"/api/v1/workspaces/{ws_id}/terminal/sessions/{claude_sess['id']}",
+        headers=auth_headers,
+    )
+
+    # 1.2 Abrir aba do agente Codex -> também recebe código provisório XXX-XXX em memória
+    res_codex = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "codex", "cols": 120, "rows": 34},
+    )
+    assert res_codex.status_code == 201
+    codex_sess = res_codex.json()
+    assert TASK_CODE_RE.match(codex_sess["task_code"])
+    assert codex_sess["title"] == codex_sess["task_code"]
+    assert codex_sess["task_persisted"] is False
+    await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{codex_sess['id']}",
         headers=auth_headers,
     )
 

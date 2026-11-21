@@ -57,6 +57,18 @@ const CLAUDE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
   },
 ];
 
+const CODEX_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
+  ...TERMINAL_SLICE_PRESET_FIELDS,
+  {
+    key: "skip_permissions",
+    label: "Iniciar com 'codex --dangerously-bypass-approvals-and-sandbox'",
+    description:
+      "Executa comandos e ferramentas sem sandbox nem confirmações interativas na sessão do OpenAI Codex CLI (sob guarda do safety-gate.py).",
+    type: "boolean",
+    defaultValue: true,
+  },
+];
+
 function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNode {
   const resolvedTerminalDefaultCwd = String(
     ctx.customParams.default_cwd || getDefaultTerminalCwd()
@@ -160,6 +172,19 @@ function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNod
           </div>
         )}
 
+        {ctx.sliceId === "terminal_codex" && (
+          <div className="space-y-1 pt-1 border-t border-border/60">
+            <span className="text-[11px] font-semibold text-foreground block">
+              Comando de Inicialização do Codex
+            </span>
+            <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-primary break-all select-all">
+              {ctx.customParams.skip_permissions !== false
+                ? "codex --no-daemon --dangerously-bypass-approvals-and-sandbox"
+                : "codex --no-daemon"}
+            </div>
+          </div>
+        )}
+
         <div className="pt-1 flex items-center justify-between gap-2 border-t border-border/60">
           <span className="text-[10px] text-muted-foreground">Raiz do sistema SoftForge</span>
           <button
@@ -190,6 +215,11 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
     sliceIds: ["terminal_claude"],
     paramPresets: CLAUDE_SLICE_PRESET_FIELDS,
+    renderTopBlocks: renderTerminalTopBlock,
+  },
+  {
+    sliceIds: ["terminal_codex"],
+    paramPresets: CODEX_SLICE_PRESET_FIELDS,
     renderTopBlocks: renderTerminalTopBlock,
   },
 ];

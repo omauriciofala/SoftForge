@@ -782,7 +782,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
               const isAgentSidebarItem =
                 item.id === "terminal_hermes" ||
                 item.id === "terminal_agy" ||
-                item.id === "terminal_claude";
+                item.id === "terminal_claude" ||
+                item.id === "terminal_codex";
               const itemRunningTasks = isAgentSidebarItem
                 ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
                 : [];
