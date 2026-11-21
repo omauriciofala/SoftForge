@@ -286,7 +286,8 @@ async def _fetch_bound_tasks_for_sessions(
 
     sid_set = set(session_ids)
     sid_by_prov = {code: sid for sid, code in provisional_by_sid.items() if code}
-    open_statuses = {"todo", "in_progress", "review", "blocked"}
+    high_open_statuses = {"interview", "in_progress"}
+    secondary_open_statuses = {"planned", "review", "blocked", "todo"}
 
     best_by_sid: dict[str, tuple[tuple[int, int, float, int], Any]] = {}
     for task in rows:
@@ -300,9 +301,14 @@ async def _fetch_bound_tasks_for_sessions(
         if not target_sid:
             continue
 
-        is_open = 1 if task.status in open_statuses else 0
+        if task.status in high_open_statuses:
+            open_priority = 2
+        elif task.status in secondary_open_statuses:
+            open_priority = 1
+        else:
+            open_priority = 0
         updated_ts = task.updated_at.timestamp() if task.updated_at else 0.0
-        rank = (is_open, direct_match, updated_ts, int(task.task_number or 0))
+        rank = (open_priority, direct_match, updated_ts, int(task.task_number or 0))
         prev = best_by_sid.get(target_sid)
         if prev is None or rank > prev[0]:
             best_by_sid[target_sid] = (rank, task)
@@ -339,7 +345,7 @@ async def _handle_unfinished_task_on_close(
         stmt = select(DevTask).where(
             DevTask.workspace_id == workspace_id,
             DevTask.terminal_session_id == session_id,
-            DevTask.status.in_(["todo", "in_progress", "review", "blocked"]),
+            DevTask.status.in_(["interview", "in_progress", "todo", "blocked"]),
         )
         res = await db.execute(stmt)
         open_tasks = res.scalars().all()
@@ -348,7 +354,15 @@ async def _handle_unfinished_task_on_close(
 
         for task in open_tasks:
             if action == "keep_pending":
-                task.status = DevTaskStatus.TODO.value
+                if task.status == DevTaskStatus.IN_PROGRESS.value:
+                    task.status = DevTaskStatus.PLANNED.value
+                    status_label = "em 2. Plano"
+                elif task.status == DevTaskStatus.INTERVIEW.value:
+                    task.status = DevTaskStatus.INTERVIEW.value
+                    status_label = "em 1. Entrevista"
+                else:
+                    task.status = DevTaskStatus.PLANNED.value
+                    status_label = "em 2. Plano"
                 task.terminal_session_id = None
                 session_note = DevTaskNote(
                     task_id=task.id,
@@ -356,7 +370,7 @@ async def _handle_unfinished_task_on_close(
                     note_type=DevTaskNoteType.PROGRESS.value,
                     content=(
                         f"Aba do agente encerrada antes da conclusão; tarefa {task.code} "
-                        "mantida pendente para retomada posterior."
+                        f"mantida {status_label} para retomada posterior."
                     ),
                 )
             else:

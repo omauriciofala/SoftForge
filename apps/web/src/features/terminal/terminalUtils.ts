@@ -299,9 +299,12 @@ export function isSameProfileGroup(a: TerminalProfileType, b: TerminalProfileTyp
 export const AGENT_TASK_CODE_RE = /^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$/;
 
 const TASK_STATUS_LABELS: Record<string, string> = {
-  todo: "Pendente",
+  interview: "Entrevista",
+  planned: "Plano",
+  todo: "Plano",
   in_progress: "Em Execução",
-  review: "Em Revisão",
+  review: "Homologação",
+  homologation: "Homologação",
   completed: "Concluída",
   blocked: "Bloqueada",
   failed: "Falhou",
@@ -324,7 +327,7 @@ export function extractTaskCode(raw?: string | null): string | null {
 }
 
 export function isOpenDevTaskStatus(status?: string | null): boolean {
-  return Boolean(status && ["todo", "in_progress", "review", "blocked"].includes(status));
+  return Boolean(status && (status === "interview" || status === "in_progress"));
 }
 
 export function formatTabNumber(num: number): string {

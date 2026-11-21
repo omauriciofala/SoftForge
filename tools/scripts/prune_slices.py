@@ -176,6 +176,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0052_add_skill_articles_blog": "skills",
     "0053_add_dev_task_code_and_session_link": "dev_tasks",
     "0054_add_webmail_stalwart_slice": "webmail",
+    "0055_mature_dev_tasks_5stage_pipeline_and_subtasks": "dev_tasks",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

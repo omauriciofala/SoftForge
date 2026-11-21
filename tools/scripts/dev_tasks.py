@@ -1,21 +1,79 @@
 """Atalho inteligente para executar o CLI e Servidor MCP de DevTasks a partir da raiz do projeto.
 
-Suporta execução híbrida:
-1. Direta no host (quando `.venv` local está presente e configurado).
-2. Ponte transparente via Docker (`<projeto>-dev-api` / `<projeto>-prod-api` no servidor `agy1`),
-   executando o `--verify-cmd` no host (raiz do monorepo) antes de concluir (`complete`) a tarefa no container.
+Suporta execução híbrida e Controlador Único em Produção (`softforge-prod-api`):
+1. Por padrão aponta para o controlador oficial em produção (`softforge-prod-api`), mantendo
+   `--env dev` (ou `SOFTFORGE_DEV_TASKS_ENV=dev`) para testes automatizados e validação isolada.
+2. Executa `--verify-cmd` no host (raiz do monorepo) antes de `submit`/`complete` no container.
+3. Gerencia o marcador local de tarefa ativa (`/run/user/1001/softforge-active-tasks/<CODE>.json`)
+   e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian (`/home/mol/Obsidian/Cerebro`).
 """
 
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
+import re
 import subprocess
 import sys
+import unicodedata
+from datetime import datetime
+from pathlib import Path
 
 root_dir = Path(__file__).resolve().parent.parent.parent
 api_dir = root_dir / "apps" / "api"
+
+TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
+DEFAULT_OBSIDIAN_VAULT = "/home/mol/Obsidian/Cerebro"
+SYNC_OBSIDIAN_SCRIPT = "/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh"
+
+
+def _active_tasks_dir() -> Path:
+    override = os.environ.get("SOFTFORGE_ACTIVE_TASKS_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path(f"/run/user/{os.getuid()}/softforge-active-tasks")
+
+
+def _obsidian_vault_dir() -> Path:
+    override = os.environ.get("SOFTFORGE_OBSIDIAN_VAULT_DIR", "").strip()
+    if override:
+        return Path(override)
+    return Path(DEFAULT_OBSIDIAN_VAULT)
+
+
+def _should_touch_host_side_effects(env_mode: str) -> bool:
+    if env_mode == "prod":
+        return True
+    return bool(
+        os.environ.get("SOFTFORGE_ACTIVE_TASKS_DIR", "").strip()
+        or os.environ.get("SOFTFORGE_OBSIDIAN_VAULT_DIR", "").strip()
+    )
+
+
+def _extract_env_and_args(raw_argv: list[str]) -> tuple[str, list[str]]:
+    env_mode = (os.environ.get("SOFTFORGE_DEV_TASKS_ENV") or "prod").strip().lower()
+    if env_mode not in ("prod", "dev"):
+        env_mode = "prod"
+
+    cleaned: list[str] = []
+    i = 0
+    while i < len(raw_argv):
+        arg = raw_argv[i]
+        if arg == "--env" and i + 1 < len(raw_argv):
+            cand = raw_argv[i + 1].strip().lower()
+            if cand in ("prod", "dev"):
+                env_mode = cand
+            i += 2
+            continue
+        if arg.startswith("--env="):
+            cand = arg.split("=", 1)[1].strip().lower()
+            if cand in ("prod", "dev"):
+                env_mode = cand
+            i += 1
+            continue
+        cleaned.append(arg)
+        i += 1
+    return env_mode, cleaned
 
 
 def _collect_caller_pids() -> str:
@@ -70,137 +128,515 @@ def _docker_env_flags(caller_pids: str) -> list[str]:
     return flags
 
 
-def _detect_docker_api_container() -> str | None:
-    """Detecta o container FastAPI correspondente ao diretório atual (/var/www/dev-<dom> ou /var/www/<dom>)."""
-    env_container = os.environ.get("SOFTFORGE_API_CONTAINER")
+def _detect_docker_api_container(env_mode: str = "prod") -> str | None:
+    """Detecta o container FastAPI alvo (padrão Controlador Único `softforge-prod-api`)."""
+    env_container = os.environ.get("SOFTFORGE_API_CONTAINER", "").strip()
     if env_container:
         return env_container
 
-    dir_name = root_dir.name
-    is_dev = dir_name.startswith("dev-")
-    clean_domain = dir_name[4:] if is_dev else dir_name
-    project_slug = clean_domain.split(".")[0].strip().lower()
-    candidate = f"{project_slug}-{'dev' if is_dev else 'prod'}-api"
+    candidates: list[str] = []
+    if env_mode == "dev":
+        dir_name = root_dir.name
+        is_dev = dir_name.startswith("dev-")
+        clean_domain = dir_name[4:] if is_dev else dir_name
+        project_slug = clean_domain.split(".")[0].strip().lower()
+        candidates.append(f"{project_slug}-dev-api")
+        if "softforge-dev-api" not in candidates:
+            candidates.append("softforge-dev-api")
+    else:
+        candidates.extend(["softforge-prod-api", "softforge-dev-api"])
 
-    try:
-        probe = subprocess.run(
-            ["docker", "inspect", "-f", "{{.State.Running}}", candidate],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if probe.returncode == 0 and probe.stdout.strip() == "true":
-            return candidate
-    except Exception:
-        pass
+    for candidate in candidates:
+        try:
+            probe = subprocess.run(
+                ["docker", "inspect", "-f", "{{.State.Running}}", candidate],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if probe.returncode == 0 and probe.stdout.strip() == "true":
+                return candidate
+        except Exception:
+            continue
     return None
 
 
-def _run_via_docker(container: str, argv: list[str]) -> int:
-    """Encaminha comandos do CLI para o container FastAPI, executando verification_command no host no `complete`."""
+def _resolve_git_commit_sha(raw_commit: str | None) -> str | None:
+    if not raw_commit:
+        return None
+    cleaned = raw_commit.strip()
+    if cleaned.upper() == "HEAD":
+        res = subprocess.run(
+            ["git", "-C", str(root_dir), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return cleaned
+
+
+def _extract_task_ref_and_option(argv: list[str], opt_names: tuple[str, ...]) -> tuple[str | None, str | None]:
+    task_ref: str | None = None
+    opt_val: str | None = None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        matched_eq = False
+        for name in opt_names:
+            if arg.startswith(f"{name}="):
+                opt_val = arg.split("=", 1)[1]
+                matched_eq = True
+                break
+        if matched_eq:
+            i += 1
+            continue
+        if arg in opt_names and i + 1 < len(argv):
+            opt_val = argv[i + 1]
+            i += 2
+            continue
+        if arg.startswith("-"):
+            if arg in (
+                "--slice",
+                "--task-type",
+                "--type",
+                "--priority",
+                "--title",
+                "--instruction",
+                "--description",
+                "--target-files",
+                "--files",
+                "--criteria",
+                "--verify-cmd",
+                "--branch",
+                "--agent",
+                "--workspace-id",
+                "--status",
+                "--limit",
+                "--content",
+                "--author",
+                "--summary",
+                "--note",
+                "--reason",
+                "--details",
+                "--parent",
+                "--interview-summary",
+                "--plan-markdown",
+                "--plan-file",
+                "--domain",
+                "--initial-status",
+                "--code",
+                "--commit",
+                "--version",
+                "--commits",
+            ) and i + 1 < len(argv):
+                i += 2
+                continue
+            i += 1
+            continue
+        if task_ref is None:
+            task_ref = arg
+        i += 1
+    return task_ref, opt_val
+
+
+def _sanitize_filename_title(title: str, max_len: int = 72) -> str:
+    normalized = unicodedata.normalize("NFKD", title or "Tarefa")
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^A-Za-z0-9 _.-]+", " ", ascii_only)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .-")
+    if not cleaned:
+        cleaned = "Tarefa"
+    return cleaned[:max_len].strip()
+
+
+def _trigger_obsidian_sync() -> None:
+    if os.environ.get("SOFTFORGE_SKIP_OBSIDIAN_SYNC") == "1":
+        return
+    sync_path = Path(SYNC_OBSIDIAN_SCRIPT)
+    if not sync_path.is_file():
+        return
+    try:
+        subprocess.Popen(
+            [str(sync_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
+
+
+def write_active_task_marker(task_data: dict, agent_override: str | None = None) -> Path | None:
+    code = str(task_data.get("code") or task_data.get("formatted_number") or "").strip().upper()
+    if not TASK_CODE_RE.match(code):
+        return None
+    markers_dir = _active_tasks_dir()
+    markers_dir.mkdir(parents=True, exist_ok=True)
+    marker_path = markers_dir / f"{code}.json"
+    payload = {
+        "code": code,
+        "task_code": code,
+        "task_id": str(task_data.get("id") or ""),
+        "agent": agent_override or task_data.get("assigned_agent") or "antigravity",
+        "domain_target": task_data.get("domain_target") or "softforge.redepronta.com",
+        "target_files": task_data.get("target_files") or [],
+        "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    marker_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return marker_path
+
+
+def remove_active_task_marker(task_ref: str | None, task_data: dict | None = None) -> None:
+    markers_dir = _active_tasks_dir()
+    if not markers_dir.exists():
+        return
+    candidates: set[str] = set()
+    if task_data:
+        c = str(task_data.get("code") or task_data.get("formatted_number") or "").strip().upper()
+        if c:
+            candidates.add(c)
+    if task_ref:
+        c2 = task_ref.strip().lstrip("#").upper()
+        if TASK_CODE_RE.match(c2):
+            candidates.add(c2)
+    for code in candidates:
+        marker = markers_dir / f"{code}.json"
+        if marker.exists():
+            try:
+                marker.unlink()
+            except OSError:
+                pass
+
+
+def _find_existing_obsidian_note(folder: Path, code: str) -> Path | None:
+    if not folder.exists():
+        return None
+    needle = f"[{code}]"
+    matches = sorted(folder.glob(f"*{needle}*.md"))
+    return matches[0] if matches else None
+
+
+def sync_obsidian_plan_doc(task_data: dict, vault_dir: Path | None = None) -> Path | None:
+    code = str(task_data.get("code") or task_data.get("formatted_number") or "").strip().upper()
+    if not TASK_CODE_RE.match(code):
+        return None
+    vault = vault_dir or _obsidian_vault_dir()
+    domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+    planos_dir = vault / "5. Agêntico" / "Projetos" / domain / "Planos"
+    planos_dir.mkdir(parents=True, exist_ok=True)
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    existing = _find_existing_obsidian_note(planos_dir, code)
+    safe_title = _sanitize_filename_title(str(task_data.get("title") or code))
+    target_path = existing or (planos_dir / f"{today} - [{code}] {safe_title}.md")
+
+    target_files = task_data.get("target_files") or []
+    criteria = task_data.get("acceptance_criteria") or []
+    subtasks = task_data.get("subtasks") or []
+    verify_cmd = task_data.get("verification_command") or ""
+    interview_summary = (task_data.get("interview_summary") or "").strip()
+    plan_markdown = (task_data.get("plan_markdown") or task_data.get("instruction") or "").strip()
+
+    lines = [
+        "---",
+        f'title: "Plano — [{code}] {str(task_data.get("title") or "").replace(chr(34), chr(39))}"',
+        f"created: {today}",
+        f"updated: {today}",
+        "category: plano",
+        f"project: {domain}",
+        f"task_code: {code}",
+        f"status: {task_data.get('status') or 'planned'}",
+        f"author: {task_data.get('assigned_agent') or 'agent'}",
+        "---",
+        "",
+        f"# 🗂️ Plano — `[{code}]` {task_data.get('title') or ''}",
+        "",
+        f"> **Slice:** `{task_data.get('slice_name') or 'core'}` • **Prioridade:** `{task_data.get('priority') or 'medium'}` • **Status:** `{task_data.get('status') or 'planned'}`",
+        "",
+    ]
+    if interview_summary:
+        lines.extend(["## 1. Alinhamento da Entrevista", "", interview_summary, ""])
+    lines.extend(["## 2. Plano de Execução", "", plan_markdown or "_Sem descrição adicional._", ""])
+    if target_files:
+        lines.append("## 3. Arquivos-Alvo")
+        lines.extend(f"- `{f}`" for f in target_files)
+        lines.append("")
+    if criteria:
+        lines.append("## 4. Critérios de Aceite")
+        lines.extend(f"- [ ] {c}" for c in criteria)
+        lines.append("")
+    if subtasks:
+        lines.append("## 5. Subtarefas")
+        for sub in subtasks:
+            lines.append(
+                f"- `{sub.get('code')}` [{sub.get('status')}] {sub.get('title')} ({sub.get('assigned_agent') or 'subagente'})"
+            )
+        lines.append("")
+    if verify_cmd:
+        lines.extend(["## 6. Verificação Determinística", "", f"```bash\n{verify_cmd}\n```", ""])
+
+    target_path.write_text("\n".join(lines), encoding="utf-8")
+    _trigger_obsidian_sync()
+    return target_path
+
+
+def sync_obsidian_report_doc(task_data: dict, vault_dir: Path | None = None) -> Path | None:
+    code = str(task_data.get("code") or task_data.get("formatted_number") or "").strip().upper()
+    if not TASK_CODE_RE.match(code):
+        return None
+    vault = vault_dir or _obsidian_vault_dir()
+    domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+    rel_dir = vault / "5. Agêntico" / "Projetos" / domain / "Relatórios"
+    rel_dir.mkdir(parents=True, exist_ok=True)
+
+    today = datetime.now().strftime("%Y-%m-%d")
+    existing = _find_existing_obsidian_note(rel_dir, code)
+    safe_title = _sanitize_filename_title(str(task_data.get("title") or code))
+    target_path = existing or (rel_dir / f"{today} - [{code}] {safe_title}.md")
+
+    subtasks = task_data.get("subtasks") or []
+    notes = task_data.get("notes") or []
+    delivery_summary = (task_data.get("delivery_summary") or "").strip()
+    commit_sha = task_data.get("dev_commit_sha") or "N/A"
+    prod_version = task_data.get("prod_version") or "Em Homologação (DEV)"
+    ver_out = (task_data.get("verification_output") or "").strip()
+
+    lines = [
+        "---",
+        f'title: "Relatório — [{code}] {str(task_data.get("title") or "").replace(chr(34), chr(39))}"',
+        f"created: {today}",
+        f"updated: {today}",
+        "category: relatorio",
+        f"project: {domain}",
+        f"task_code: {code}",
+        f"status: {task_data.get('status') or 'review'}",
+        f"dev_commit_sha: {commit_sha}",
+        f"prod_version: {prod_version}",
+        "---",
+        "",
+        f"# ✅ Relatório — `[{code}]` {task_data.get('title') or ''}",
+        "",
+        f"- **Status:** `{task_data.get('status')}`",
+        f"- **Slice:** `{task_data.get('slice_name') or 'core'}`",
+        f"- **Agente:** `{task_data.get('assigned_agent') or 'antigravity'}`",
+        f"- **Commit Dev:** `{commit_sha}`",
+        f"- **Versão Produção:** `{prod_version}`",
+        "",
+        "## Resumo da Entrega",
+        "",
+        delivery_summary or "_Entrega registrada no controlador._",
+        "",
+    ]
+    if subtasks:
+        lines.append("## Subtarefas Executadas")
+        for sub in subtasks:
+            lines.append(
+                f"- `{sub.get('code')}` [{sub.get('status')}] {sub.get('title')} — {sub.get('delivery_summary') or ''}"
+            )
+        lines.append("")
+    if ver_out:
+        lines.extend(["## Evidência do Guardrail", "", "```text", ver_out[:1800], "```", ""])
+    if notes:
+        lines.append("## Log de Notas")
+        for n in notes[-12:]:
+            lines.append(f"- `{str(n.get('created_at', ''))[:19]}` **{n.get('author')}** ({n.get('note_type')}): {n.get('content')}")
+        lines.append("")
+
+    target_path.write_text("\n".join(lines), encoding="utf-8")
+    _trigger_obsidian_sync()
+    return target_path
+
+
+def _fetch_task_json_docker(container: str, env_flags: list[str], task_ref: str) -> dict | None:
+    cmd = (
+        ["docker", "exec"]
+        + env_flags
+        + ["-w", "/app", container, "python", "-m", "src.slices.dev_tasks.cli", "get", task_ref, "--json"]
+    )
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        return None
+    try:
+        return json.loads(res.stdout)
+    except Exception:
+        return None
+
+
+def _legacy_submit_via_docker(
+    container: str,
+    env_flags: list[str],
+    task_ref: str,
+    summary: str,
+    commit_sha: str | None,
+    verify_output: str | None,
+) -> tuple[int, dict | None]:
+    """Fallback para container prod pré-0055 durante transição do próprio CXC-5AX."""
+    script = """
+import asyncio, json, sys
+from datetime import UTC, datetime
+from src.core.database import AsyncSessionLocal, discover_and_import_models
+from src.slices.dev_tasks.mcp import resolve_target_workspace_id
+from src.slices.dev_tasks.models import DevTaskNote, DevTaskNoteType
+from src.slices.dev_tasks.schemas import DevTaskResponse
+from src.slices.dev_tasks.service import resolve_dev_task_by_ref
+
+payload = json.loads(sys.stdin.read())
+async def run():
+    discover_and_import_models()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, None)
+        task = await resolve_dev_task_by_ref(session, ws_id, payload["task_ref"])
+        if payload.get("verify_output"):
+            task.verification_output = payload["verify_output"]
+        task.status = "review"
+        task.updated_at = datetime.now(UTC)
+        sha = payload.get("commit_sha")
+        sha_txt = f" (commit `{sha}`)" if sha else ""
+        session.add(DevTaskNote(
+            task_id=task.id,
+            author=task.assigned_agent or "antigravity",
+            note_type=DevTaskNoteType.DECISION.value,
+            content=f"Entrega enviada para '4. Homologação'{sha_txt}: {payload['summary']}",
+        ))
+        await session.commit()
+        await session.refresh(task)
+        data = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        data["delivery_summary"] = payload["summary"]
+        data["dev_commit_sha"] = sha
+        print(json.dumps(data, ensure_ascii=False))
+asyncio.run(run())
+"""
+    res = subprocess.run(
+        ["docker", "exec", "-i"] + env_flags + ["-w", "/app", container, "python", "-c", script],
+        input=json.dumps(
+            {
+                "task_ref": task_ref,
+                "summary": summary,
+                "commit_sha": commit_sha,
+                "verify_output": verify_output,
+            },
+            ensure_ascii=False,
+        ),
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        print(res.stderr or res.stdout, file=sys.stderr)
+        return res.returncode, None
+    try:
+        data = json.loads(res.stdout.strip())
+    except Exception:
+        data = None
+    print(f"🚀 Tarefa {task_ref} enviada para '4. Homologação' (review) no controlador {container}.")
+    return 0, data
+
+
+def _run_host_verification(
+    container: str,
+    env_flags: list[str],
+    task_ref: str,
+    verify_cmd: str,
+) -> tuple[bool, str]:
+    print(f"🔍 Executando verificação no host ({root_dir}): {verify_cmd}")
+    v_res = subprocess.run(
+        verify_cmd,
+        shell=True,
+        cwd=str(root_dir),
+        capture_output=True,
+        text=True,
+    )
+    combined_out = ((v_res.stdout or "") + "\n" + (v_res.stderr or "")).strip()
+    preview = combined_out[:900] if combined_out else "(sem saída)"
+
+    if v_res.returncode != 0:
+        note_content = f"Verificação estrita no host FALHOU (código {v_res.returncode}):\n{preview}"
+        subprocess.run(
+            ["docker", "exec"]
+            + env_flags
+            + [
+                "-w",
+                "/app",
+                container,
+                "python",
+                "-m",
+                "src.slices.dev_tasks.cli",
+                "note",
+                task_ref,
+                "--author",
+                "System/Guardrail",
+                "--type",
+                "verification",
+                "--content",
+                note_content,
+            ]
+        )
+        print(f"❌ Verificação falhou (código {v_res.returncode}):\n{preview}", file=sys.stderr)
+        return False, combined_out
+
+    note_content = f"Verificação estrita no host APROVADA (código 0):\n{preview[:500]}"
+    subprocess.run(
+        ["docker", "exec"]
+        + env_flags
+        + [
+            "-w",
+            "/app",
+            container,
+            "python",
+            "-m",
+            "src.slices.dev_tasks.cli",
+            "note",
+            task_ref,
+            "--author",
+            "System/Guardrail",
+            "--type",
+            "verification",
+            "--content",
+            note_content,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return True, combined_out
+
+
+def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
+    """Encaminha comandos do CLI para o container FastAPI, executando guardrail no host, marcadores e Obsidian."""
     caller_pids = _collect_caller_pids()
     env_flags = _docker_env_flags(caller_pids)
+    subcmd = argv[0] if argv else ""
+    touch_host = _should_touch_host_side_effects(env_mode)
+    host_verify_output: str | None = None
 
-    if argv and argv[0] == "complete" and "--no-verify" not in argv and "--skip-verify" not in argv:
-        # Descobre o task_id passado após 'complete'
-        task_ref = None
-        for arg in argv[1:]:
-            if not arg.startswith("-"):
-                task_ref = arg
-                break
+    if subcmd == "submit":
+        resolved_argv = list(argv)
+        raw_commit_val = None
+        for idx, tok in enumerate(resolved_argv):
+            if tok == "--commit" and idx + 1 < len(resolved_argv):
+                raw_commit_val = resolved_argv[idx + 1]
+                resolved_sha = _resolve_git_commit_sha(raw_commit_val)
+                if resolved_sha:
+                    resolved_argv[idx + 1] = resolved_sha
+            elif tok.startswith("--commit="):
+                raw_commit_val = tok.split("=", 1)[1]
+                resolved_sha = _resolve_git_commit_sha(raw_commit_val)
+                if resolved_sha:
+                    resolved_argv[idx] = f"--commit={resolved_sha}"
+        argv = resolved_argv
 
+    if subcmd in ("submit", "complete") and "--no-verify" not in argv and "--skip-verify" not in argv:
+        task_ref, _ = _extract_task_ref_and_option(argv, ())
         if task_ref:
-            get_cmd = (
-                ["docker", "exec"]
-                + env_flags
-                + [
-                    "-w",
-                    "/app",
-                    container,
-                    "python",
-                    "-m",
-                    "src.slices.dev_tasks.cli",
-                    "get",
-                    task_ref,
-                    "--json",
-                ]
-            )
-            get_res = subprocess.run(get_cmd, capture_output=True, text=True)
-            if get_res.returncode == 0:
-                try:
-                    task_data = json.loads(get_res.stdout)
-                    verify_cmd = (task_data.get("verification_command") or "").strip()
-                except Exception:
-                    verify_cmd = ""
-
+            task_data = _fetch_task_json_docker(container, env_flags, task_ref)
+            if task_data:
+                verify_cmd = (task_data.get("verification_command") or "").strip()
                 if verify_cmd:
-                    print(f"🔍 Executando verificação no host ({root_dir}): {verify_cmd}")
-                    v_res = subprocess.run(
-                        verify_cmd,
-                        shell=True,
-                        cwd=str(root_dir),
-                        capture_output=True,
-                        text=True,
-                    )
-                    combined_out = ((v_res.stdout or "") + "\n" + (v_res.stderr or "")).strip()
-                    preview = combined_out[:900] if combined_out else "(sem saída)"
-
-                    if v_res.returncode != 0:
-                        note_content = (
-                            f"Verificação estrita no host FALHOU (código {v_res.returncode}):\n{preview}"
-                        )
-                        subprocess.run(
-                            ["docker", "exec"]
-                            + env_flags
-                            + [
-                                "-w",
-                                "/app",
-                                container,
-                                "python",
-                                "-m",
-                                "src.slices.dev_tasks.cli",
-                                "note",
-                                task_ref,
-                                "--author",
-                                "System/Guardrail",
-                                "--type",
-                                "verification",
-                                "--content",
-                                note_content,
-                            ]
-                        )
-                        print(
-                            f"❌ Verificação falhou (código {v_res.returncode}):\n{preview}",
-                            file=sys.stderr,
-                        )
+                    ok, host_verify_output = _run_host_verification(container, env_flags, task_ref, verify_cmd)
+                    if not ok:
                         return 1
-
-                    note_content = f"Verificação estrita no host APROVADA (código 0):\n{preview[:500]}"
-                    subprocess.run(
-                        ["docker", "exec"]
-                        + env_flags
-                        + [
-                            "-w",
-                            "/app",
-                            container,
-                            "python",
-                            "-m",
-                            "src.slices.dev_tasks.cli",
-                            "note",
-                            task_ref,
-                            "--author",
-                            "System/Guardrail",
-                            "--type",
-                            "verification",
-                            "--content",
-                            note_content,
-                        ],
-                        capture_output=True,
-                        text=True,
-                    )
                     argv = list(argv) + ["--no-verify"]
 
-    interactive_flags = ["-i"] if (argv and argv[0] == "mcp") else []
+    interactive_flags = ["-i"] if subcmd == "mcp" else []
     cmd = (
         ["docker", "exec"]
         + interactive_flags
@@ -208,14 +644,72 @@ def _run_via_docker(container: str, argv: list[str]) -> int:
         + ["-w", "/app", container, "python", "-m", "src.slices.dev_tasks.cli"]
         + argv
     )
-    res = subprocess.run(cmd)
-    return res.returncode
+
+    capture_needed = subcmd in ("claim", "plan", "submit", "complete", "approve", "return", "fail", "promote-release") and subcmd != "mcp"
+    res = subprocess.run(cmd, capture_output=capture_needed, text=capture_needed)
+    if capture_needed:
+        if res.stdout:
+            sys.stdout.write(res.stdout)
+        if res.stderr and not (
+            subcmd == "submit"
+            and res.returncode != 0
+            and "invalid choice: 'submit'" in res.stderr
+        ):
+            sys.stderr.write(res.stderr)
+
+    # Fallback transitório quando softforge-prod-api ainda roda versão pré-0055
+    if subcmd == "submit" and res.returncode != 0 and res.stderr and "invalid choice: 'submit'" in res.stderr:
+        task_ref, summary_val = _extract_task_ref_and_option(argv, ("--summary", "--note"))
+        _, commit_val = _extract_task_ref_and_option(argv, ("--commit",))
+        commit_val = _resolve_git_commit_sha(commit_val)
+        if task_ref and summary_val:
+            fb_code, fb_data = _legacy_submit_via_docker(
+                container, env_flags, task_ref, summary_val, commit_val, host_verify_output
+            )
+            if fb_code == 0 and fb_data and touch_host:
+                remove_active_task_marker(task_ref, fb_data)
+                sync_obsidian_report_doc(fb_data)
+            return fb_code
+
+    if res.returncode != 0:
+        return res.returncode
+
+    if touch_host and subcmd in ("claim", "plan", "submit", "complete", "approve", "return", "fail"):
+        task_ref, agent_opt = _extract_task_ref_and_option(argv, ("--agent",))
+        if task_ref:
+            task_data = _fetch_task_json_docker(container, env_flags, task_ref)
+            if task_data:
+                if subcmd == "claim":
+                    write_active_task_marker(task_data, agent_override=agent_opt)
+                elif subcmd == "plan":
+                    sync_obsidian_plan_doc(task_data)
+                elif subcmd in ("submit", "complete"):
+                    remove_active_task_marker(task_ref, task_data)
+                    sync_obsidian_report_doc(task_data)
+                elif subcmd == "approve":
+                    remove_active_task_marker(task_ref, task_data)
+                    sync_obsidian_report_doc(task_data)
+                elif subcmd in ("return", "fail"):
+                    remove_active_task_marker(task_ref, task_data)
+    elif touch_host and subcmd == "promote-release":
+        try:
+            parsed = json.loads(res.stdout or "{}") if "--json" in argv else {}
+            for item in parsed.get("items", []):
+                sync_obsidian_report_doc(item)
+                remove_active_task_marker(item.get("code"), item)
+        except Exception:
+            pass
+
+    return 0
 
 
 def main_entry() -> None:
     caller_pids = _collect_caller_pids()
     if caller_pids:
         os.environ["SOFTFORGE_CALLER_PIDS"] = caller_pids
+
+    env_mode, filtered_argv = _extract_env_and_args(sys.argv[1:])
+
     venv_py_win = api_dir / ".venv" / "Scripts" / "python.exe"
     venv_py_nix = api_dir / ".venv" / "bin" / "python"
     venv_py = (
@@ -238,15 +732,16 @@ def main_entry() -> None:
         has_local_deps = False
 
     if not has_local_deps:
-        container = _detect_docker_api_container()
+        container = _detect_docker_api_container(env_mode)
         if container:
-            sys.exit(_run_via_docker(container, sys.argv[1:]))
+            sys.exit(_run_via_docker(container, filtered_argv, env_mode))
         print(
             "Erro: dependências locais (.venv) ausentes e container Docker da API não encontrado.",
             file=sys.stderr,
         )
         sys.exit(1)
 
+    sys.argv = [sys.argv[0]] + filtered_argv
     from src.slices.dev_tasks.cli import main as cli_main
 
     cli_main()

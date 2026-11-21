@@ -55,7 +55,7 @@ TUIs modernas baseadas em Go/BubbleTea (`agy`), Rust (`codex`) e Node.js (`herme
    - Nas telas de **Agentes de IA** (`/ia/hermes`, `/ia/agy`, `/ia/claude` e `/ia/codex`), cada aba exibe o **código alfanumérico único `XXX-XXX`** da tarefa (sem caracteres ambíguos `0/O/1/I`):
      - Ao abrir a aba, o código nasce **provisório em memória** (nunca gravado no banco durante conversas livres ou `/grill-me`; se fechar sem trabalho formal, nem a tarefa nem o código são salvos).
      - Assim que o agente executa `dev_tasks.py create` ou `claim`, a tarefa é persistida/vinculada e a aba passa a acompanhar dinamicamente o código ativo (assumindo `R3D-7F8` no `claim` ou gerando novo `XXX-XXX` em uma 2ª tarefa na mesma aba).
-     - Ao tentar fechar uma aba com tarefa salva ainda em aberto, o modal pergunta se deseja **Manter Pendente** (para retomada posterior) ou **Cancelar Tarefa**.
+     - Ao tentar fechar uma aba com tarefa em **Entrevista (`interview`)** ou **Em Execução (`in_progress`)**, o modal pergunta se deseja manter para retomada posterior ou **Cancelar Tarefa**. Abas em **Plano (`planned`)**, **Homologação (`review`)** ou **Concluída (`completed`)** fecham livremente sem modal.
    - No **Console operacional** (`/ia/console` — Bash Host / Container), as abas mantêm a numeração sequencial local de 2 dígitos (`#01`, `#02`, `#03`...).
    - Clicar em **`+ Tarefa`** (nos Agentes) ou **`+ Aba`** (no Console) abre instantaneamente uma nova sessão do respectivo Agente ou Console selecionado na Sidebar, sem abrir modal redundante de escolha de perfil ou diretório, utilizando o `default_cwd` configurado na engrenagem da fatia (`SliceSettingsDrawer`).
 5. **Indicador de Execução na Sidebar do App `Agêntico` (`IconLoader2`):**

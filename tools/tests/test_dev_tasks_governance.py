@@ -1,0 +1,176 @@
+"""Testes das travas determinísticas (safety-gate.py, commit-msg) e espelho Obsidian."""
+
+from __future__ import annotations
+
+import importlib.util
+from importlib.machinery import SourceFileLoader
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT_DIR / "tools" / "scripts"))
+
+import dev_tasks  # noqa: E402
+
+
+def _load_module(name: str, file_path: Path):
+    loader = SourceFileLoader(name, str(file_path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_obsidian_mirror_and_markers(tmp_path: Path, monkeypatch) -> None:
+    markers_dir = tmp_path / "markers"
+    vault_dir = tmp_path / "vault"
+    monkeypatch.setenv("SOFTFORGE_ACTIVE_TASKS_DIR", str(markers_dir))
+    monkeypatch.setenv("SOFTFORGE_OBSIDIAN_VAULT_DIR", str(vault_dir))
+    monkeypatch.setenv("SOFTFORGE_SKIP_OBSIDIAN_SYNC", "1")
+
+    task_data = {
+        "id": "uuid-1",
+        "code": "K7M-9P2",
+        "title": "Validar espelho Obsidian",
+        "slice_name": "dev_tasks",
+        "priority": "high",
+        "status": "planned",
+        "assigned_agent": "antigravity",
+        "domain_target": "softforge.redepronta.com",
+        "interview_summary": "Alinhado",
+        "plan_markdown": "## Plano\n- Passo 1",
+        "target_files": ["a.py"],
+        "acceptance_criteria": ["Teste ok"],
+        "verification_command": "echo OK",
+        "delivery_summary": "Entrega concluída",
+        "dev_commit_sha": "abc1234",
+        "prod_version": "v1.1.18",
+        "subtasks": [],
+        "notes": [],
+    }
+
+    marker = dev_tasks.write_active_task_marker(task_data, agent_override="antigravity")
+    assert marker and marker.exists()
+    assert json.loads(marker.read_text(encoding="utf-8"))["code"] == "K7M-9P2"
+
+    plan_doc = dev_tasks.sync_obsidian_plan_doc(task_data, vault_dir=vault_dir)
+    assert plan_doc and plan_doc.exists()
+    assert "[K7M-9P2]" in plan_doc.name
+    assert "Passo 1" in plan_doc.read_text(encoding="utf-8")
+
+    # Segunda execução atualiza o arquivo existente sem duplicar nem excluir
+    task_data["plan_markdown"] = "## Plano\n- Passo 2"
+    plan_doc_2 = dev_tasks.sync_obsidian_plan_doc(task_data, vault_dir=vault_dir)
+    assert plan_doc_2 == plan_doc
+    assert "Passo 2" in plan_doc_2.read_text(encoding="utf-8")
+
+    report_doc = dev_tasks.sync_obsidian_report_doc(task_data, vault_dir=vault_dir)
+    assert report_doc and report_doc.exists()
+    assert "[K7M-9P2]" in report_doc.name
+    assert "abc1234" in report_doc.read_text(encoding="utf-8")
+
+    dev_tasks.remove_active_task_marker("K7M-9P2", task_data)
+    assert not marker.exists()
+
+
+def test_commit_msg_hook_enforcement(tmp_path: Path, monkeypatch) -> None:
+    commit_msg_path = ROOT_DIR / "tools" / "git-hooks" / "commit-msg"
+    assert commit_msg_path.is_file()
+    hook_mod = _load_module("commit_msg_hook", commit_msg_path)
+
+    markers_dir = tmp_path / "markers"
+    markers_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("SOFTFORGE_ACTIVE_TASKS_DIR", str(markers_dir))
+
+    msg_file = tmp_path / "COMMIT_EDITMSG"
+
+    # Sem código (XXX-XXX) -> bloqueia (1)
+    msg_file.write_text("feat(dev_tasks): alteracao sem codigo\n", encoding="utf-8")
+    assert hook_mod.main([str(msg_file)]) == 1
+
+    # Com código sem marcador e sem controller ativo -> bloqueia (1)
+    msg_file.write_text("feat(dev_tasks): alteracao sem claim (K7M-9P2)\n", encoding="utf-8")
+    monkeypatch.setattr(hook_mod, "_is_in_progress_via_controller", lambda *_args: False)
+    assert hook_mod.main([str(msg_file)]) == 1
+
+    # Com marcador ativo -> libera (0)
+    (markers_dir / "K7M-9P2.json").write_text(json.dumps({"code": "K7M-9P2"}), encoding="utf-8")
+    assert hook_mod.main([str(msg_file)]) == 0
+
+
+def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
+    gate_script = Path("/home/mol/Dev/CoreDebian/scripts/safety-gate.py")
+    if not gate_script.is_file():
+        return
+
+    empty_markers = tmp_path / "empty_markers"
+    empty_markers.mkdir(parents=True, exist_ok=True)
+    active_markers = tmp_path / "active_markers"
+    active_markers.mkdir(parents=True, exist_ok=True)
+    (active_markers / "K7M-9P2.json").write_text(json.dumps({"code": "K7M-9P2"}), encoding="utf-8")
+
+    def run_gate(payload: dict, markers_dir: Path) -> dict:
+        import os
+
+        env = os.environ.copy()
+        env["SOFTFORGE_ACTIVE_TASKS_DIR"] = str(markers_dir)
+        res = subprocess.run(
+            ["python3", str(gate_script)],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert res.returncode == 0
+        return json.loads(res.stdout)
+
+    # 1. Bloqueia edição em dev-softforge sem marcador ativo
+    deny_dev = run_gate(
+        {
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"Path": "/var/www/dev-softforge.redepronta.com/AGENTS.md"},
+            }
+        },
+        empty_markers,
+    )
+    assert deny_dev["decision"] == "deny"
+
+    # 2. Permite edição em Obsidian mesmo sem marcador ativo (Momento 1)
+    allow_obs = run_gate(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": "/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/Planos/p.md"},
+            }
+        },
+        empty_markers,
+    )
+    assert allow_obs["decision"] == "allow"
+
+    # 3. Bloqueia edição em produção mesmo COM marcador ativo
+    deny_prod = run_gate(
+        {
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"Path": "/var/www/softforge.redepronta.com/AGENTS.md"},
+            }
+        },
+        active_markers,
+    )
+    assert deny_prod["decision"] == "deny"
+
+    # 4. Libera edição em dev-softforge quando marcador ativo existe
+    allow_dev = run_gate(
+        {
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"Path": "/var/www/dev-softforge.redepronta.com/AGENTS.md"},
+            }
+        },
+        active_markers,
+    )
+    assert allow_dev["decision"] == "allow"

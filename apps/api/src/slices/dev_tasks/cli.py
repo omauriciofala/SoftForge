@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import sys
+from pathlib import Path
 
 from src.config import settings
 from src.core.database import AsyncSessionLocal, Base, discover_and_import_models, engine
@@ -20,18 +21,28 @@ from src.slices.dev_tasks.models import (
     DevTaskType,
 )
 from src.slices.dev_tasks.schemas import (
+    DevTaskApprove,
     DevTaskCreate,
     DevTaskNoteCreate,
+    DevTaskPlan,
+    DevTaskPromoteRelease,
     DevTaskResponse,
+    DevTaskReturn,
+    DevTaskSubmit,
 )
 from src.slices.dev_tasks.service import (
     add_dev_task_note,
+    approve_dev_task,
     claim_dev_task,
     complete_dev_task,
     create_dev_task,
     fail_dev_task,
     list_dev_tasks,
+    plan_dev_task,
+    promote_release_tasks,
     resolve_dev_task_by_ref,
+    return_dev_task,
+    submit_dev_task,
 )
 
 logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
@@ -46,6 +57,20 @@ async def init_db() -> None:
             await conn.run_sync(Base.metadata.create_all)
 
 
+def _split_csv(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _read_plan_markdown(plan_markdown: str | None, plan_file: str | None) -> str | None:
+    if plan_markdown and plan_markdown.strip():
+        return plan_markdown.strip()
+    if plan_file:
+        return Path(plan_file).read_text(encoding="utf-8").strip()
+    return None
+
+
 async def cmd_list(args: argparse.Namespace) -> None:
     await init_db()
     async with AsyncSessionLocal() as session:
@@ -57,6 +82,7 @@ async def cmd_list(args: argparse.Namespace) -> None:
             priority=args.priority,
             slice_name=args.slice,
             task_type=args.task_type,
+            root_only=not args.include_subtasks,
             limit=args.limit,
         )
         if args.json:
@@ -66,6 +92,7 @@ async def cmd_list(args: argparse.Namespace) -> None:
                     "code": t.code,
                     "task_number": t.task_number,
                     "formatted_number": t.formatted_number,
+                    "parent_task_id": str(t.parent_task_id) if t.parent_task_id else None,
                     "terminal_session_id": t.terminal_session_id,
                     "slice_name": t.slice_name,
                     "title": t.title,
@@ -74,6 +101,11 @@ async def cmd_list(args: argparse.Namespace) -> None:
                     "priority": t.priority,
                     "task_type": t.task_type,
                     "assigned_agent": t.assigned_agent,
+                    "domain_target": t.domain_target,
+                    "dev_commit_sha": t.dev_commit_sha,
+                    "prod_version": t.prod_version,
+                    "subtasks_total": t.subtasks_total,
+                    "subtasks_completed": t.subtasks_completed,
                 }
                 for t in tasks
             ]
@@ -85,8 +117,9 @@ async def cmd_list(args: argparse.Namespace) -> None:
                 print("  Nenhuma tarefa encontrada para os critérios selecionados.")
             for t in tasks:
                 agent = f"[{t.assigned_agent}]" if t.assigned_agent else "[Não atribuído]"
+                sub_tag = f" | Subtarefas: {t.subtasks_completed}/{t.subtasks_total}" if t.subtasks_total else ""
                 print(
-                    f"• {t.formatted_number} | [{t.status.upper()}] | Slice: {t.slice_name} | Tipo: {t.task_type} | Prioridade: {t.priority} | {agent}"
+                    f"• {t.formatted_number} | [{t.status.upper()}] | Slice: {t.slice_name} | Tipo: {t.task_type} | Prioridade: {t.priority} | {agent}{sub_tag}"
                 )
                 print(f"  Título:    {t.title}")
                 if t.instruction:
@@ -112,12 +145,21 @@ async def cmd_get(args: argparse.Namespace) -> None:
                 f"Código:       {data['code']} (Nº legado: #{data['task_number']:03d} | ID: {data['id']})"
             )
             print(f"Slice:        {data['slice_name']}")
+            print(f"Domínio:      {data.get('domain_target') or 'softforge.redepronta.com'}")
             print(f"Tipo:         {data['task_type']}")
             print(f"Prioridade:   {data['priority']}")
             print(f"Status:       {data['status'].upper()}")
             print(f"Agente:       {data['assigned_agent'] or 'Nenhum'}")
+            if data.get("parent_task_id"):
+                print(f"Tarefa-Mãe:   {data['parent_task_id']}")
+            if data.get("dev_commit_sha"):
+                print(f"Commit Dev:   {data['dev_commit_sha']}")
+            if data.get("prod_version"):
+                print(f"Versão Prod:  {data['prod_version']}")
             print(f"Branch:       {data['git_branch'] or 'N/A'}")
             print(f"Instrução:    {data['instruction'] or data['description'] or 'Sem instrução'}")
+            if data.get("plan_markdown"):
+                print("\nPlano de Execução:\n" + data["plan_markdown"])
             if data["target_files"]:
                 print(f"Arquivos:     {', '.join(data['target_files'])}")
             if data["acceptance_criteria"]:
@@ -126,6 +168,10 @@ async def cmd_get(args: argparse.Namespace) -> None:
                     print(f"  - [ ] {c}")
             if data["verification_command"]:
                 print(f"Verificação:  {data['verification_command']}")
+            if data.get("subtasks"):
+                print(f"\nSubtarefas ({data['subtasks_completed']}/{data['subtasks_total']}):")
+                for sub in data["subtasks"]:
+                    print(f"  - {sub['code']} [{sub['status'].upper()}] {sub['title']} ({sub.get('assigned_agent') or 'sem agente'})")
             if data["notes"]:
                 print("\nNotas e Progresso:")
                 for n in data["notes"]:
@@ -138,41 +184,87 @@ async def cmd_create(args: argparse.Namespace) -> None:
     await init_db()
     async with AsyncSessionLocal() as session:
         ws_id = await resolve_target_workspace_id(session, args.workspace_id)
-        target_files = [f.strip() for f in args.target_files.split(",")] if args.target_files else []
-        criteria = [c.strip() for c in args.criteria.split(",")] if args.criteria else []
+        target_files = _split_csv(args.target_files)
+        criteria = _split_csv(args.criteria)
         instruction_text = args.instruction if args.instruction is not None else args.description
+        plan_md = _read_plan_markdown(args.plan_markdown, args.plan_file)
 
         req = DevTaskCreate(
             title=args.title,
             instruction=instruction_text,
             description=instruction_text,
             slice_name=args.slice,
+            parent_task_id=args.parent,
             task_type=DevTaskType(args.task_type),
             priority=DevTaskPriority(args.priority),
             target_files=target_files,
             acceptance_criteria=criteria,
             verification_command=args.verify_cmd,
+            interview_summary=args.interview_summary,
+            plan_markdown=plan_md,
+            domain_target=args.domain,
+            initial_status=args.initial_status,
             git_branch=args.branch,
             assigned_agent=args.agent,
+            code=args.code,
         )
         task = await create_dev_task(session, ws_id, req)
         await session.commit()
         if args.json:
             print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
         else:
-            print(f"✨ Tarefa {task.code} criada com sucesso!")
+            print(f"✨ Tarefa {task.code} criada com sucesso! Status: {task.status}")
             print(f"Código: {task.code} (ID: {task.id})")
             print(f"Slice:  {task.slice_name} | Tipo: {task.task_type} | Prioridade: {task.priority}")
             print(f"Título: {task.title}")
+
+
+async def cmd_plan(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        plan_md = _read_plan_markdown(args.plan_markdown, args.plan_file)
+        if not plan_md:
+            print("❌ Informe --plan-markdown ou --plan-file.", file=sys.stderr)
+            sys.exit(1)
+        req = DevTaskPlan(
+            plan_markdown=plan_md,
+            target_files=_split_csv(args.target_files),
+            acceptance_criteria=_split_csv(args.criteria),
+            verification_command=args.verify_cmd,
+            interview_summary=args.interview_summary,
+            instruction=args.instruction,
+            domain_target=args.domain,
+            author=args.author,
+        )
+        try:
+            task = await plan_dev_task(session, ws_id, args.task_id, req)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"🗂️ Tarefa {task.code} movida para '2. Plano' ({task.status}). Aguardando: executar {task.code}")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao registrar plano: {exc}", file=sys.stderr)
+            sys.exit(1)
 
 
 async def cmd_claim(args: argparse.Namespace) -> None:
     await init_db()
     async with AsyncSessionLocal() as session:
         ws_id = await resolve_target_workspace_id(session, args.workspace_id)
-        task = await claim_dev_task(session, ws_id, args.task_id, args.agent)
-        await session.commit()
-        print(f"🤖 Tarefa {task.code} ({task.id}) assumida com sucesso pelo agente '{args.agent}'. Status: in_progress")
+        try:
+            task = await claim_dev_task(session, ws_id, args.task_id, args.agent)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"🤖 Tarefa {task.code} ({task.id}) assumida com sucesso pelo agente '{args.agent}'. Status: in_progress")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao assumir tarefa: {exc}", file=sys.stderr)
+            sys.exit(1)
 
 
 async def cmd_note(args: argparse.Namespace) -> None:
@@ -189,6 +281,94 @@ async def cmd_note(args: argparse.Namespace) -> None:
         print(f"📝 Anotação (ID: {note.id}) adicionada com sucesso à tarefa {args.task_id}.")
 
 
+async def cmd_submit(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        execute_verification = not args.no_verify
+        req = DevTaskSubmit(
+            summary=args.summary,
+            delivery_summary=args.summary,
+            dev_commit_sha=args.commit,
+            execute_verification=execute_verification,
+        )
+        try:
+            task = await submit_dev_task(session=session, workspace_id=ws_id, task_id=args.task_id, req=req)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"🚀 Tarefa {task.formatted_number} ({task.id}) entregue! Status atual: {task.status}")
+        except Exception as exc:
+            await session.commit()
+            print(f"❌ Falha ao enviar tarefa: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
+async def cmd_approve(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        req = DevTaskApprove(
+            prod_version=args.version,
+            note=args.note,
+            author=args.author,
+        )
+        try:
+            task = await approve_dev_task(session, ws_id, args.task_id, req)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"✅ Tarefa {task.formatted_number} aprovada em homologação! Status: {task.status}")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao aprovar tarefa: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
+async def cmd_return(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        req = DevTaskReturn(reason=args.reason, author=args.author)
+        try:
+            task = await return_dev_task(session, ws_id, args.task_id, req)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"↩️ Tarefa {task.formatted_number} devolvida para '2. Plano' ({task.status}).")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao devolver tarefa: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
+async def cmd_promote_release(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        req = DevTaskPromoteRelease(
+            domain_target=args.domain,
+            prod_version=args.version,
+            commit_shas=_split_csv(args.commits) or None,
+            author=args.author,
+        )
+        promoted = await promote_release_tasks(session, ws_id, req)
+        await session.commit()
+        if args.json:
+            payload = {
+                "promoted_count": len(promoted),
+                "promoted_codes": [t.code for t in promoted],
+                "items": [DevTaskResponse.model_validate(t).model_dump(mode="json") for t in promoted],
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            codes = ", ".join(t.code for t in promoted) if promoted else "(nenhuma)"
+            print(f"🏁 Release {args.version} ({args.domain}): {len(promoted)} tarefa(s) concluída(s): {codes}")
+
+
 async def cmd_complete(args: argparse.Namespace) -> None:
     await init_db()
     async with AsyncSessionLocal() as session:
@@ -203,9 +383,10 @@ async def cmd_complete(args: argparse.Namespace) -> None:
                 task_id=args.task_id,
                 summary=args.summary,
                 execute_verification=execute_verification,
+                dev_commit_sha=args.commit,
             )
             await session.commit()
-            print(f"✅ Tarefa {task.formatted_number} ({task.id}) concluída com sucesso! Status: {task.status}")
+            print(f"✅ Tarefa {task.formatted_number} ({task.id}) atualizada com sucesso! Status: {task.status}")
         except Exception as exc:
             await session.commit()
             print(f"❌ Falha ao concluir tarefa: {exc}", file=sys.stderr)
@@ -238,10 +419,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     # list
     p_list = subparsers.add_parser("list", help="Listar tarefas autônomas do agente")
-    p_list.add_argument("--status", choices=["todo", "in_progress", "review", "completed", "failed", "blocked", "cancelled"])
+    p_list.add_argument(
+        "--status",
+        choices=["interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
+    )
     p_list.add_argument("--priority", choices=["low", "medium", "high", "urgent"])
     p_list.add_argument("--slice", help="Filtrar por fatia vertical (ex: storage, auth, design_system)")
     p_list.add_argument("--task-type", choices=["feature", "bugfix", "refactor", "test", "doc", "chore"])
+    p_list.add_argument("--include-subtasks", "--all-levels", dest="include_subtasks", action="store_true")
     p_list.add_argument("--limit", type=int, default=20)
     p_list.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_list.add_argument("--json", action="store_true", help="Saída em formato JSON")
@@ -253,39 +438,98 @@ def build_parser() -> argparse.ArgumentParser:
     p_get.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # create
-    p_create = subparsers.add_parser("create", help="Agente cria nova tarefa autônoma para si mesmo")
+    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz (Entrevista/Plano) ou subtarefa")
     p_create.add_argument("--title", required=True, help="Título conciso da tarefa")
     p_create.add_argument("--instruction", help="Instrução detalhada para o agente executar a tarefa")
     p_create.add_argument("--description", help="Alias para --instruction")
-    p_create.add_argument("--slice", default="core", help="Fatia vertical alvo (ex: storage, auth, design_system, core)")
+    p_create.add_argument("--slice", default="core", help="Fatia vertical alvo")
+    p_create.add_argument("--parent", help="Código XXX-XXX ou UUID da Tarefa-Mãe (subtarefa)")
     p_create.add_argument("--task-type", "--type", dest="task_type", default="feature", choices=["feature", "bugfix", "refactor", "test", "doc", "chore"])
     p_create.add_argument("--priority", default="medium", choices=["low", "medium", "high", "urgent"])
     p_create.add_argument("--target-files", "--files", dest="target_files", help="Arquivos separados por vírgula")
     p_create.add_argument("--criteria", help="Critérios de aceite separados por vírgula")
-    p_create.add_argument("--verify-cmd", help="Comando técnico de verificação (ex: python tools/scripts/verify.py)")
+    p_create.add_argument("--verify-cmd", help="Comando técnico de verificação")
+    p_create.add_argument("--interview-summary", help="Resumo da entrevista (/grill-me)")
+    p_create.add_argument("--plan-markdown", help="Plano técnico completo em Markdown")
+    p_create.add_argument("--plan-file", help="Caminho de arquivo Markdown para preencher plan_markdown")
+    p_create.add_argument("--domain", default="softforge.redepronta.com", help="Domínio alvo no servidor")
+    p_create.add_argument("--initial-status", choices=["interview", "planned", "todo"])
     p_create.add_argument("--branch", help="Nome da branch git")
     p_create.add_argument("--agent", default="antigravity", help="Nome do agente alocado")
+    p_create.add_argument("--code", help="Código XXX-XXX opcional")
     p_create.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_create.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
+    # plan
+    p_plan = subparsers.add_parser("plan", help="Fechar contrato completo e mover tarefa para '2. Plano'")
+    p_plan.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
+    p_plan.add_argument("--plan-markdown", help="Plano técnico em Markdown")
+    p_plan.add_argument("--plan-file", help="Arquivo Markdown contendo o plano")
+    p_plan.add_argument("--target-files", "--files", dest="target_files", required=True, help="Arquivos-alvo separados por vírgula")
+    p_plan.add_argument("--criteria", required=True, help="Critérios de aceite separados por vírgula")
+    p_plan.add_argument("--verify-cmd", required=True, help="Comando de verificação determinística")
+    p_plan.add_argument("--interview-summary", help="Resumo da entrevista")
+    p_plan.add_argument("--instruction", help="Instrução consolidada de execução")
+    p_plan.add_argument("--domain", help="Domínio alvo")
+    p_plan.add_argument("--author", default="antigravity", help="Autor do plano")
+    p_plan.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_plan.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
     # claim
-    p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa pelo código (K7M-9P2), número legado (#001 / 1) ou UUID")
+    p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa em '2. Plano' (inicia '3. Em Execução')")
     p_claim.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_claim.add_argument("--agent", default="antigravity", help="Nome do agente")
     p_claim.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_claim.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # note
     p_note = subparsers.add_parser("note", help="Adicionar nota de progresso à tarefa")
     p_note.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_note.add_argument("--content", required=True, help="Texto da nota")
     p_note.add_argument("--author", default="agent", help="Autor da nota")
-    p_note.add_argument("--type", default="progress", choices=["progress", "decision", "blocker", "verification"])
+    p_note.add_argument("--type", default="progress", choices=["progress", "decision", "blocker", "verification", "homologation"])
     p_note.add_argument("--workspace-id", help="UUID do workspace (opcional)")
 
-    # complete
-    p_complete = subparsers.add_parser("complete", help="Concluir tarefa com verificação estrita")
+    # submit
+    p_submit = subparsers.add_parser("submit", help="Entregar tarefa após guardrail (subtarefa -> completed; mãe -> review)")
+    p_submit.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
+    p_submit.add_argument("--summary", "--note", dest="summary", required=True, help="Resumo técnico da entrega")
+    p_submit.add_argument("--commit", dest="commit", help="SHA do commit na branch dev")
+    p_submit.add_argument("--no-verify", "--skip-verify", dest="no_verify", action="store_true", help="Pular execução do comando de verificação")
+    p_submit.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_submit.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
+    # approve
+    p_approve = subparsers.add_parser("approve", help="Aprovar tarefa em '4. Homologação' para '5. Concluída'")
+    p_approve.add_argument("task_id", help="Código da tarefa")
+    p_approve.add_argument("--version", help="Versão SemVer de produção opcional")
+    p_approve.add_argument("--note", help="Nota de homologação")
+    p_approve.add_argument("--author", default="Operador")
+    p_approve.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_approve.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
+    # return
+    p_return = subparsers.add_parser("return", help="Devolver tarefa de '4. Homologação' para '2. Plano'")
+    p_return.add_argument("task_id", help="Código da tarefa")
+    p_return.add_argument("--reason", required=True, help="Motivo da devolução")
+    p_return.add_argument("--author", default="Operador")
+    p_return.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_return.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
+    # promote-release
+    p_promote = subparsers.add_parser("promote-release", help="Promover tarefas homologadas para '5. Concluída' em produção")
+    p_promote.add_argument("--domain", default="softforge.redepronta.com")
+    p_promote.add_argument("--version", required=True, help="Versão SemVer publicada (ex: v1.1.18)")
+    p_promote.add_argument("--commits", help="Lista de SHAs separados por vírgula (opcional)")
+    p_promote.add_argument("--author", default="atualizar-producao")
+    p_promote.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_promote.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
+    # complete (retrocompatibilidade)
+    p_complete = subparsers.add_parser("complete", help="Concluir subtarefa ou enviar Tarefa-Mãe para homologação")
     p_complete.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_complete.add_argument("--summary", "--note", dest="summary", required=True, help="Resumo da entrega")
+    p_complete.add_argument("--commit", dest="commit", help="SHA do commit na branch dev (opcional)")
     p_complete.add_argument("--no-verify", "--skip-verify", dest="no_verify", action="store_true", help="Pular execução do comando de verificação")
     p_complete.add_argument("--workspace-id", help="UUID do workspace (opcional)")
 
@@ -318,10 +562,20 @@ def main() -> None:
         asyncio.run(cmd_get(args))
     elif args.command == "create":
         asyncio.run(cmd_create(args))
+    elif args.command == "plan":
+        asyncio.run(cmd_plan(args))
     elif args.command == "claim":
         asyncio.run(cmd_claim(args))
     elif args.command == "note":
         asyncio.run(cmd_note(args))
+    elif args.command == "submit":
+        asyncio.run(cmd_submit(args))
+    elif args.command == "approve":
+        asyncio.run(cmd_approve(args))
+    elif args.command == "return":
+        asyncio.run(cmd_return(args))
+    elif args.command == "promote-release":
+        asyncio.run(cmd_promote_release(args))
     elif args.command == "complete":
         asyncio.run(cmd_complete(args))
     elif args.command == "fail":

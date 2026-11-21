@@ -10,6 +10,7 @@ import {
   getTerminalEmptyStateMessage,
   getTerminalSpawnButtonLabel,
   getTerminalSpawnButtonTooltip,
+  isOpenDevTaskStatus,
   normalizeSessionsSequentialTitles,
 } from "../terminalUtils";
 
@@ -161,6 +162,17 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     expect(formatDisplayTabLabel(normalized[3], 3)).toBe("AUP-FLK");
     expect(formatDisplayTabLabel(normalized[4], 4)).toBe("#01");
     expect(formatDisplayTabLabel(normalized[5], 5)).toBe("#02");
+  });
+
+  it("exige modal de fechamento apenas para interview e in_progress (fecha livremente em planned, review e completed)", () => {
+    expect(isOpenDevTaskStatus("interview")).toBe(true);
+    expect(isOpenDevTaskStatus("in_progress")).toBe(true);
+    expect(isOpenDevTaskStatus("planned")).toBe(false);
+    expect(isOpenDevTaskStatus("todo")).toBe(false);
+    expect(isOpenDevTaskStatus("review")).toBe(false);
+    expect(isOpenDevTaskStatus("completed")).toBe(false);
+    expect(isOpenDevTaskStatus("blocked")).toBe(false);
+    expect(isOpenDevTaskStatus(null)).toBe(false);
   });
 
   it("gera tooltip contextual para aba provisória vs tarefa salva", () => {

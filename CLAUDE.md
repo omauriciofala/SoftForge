@@ -10,16 +10,16 @@
 ## 0. Fluxo Obrigatório no Servidor `agy1` (`Dev-First` + `dev_tasks.py` + Obsidian)
 
 1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/atualizar-produção`.
-2. **Abertura e Fechamento em Tarefas (`/app/agentico/tarefas/todas` — `dev_tasks.py`):**
-   - Ao iniciar qualquer tarefa técnica:
+2. **Pipeline de 5 Estágios, Controlador Único em Produção e Trava em 3 Camadas (`dev_tasks.py`):**
+   - `tools/scripts/dev_tasks.py` opera por padrão contra `softforge-prod-api` (`--env dev` apenas em testes automatizados) e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian.
+   - **Momento 1 (até `2. Plano`):** `create` (`interview`) → `plan` (`planned`, com `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`). **Não edite código no Momento 1.**
+   - **Momento 2 (após `executar <CODIGO>`):**
      ```bash
-     python3 tools/scripts/dev_tasks.py create --slice "<slice>" --task-type "<feature|bugfix|refactor|doc|chore>" --priority "<medium|high|urgent>" --title "<título>" --instruction "<instrução>" --target-files "<arquivos>" --verify-cmd "./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py"
      python3 tools/scripts/dev_tasks.py claim <CODIGO> --agent "claude-code"
+     # ... implementar (subagentes usam create --parent <CODIGO>), validar sf audit-design + verify.py, commitar com "(<CODIGO>)" ...
+     python3 tools/scripts/dev_tasks.py submit <CODIGO> --commit HEAD --summary "<resumo da entrega>"
      ```
-   - Ao concluir (somente após 100% de aprovação em `./tools/sf-cli/target/release/sf audit-design` e `python3 tools/scripts/verify.py`):
-     ```bash
-     python3 tools/scripts/dev_tasks.py complete <CODIGO> --summary "<resumo da entrega>"
-     ```
+     *(Tarefas-raiz transitam para `4. Homologação` (`review`); `/atualizar-produção` promove para `5. Concluída`).*
 3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/`):**
    - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
    - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.
