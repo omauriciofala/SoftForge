@@ -22,14 +22,18 @@ import { cn } from "@/lib/utils";
 import {
   type EmailAddressEntry,
   type WebmailAccountSummary,
+  type WebmailPersonalSmtpSummary,
   type WebmailRecipientSuggestion,
+  type WebmailSendMode,
   type WebmailUploadedBlob,
   webmailApi,
 } from "../webmailApi";
+import { useAuth } from "@/features/auth/AuthContext";
 import { WebmailRichTextEditor } from "./WebmailRichTextEditor";
 
 export interface ComposerDraftState {
   accountId: string;
+  sendMode?: WebmailSendMode;
   draftEmailId?: string | null;
   to: EmailAddressEntry[];
   cc: EmailAddressEntry[];
@@ -46,8 +50,12 @@ export interface WebmailComposerDockProps {
   open: boolean;
   workspaceId: string;
   accounts: WebmailAccountSummary[];
+  sharedAccounts?: WebmailAccountSummary[];
+  contextScope?: "personal" | "shared";
+  personalSmtp?: WebmailPersonalSmtpSummary | null;
   initialDraft: ComposerDraftState | null;
   onClose: () => void;
+  onOpenSmtpConfig?: () => void;
   onSent: () => void;
   onDraftSaved: () => void;
   onNotify: (feedback: { type: "success" | "error"; text: string }) => void;
@@ -189,12 +197,22 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   open,
   workspaceId,
   accounts,
+  sharedAccounts = [],
+  contextScope = "personal",
+  personalSmtp,
   initialDraft,
   onClose,
+  onOpenSmtpConfig,
   onSent,
   onDraftSaved,
   onNotify,
 }) => {
+  const { user } = useAuth();
+  const effectiveSharedAccounts = (
+    sharedAccounts.length > 0
+      ? sharedAccounts
+      : accounts.filter((a) => a.account_type === "shared")
+  ).filter((a) => a.is_active && a.can_send);
   const sendableAccounts = accounts.filter((a) => a.is_active && a.can_send);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -203,6 +221,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   const [showCcBcc, setShowCcBcc] = useState(false);
   const [storagePickerOpen, setStoragePickerOpen] = useState(false);
 
+  const [sendMode, setSendMode] = useState<WebmailSendMode>("personal_smtp");
   const [accountId, setAccountId] = useState("");
   const [draftEmailId, setDraftEmailId] = useState<string | null>(null);
   const [to, setTo] = useState<EmailAddressEntry[]>([]);
@@ -214,6 +233,9 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   const [inReplyTo, setInReplyTo] = useState<string[]>([]);
   const [references, setReferences] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<WebmailUploadedBlob[]>([]);
+  const [storageAttachments, setStorageAttachments] = useState<
+    { file_id: string; name: string; code?: string | null }[]
+  >([]);
   const [appendSignature, setAppendSignature] = useState(true);
 
   const [uploading, setUploading] = useState(false);
@@ -223,8 +245,17 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   useEffect(() => {
     if (!open || !initialDraft) return;
     setMinimized(false);
+    const initialIsShared =
+      initialDraft.sendMode === "shared_account" ||
+      (contextScope === "shared" &&
+        effectiveSharedAccounts.some((a) => a.id === initialDraft.accountId));
+    setSendMode(initialIsShared ? "shared_account" : "personal_smtp");
     setAccountId(
-      initialDraft.accountId || sendableAccounts[0]?.id || accounts[0]?.id || ""
+      initialDraft.accountId ||
+        (initialIsShared
+          ? effectiveSharedAccounts[0]?.id
+          : sendableAccounts[0]?.id || accounts[0]?.id) ||
+        ""
     );
     setDraftEmailId(initialDraft.draftEmailId || null);
     setTo(initialDraft.to || []);
@@ -237,13 +268,23 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
     setInReplyTo(initialDraft.inReplyTo || []);
     setReferences(initialDraft.references || []);
     setAttachments(initialDraft.attachments || []);
+    setStorageAttachments([]);
     setAppendSignature(true);
   }, [open, initialDraft]);
 
   if (!open) return null;
 
   const activeAccount =
-    sendableAccounts.find((a) => a.id === accountId) || sendableAccounts[0] || accounts[0];
+    sendMode === "shared_account"
+      ? effectiveSharedAccounts.find((a) => a.id === accountId) || effectiveSharedAccounts[0]
+      : sendableAccounts.find((a) => a.id === accountId) || sendableAccounts[0] || accounts[0];
+
+  const isPersonalSmtpReady = Boolean(
+    personalSmtp?.is_configured && personalSmtp?.is_enabled
+  );
+  const isPersonalBlocked = sendMode === "personal_smtp" && !isPersonalSmtpReady;
+  const personalSenderEmail = personalSmtp?.from_email || user?.email || "";
+  const personalSenderName = personalSmtp?.from_name || user?.full_name || personalSenderEmail;
 
   const handleLocalUpload = async (files: FileList | null) => {
     if (!files || files.length === 0 || !activeAccount) return;
@@ -267,8 +308,18 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   };
 
   const handleSelectStorageFile = async (file: StoredFileItem) => {
-    if (!activeAccount) return;
     setStoragePickerOpen(false);
+    if (!activeAccount) {
+      setStorageAttachments((prev) => [
+        ...prev,
+        { file_id: file.id, name: file.filename, code: getFileCode(file) },
+      ]);
+      onNotify({
+        type: "success",
+        text: `Anexo vinculado de Arquivos (${getFileCode(file)}).`,
+      });
+      return;
+    }
     setUploading(true);
     try {
       const item = await webmailApi.attachFromStorage(
@@ -283,6 +334,8 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
       });
     } catch (err: unknown) {
       const msg =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
         "Não foi possível importar o anexo do módulo Arquivos.";
       onNotify({ type: "error", text: msg });
@@ -322,8 +375,15 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   };
 
   const handleSend = async () => {
-    if (!activeAccount) {
-      onNotify({ type: "error", text: "Nenhuma conta habilitada para envio." });
+    if (isPersonalBlocked) {
+      onNotify({
+        type: "error",
+        text: "Configure e ative seu SMTP Pessoal em /mail/config/smtp antes de enviar.",
+      });
+      return;
+    }
+    if (sendMode === "shared_account" && !activeAccount) {
+      onNotify({ type: "error", text: "Selecione uma caixa compartilhada para enviar." });
       return;
     }
     if (to.length === 0) {
@@ -332,9 +392,14 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
     }
     setSending(true);
     try {
+      const resolvedFrom =
+        sendMode === "personal_smtp"
+          ? personalSenderEmail
+          : activeAccount?.email_address;
       await webmailApi.sendEmail(workspaceId, {
-        account_id: activeAccount.id,
-        from_email: activeAccount.email_address,
+        send_mode: sendMode,
+        account_id: activeAccount?.id || null,
+        from_email: resolvedFrom || undefined,
         draft_email_id: draftEmailId,
         to,
         cc,
@@ -345,18 +410,21 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
         in_reply_to: inReplyTo,
         references,
         attachments,
+        storage_file_ids: storageAttachments.map((s) => s.file_id),
         append_signature: appendSignature,
       });
       onNotify({
         type: "success",
-        text: `E-mail enviado via ${activeAccount.email_address}.`,
+        text: `E-mail enviado via ${resolvedFrom || "SMTP Pessoal"}.`,
       });
       onSent();
       onClose();
     } catch (err: unknown) {
       const msg =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Erro ao enviar mensagem via Stalwart JMAP.";
+        "Erro ao enviar mensagem.";
       onNotify({ type: "error", text: msg });
     } finally {
       setSending(false);
@@ -435,16 +503,79 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                   <span className="w-9 shrink-0 font-semibold text-muted-foreground">De</span>
                   <div className="flex-1 min-w-0">
-                    <SearchableSelect
-                      value={activeAccount?.id || ""}
-                      onChange={(val) => setAccountId(val)}
-                      options={sendableAccounts.map((a) => ({
-                        value: a.id,
-                        label: `${a.display_name} <${a.email_address}>`,
-                      }))}
-                      placeholder="Selecione a conta remetente"
-                      className="h-7 text-xs border-0 shadow-none"
-                    />
+                    {contextScope === "shared" && effectiveSharedAccounts.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSendMode("shared_account");
+                              if (!effectiveSharedAccounts.some((a) => a.id === accountId)) {
+                                setAccountId(effectiveSharedAccounts[0]?.id || "");
+                              }
+                            }}
+                            className={cn(
+                              "rounded px-2 py-0.5 font-medium transition-colors",
+                              sendMode === "shared_account"
+                                ? "bg-background text-foreground shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground"
+                            )}
+                          >
+                            Caixa Compartilhada
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSendMode("personal_smtp")}
+                            className={cn(
+                              "rounded px-2 py-0.5 font-medium transition-colors",
+                              sendMode === "personal_smtp"
+                                ? "bg-background text-foreground shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground"
+                            )}
+                          >
+                            Meu Usuário
+                          </button>
+                        </div>
+
+                        {sendMode === "shared_account" ? (
+                          effectiveSharedAccounts.length > 1 ? (
+                            <SearchableSelect
+                              value={activeAccount?.id || ""}
+                              onChange={(val) => setAccountId(val)}
+                              options={effectiveSharedAccounts.map((a) => ({
+                                value: a.id,
+                                label: `${a.display_name} <${a.email_address}>`,
+                              }))}
+                              placeholder="Selecione a caixa compartilhada"
+                              className="h-7 text-xs border-0 shadow-none min-w-[200px]"
+                            />
+                          ) : (
+                            <span className="truncate text-xs text-foreground">
+                              {activeAccount?.display_name}{" "}
+                              <span className="text-muted-foreground font-mono">
+                                &lt;{activeAccount?.email_address}&gt;
+                              </span>
+                            </span>
+                          )
+                        ) : (
+                          <span className="truncate text-xs text-foreground">
+                            {personalSenderName}{" "}
+                            <span className="text-muted-foreground font-mono">
+                              &lt;{personalSenderEmail}&gt;
+                            </span>{" "}
+                            <span className="text-[10px] text-primary">(SMTP Pessoal)</span>
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="truncate text-xs text-foreground">
+                        {personalSenderName}{" "}
+                        <span className="text-muted-foreground font-mono">
+                          &lt;{personalSenderEmail}&gt;
+                        </span>{" "}
+                        <span className="text-[10px] text-muted-foreground">(SMTP Pessoal)</span>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <button
@@ -455,6 +586,32 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                   {showCcBcc ? "Ocultar Cc/Cco" : "Cc / Cco"}
                 </button>
               </div>
+
+              {isPersonalBlocked && (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <span>
+                    Configure e ative seu SMTP Pessoal para enviar como{" "}
+                    <strong className="font-mono">{personalSenderEmail}</strong>.
+                  </span>
+                  {onOpenSmtpConfig && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        onOpenSmtpConfig();
+                        setMinimized(true);
+                      }}
+                      className="h-7 px-2.5 text-[11px] shrink-0"
+                    >
+                      Configurar SMTP
+                    </Button>
+                  )}
+                </div>
+              )}
 
               <RecipientChipField
                 label="Para"
@@ -508,7 +665,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                 minHeightClass={expanded ? "min-h-[280px] flex-1" : "min-h-[190px] flex-1"}
               />
 
-              {attachments.length > 0 && (
+              {(attachments.length > 0 || storageAttachments.length > 0) && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
                   {attachments.map((att, idx) => (
                     <span
@@ -521,6 +678,27 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                         type="button"
                         onClick={() =>
                           setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="text-muted-foreground hover:text-destructive"
+                        title="Remover anexo"
+                      >
+                        <IconTrash size={12} />
+                      </button>
+                    </span>
+                  ))}
+                  {storageAttachments.map((sAtt, idx) => (
+                    <span
+                      key={`${sAtt.file_id}-${idx}`}
+                      className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground"
+                    >
+                      <IconPaperclip size={12} className="text-muted-foreground" />
+                      <span className="max-w-[180px] truncate font-medium">
+                        {sAtt.code ? `${sAtt.code} — ${sAtt.name}` : sAtt.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStorageAttachments((prev) => prev.filter((_, i) => i !== idx))
                         }
                         className="text-muted-foreground hover:text-destructive"
                         title="Remover anexo"
@@ -554,7 +732,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
               <div className="flex items-center gap-1.5">
                 <Button
                   size="sm"
-                  disabled={sending || uploading}
+                  disabled={sending || uploading || isPersonalBlocked}
                   onClick={() => void handleSend()}
                   className="h-8 gap-1.5 text-xs"
                 >
@@ -564,7 +742,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={savingDraft || sending}
+                  disabled={savingDraft || sending || !activeAccount}
                   onClick={() => void handleSaveDraft()}
                   className="h-8 gap-1 text-xs"
                 >
@@ -595,7 +773,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={uploading || !activeAccount}
+                  disabled={uploading}
                   onClick={() => setStoragePickerOpen(true)}
                   className="h-8 gap-1 text-xs"
                   title="Anexar documento existente do módulo Arquivos"

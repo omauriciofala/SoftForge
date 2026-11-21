@@ -27,6 +27,7 @@ from src.slices.webmail.models import (
     WebmailAccountMember,
     WebmailDomain,
     WebmailSignature,
+    WebmailUserSmtpConfig,
 )
 from src.slices.webmail.schemas import (
     EmailAddressEntry,
@@ -49,6 +50,7 @@ from src.slices.webmail.schemas import (
     WebmailMessageActionRequest,
     WebmailMessageActionResponse,
     WebmailMessageDetail,
+    WebmailPersonalSmtpSummary,
     WebmailRecipientSuggestion,
     WebmailSaveAttachmentResult,
     WebmailSendRequest,
@@ -59,10 +61,21 @@ from src.slices.webmail.schemas import (
     WebmailSyncResponse,
     WebmailThreadDetailResponse,
     WebmailThreadListResponse,
+    WebmailThreadScope,
     WebmailThreadSummary,
     WebmailUploadedBlob,
+    WebmailUserSmtpConfigRead,
+    WebmailUserSmtpConfigUpsert,
+    WebmailUserSmtpTestRequest,
+    WebmailUserSmtpTestResponse,
     WebmailVacationResponse,
     WebmailVacationUpdate,
+)
+from src.slices.webmail.smtp_client import (
+    decrypt_smtp_password,
+    encrypt_smtp_password,
+    send_via_smtp,
+    test_smtp_connection,
 )
 from src.slices.webmail.stalwart_client import (
     StalwartClient,
@@ -171,17 +184,26 @@ def _serialize_domain(
 
 def _resolve_effective_signature(
     signatures: list[WebmailSignature],
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | None,
     user_id: uuid.UUID,
 ) -> WebmailSignatureRead | None:
     # Precedência: 1) assinatura do membro na conta, 2) assinatura padrão da conta, 3) assinatura pessoal global do usuário
-    candidates: list[Callable[[WebmailSignature], bool]] = [
-        lambda s: s.account_id == account_id and s.user_id == user_id and s.is_default,
-        lambda s: s.account_id == account_id and s.user_id == user_id,
-        lambda s: s.account_id == account_id and s.user_id is None and s.is_default,
-        lambda s: s.account_id == account_id and s.user_id is None,
-        lambda s: s.account_id is None and s.user_id == user_id and s.is_default,
-    ]
+    candidates: list[Callable[[WebmailSignature], bool]] = []
+    if account_id is not None:
+        candidates.extend(
+            [
+                lambda s: s.account_id == account_id and s.user_id == user_id and s.is_default,
+                lambda s: s.account_id == account_id and s.user_id == user_id,
+                lambda s: s.account_id == account_id and s.user_id is None and s.is_default,
+                lambda s: s.account_id == account_id and s.user_id is None,
+            ]
+        )
+    candidates.extend(
+        [
+            lambda s: s.account_id is None and s.user_id == user_id and s.is_default,
+            lambda s: s.account_id is None and s.user_id == user_id,
+        ]
+    )
     for pred in candidates:
         found = next((s for s in signatures if pred(s)), None)
         if found:
@@ -202,6 +224,14 @@ async def _load_workspace_users_map(
     return {u.id: (u, wm) for u, wm in rows}
 
 
+def _is_personal_account_owned_by_user(acc: WebmailAccount, user: User) -> bool:
+    if acc.account_type != "personal":
+        return False
+    if acc.owner_user_id is not None:
+        return acc.owner_user_id == user.id
+    return acc.email_address.strip().lower() == user.email.strip().lower()
+
+
 async def _load_accessible_accounts(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -219,18 +249,18 @@ async def _load_accessible_accounts(
         stmt = stmt.where(WebmailAccount.is_active.is_(True))
     accounts = list((await session.scalars(stmt)).all())
 
-    is_owner = membership.role == WorkspaceRole.OWNER
     is_admin = membership.role in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN)
     can_write_role = membership.role != WorkspaceRole.VIEWER
 
     accessible: list[tuple[WebmailAccount, bool, bool]] = []
     for acc in accounts:
+        if acc.account_type == "personal":
+            if _is_personal_account_owned_by_user(acc, user):
+                accessible.append((acc, can_write_role, True))
+            continue
+
         member_entry = next((m for m in acc.members if m.user_id == user.id), None)
-        if is_owner:
-            accessible.append((acc, True, True))
-        elif acc.owner_user_id == user.id:
-            accessible.append((acc, can_write_role, True))
-        elif member_entry is not None:
+        if member_entry is not None:
             can_send = can_write_role and bool(member_entry.can_send)
             can_manage = is_admin or bool(member_entry.can_manage)
             accessible.append((acc, can_send, can_manage))
@@ -260,21 +290,22 @@ async def _assert_account_access(
     if not account.is_active and membership.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN):
         raise ForbiddenException(message="Esta caixa de e-mail está desativada.")
 
-    is_owner = membership.role == WorkspaceRole.OWNER
     is_admin = membership.role in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN)
     can_write_role = membership.role != WorkspaceRole.VIEWER
     member_entry = next((m for m in account.members if m.user_id == user.id), None)
 
-    has_read = is_owner or account.owner_user_id == user.id or member_entry is not None
+    if account.account_type == "personal":
+        is_owner_personal = _is_personal_account_owned_by_user(account, user)
+        has_read = is_owner_personal
+        can_send = is_owner_personal and can_write_role
+        can_manage = is_owner_personal
+    else:
+        has_read = member_entry is not None
+        can_send = member_entry is not None and can_write_role and bool(member_entry.can_send)
+        can_manage = member_entry is not None and (is_admin or bool(member_entry.can_manage))
+
     if not has_read:
         raise ForbiddenException(message="Você não possui acesso a esta caixa de e-mail.")
-
-    can_send = is_owner or (account.owner_user_id == user.id and can_write_role) or (
-        member_entry is not None and can_write_role and bool(member_entry.can_send)
-    )
-    can_manage = is_owner or (account.owner_user_id == user.id) or (
-        member_entry is not None and (is_admin or bool(member_entry.can_manage))
-    )
 
     if require_send and not can_send:
         raise ForbiddenException(message="Você possui permissão apenas de leitura nesta caixa de e-mail.")
@@ -409,21 +440,296 @@ async def list_accessible_accounts_summary(
     ]
 
 
+_SYSTEM_MAILBOX_ROLES = frozenset(
+    {"inbox", "sent", "drafts", "trash", "junk", "archive", "all", "important"}
+)
+
+
+def _normalize_smtp_security(val: str | None) -> Any:
+    clean = (val or "starttls").strip().lower()
+    if clean in ("starttls", "ssl", "none"):
+        return clean
+    return "starttls"
+
+
+def _build_personal_smtp_summary(
+    cfg: WebmailUserSmtpConfig | None,
+    user: User,
+) -> WebmailPersonalSmtpSummary:
+    from_email = user.email.strip().lower()
+    if not cfg:
+        return WebmailPersonalSmtpSummary(
+            is_configured=False,
+            is_enabled=False,
+            from_email=from_email,
+            from_name=user.full_name,
+        )
+    has_pw = bool(cfg.smtp_password_encrypted and cfg.smtp_password_encrypted.strip())
+    return WebmailPersonalSmtpSummary(
+        is_configured=bool(cfg.smtp_host.strip() and cfg.smtp_username.strip() and has_pw),
+        is_enabled=bool(cfg.is_enabled),
+        from_email=from_email,
+        from_name=cfg.from_name,
+        smtp_host=cfg.smtp_host,
+        smtp_port=int(cfg.smtp_port or 587),
+        security=_normalize_smtp_security(cfg.security),
+        smtp_username=cfg.smtp_username,
+        last_tested_at=cfg.last_tested_at,
+        last_test_status=cfg.last_test_status,
+        last_test_error=cfg.last_test_error,
+    )
+
+
+def _serialize_smtp_read(cfg: WebmailUserSmtpConfig | None, user: User) -> WebmailUserSmtpConfigRead:
+    from_email = user.email.strip().lower()
+    if not cfg:
+        return WebmailUserSmtpConfigRead(
+            is_configured=False,
+            is_enabled=True,
+            from_email=from_email,
+            from_name=user.full_name,
+            smtp_host="",
+            smtp_port=587,
+            security="starttls",
+            smtp_username="",
+            has_password=False,
+        )
+    has_pw = bool(cfg.smtp_password_encrypted and cfg.smtp_password_encrypted.strip())
+    return WebmailUserSmtpConfigRead(
+        is_configured=bool(cfg.smtp_host.strip() and cfg.smtp_username.strip() and has_pw),
+        is_enabled=bool(cfg.is_enabled),
+        from_email=from_email,
+        from_name=cfg.from_name,
+        smtp_host=cfg.smtp_host,
+        smtp_port=int(cfg.smtp_port or 587),
+        security=_normalize_smtp_security(cfg.security),
+        smtp_username=cfg.smtp_username,
+        has_password=has_pw,
+        last_tested_at=cfg.last_tested_at,
+        last_test_status=cfg.last_test_status,
+        last_test_error=cfg.last_test_error,
+    )
+
+
 async def get_webmail_state(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     user: User,
     membership: WorkspaceMember,
 ) -> WebmailStateResponse:
-    configured = bool(settings.STALWART_ADMIN_USER and settings.STALWART_ADMIN_PASSWORD)
+    stalwart_ready = bool(settings.STALWART_ADMIN_USER and settings.STALWART_ADMIN_PASSWORD)
     accounts = await list_accessible_accounts_summary(
-        session, workspace_id, user, membership, with_live_unread=configured
+        session, workspace_id, user, membership, with_live_unread=stalwart_ready
     )
-    total_unread = sum(a.unread_count for a in accounts)
+    personal_accounts = [a for a in accounts if a.account_type == "personal"]
+    shared_accounts = [a for a in accounts if a.account_type == "shared"]
+
+    cfg = (
+        await session.scalars(
+            select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
+        )
+    ).first()
+    personal_smtp = _build_personal_smtp_summary(cfg, user)
+
+    personal_unread = sum(a.unread_count for a in personal_accounts)
+    shared_unread = sum(a.unread_count for a in shared_accounts)
+    total_unread = personal_unread + shared_unread
+    folder_unreads: dict[str, int] = {"inbox": personal_unread, "drafts": 0, "spam": 0}
+    custom_mailboxes: list[WebmailMailboxItem] = []
+
+    if stalwart_ready and personal_accounts:
+        client = get_stalwart_client()
+
+        async def _load_personal_mboxes(
+            acc_sum: WebmailAccountSummary,
+        ) -> tuple[WebmailAccountSummary, list[dict[str, Any]]]:
+            try:
+                mboxes = await client.list_mailboxes(
+                    acc_sum.email_address, acc_sum.stalwart_account_id
+                )
+                return acc_sum, mboxes
+            except Exception as exc:
+                logger.warning(f"[Webmail] Falha ao ler pastas pessoais {acc_sum.email_address}: {exc}")
+                return acc_sum, []
+
+        results = await asyncio.gather(*(_load_personal_mboxes(a) for a in personal_accounts))
+        for acc_sum, raw_mboxes in results:
+            for mb in raw_mboxes:
+                role = str(mb.get("role") or "").lower() or None
+                if role == "drafts":
+                    folder_unreads["drafts"] += int(
+                        mb.get("totalEmails") or mb.get("unreadEmails") or 0
+                    )
+                elif role == "junk":
+                    folder_unreads["spam"] += int(mb.get("unreadEmails") or 0)
+                if not role or role not in _SYSTEM_MAILBOX_ROLES:
+                    custom_mailboxes.append(
+                        WebmailMailboxItem(
+                            id=str(mb.get("id") or ""),
+                            account_id=acc_sum.id,
+                            account_email=acc_sum.email_address,
+                            name=str(mb.get("name") or ""),
+                            role=role,
+                            parent_id=str(mb["parentId"]) if mb.get("parentId") else None,
+                            total_emails=int(mb.get("totalEmails") or 0),
+                            unread_emails=int(mb.get("unreadEmails") or 0),
+                            total_threads=int(mb.get("totalThreads") or 0),
+                            unread_threads=int(mb.get("unreadThreads") or 0),
+                            is_system=False,
+                        )
+                    )
+
     return WebmailStateResponse(
-        configured=configured and len(accounts) > 0,
+        configured=bool(
+            (stalwart_ready and len(accounts) > 0)
+            or (personal_smtp.is_configured and personal_smtp.is_enabled)
+        ),
         total_unread=total_unread,
+        personal_unread=personal_unread,
+        shared_unread=shared_unread,
+        folder_unreads=folder_unreads,
+        personal_accounts=personal_accounts,
+        shared_accounts=shared_accounts,
         accounts=accounts,
+        custom_mailboxes=custom_mailboxes,
+        personal_smtp=personal_smtp,
+    )
+
+
+async def get_user_smtp_config(session: AsyncSession, user: User) -> WebmailUserSmtpConfigRead:
+    cfg = (
+        await session.scalars(
+            select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
+        )
+    ).first()
+    return _serialize_smtp_read(cfg, user)
+
+
+async def upsert_user_smtp_config(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user: User,
+    payload: WebmailUserSmtpConfigUpsert,
+) -> WebmailUserSmtpConfigRead:
+    cfg = (
+        await session.scalars(
+            select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
+        )
+    ).first()
+
+    plain_pw = (payload.smtp_password or "").strip()
+    encrypted_pw = cfg.smtp_password_encrypted if cfg else None
+    if plain_pw:
+        encrypted_pw = encrypt_smtp_password(plain_pw)
+    elif not encrypted_pw:
+        raise AppException(
+            message="Informe a senha SMTP ao configurar o envio pessoal pela primeira vez.",
+            status_code=400,
+        )
+
+    if cfg is None:
+        cfg = WebmailUserSmtpConfig(
+            user_id=user.id,
+            from_name=(payload.from_name or "").strip() or None,
+            smtp_host=payload.smtp_host.strip(),
+            smtp_port=int(payload.smtp_port),
+            security=_normalize_smtp_security(payload.security),
+            smtp_username=payload.smtp_username.strip(),
+            smtp_password_encrypted=encrypted_pw,
+            is_enabled=bool(payload.is_enabled),
+        )
+        session.add(cfg)
+    else:
+        cfg.from_name = (payload.from_name or "").strip() or None
+        cfg.smtp_host = payload.smtp_host.strip()
+        cfg.smtp_port = int(payload.smtp_port)
+        cfg.security = _normalize_smtp_security(payload.security)
+        cfg.smtp_username = payload.smtp_username.strip()
+        cfg.smtp_password_encrypted = encrypted_pw
+        cfg.is_enabled = bool(payload.is_enabled)
+
+    await session.commit()
+    await session.refresh(cfg)
+    await log_audit_event(
+        action="webmail.smtp_config.updated",
+        resource_type="webmail_smtp",
+        resource_id=str(cfg.id),
+        workspace_id=workspace_id,
+        user_id=user.id,
+        user_email=user.email,
+    )
+    return _serialize_smtp_read(cfg, user)
+
+
+async def delete_user_smtp_config(session: AsyncSession, user: User) -> None:
+    cfg = (
+        await session.scalars(
+            select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
+        )
+    ).first()
+    if cfg:
+        await session.delete(cfg)
+        await session.commit()
+
+
+async def test_user_smtp_config(
+    session: AsyncSession,
+    user: User,
+    payload: WebmailUserSmtpTestRequest,
+) -> WebmailUserSmtpTestResponse:
+    cfg = (
+        await session.scalars(
+            select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
+        )
+    ).first()
+    host = (payload.smtp_host or (cfg.smtp_host if cfg else "") or "").strip()
+    port = int(payload.smtp_port or (cfg.smtp_port if cfg else 587) or 587)
+    sec = _normalize_smtp_security(payload.security or (cfg.security if cfg else "starttls"))
+    username = (payload.smtp_username or (cfg.smtp_username if cfg else "") or "").strip()
+    password = (payload.smtp_password or "").strip()
+    if not password and cfg and cfg.smtp_password_encrypted:
+        password = decrypt_smtp_password(cfg.smtp_password_encrypted) or ""
+
+    if not host or not username or not password:
+        raise AppException(
+            message="Informe host, usuário e senha SMTP antes de testar a conexão.",
+            status_code=400,
+        )
+
+    from_email = user.email.strip().lower()
+    from_name = (payload.from_name or (cfg.from_name if cfg else None) or user.full_name or from_email).strip()
+    tested_at = datetime.now(UTC)
+
+    try:
+        res = await test_smtp_connection(
+            host=host,
+            port=port,
+            security=sec,
+            username=username,
+            password=password,
+            from_email=from_email,
+            from_name=from_name,
+            send_test_email=bool(payload.send_test_email),
+        )
+    except AppException as exc:
+        if cfg:
+            cfg.last_tested_at = tested_at
+            cfg.last_test_status = "error"
+            cfg.last_test_error = exc.message
+            await session.commit()
+        raise
+
+    if cfg:
+        cfg.last_tested_at = tested_at
+        cfg.last_test_status = "success"
+        cfg.last_test_error = None
+        await session.commit()
+
+    return WebmailUserSmtpTestResponse(
+        ok=True,
+        status="success",
+        message=res["message"],
+        tested_at=tested_at,
     )
 
 
@@ -585,6 +891,7 @@ async def list_threads(
     user: User,
     membership: WorkspaceMember,
     account_id: str = "all",
+    scope: WebmailThreadScope = "personal",
     folder: str = "inbox",
     q: str | None = None,
     unread_only: bool = False,
@@ -598,6 +905,11 @@ async def list_threads(
         accessible = [pair for pair in accessible if pair[0].id == target_uuid]
         if not accessible:
             raise ForbiddenException(message="Você não possui acesso à caixa de e-mail informada.")
+    else:
+        if scope == "personal":
+            accessible = [pair for pair in accessible if pair[0].account_type == "personal"]
+        elif scope == "shared":
+            accessible = [pair for pair in accessible if pair[0].account_type == "shared"]
     if not accessible:
         return WebmailThreadListResponse(items=[], total=0, has_more=False)
 
@@ -1116,9 +1428,212 @@ async def send_email_message(
     membership: WorkspaceMember,
     payload: WebmailSendRequest,
 ) -> WebmailSendResponse:
+    if membership.role == WorkspaceRole.VIEWER:
+        raise ForbiddenException(message="Visualizadores não têm permissão para enviar e-mails.")
+
+    sigs = list(
+        (
+            await session.scalars(
+                select(WebmailSignature).where(WebmailSignature.workspace_id == workspace_id)
+            )
+        ).all()
+    )
+
+    if payload.send_mode == "personal_smtp":
+        cfg = (
+            await session.scalars(
+                select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
+            )
+        ).first()
+        smtp_password = (
+            decrypt_smtp_password(cfg.smtp_password_encrypted)
+            if (cfg and cfg.smtp_password_encrypted)
+            else None
+        )
+        if (
+            not cfg
+            or not cfg.is_enabled
+            or not cfg.smtp_host.strip()
+            or not cfg.smtp_username.strip()
+            or not smtp_password
+        ):
+            raise AppException(
+                message="Configure e ative seu SMTP Pessoal em /mail/config/smtp antes de enviar e-mails.",
+                status_code=400,
+                code="WEBMAIL_PERSONAL_SMTP_REQUIRED",
+            )
+
+        chosen_from = user.email.strip().lower()
+        if payload.from_email and payload.from_email.strip().lower() != chosen_from:
+            raise ForbiddenException(
+                message="Em envios pessoais o endereço remetente deve ser estritamente seu usuário."
+            )
+
+        ctx_acc: WebmailAccount | None = None
+        if payload.account_id is not None:
+            ctx_acc = await _assert_account_access(
+                session, workspace_id, payload.account_id, user, membership
+            )
+
+        # Resolve conta Stalwart pessoal do próprio usuário para guardar cópia em Enviados
+        all_accessible = await _load_accessible_accounts(session, workspace_id, user, membership)
+        personal_acc = next(
+            (acc for acc, _, _ in all_accessible if _is_personal_account_owned_by_user(acc, user)),
+            None,
+        )
+
+        eff_sig = _resolve_effective_signature(
+            sigs,
+            ctx_acc.id if ctx_acc else (personal_acc.id if personal_acc else None),
+            user.id,
+        )
+        sender_display = (
+            (eff_sig.sender_label.strip() if eff_sig and eff_sig.sender_label else None)
+            or (cfg.from_name or "").strip()
+            or user.full_name
+            or chosen_from
+        )
+
+        html_body = payload.html_body
+        text_body = payload.text_body
+        if eff_sig and payload.append_signature and (eff_sig.html_body.strip() or eff_sig.text_body.strip()):
+            if "data-sf-signature" not in html_body:
+                sig_html = eff_sig.html_body.strip() or f"<p>{eff_sig.text_body.strip()}</p>"
+                html_body = f'{html_body}<br/><div data-sf-signature="true">{sig_html}</div>'
+            sig_txt = eff_sig.text_body.strip() or html_to_plain_text(eff_sig.html_body)
+            if sig_txt and sig_txt not in text_body:
+                text_body = f"{text_body}\n\n--\n{sig_txt}".strip()
+
+        clean_html = sanitize_email_html(html_body) if html_body.strip() else ""
+        clean_text = text_body.strip() or html_to_plain_text(clean_html) or " "
+
+        client = get_stalwart_client()
+        smtp_attachments: list[tuple[str, str, bytes]] = []
+        jmap_copy_blobs = list(payload.attachments)
+
+        for fid in payload.storage_file_ids:
+            stored = await get_stored_file(session, fid)
+            if stored.workspace_id != workspace_id or stored.is_trashed:
+                raise NotFoundException(
+                    message="Arquivo não encontrado no Hub Arquivos deste Workspace."
+                )
+            if stored.scope == "personal" and stored.uploaded_by_user_id != user.id:
+                raise ForbiddenException(message="Você não tem acesso a este arquivo pessoal.")
+            raw = read_bytes(stored.storage_path)
+            ct = stored.content_type or "application/octet-stream"
+            smtp_attachments.append((stored.filename, ct, raw))
+            if personal_acc and settings.STALWART_ADMIN_USER and settings.STALWART_ADMIN_PASSWORD:
+                try:
+                    up = await client.upload_blob(
+                        personal_acc.email_address,
+                        personal_acc.stalwart_account_id,
+                        raw,
+                        ct,
+                    )
+                    jmap_copy_blobs.append(
+                        WebmailUploadedBlob(
+                            blob_id=str(up.get("blobId") or ""),
+                            name=stored.filename,
+                            content_type=ct,
+                            size=int(up.get("size") or len(raw)),
+                        )
+                    )
+                except Exception:
+                    pass
+
+        for att in payload.attachments:
+            source_acc = ctx_acc or personal_acc
+            if not source_acc:
+                continue
+            try:
+                blob_bytes, resolved_ct = await client.download_blob(
+                    source_acc.email_address,
+                    source_acc.stalwart_account_id,
+                    att.blob_id,
+                    att.name,
+                    att.content_type,
+                )
+                smtp_attachments.append((att.name, resolved_ct, blob_bytes))
+            except Exception as exc:
+                logger.warning(f"[Webmail] Falha ao baixar blob {att.blob_id} para envio SMTP: {exc}")
+
+        sent_res = await send_via_smtp(
+            host=cfg.smtp_host.strip(),
+            port=int(cfg.smtp_port or 587),
+            security=_normalize_smtp_security(cfg.security),
+            username=cfg.smtp_username.strip(),
+            password=smtp_password,
+            from_email=chosen_from,
+            from_name=sender_display,
+            to_addrs=[(a.name, a.email.strip()) for a in payload.to],
+            cc_addrs=[(a.name, a.email.strip()) for a in payload.cc],
+            bcc_addrs=[(a.name, a.email.strip()) for a in payload.bcc],
+            subject=payload.subject,
+            text_body=clean_text,
+            html_body=clean_html,
+            in_reply_to=payload.in_reply_to,
+            references=payload.references,
+            attachments=smtp_attachments,
+        )
+
+        stored_email_id = sent_res["email_id"]
+        if personal_acc and personal_acc.stalwart_account_id:
+            try:
+                sent_id = await _resolve_or_create_role_mailbox(client, personal_acc, "sent")
+                jmap_payload = _build_jmap_email_payload(
+                    from_email=chosen_from,
+                    from_name=sender_display,
+                    to=payload.to,
+                    cc=payload.cc,
+                    bcc=payload.bcc,
+                    subject=payload.subject,
+                    html_body=html_body,
+                    text_body=text_body,
+                    in_reply_to=payload.in_reply_to,
+                    references=payload.references,
+                    attachments=[b for b in jmap_copy_blobs if b.blob_id],
+                )
+                copy_res = await client.store_sent_copy(
+                    personal_acc.email_address,
+                    personal_acc.stalwart_account_id,
+                    sent_id,
+                    jmap_payload,
+                    previous_draft_id=payload.draft_email_id,
+                )
+                if copy_res.get("email_id"):
+                    stored_email_id = copy_res["email_id"]
+            except Exception as exc:
+                logger.warning(f"[Webmail] E-mail enviado via SMTP, mas falha ao copiar para Sent no Stalwart: {exc}")
+
+        await log_audit_event(
+            action="webmail.message.sent",
+            resource_type="webmail_smtp",
+            resource_id=str(cfg.id),
+            workspace_id=workspace_id,
+            user_id=user.id,
+            user_email=user.email,
+        )
+        return WebmailSendResponse(
+            email_id=stored_email_id,
+            submission_id=sent_res["submission_id"],
+            from_email=chosen_from,
+        )
+
+    # Modo Caixa Compartilhada (Stalwart JMAP)
+    if payload.account_id is None:
+        raise AppException(
+            message="Selecione a caixa compartilhada remetente antes de enviar.",
+            status_code=400,
+        )
     acc = await _assert_account_access(
         session, workspace_id, payload.account_id, user, membership, require_send=True
     )
+    if acc.account_type != "shared":
+        raise AppException(
+            message="O modo 'shared_account' exige uma caixa compartilhada. Para envio pessoal use seu SMTP Pessoal.",
+            status_code=400,
+        )
+
     allowed_from = {acc.email_address.lower(), *(a.lower() for a in (acc.aliases_json or []))}
     chosen_from = (payload.from_email or acc.email_address).strip().lower()
     if chosen_from not in allowed_from:
@@ -1128,13 +1643,6 @@ async def send_email_message(
     text_body = payload.text_body
     sender_display = acc.display_name
 
-    sigs = list(
-        (
-            await session.scalars(
-                select(WebmailSignature).where(WebmailSignature.workspace_id == workspace_id)
-            )
-        ).all()
-    )
     eff_sig = _resolve_effective_signature(sigs, acc.id, user.id)
     if eff_sig:
         if eff_sig.sender_label and eff_sig.sender_label.strip():
@@ -1148,6 +1656,27 @@ async def send_email_message(
                 text_body = f"{text_body}\n\n--\n{sig_txt}".strip()
 
     client = get_stalwart_client()
+    all_attachments = list(payload.attachments)
+    for fid in payload.storage_file_ids:
+        stored = await get_stored_file(session, fid)
+        if stored.workspace_id != workspace_id or stored.is_trashed:
+            raise NotFoundException(
+                message="Arquivo não encontrado no Hub Arquivos deste Workspace."
+            )
+        if stored.scope == "personal" and stored.uploaded_by_user_id != user.id:
+            raise ForbiddenException(message="Você não tem acesso a este arquivo pessoal.")
+        raw = read_bytes(stored.storage_path)
+        ct = stored.content_type or "application/octet-stream"
+        up = await client.upload_blob(acc.email_address, acc.stalwart_account_id, raw, ct)
+        all_attachments.append(
+            WebmailUploadedBlob(
+                blob_id=str(up.get("blobId") or ""),
+                name=stored.filename,
+                content_type=ct,
+                size=int(up.get("size") or len(raw)),
+            )
+        )
+
     drafts_id = await _resolve_or_create_role_mailbox(client, acc, "drafts")
     sent_id = await _resolve_or_create_role_mailbox(client, acc, "sent")
     identity_id = await client.ensure_identity(
@@ -1164,7 +1693,7 @@ async def send_email_message(
         text_body=text_body,
         in_reply_to=payload.in_reply_to,
         references=payload.references,
-        attachments=payload.attachments,
+        attachments=all_attachments,
     )
     sent_res = await client.send_email(
         acc.email_address,

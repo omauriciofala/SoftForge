@@ -42,12 +42,17 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "search_emails",
-        "description": "Busca threads/mensagens de e-mail por pasta, texto livre, não lidos ou anexos.",
+        "description": "Busca threads/mensagens de e-mail por escopo (personal, shared ou all), pasta, texto livre, não lidos ou anexos.",
         "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "account_id": {"type": "string", "default": "all"},
+                "scope": {
+                    "type": "string",
+                    "enum": ["personal", "shared", "all"],
+                    "default": "all",
+                },
                 "folder": {"type": "string", "default": "inbox"},
                 "query": {"type": "string"},
                 "unread_only": {"type": "boolean", "default": False},
@@ -88,11 +93,16 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "send_email_message",
-        "description": "Envia um e-mail via Stalwart JMAP/SMTP a partir de uma caixa autorizada.",
+        "description": "Envia um e-mail via SMTP Pessoal ou via caixa compartilhada autorizada no Stalwart JMAP.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "send_mode": {
+                    "type": "string",
+                    "enum": ["personal_smtp", "shared_account"],
+                    "default": "personal_smtp",
+                },
                 "account_id": {"type": "string"},
                 "to": {"type": "array", "items": {"type": "string"}},
                 "cc": {"type": "array", "items": {"type": "string"}},
@@ -100,7 +110,7 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
                 "text_body": {"type": "string"},
                 "html_body": {"type": "string"},
             },
-            "required": ["account_id", "to", "subject"],
+            "required": ["to", "subject"],
         },
     },
 ]
@@ -176,12 +186,16 @@ async def execute_slice_tool(
         }
 
     if tool_name == "search_emails":
+        scope_val = str(arguments.get("scope") or "all")
+        if scope_val not in ("personal", "shared", "all"):
+            scope_val = "all"
         res = await service.list_threads(
             session,
             workspace_id,
             user,
             membership,
             account_id=str(arguments.get("account_id") or "all"),
+            scope=scope_val,  # type: ignore[arg-type]
             folder=str(arguments.get("folder") or "inbox"),
             q=arguments.get("query"),
             unread_only=bool(arguments.get("unread_only", False)),
@@ -222,14 +236,18 @@ async def execute_slice_tool(
         }
 
     if tool_name == "send_email_message":
-        acc_id = uuid.UUID(str(arguments["account_id"]))
+        raw_acc = str(arguments.get("account_id") or "").strip()
+        optional_acc_id: uuid.UUID | None = uuid.UUID(raw_acc) if raw_acc else None
+        raw_mode = str(arguments.get("send_mode") or "personal_smtp").strip()
+        send_mode = "shared_account" if raw_mode == "shared_account" else "personal_smtp"
         sent = await service.send_email_message(
             session,
             workspace_id,
             user,
             membership,
             WebmailSendRequest(
-                account_id=acc_id,
+                send_mode=send_mode,  # type: ignore[arg-type]
+                account_id=optional_acc_id,
                 to=_to_entries(arguments.get("to")),
                 cc=_to_entries(arguments.get("cc")),
                 subject=str(arguments.get("subject") or ""),

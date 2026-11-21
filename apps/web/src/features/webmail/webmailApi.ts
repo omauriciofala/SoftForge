@@ -1,6 +1,9 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 export type WebmailAccountType = "personal" | "shared";
+export type WebmailSmtpSecurity = "starttls" | "ssl" | "none";
+export type WebmailSendMode = "personal_smtp" | "shared_account";
+export type WebmailThreadScope = "personal" | "shared" | "all";
 
 export type WebmailActionType =
   | "mark_read"
@@ -72,10 +75,73 @@ export interface WebmailAccountSummary {
   members: WebmailAccountMemberInfo[];
 }
 
+export interface WebmailPersonalSmtpSummary {
+  is_configured: boolean;
+  is_enabled: boolean;
+  from_email: string;
+  from_name: string | null;
+  smtp_host: string | null;
+  smtp_port: number;
+  security: WebmailSmtpSecurity;
+  smtp_username: string | null;
+  last_tested_at: string | null;
+  last_test_status: string | null;
+  last_test_error: string | null;
+}
+
+export interface WebmailUserSmtpConfigRead {
+  is_configured: boolean;
+  is_enabled: boolean;
+  from_email: string;
+  from_name: string | null;
+  smtp_host: string;
+  smtp_port: number;
+  security: WebmailSmtpSecurity;
+  smtp_username: string;
+  has_password: boolean;
+  last_tested_at: string | null;
+  last_test_status: string | null;
+  last_test_error: string | null;
+}
+
+export interface WebmailUserSmtpConfigUpsert {
+  from_name?: string | null;
+  smtp_host: string;
+  smtp_port: number;
+  security: WebmailSmtpSecurity;
+  smtp_username: string;
+  smtp_password?: string | null;
+  is_enabled: boolean;
+}
+
+export interface WebmailUserSmtpTestRequest {
+  send_test_email?: boolean;
+  from_name?: string | null;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  security?: WebmailSmtpSecurity | null;
+  smtp_username?: string | null;
+  smtp_password?: string | null;
+}
+
+export interface WebmailUserSmtpTestResponse {
+  ok: boolean;
+  status: string;
+  message: string;
+  tested_at: string;
+}
+
 export interface WebmailStateResponse {
   configured: boolean;
   total_unread: number;
+  personal_unread?: number;
+  shared_unread?: number;
+  folder_unreads?: Record<string, number>;
+  personal_accounts?: WebmailAccountSummary[];
+  shared_accounts?: WebmailAccountSummary[];
   accounts: WebmailAccountSummary[];
+  custom_mailboxes?: WebmailMailboxItem[];
+  personal_smtp?: WebmailPersonalSmtpSummary | null;
 }
 
 export interface WebmailMailboxItem {
@@ -197,8 +263,21 @@ export interface WebmailDraftRequest {
   attachments: WebmailUploadedBlob[];
 }
 
-export interface WebmailSendRequest extends WebmailDraftRequest {
+export interface WebmailSendRequest {
+  send_mode?: WebmailSendMode;
+  account_id?: string | null;
   from_email?: string | null;
+  draft_email_id?: string | null;
+  to: EmailAddressEntry[];
+  cc: EmailAddressEntry[];
+  bcc: EmailAddressEntry[];
+  subject: string;
+  html_body: string;
+  text_body: string;
+  in_reply_to: string[];
+  references: string[];
+  attachments: WebmailUploadedBlob[];
+  storage_file_ids?: string[];
   append_signature?: boolean;
 }
 
@@ -300,12 +379,14 @@ export const webmailKeys = {
     workspaceId: string,
     params: {
       accountId: string;
+      scope?: WebmailThreadScope;
       folder: string;
       q: string;
       unreadOnly: boolean;
       hasAttachment: boolean;
     }
   ) => ["webmail", workspaceId, "threads", params] as const,
+  smtpConfig: (workspaceId: string) => ["webmail", workspaceId, "smtp-config"] as const,
   thread: (workspaceId: string, accountId: string, threadId: string) =>
     ["webmail", workspaceId, "thread", accountId, threadId] as const,
   signatures: (workspaceId: string) => ["webmail", workspaceId, "signatures"] as const,
@@ -372,6 +453,7 @@ export const webmailApi = {
     workspaceId: string,
     params: {
       accountId: string;
+      scope?: WebmailThreadScope;
       folder: string;
       q?: string;
       unreadOnly?: boolean;
@@ -383,6 +465,7 @@ export const webmailApi = {
     const res = await AXIOS_INSTANCE.get<WebmailThreadListResponse>(`${base(workspaceId)}/threads`, {
       params: {
         account_id: params.accountId,
+        scope: params.scope || "personal",
         folder: params.folder,
         q: params.q || undefined,
         unread_only: params.unreadOnly || false,
@@ -391,6 +474,39 @@ export const webmailApi = {
         offset: params.offset ?? 0,
       },
     });
+    return res.data;
+  },
+
+  getSmtpConfig: async (workspaceId: string): Promise<WebmailUserSmtpConfigRead> => {
+    const res = await AXIOS_INSTANCE.get<WebmailUserSmtpConfigRead>(
+      `${base(workspaceId)}/smtp-config`
+    );
+    return res.data;
+  },
+
+  upsertSmtpConfig: async (
+    workspaceId: string,
+    payload: WebmailUserSmtpConfigUpsert
+  ): Promise<WebmailUserSmtpConfigRead> => {
+    const res = await AXIOS_INSTANCE.put<WebmailUserSmtpConfigRead>(
+      `${base(workspaceId)}/smtp-config`,
+      payload
+    );
+    return res.data;
+  },
+
+  deleteSmtpConfig: async (workspaceId: string): Promise<void> => {
+    await AXIOS_INSTANCE.delete(`${base(workspaceId)}/smtp-config`);
+  },
+
+  testSmtpConfig: async (
+    workspaceId: string,
+    payload: WebmailUserSmtpTestRequest
+  ): Promise<WebmailUserSmtpTestResponse> => {
+    const res = await AXIOS_INSTANCE.post<WebmailUserSmtpTestResponse>(
+      `${base(workspaceId)}/smtp-config/test`,
+      payload
+    );
     return res.data;
   },
 

@@ -1,0 +1,173 @@
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { IconEdit, IconFolder, IconPlus, IconTrash } from "@tabler/icons-react";
+import type {
+  AppSidebarHook,
+  DynamicAppSidebarContribution,
+  DynamicSidebarExtraItem,
+  RegisteredAppSidebarPlugin,
+} from "@/features/sidebar-registry";
+import { webmailApi, webmailKeys } from "./webmailApi";
+
+const CONFIG_TAB_LABELS: Record<string, string> = {
+  smtp: "Saída (SMTP)",
+  contas: "Contas & Equipe",
+  dominios: "Domínios & DKIM",
+  assinaturas: "Assinaturas",
+  ferias: "Férias",
+};
+
+export const useWebmailSidebarContribution: AppSidebarHook = ({
+  workspaceId,
+  pathname,
+  navigate,
+}) => {
+  const stateQuery = useQuery({
+    queryKey: webmailKeys.state(workspaceId || ""),
+    queryFn: () => webmailApi.getState(workspaceId!),
+    enabled: Boolean(workspaceId),
+    refetchInterval: 12000,
+    staleTime: 5000,
+  });
+
+  return useMemo<DynamicAppSidebarContribution>(() => {
+    const state = stateQuery.data;
+    const allAccounts = state?.accounts || [];
+    const personalAccounts =
+      state?.personal_accounts ?? allAccounts.filter((a) => a.account_type === "personal");
+    const sharedAccounts =
+      state?.shared_accounts ?? allAccounts.filter((a) => a.account_type === "shared");
+
+    const personalUnread =
+      state?.personal_unread ?? personalAccounts.reduce((acc, item) => acc + (item.unread_count || 0), 0);
+    const sharedUnread =
+      state?.shared_unread ?? sharedAccounts.reduce((acc, item) => acc + (item.unread_count || 0), 0);
+
+    const folderUnreads = state?.folder_unreads || {};
+    const customMailboxes = state?.custom_mailboxes || [];
+
+    const extraItems: DynamicSidebarExtraItem[] = customMailboxes.map((mb) => {
+      const accountId = mb.account_id || personalAccounts[0]?.id || "";
+      const href = `/mail/pasta/${accountId}/${encodeURIComponent(mb.id)}`;
+      return {
+        id: `folder-${accountId}-${mb.id}`,
+        label: mb.name,
+        href,
+        icon: IconFolder,
+        count: mb.unread_emails > 0 ? mb.unread_emails : undefined,
+        title: mb.account_email ? `${mb.name} (${mb.account_email})` : mb.name,
+        actions: [
+          {
+            id: `rename-${mb.id}`,
+            title: "Renomear pasta",
+            ariaLabel: `Renomear ${mb.name}`,
+            icon: IconEdit,
+            onClick: () => {
+              window.dispatchEvent(
+                new CustomEvent("softforge:webmail-rename-folder", { detail: mb })
+              );
+            },
+          },
+          {
+            id: `delete-${mb.id}`,
+            title: "Excluir pasta",
+            ariaLabel: `Excluir ${mb.name}`,
+            icon: IconTrash,
+            onClick: () => {
+              window.dispatchEvent(
+                new CustomEvent("softforge:webmail-delete-folder", { detail: mb })
+              );
+            },
+          },
+        ],
+      };
+    });
+
+    const segments = pathname
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const mailIdx = segments[0]?.toLowerCase() === "mail" ? 0 : -1;
+    const sliceSeg = mailIdx >= 0 ? segments[mailIdx + 1]?.toLowerCase() : "";
+    const arg1 = mailIdx >= 0 ? segments[mailIdx + 2] : undefined;
+    const arg2 = mailIdx >= 0 ? segments[mailIdx + 3] : undefined;
+
+    let breadcrumbSuffix: string | null = null;
+    if (sliceSeg === "inbox" && arg1) {
+      const acc = personalAccounts.find((a) => a.id === arg1) || allAccounts.find((a) => a.id === arg1);
+      if (acc) breadcrumbSuffix = acc.display_name || acc.email_address;
+    } else if (sliceSeg === "compartilhado" && arg1) {
+      const acc = sharedAccounts.find((a) => a.id === arg1) || allAccounts.find((a) => a.id === arg1);
+      if (acc) breadcrumbSuffix = acc.display_name || acc.email_address;
+    } else if (sliceSeg === "pasta" && arg2) {
+      const decodedId = decodeURIComponent(arg2);
+      const mb = customMailboxes.find(
+        (m) => m.id === decodedId && (!arg1 || m.account_id === arg1)
+      );
+      if (mb) breadcrumbSuffix = mb.name;
+    } else if (sliceSeg === "config" && arg1) {
+      breadcrumbSuffix = CONFIG_TAB_LABELS[arg1.toLowerCase()] || arg1;
+    }
+
+    return {
+      itemsByFeatureId: {
+        webmail: {
+          count: personalUnread > 0 ? personalUnread : undefined,
+          defaultExpanded: true,
+          subItems: personalAccounts.map((acc) => ({
+            id: acc.id,
+            label: acc.display_name || acc.email_address,
+            href: `/mail/inbox/${acc.id}`,
+            count: acc.unread_count > 0 ? acc.unread_count : undefined,
+            title: acc.email_address,
+          })),
+        },
+        webmail_shared: {
+          count: sharedUnread > 0 ? sharedUnread : undefined,
+          defaultExpanded: true,
+          subItems: sharedAccounts.map((acc) => ({
+            id: acc.id,
+            label: acc.display_name || acc.email_address,
+            href: `/mail/compartilhado/${acc.id}`,
+            count: acc.unread_count > 0 ? acc.unread_count : undefined,
+            title: acc.email_address,
+          })),
+        },
+        webmail_drafts: {
+          count: (folderUnreads.drafts || 0) > 0 ? folderUnreads.drafts : undefined,
+        },
+        webmail_spam: {
+          count: (folderUnreads.spam || 0) > 0 ? folderUnreads.spam : undefined,
+        },
+      },
+      extraSections: [
+        {
+          id: "webmail-custom-folders",
+          label: "Pastas",
+          headerAction: {
+            id: "create-folder",
+            title: "Criar Pasta",
+            ariaLabel: "Criar Pasta",
+            icon: IconPlus,
+            onClick: () => {
+              if (sliceSeg === "config") {
+                navigate("/mail/inbox");
+              }
+              window.dispatchEvent(new CustomEvent("softforge:webmail-create-folder"));
+            },
+          },
+          items: extraItems,
+          emptyMessage: "Sem pastas personalizadas",
+        },
+      ],
+      breadcrumbSuffix,
+    };
+  }, [navigate, pathname, stateQuery.data]);
+};
+
+export const APP_SIDEBAR_PLUGIN: RegisteredAppSidebarPlugin = {
+  appId: "email",
+  useAppSidebarContribution: useWebmailSidebarContribution,
+};
+
+export default APP_SIDEBAR_PLUGIN;
