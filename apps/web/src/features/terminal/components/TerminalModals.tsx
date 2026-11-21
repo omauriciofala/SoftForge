@@ -102,7 +102,7 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                 1. Quem vai executar este comando? *
               </span>
               <span className="text-[11px] text-muted-foreground">
-                Vincule o comando a um Agente Autônomo de IA (Hermes, Agy, Claude ou futuros agentes) ou ao Console Operacional (Bash).
+                Vincule o comando a um Agente Autônomo de IA (Hermes, Agy, Claude, Codex ou futuros agentes) ou ao Console Operacional (Bash).
               </span>
             </div>
 
@@ -110,7 +110,7 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
               <span className="block text-[10px] font-semibold uppercase tracking-wider text-primary">
                 Agentes Autônomos de IA
               </span>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {agentProfiles.map((prof) => {
                   const IconComp = getProfileIcon(prof.id);
                   const isSelected = snippetProfile === prof.id;
@@ -140,7 +140,9 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                               ? "Gemini (Agy)"
                               : prof.id === "claude"
                                 ? "Claude"
-                                : prof.label}
+                                : prof.id === "codex"
+                                  ? "Codex"
+                                  : prof.label}
                         </span>
                         <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold text-primary">
                           Agente IA

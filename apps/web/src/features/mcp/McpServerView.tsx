@@ -313,6 +313,16 @@ claude mcp add -s user softforge \\
   -e SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
   -- /usr/bin/python3 /home/mol/Dev/CoreDebian/scripts/softforge-mcp.py`;
 
+  const codexCliSnippet = `# 1. Via Bridge stdio local no servidor agy1 (~/.codex/config.toml)
+codex mcp add softforge \\
+  --env SOFTFORGE_MCP_URL="${endpointUrl}" \\
+  --env SOFTFORGE_API_KEY="${displayApiKey}" \\
+  --env SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
+  -- /usr/bin/python3 /home/mol/Dev/CoreDebian/scripts/softforge-mcp.py
+
+# 2. Ou usando as credenciais locais (~/.config/softforge-mcp/credentials.json)
+codex mcp add softforge -- /usr/bin/python3 /home/mol/Dev/CoreDebian/scripts/softforge-mcp.py`;
+
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${displayApiKey}" \\
@@ -886,7 +896,7 @@ claude mcp add -s user softforge \\
         </div>
       )}
 
-      {/* ABA 3: CONECTAR AGENTES (ANTIGRAVITY, HERMES, CLAUDE CODE, HTTP) */}
+      {/* ABA 3: CONECTAR AGENTES (ANTIGRAVITY, HERMES, CLAUDE CODE, OPENAI CODEX, HTTP) */}
       {activeTab === "connect" && (
         <div className="space-y-6">
           <Card>
@@ -1031,12 +1041,46 @@ claude mcp add -s user softforge \\
               </CardContent>
             </Card>
 
-            <Card className="lg:col-span-2">
+            <Card>
               <CardHeader className="border-b border-border/60 pb-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <CardTitle className="text-base">
-                      4. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
+                      4. OpenAI Codex CLI (codex mcp add / ~/.codex/config.toml)
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Registra globalmente o barramento SoftForge no{" "}
+                      <code className="font-mono">~/.codex/config.toml</code>.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy("codex-snippet", codexCliSnippet)}
+                    className="gap-1.5 text-xs"
+                  >
+                    {copiedId === "codex-snippet" ? (
+                      <IconCheck className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <IconCopy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar Comando
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-4">
+                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs text-foreground">
+                  {codexCliSnippet}
+                </pre>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">
+                      5. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
                     </CardTitle>
                     <CardDescription className="text-xs">
                       Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> via HTTPS.

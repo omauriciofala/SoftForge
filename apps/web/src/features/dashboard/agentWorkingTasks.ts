@@ -6,7 +6,8 @@ export const DEV_TASKS_CHANGED_EVENT = "softforge:dev-tasks-changed";
 export type AgentSidebarFeatureId =
   | "terminal_hermes"
   | "terminal_agy"
-  | "terminal_claude";
+  | "terminal_claude"
+  | "terminal_codex";
 
 export interface RunningAgentTaskSummary {
   id: string;
@@ -40,6 +41,9 @@ export function resolveAgentFeatureIdFromAssignedAgent(
   }
   if (normalized.includes("claude") || normalized.includes("anthropic")) {
     return "terminal_claude";
+  }
+  if (normalized.includes("codex") || normalized.includes("openai")) {
+    return "terminal_codex";
   }
   return null;
 }

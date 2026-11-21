@@ -14,7 +14,7 @@ import {
 } from "../terminalUtils";
 
 describe("Terminal — SliceSettingsContribution autodiscovery", () => {
-  it("resolve presets e bloco informativo de terminal_agy e terminal_claude", () => {
+  it("resolve presets e bloco informativo de terminal_agy, terminal_claude e terminal_codex", () => {
     const agy = resolveSliceSettings("terminal_agy");
     expect(agy.paramPresets.map((p) => p.key)).toEqual([
       "default_cwd",
@@ -28,6 +28,13 @@ describe("Terminal — SliceSettingsContribution autodiscovery", () => {
       "skip_permissions",
     ]);
     expect(claude.topBlockRenderers).toHaveLength(1);
+
+    const codex = resolveSliceSettings("terminal_codex");
+    expect(codex.paramPresets.map((p) => p.key)).toEqual([
+      "default_cwd",
+      "skip_permissions",
+    ]);
+    expect(codex.topBlockRenderers).toHaveLength(1);
   });
 });
 
@@ -104,7 +111,7 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     expect(extractTaskCode("#01")).toBeNull();
   });
 
-  it("preserva XXX-XXX em agy/hermes/claude e mantém #01, #02 no Console", () => {
+  it("preserva XXX-XXX em agy/hermes/claude/codex e mantém #01, #02 no Console", () => {
     const normalized = normalizeSessionsSequentialTitles([
       baseSession({
         id: "agy-1",
@@ -128,6 +135,13 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
         created_at: 25,
       }),
       baseSession({
+        id: "codex-1",
+        profile: "codex",
+        title: "AUP-FLK",
+        task_code: "AUP-FLK",
+        created_at: 28,
+      }),
+      baseSession({
         id: "bash-1",
         profile: "host_bash",
         title: "Bash Host",
@@ -144,8 +158,9 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     expect(formatDisplayTabLabel(normalized[0], 0)).toBe("K7M-9P2");
     expect(formatDisplayTabLabel(normalized[1], 1)).toBe("R3D-7F8");
     expect(formatDisplayTabLabel(normalized[2], 2)).toBe("V8C-AU8");
-    expect(formatDisplayTabLabel(normalized[3], 3)).toBe("#01");
-    expect(formatDisplayTabLabel(normalized[4], 4)).toBe("#02");
+    expect(formatDisplayTabLabel(normalized[3], 3)).toBe("AUP-FLK");
+    expect(formatDisplayTabLabel(normalized[4], 4)).toBe("#01");
+    expect(formatDisplayTabLabel(normalized[5], 5)).toBe("#02");
   });
 
   it("gera tooltip contextual para aba provisória vs tarefa salva", () => {
@@ -176,6 +191,7 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     expect(getTerminalSpawnButtonLabel("hermes")).toBe("Tarefa");
     expect(getTerminalSpawnButtonLabel("agy")).toBe("Tarefa");
     expect(getTerminalSpawnButtonLabel("claude")).toBe("Tarefa");
+    expect(getTerminalSpawnButtonLabel("codex")).toBe("Tarefa");
     expect(getTerminalSpawnButtonLabel("console")).toBe("Aba");
 
     expect(getTerminalEmptyStateMessage("hermes", "Hermes", false)).toBe(
@@ -186,6 +202,9 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     );
     expect(getTerminalEmptyStateMessage("claude", "Claude", false)).toBe(
       "Nenhuma tarefa aberta em Claude."
+    );
+    expect(getTerminalEmptyStateMessage("codex", "Codex", false)).toBe(
+      "Nenhuma tarefa aberta em Codex."
     );
     expect(getTerminalEmptyStateMessage("hermes", "Hermes", true)).toBe(
       "Iniciando tarefa de Hermes..."
@@ -215,6 +234,9 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
       getTerminalSpawnButtonTooltip("claude", "Claude", existingConsole)
     ).toBe("Abrir nova tarefa de Claude com código único");
     expect(
+      getTerminalSpawnButtonTooltip("codex", "Codex", existingConsole)
+    ).toBe("Abrir nova tarefa de Codex com código único");
+    expect(
       getTerminalSpawnButtonTooltip("console", "Console", existingConsole)
     ).toBe("Abrir nova aba #02 de Console");
 
@@ -226,6 +248,9 @@ describe("Abas de Agentes (XXX-XXX) vs Console (#01, #02)", () => {
     );
     expect(getTerminalCloseTabTooltip("claude", "V8C-AU8")).toBe(
       "Encerrar tarefa V8C-AU8"
+    );
+    expect(getTerminalCloseTabTooltip("codex", "AUP-FLK")).toBe(
+      "Encerrar tarefa AUP-FLK"
     );
     expect(getTerminalCloseTabTooltip("console", "#01")).toBe(
       "Encerrar aba #01"
