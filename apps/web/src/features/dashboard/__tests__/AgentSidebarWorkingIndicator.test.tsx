@@ -64,7 +64,7 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     cleanup();
   });
 
-  it("resolve assigned_agent para os perfis Hermes, Gemini (Agy), Claude e Codex", () => {
+  it("resolve assigned_agent para os perfis Hermes, Gemini (Agy), Claude, Codex e OpenCode", () => {
     expect(resolveAgentFeatureIdFromAssignedAgent("hermes")).toBe("terminal_hermes");
     expect(resolveAgentFeatureIdFromAssignedAgent("Hermes-Agent")).toBe("terminal_hermes");
     expect(resolveAgentFeatureIdFromAssignedAgent("antigravity")).toBe("terminal_agy");
@@ -77,6 +77,9 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     expect(resolveAgentFeatureIdFromAssignedAgent("codex")).toBe("terminal_codex");
     expect(resolveAgentFeatureIdFromAssignedAgent("openai-codex")).toBe("terminal_codex");
     expect(resolveAgentFeatureIdFromAssignedAgent("openai")).toBe("terminal_codex");
+    expect(resolveAgentFeatureIdFromAssignedAgent("opencode")).toBe("terminal_opencode");
+    expect(resolveAgentFeatureIdFromAssignedAgent("open-code")).toBe("terminal_opencode");
+    expect(resolveAgentFeatureIdFromAssignedAgent("oc")).toBe("terminal_opencode");
     expect(resolveAgentFeatureIdFromAssignedAgent(null)).toBeNull();
     expect(resolveAgentFeatureIdFromAssignedAgent("")).toBeNull();
     expect(resolveAgentFeatureIdFromAssignedAgent("human-operator")).toBeNull();
@@ -249,6 +252,7 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     // Claude tem apenas tarefa 'todo' e Codex/Tarefas/Console não têm execução ativa: sem spinner
     expect(screen.queryByTestId("sidebar-agent-working-terminal_claude")).toBeNull();
     expect(screen.queryByTestId("sidebar-agent-working-terminal_codex")).toBeNull();
+    expect(screen.queryByTestId("sidebar-agent-working-terminal_opencode")).toBeNull();
     expect(screen.queryByTestId("sidebar-agent-working-dev_tasks")).toBeNull();
     expect(screen.queryByTestId("sidebar-agent-working-terminal")).toBeNull();
 

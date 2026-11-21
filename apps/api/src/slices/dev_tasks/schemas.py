@@ -255,13 +255,13 @@ class DevTaskPromoteReleaseResponse(BaseModel):
     items: list[DevTaskResponse]
 
 
-AgentExecutorProfile = Literal["agy", "claude", "codex", "hermes"]
+AgentExecutorProfile = Literal["agy", "claude", "codex", "opencode", "hermes"]
 
 
 class DevTaskExecuteRequest(BaseModel):
     agent_profile: AgentExecutorProfile = Field(
         default="agy",
-        description="Perfil do agente PTY que executará a tarefa ('agy', 'claude', 'codex' ou 'hermes')",
+        description="Perfil do agente PTY que executará a tarefa ('agy', 'claude', 'codex', 'opencode' ou 'hermes')",
     )
     cwd: str | None = Field(
         default=None,

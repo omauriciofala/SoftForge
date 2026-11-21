@@ -12,6 +12,7 @@ import {
   IconRefresh,
   IconRobot,
   IconServer,
+  IconSourceCode,
   IconSparkles,
   IconTerminal2,
   IconTrash,
@@ -205,6 +206,16 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                   type="button"
                   size="sm"
                   variant="outline"
+                  onClick={() => navigate("/ia/opencode")}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <IconSourceCode className="h-3.5 w-3.5 text-primary" />
+                  <span>OpenCode</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   onClick={() => navigate("/ia/console")}
                   className="h-8 gap-1.5 text-xs"
                 >
@@ -245,7 +256,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
               <EmptyState
                 icon={<IconBolt size={24} stroke={1.6} />}
                 title="Nenhum comando rápido encontrado para este filtro"
-                description="Cadastre um novo Comando Rápido vinculado a um Agente (Hermes, Agy, Claude, Codex) ou ao Console (Bash)."
+                description="Cadastre um novo Comando Rápido vinculado a um Agente (Hermes, Agy, Claude, Codex, OpenCode) ou ao Console (Bash)."
                 actionLabel="Novo Comando Rápido"
                 onAction={openCreateSnippetModal}
               />
@@ -404,7 +415,9 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                                   ? "Executar no Claude"
                                   : snip.target_profile === "codex"
                                     ? "Executar no Codex"
-                                    : "Executar no Console"}
+                                    : snip.target_profile === "opencode"
+                                      ? "Executar no OpenCode"
+                                      : "Executar no Console"}
                         </Button>
                       </div>
                     </div>
@@ -630,6 +643,19 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                                 >
                                   <IconBrandOpenai className="mr-1 h-3.5 w-3.5 text-primary" />
                                   Abrir Codex
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isSpawning}
+                                  onClick={() =>
+                                    onSpawnSession("opencode", item.path, undefined, true)
+                                  }
+                                  className="h-7 px-2.5 text-xs"
+                                >
+                                  <IconSourceCode className="mr-1 h-3.5 w-3.5 text-primary" />
+                                  Abrir OpenCode
                                 </Button>
                               </>
                             )}

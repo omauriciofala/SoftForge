@@ -50,6 +50,7 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
       "terminal_agy",
       "terminal_claude",
       "terminal_codex",
+      "terminal_opencode",
       "terminal_hermes",
       "terminal",
       "terminal_comandos",
@@ -78,6 +79,11 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     const codexSlice = resolveFeatureBySlug("codex", features, "agentico");
     expect(codexSlice?.id).toBe("terminal_codex");
     expect(getFeatureBasePath(codexSlice!)).toBe("/ia/codex");
+
+    const openCodeSlice = resolveFeatureBySlug("opencode", features, "agentico");
+    expect(openCodeSlice?.id).toBe("terminal_opencode");
+    expect(openCodeSlice?.sidebarSection).toBe("Agentes");
+    expect(getFeatureBasePath(openCodeSlice!)).toBe("/ia/opencode");
 
     const cmdSlice = resolveFeatureBySlug("comandos", features, "agentico");
     expect(cmdSlice?.id).toBe("terminal_comandos");

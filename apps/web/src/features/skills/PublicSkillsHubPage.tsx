@@ -116,7 +116,7 @@ interface PublicCatalogResponse {
   featured_articles?: PublicBlogArticleItem[];
 }
 
-type ConnectClientTab = "claude" | "antigravity" | "codex";
+type ConnectClientTab = "claude" | "antigravity" | "codex" | "opencode";
 
 function buildAgentConnectSnippet(
   client: ConnectClientTab,
@@ -133,6 +133,9 @@ function buildAgentConnectSnippet(
   }
   if (client === "codex") {
     return `[mcp_servers.${key}]\nurl = "${endpoint}"`;
+  }
+  if (client === "opencode") {
+    return `opencode mcp add --global --url ${endpoint} ${key}`;
   }
   return JSON.stringify(
     {
@@ -1005,6 +1008,7 @@ export const PublicSkillsHubPage: React.FC = () => {
                       ["claude", "Claude Code"],
                       ["antigravity", "Antigravity"],
                       ["codex", "OpenAI Codex"],
+                      ["opencode", "OpenCode"],
                     ] as const
                   ).map(([id, title]) => (
                     <button

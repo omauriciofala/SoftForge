@@ -766,6 +766,24 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     assert reexec_failed.status_code == 200
     assert reexec_failed.json()["task"]["status"] == "in_progress"
 
+    fail_for_opencode = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/fail",
+        json={"reason": "Teste de disparo no OpenCode", "is_blocked": False},
+        headers=headers,
+    )
+    assert fail_for_opencode.status_code == 200
+    reexec_opencode = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "opencode"},
+        headers=headers,
+    )
+    assert reexec_opencode.status_code == 200
+    oc_body = reexec_opencode.json()
+    assert oc_body["agent_profile"] == "opencode"
+    assert oc_body["agent_route"] == "/ia/opencode?session=pty-sess-exec-1"
+    assert oc_body["task"]["status"] == "in_progress"
+    assert oc_body["task"]["assigned_agent"] == "opencode"
+
     # Enviar para review e completed -> ambos bloqueados para /execute
     submit_ok = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/submit",

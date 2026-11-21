@@ -1178,6 +1178,7 @@ _AGENT_PROFILE_TO_ASSIGNED_AGENT: dict[str, str] = {
     "agy": "antigravity",
     "claude": "claude",
     "codex": "codex",
+    "opencode": "opencode",
     "hermes": "hermes",
 }
 
