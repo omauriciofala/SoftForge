@@ -98,7 +98,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
       {(hasActions || showOwnerGear) && (
         <div
           className={cn(
-            "flex flex-wrap items-center justify-end gap-2 -mb-2",
+            "!mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2",
             className
           )}
         >

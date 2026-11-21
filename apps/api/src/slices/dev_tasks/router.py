@@ -63,6 +63,7 @@ async def create(
         event_type="dev_task.created",
         payload={
             "task_id": str(task.id),
+            "code": task.code,
             "task_number": task.task_number,
             "slice_name": task.slice_name,
             "title": task.title,
@@ -151,7 +152,13 @@ async def claim(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> DevTaskResponse:
     _ = membership
-    task = await claim_dev_task(session, workspace_id, task_id, req.agent_name)
+    task = await claim_dev_task(
+        session,
+        workspace_id,
+        task_id,
+        req.agent_name,
+        terminal_session_id=req.terminal_session_id,
+    )
     return DevTaskResponse.model_validate(task)
 
 

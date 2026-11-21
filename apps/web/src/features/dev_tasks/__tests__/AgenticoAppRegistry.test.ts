@@ -44,6 +44,7 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
       "skills",
       "terminal_hermes",
       "terminal_agy",
+      "terminal_claude",
       "terminal",
       "terminal_comandos",
       "terminal_perfis",

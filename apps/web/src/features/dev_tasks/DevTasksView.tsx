@@ -51,7 +51,9 @@ export interface DevTaskNote {
 export interface DevTask {
   id: string;
   task_number: number;
+  code?: string;
   formatted_number: string;
+  terminal_session_id?: string | null;
   slice_name: string;
   workspace_id: string;
   project_id: string | null;
@@ -134,6 +136,7 @@ const STATUS_META: Record<
 };
 
 function formatTaskNumber(task: DevTask): string {
+  if (task.code) return task.code;
   if (task.formatted_number) return task.formatted_number;
   const num = task.task_number || 1;
   return `#${String(num).padStart(3, "0")}`;
@@ -175,6 +178,11 @@ export const DevTasksView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks?limit=100`
       );
       setTasks(res.data.items || []);
+      window.dispatchEvent(
+        new CustomEvent("softforge:dev-tasks-changed", {
+          detail: { workspaceId: activeWorkspace.id },
+        })
+      );
     } catch (err: unknown) {
       console.error("Erro ao listar tarefas autônomas do agente:", err);
       setErrorMsg("Não foi possível carregar a fila de tarefas autônomas dos agentes.");
@@ -252,13 +260,16 @@ export const DevTasksView: React.FC = () => {
 
       if (q) {
         const numStr = formatTaskNumber(t).toLowerCase();
+        const rawCode = (t.code || "").toLowerCase();
         const rawNum = String(t.task_number || "");
         const instr = getTaskInstruction(t).toLowerCase();
         const slice = (t.slice_name || "core").toLowerCase();
         const agent = (t.assigned_agent || "").toLowerCase();
         const matches =
           numStr.includes(q) ||
+          rawCode.includes(q) ||
           rawNum === q ||
+          `#${rawNum}`.includes(q) ||
           t.title.toLowerCase().includes(q) ||
           instr.includes(q) ||
           slice.includes(q) ||
@@ -298,7 +309,8 @@ export const DevTasksView: React.FC = () => {
   }, [selectedTaskId]);
 
   const handleCopyCliRef = (task: DevTask) => {
-    const cmd = `python tools/scripts/dev_tasks.py get ${task.task_number || task.id}`;
+    const taskRef = formatTaskNumber(task) || task.id;
+    const cmd = `python3 tools/scripts/dev_tasks.py get ${taskRef}`;
     navigator.clipboard.writeText(cmd);
     setCopiedRef(task.id);
     setTimeout(() => setCopiedRef(null), 2000);
@@ -343,7 +355,7 @@ export const DevTasksView: React.FC = () => {
       <ListingFilters
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Buscar por #001, título, instrução ou slice..."
+        searchPlaceholder="Buscar por código (K7M-9P2), #001, título, instrução ou slice..."
         rightSlot={
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
             <div className="w-44">
@@ -390,7 +402,7 @@ export const DevTasksView: React.FC = () => {
           <thead>
             <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <th className="w-12 px-3 py-2.5 text-center">Ações</th>
-              <th className="w-20 px-3 py-2.5">Nº</th>
+              <th className="w-24 px-3 py-2.5">Código</th>
               <th className="w-32 px-3 py-2.5">Slice</th>
               <th className="w-28 px-3 py-2.5">Tipo</th>
               <th className="w-24 px-3 py-2.5">Prioridade</th>
@@ -701,7 +713,7 @@ export const DevTasksView: React.FC = () => {
               <EntityAttachments
                 entityType="dev_tasks"
                 entityId={selectedTask.id}
-                entityLabel={`#${selectedTask.task_number} — ${selectedTask.title}`}
+                entityLabel={`${formatTaskNumber(selectedTask)} — ${selectedTask.title}`}
                 contextGroup="tarefas_ia"
                 targetRoute="/ia/tarefas/todas"
                 title="Anexos & Artefatos da Tarefa"

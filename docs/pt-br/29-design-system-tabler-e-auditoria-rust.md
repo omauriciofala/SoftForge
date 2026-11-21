@@ -19,7 +19,7 @@ No SoftForge, existem dois conceitos distintos e complementares:
 1. **Cabeçalhos de Página Desencaixotados (`<PageHeader />` e `<ListingHeader />`):**
    - Títulos de página usam borda inferior limpa (`border-b border-border pb-4`), **nunca** dentro de um `<Card>` encaixotado no topo.
 2. **Listagens e Tabelas Padronizadas (`<ListingFilters />` + `<DataTableCard />` + `<ColumnSelector />`):**
-   - Toda grade de dados possui listras zebra sutis, destaque de linha no hover, cabeçalho de ações com ícone de raio (`<IconBolt />`), menu de ações Kebab `32x32` (`<ActionMenu />` com ícone + rótulo) e seletor de colunas visíveis (`<ColumnSelector />`) persistido por usuário no banco de dados.
+   - Toda grade de dados possui listras zebra sutis, destaque de linha no hover, cabeçalho de ações com ícone de raio (`<IconBolt />`), menu de ações Kebab `28x28` (`<ActionMenu />` com ícone + rótulo) e seletor de colunas visíveis (`<ColumnSelector />`) persistido por usuário no banco de dados.
 3. **Inputs Canônicos:**
    - `<ClearableInput />` (com botão `X` para limpeza rápida), `<MaskedInput />` (datas `DD/MM/AAAA`, CPF/CNPJ, telefone, CEP), `<SearchableSelect />` (combobox pesquisável) e `<Switch />` Radix.
 4. **Proibição de Badges Decorativos em Menus, Cabeçalhos e Selects:**

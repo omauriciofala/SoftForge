@@ -63,8 +63,10 @@ async def cmd_list(args: argparse.Namespace) -> None:
             out = [
                 {
                     "id": str(t.id),
+                    "code": t.code,
                     "task_number": t.task_number,
                     "formatted_number": t.formatted_number,
+                    "terminal_session_id": t.terminal_session_id,
                     "slice_name": t.slice_name,
                     "title": t.title,
                     "instruction": t.instruction,
@@ -104,9 +106,11 @@ async def cmd_get(args: argparse.Namespace) -> None:
         if args.json:
             print(json.dumps(data, indent=2, ensure_ascii=False))
         else:
-            print(f"\n🔍 Detalhes da Tarefa {data['formatted_number']}: {data['title']}")
+            print(f"\n🔍 Detalhes da Tarefa {data['code']}: {data['title']}")
             print("=" * 80)
-            print(f"Número:       {data['formatted_number']} (ID: {data['id']})")
+            print(
+                f"Código:       {data['code']} (Nº legado: #{data['task_number']:03d} | ID: {data['id']})"
+            )
             print(f"Slice:        {data['slice_name']}")
             print(f"Tipo:         {data['task_type']}")
             print(f"Prioridade:   {data['priority']}")
@@ -156,8 +160,8 @@ async def cmd_create(args: argparse.Namespace) -> None:
         if args.json:
             print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
         else:
-            print(f"✨ Tarefa {task.formatted_number} criada com sucesso!")
-            print(f"Número: {task.formatted_number} (ID: {task.id})")
+            print(f"✨ Tarefa {task.code} criada com sucesso!")
+            print(f"Código: {task.code} (ID: {task.id})")
             print(f"Slice:  {task.slice_name} | Tipo: {task.task_type} | Prioridade: {task.priority}")
             print(f"Título: {task.title}")
 
@@ -168,7 +172,7 @@ async def cmd_claim(args: argparse.Namespace) -> None:
         ws_id = await resolve_target_workspace_id(session, args.workspace_id)
         task = await claim_dev_task(session, ws_id, args.task_id, args.agent)
         await session.commit()
-        print(f"🤖 Tarefa {task.formatted_number} ({task.id}) assumida com sucesso pelo agente '{args.agent}'. Status: in_progress")
+        print(f"🤖 Tarefa {task.code} ({task.id}) assumida com sucesso pelo agente '{args.agent}'. Status: in_progress")
 
 
 async def cmd_note(args: argparse.Namespace) -> None:
@@ -243,8 +247,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # get
-    p_get = subparsers.add_parser("get", help="Obter detalhes de uma tarefa pelo número (#001 / 1) ou UUID")
-    p_get.add_argument("task_id", help="Número da tarefa (ex: 1 ou #001) ou UUID")
+    p_get = subparsers.add_parser("get", help="Obter detalhes de uma tarefa pelo código (K7M-9P2), número legado (#001 / 1) ou UUID")
+    p_get.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_get.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_get.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
@@ -265,14 +269,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # claim
-    p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa pelo número (#001 / 1) ou UUID")
-    p_claim.add_argument("task_id", help="Número da tarefa (ex: 1 ou #001) ou UUID")
+    p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa pelo código (K7M-9P2), número legado (#001 / 1) ou UUID")
+    p_claim.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_claim.add_argument("--agent", default="antigravity", help="Nome do agente")
     p_claim.add_argument("--workspace-id", help="UUID do workspace (opcional)")
 
     # note
     p_note = subparsers.add_parser("note", help="Adicionar nota de progresso à tarefa")
-    p_note.add_argument("task_id", help="Número da tarefa (ex: 1 ou #001) ou UUID")
+    p_note.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_note.add_argument("--content", required=True, help="Texto da nota")
     p_note.add_argument("--author", default="agent", help="Autor da nota")
     p_note.add_argument("--type", default="progress", choices=["progress", "decision", "blocker", "verification"])
@@ -280,14 +284,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     # complete
     p_complete = subparsers.add_parser("complete", help="Concluir tarefa com verificação estrita")
-    p_complete.add_argument("task_id", help="Número da tarefa (ex: 1 ou #001) ou UUID")
+    p_complete.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_complete.add_argument("--summary", "--note", dest="summary", required=True, help="Resumo da entrega")
     p_complete.add_argument("--no-verify", "--skip-verify", dest="no_verify", action="store_true", help="Pular execução do comando de verificação")
     p_complete.add_argument("--workspace-id", help="UUID do workspace (opcional)")
 
     # fail
     p_fail = subparsers.add_parser("fail", help="Reportar falha ou bloqueio na tarefa")
-    p_fail.add_argument("task_id", help="Número da tarefa (ex: 1 ou #001) ou UUID")
+    p_fail.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_fail.add_argument("--reason", required=True, help="Motivo da falha ou bloqueio")
     p_fail.add_argument("--blocked", action="store_true", help="Marcar como 'blocked' em vez de 'failed'")
     p_fail.add_argument("--details", help="Detalhes técnicos ou stack trace")

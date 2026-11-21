@@ -6,6 +6,10 @@ import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  PageFullscreenProvider,
+  usePageFullscreen,
+} from "@/components/ui/page-fullscreen-menu";
 import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
@@ -36,6 +40,11 @@ import {
 } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { SessionAppTabBar } from "./SessionAppTabBar";
+import {
+  type AgentSidebarFeatureId,
+  formatAgentRunningTasksTooltip,
+  useAgentRunningTasksByFeature,
+} from "./agentWorkingTasks";
 
 // Icones oficiais do Tabler (layout shell)
 import {
@@ -44,6 +53,7 @@ import {
   IconCode,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
+  IconLoader2,
   IconLogout,
   IconMoon,
   IconPlus,
@@ -72,6 +82,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const { activeTheme } = useTheme();
   const { pathname, segments, navigate } = useRouter();
   const dynamicTrail = useActiveBreadcrumbTrail();
+  const { isFullscreen: isPageFullscreen, setFullscreen: setPageFullscreen } =
+    usePageFullscreen();
 
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
   const [disabledSlices, setDisabledSlices] = useState<Set<string>>(new Set());
@@ -181,6 +193,10 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     accessibleFeatures[0];
   const activeFeature = routeResolution.matchedFeature || defaultFeature;
   const activeTab: DashboardTab = activeFeature?.id || "audit";
+
+  useEffect(() => {
+    setPageFullscreen(false);
+  }, [activeTab, setPageFullscreen]);
 
   const activeSubNavItems = useMemo(
     () => (activeFeature?.subNav ? activeFeature.subNav.flatMap((g) => g.items) : []),
@@ -373,6 +389,25 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
       return localStorage.getItem(STORAGE_PRIMARY_COLLAPSED_KEY) === "1";
     }
     return false;
+  });
+
+  const hasAgenticoWorkingSupport = useMemo(
+    () =>
+      activeAppId === "agentico" &&
+      !sidebarCollapsed &&
+      accessibleFeatures.some((f) => f.id === "dev_tasks") &&
+      accessibleFeatures.some(
+        (f) =>
+          f.id === "terminal_hermes" ||
+          f.id === "terminal_agy" ||
+          f.id === "terminal_claude"
+      ),
+    [activeAppId, sidebarCollapsed, accessibleFeatures]
+  );
+
+  const agentRunningTasksByFeature = useAgentRunningTasksByFeature({
+    workspaceId: activeWorkspace?.id,
+    enabled: hasAgenticoWorkingSupport,
   });
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
@@ -640,11 +675,11 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             </a>
           </div>
 
-          {/* ZONA 1.2: Workspace Switcher - Altura exata 44px (h-11) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
+          {/* ZONA 1.2: Workspace Switcher - Altura exata 38px (h-[38px]) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
           {!sidebarCollapsed && (
             <div
               className={`${
-                isCreatingWs ? "px-2.5 py-2" : "h-11 px-2.5 flex items-center"
+                isCreatingWs ? "px-2.5 py-2" : "h-[38px] px-2.5 flex items-center"
               } border-b border-border bg-background shrink-0`}
             >
               {isCreatingWs ? (
@@ -744,10 +779,20 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 );
               }
 
+              const isAgentSidebarItem =
+                item.id === "terminal_hermes" ||
+                item.id === "terminal_agy" ||
+                item.id === "terminal_claude";
+              const itemRunningTasks = isAgentSidebarItem
+                ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
+                : [];
+              const runningTooltip = formatAgentRunningTasksTooltip(itemRunningTasks);
+
               return (
                 <a
                   key={item.id}
                   href={href}
+                  title={runningTooltip || undefined}
                   onClick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                       e.preventDefault();
@@ -760,7 +805,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
                       size={18}
                       stroke={isActive ? 2 : 1.7}
@@ -768,7 +813,19 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                         isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
                       }`}
                     />
-                    <span className="truncate leading-tight">{item.label}</span>
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span className="truncate leading-tight">{item.label}</span>
+                      {itemRunningTasks.length > 0 && (
+                        <span
+                          data-testid={`sidebar-agent-working-${item.id}`}
+                          title={runningTooltip}
+                          aria-label={runningTooltip}
+                          className="inline-flex shrink-0 items-center text-primary"
+                        >
+                          <IconLoader2 size={14} stroke={2} className="animate-spin" />
+                        </span>
+                      )}
+                    </span>
                   </span>
                 </a>
               );
@@ -810,18 +867,18 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
 
               <ActionMenu
                 side="top"
-                align="left"
+                align="trigger-center"
                 title="Menu da conta do usuário"
               >
                 <ActionMenuItem
                   icon={<IconUserEdit size={14} />}
-                  label="Editar Meu Perfil"
+                  label="Meu Perfil"
                   onClick={() => navigate("/perfil")}
                 />
                 {onOpenDocs && (
                   <ActionMenuItem
                     icon={<IconBook size={14} />}
-                    label="Documentação OpenAPI (/docs)"
+                    label="Documentação"
                     onClick={onOpenDocs}
                   />
                 )}
@@ -871,18 +928,18 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
               <div className="flex items-center gap-1 shrink-0">
                 <ActionMenu
                   side="top"
-                  align="right"
+                  align="trigger-center"
                   title="Menu da conta do usuário"
                 >
                   <ActionMenuItem
                     icon={<IconUserEdit size={14} />}
-                    label="Editar Meu Perfil"
+                    label="Meu Perfil"
                     onClick={() => navigate("/perfil")}
                   />
                   {onOpenDocs && (
                     <ActionMenuItem
                       icon={<IconBook size={14} />}
-                      label="Documentação OpenAPI (/docs)"
+                      label="Documentação"
                       onClick={onOpenDocs}
                     />
                   )}
@@ -906,7 +963,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           isFixedViewportApp ? "h-screen overflow-hidden" : ""
         }`}
         style={{
-          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "100px" : "56px",
+          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "94px" : "56px",
         }}
       >
         {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
@@ -1109,7 +1166,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           </div>
         </header>
 
-        {/* ZONA 2.1: Barra de Abas Internas estilo menu dinâmico (44px / h-11, fixa abaixo da Topbar quando há outras abas abertas) */}
+        {/* ZONA 2.1: Barra de Abas Internas estilo menu dinâmico (38px / h-[38px], fixa abaixo da Topbar quando há outras abas abertas) */}
         <SessionAppTabBar
           sessionTabs={sessionTabs}
           activeAppId={activeAppId}
@@ -1148,14 +1205,25 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   }
                   className={
                     sessionTabs.length > 0
-                      ? "top-[100px] h-[calc(100vh-100px)]"
+                      ? "top-[94px] h-[calc(100vh-94px)]"
                       : undefined
                   }
                 />
               )}
 
-              <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
-                <div className="max-w-6xl mx-auto space-y-6">
+              <main
+                data-fullscreen={isPageFullscreen ? "true" : undefined}
+                className={`px-6 pt-4 pb-6 bg-background min-w-0 ${
+                  isPageFullscreen
+                    ? "fixed inset-0 m-0 z-[45] h-screen w-screen overflow-y-auto"
+                    : "relative flex-1"
+                }`}
+              >
+                <div
+                  className={`space-y-6 ${
+                    isPageFullscreen ? "w-full max-w-none" : "max-w-6xl mx-auto"
+                  }`}
+                >
                   {!activeWorkspace ? (
                     <Card className="text-center py-16 border-border shadow-sm">
                       <CardHeader>
@@ -1204,6 +1272,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
 
 export const DashboardLayout: React.FC<DashboardLayoutProps> = (props) => (
   <BreadcrumbProvider>
-    <DashboardLayoutInner {...props} />
+    <PageFullscreenProvider>
+      <DashboardLayoutInner {...props} />
+    </PageFullscreenProvider>
   </BreadcrumbProvider>
 );

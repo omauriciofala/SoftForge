@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-TerminalProfileType = Literal["hermes", "agy", "host_bash", "container_shell"]
+TerminalProfileType = Literal["hermes", "agy", "claude", "host_bash", "container_shell"]
 TerminalActivityState = Literal["idle", "working", "waiting_input"]
 TerminalSnippetCategory = Literal[
     "guardrails", "docker", "git", "servidor", "obsidian", "custom"
@@ -47,7 +47,7 @@ class TerminalSessionCreateRequest(BaseModel):
     rows: int = Field(default=34, ge=5, le=200, description="Altura inicial em linhas")
     skip_permissions: bool = Field(
         default=True,
-        description="Quando verdadeiro no perfil 'agy', inicia com 'agy --dangerously-skip-permissions'",
+        description="Quando verdadeiro nos perfis 'agy' e 'claude', inicia respectivamente com '--dangerously-skip-permissions'",
     )
 
 
@@ -91,6 +91,26 @@ class TerminalSessionResponse(BaseModel):
     activity_state: TerminalActivityState = Field(
         default="idle",
         description="Estado operacional da aba: 'idle' (verde/liberado), 'working' (amarelo/trabalhando) ou 'waiting_input' (vermelho/aguardando interação)",
+    )
+    task_code: str | None = Field(
+        default=None,
+        description="Código alfanumérico XXX-XXX da tarefa vinculada ou provisória (apenas perfis de agente)",
+    )
+    task_persisted: bool = Field(
+        default=False,
+        description="Indica se a tarefa vinculada já está salva no banco de dados (dev_tasks)",
+    )
+    task_id: str | None = Field(
+        default=None,
+        description="UUID da tarefa salva no banco quando task_persisted=True",
+    )
+    task_title: str | None = Field(
+        default=None,
+        description="Título da tarefa vinculada no banco quando task_persisted=True",
+    )
+    task_status: str | None = Field(
+        default=None,
+        description="Status da tarefa vinculada no banco (todo, in_progress, completed, etc.)",
     )
 
 

@@ -301,6 +301,18 @@ export function McpServerView() {
     2
   );
 
+  const claudeCliSnippet = `# 1. Transporte HTTP direto (qualquer ambiente)
+claude mcp add -s user --transport http softforge "${endpointUrl}" \\
+  --header "X-API-Key: ${displayApiKey}" \\
+  --header "X-Workspace-Id: ${workspaceIdStr}"
+
+# 2. Ou via Bridge stdio local no servidor agy1
+claude mcp add -s user softforge \\
+  -e SOFTFORGE_MCP_URL="${endpointUrl}" \\
+  -e SOFTFORGE_API_KEY="${displayApiKey}" \\
+  -e SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
+  -- /usr/bin/python3 /home/mol/Dev/CoreDebian/scripts/softforge-mcp.py`;
+
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${displayApiKey}" \\
@@ -990,7 +1002,41 @@ export function McpServerView() {
                 <div className="flex items-center justify-between">
                   <div>
                     <CardTitle className="text-base">
-                      3. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
+                      3. Claude Code CLI (claude mcp add / ~/.claude.json)
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Registre no escopo global <code className="font-mono">user</code> ou no{" "}
+                      <code className="font-mono">.mcp.json</code> do projeto.
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy("claude-snippet", claudeCliSnippet)}
+                    className="gap-1.5 text-xs"
+                  >
+                    {copiedId === "claude-snippet" ? (
+                      <IconCheck className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <IconCopy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar Comando
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-4">
+                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs text-foreground">
+                  {claudeCliSnippet}
+                </pre>
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-2">
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">
+                      4. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
                     </CardTitle>
                     <CardDescription className="text-xs">
                       Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> via HTTPS.

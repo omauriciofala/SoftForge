@@ -13,13 +13,14 @@ const ActionMenuContext = React.createContext<ActionMenuContextValue>({
 
 export interface ActionMenuProps {
   children: React.ReactNode;
-  align?: "left" | "right";
+  align?: "left" | "right" | "trigger-center";
   side?: "bottom" | "top";
   title?: string;
   onOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
+// Regra Pétrea 2 (DESIGN.md §4): Dropdown renderizado via createPortal(..., document.body) com position: fixed e auto-flip para nunca gerar scroll na tabela.
 export const ActionMenu: React.FC<ActionMenuProps> = ({
   children,
   align = "left",
@@ -31,9 +32,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   const [open, setOpen] = React.useState(false);
   const [coords, setCoords] = React.useState<{
     top?: number;
-    bottom?: number;
     left?: number;
-    right?: number;
   }>({});
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
@@ -48,34 +47,41 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
 
   const updatePosition = React.useCallback(() => {
     if (!triggerRef.current || typeof window === "undefined") return;
+    const VIEWPORT_PAD = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     const rect = triggerRef.current.getBoundingClientRect();
-    const estimatedHeight = menuRef.current?.offsetHeight || 150;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
+    const menuWidth = Math.min(
+      menuRef.current?.offsetWidth || 176,
+      Math.max(0, vw - VIEWPORT_PAD * 2)
+    );
+    const menuHeight = Math.min(
+      menuRef.current?.offsetHeight || 150,
+      Math.max(0, vh - VIEWPORT_PAD * 2)
+    );
 
+    const spaceBelow = vh - rect.bottom - VIEWPORT_PAD;
+    const spaceAbove = rect.top - VIEWPORT_PAD;
+    const preferTop = side === "top";
     const shouldOpenTop =
-      side === "top" || (spaceBelow < estimatedHeight + 16 && spaceAbove > spaceBelow);
+      (preferTop && (spaceAbove >= menuHeight || spaceAbove >= spaceBelow)) ||
+      (!preferTop && spaceBelow < menuHeight + 4 && spaceAbove > spaceBelow);
 
-    const nextCoords: {
-      top?: number;
-      bottom?: number;
-      left?: number;
-      right?: number;
-    } = {};
+    const idealTop = shouldOpenTop ? rect.top - menuHeight - 4 : rect.bottom + 4;
+    const maxTop = Math.max(VIEWPORT_PAD, vh - menuHeight - VIEWPORT_PAD);
+    const clampedTop = Math.max(VIEWPORT_PAD, Math.min(idealTop, maxTop));
 
-    if (shouldOpenTop) {
-      nextCoords.bottom = Math.max(8, window.innerHeight - rect.top + 4);
-    } else {
-      nextCoords.top = Math.max(8, rect.bottom + 4);
-    }
-
+    let idealLeft = rect.left;
     if (align === "right") {
-      nextCoords.right = Math.max(8, window.innerWidth - rect.right);
-    } else {
-      nextCoords.left = Math.max(8, Math.min(rect.left, window.innerWidth - 208));
+      idealLeft = rect.right - menuWidth;
+    } else if (align === "trigger-center") {
+      idealLeft = rect.left + rect.width / 2;
     }
 
-    setCoords(nextCoords);
+    const maxLeft = Math.max(VIEWPORT_PAD, vw - menuWidth - VIEWPORT_PAD);
+    const clampedLeft = Math.max(VIEWPORT_PAD, Math.min(idealLeft, maxLeft));
+
+    setCoords({ top: clampedTop, left: clampedLeft });
   }, [align, side]);
 
   React.useLayoutEffect(() => {
@@ -121,12 +127,21 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       updatePosition();
     };
 
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && menuRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        updatePosition();
+      });
+      resizeObserver.observe(menuRef.current);
+    }
+
     document.addEventListener("mousedown", handleOutside);
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("scroll", handleScrollOrResize, true);
     window.addEventListener("resize", handleScrollOrResize);
 
     return () => {
+      resizeObserver?.disconnect();
       document.removeEventListener("mousedown", handleOutside);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("scroll", handleScrollOrResize, true);
@@ -148,11 +163,11 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
             updateOpen(!open);
           }}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             open && "border-primary bg-primary/10 text-primary ring-1 ring-primary/30"
           )}
         >
-          <IconDotsVertical size={16} stroke={1.8} />
+          <IconDotsVertical size={15} stroke={1.8} />
         </button>
 
         {open &&
@@ -160,9 +175,10 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           createPortal(
             <div
               ref={menuRef}
+              data-testid="action-menu-content"
               style={coords}
               onClick={(e) => e.stopPropagation()}
-              className="fixed z-[100] min-w-48 rounded-md border border-border bg-card p-1 text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
+              className="fixed z-[100] w-max min-w-44 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-md border border-border bg-card p-1 text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
             >
               {children}
             </div>,
@@ -179,6 +195,7 @@ export interface ActionMenuItemProps extends React.ButtonHTMLAttributes<HTMLButt
   variant?: "default" | "danger";
 }
 
+// Regra Pétrea 1 (DESIGN.md §4): Todo <ActionMenuItem /> exige ícone à esquerda + rótulo textual visível à direita (proibido item apenas com ícone).
 export const ActionMenuItem: React.FC<ActionMenuItemProps> = ({
   icon,
   label,
@@ -200,7 +217,7 @@ export const ActionMenuItem: React.FC<ActionMenuItemProps> = ({
         closeMenu();
       }}
       className={cn(
-        "flex w-full items-center gap-2.5 rounded px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
+        "flex w-full items-center gap-2.5 whitespace-nowrap rounded px-2.5 py-1.5 text-left text-xs font-medium transition-colors",
         variant === "danger"
           ? "text-destructive hover:bg-destructive/10"
           : "text-foreground hover:bg-muted",

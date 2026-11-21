@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "softforge-dev-tasks": {
-      "command": "python",
+      "command": "python3",
       "args": [
         "tools/scripts/dev_tasks.py",
         "mcp"

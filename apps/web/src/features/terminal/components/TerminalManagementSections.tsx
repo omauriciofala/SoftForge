@@ -2,6 +2,7 @@ import React from "react";
 import {
   IconBolt,
   IconCheck,
+  IconCodeAsterisk,
   IconCopy,
   IconEdit,
   IconFolder,
@@ -31,6 +32,7 @@ import {
   type TerminalProfileType,
   type TerminalSessionItem,
   type TerminalSnippetItem,
+  formatAgentTabTooltip,
   formatDisplayTabLabel,
   getExecutorBadgeLabel,
   getProfileIcon,
@@ -182,6 +184,16 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                   type="button"
                   size="sm"
                   variant="outline"
+                  onClick={() => navigate("/ia/claude")}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <IconCodeAsterisk className="h-3.5 w-3.5 text-primary" />
+                  <span>Claude</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
                   onClick={() => navigate("/ia/console")}
                   className="h-8 gap-1.5 text-xs"
                 >
@@ -222,7 +234,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
               <EmptyState
                 icon={<IconBolt size={24} stroke={1.6} />}
                 title="Nenhum comando rápido encontrado para este filtro"
-                description="Cadastre um novo Comando Rápido vinculado a um Agente (Hermes, Agy) ou ao Console (Bash)."
+                description="Cadastre um novo Comando Rápido vinculado a um Agente (Hermes, Agy, Claude) ou ao Console (Bash)."
                 actionLabel="Novo Comando Rápido"
                 onAction={openCreateSnippetModal}
               />
@@ -377,7 +389,9 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                               ? "Executar no Hermes"
                               : snip.target_profile === "agy"
                                 ? "Executar no Gemini (Agy)"
-                                : "Executar no Console"}
+                                : snip.target_profile === "claude"
+                                  ? "Executar no Claude"
+                                  : "Executar no Console"}
                         </Button>
                       </div>
                     </div>
@@ -492,7 +506,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                         size="sm"
                         disabled={isSpawning}
                         onClick={() =>
-                          onSpawnSession(prof.id, prof.default_cwd, prof.label, true)
+                          onSpawnSession(prof.id, prof.default_cwd, undefined, true)
                         }
                         className="h-7 px-2.5 text-xs"
                       >
@@ -564,24 +578,34 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                               Abrir Bash
                             </Button>
                             {item.path !== "/app" && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={isSpawning}
-                                onClick={() =>
-                                  onSpawnSession(
-                                    "agy",
-                                    item.path,
-                                    `Gemini (Agy) • ${item.path.split("/").pop() || "root"}`,
-                                    true
-                                  )
-                                }
-                                className="h-7 px-2.5 text-xs"
-                              >
-                                <IconSparkles className="mr-1 h-3.5 w-3.5 text-primary" />
-                                Abrir Gemini (Agy)
-                              </Button>
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isSpawning}
+                                  onClick={() =>
+                                    onSpawnSession("agy", item.path, undefined, true)
+                                  }
+                                  className="h-7 px-2.5 text-xs"
+                                >
+                                  <IconSparkles className="mr-1 h-3.5 w-3.5 text-primary" />
+                                  Abrir Gemini (Agy)
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isSpawning}
+                                  onClick={() =>
+                                    onSpawnSession("claude", item.path, undefined, true)
+                                  }
+                                  className="h-7 px-2.5 text-xs"
+                                >
+                                  <IconCodeAsterisk className="mr-1 h-3.5 w-3.5 text-primary" />
+                                  Abrir Claude
+                                </Button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -631,7 +655,10 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                           );
                         return (
                           <tr key={sess.id} className="hover:bg-muted/30">
-                            <td className="px-4 py-2.5 font-semibold text-foreground">
+                            <td
+                              className="px-4 py-2.5 font-semibold text-foreground"
+                              title={formatAgentTabTooltip(sess, statusTitle)}
+                            >
                               <span className="inline-flex items-center gap-2 font-mono">
                                 <span
                                   className={cn(

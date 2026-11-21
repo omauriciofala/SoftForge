@@ -56,7 +56,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 ## 4. Botões, Ações e Menu Kebab (\`<ActionMenu />\`)
 
 - **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
-- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`32x32px\` (\`h-8 w-8\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
+- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`28x28px\` (\`h-7 w-7\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
 - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
 - **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do \`<ActionMenu />\` **DEVE** ser renderizado via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do botão (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela, flutuando por cima da moldura do \`<DataTableCard />\` sem jamais gerar scroll na última linha da grid.
 
@@ -76,6 +76,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Topo de Página Padrão Tabler (\`<PageHeader />\` / \`<ListingHeader />\` com \`border-b pb-4\`):**
   - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** Todas as \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\` (exceto views de canvas imersivo \`customShellLayout: true\` como \`/inicio\`, onde o canvas de chat abre 100% limpo sem \`<PageHeader />\`).
   - **Anatomia Canônica Minimalista (Sem \`pretitle\` e Sem \`icon\` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight truncate\`) **sem repetir o ícone da Sidebar**, **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
+  - **Modo Tela Cheia & Menu Kebab de Página (\`<PageFullscreenMenu />\` — Opt-In Interno à Página):** Desabilitado por padrão (\`enableFullscreen = false\`; retorna \`null\` sem opt-in). Deve ser posicionado **dentro do \`<CardHeader />\` / bloco da própria página** (nunca fora em \`ZONA 4.1\`), exibindo Menu Kebab \`28x28\` com **\`Tela Cheia\`** / **\`Restaurar\`** (\`IconArrowsMaximize\` / \`IconArrowsMinimize\`), **\`Copiar link\`**, **\`Abrir em nova aba\`** e slot opcional \`menuItems\`. Quando ativo, \`<main>\` (\`ZONA 4\`) expande *in-place* para \`100vw × 100vh\` (\`fixed inset-0 m-0 z-[45]\`, container \`w-full max-w-none\`) sem desmontar a árvore React, exibindo botão rápido \`Restaurar\` ao lado do Kebab e saída via tecla \`Esc\`. (Por ora habilitado apenas em \`/design/wireframe\`.)
 - **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global + \`<ColumnSelector />\` (\`IconColumns\`, \`32x32px\`) à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`, representada no cabeçalho por um ícone de raio pequeno (\`<IconBolt size={13} />\`) sem alterar a altura da linha de título.
@@ -91,14 +92,14 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **\`ZONA 1\`** | **Sidebar Principal (\`<aside>\`)** | \`100vh\` (\`h-screen\`) | \`240px\` (\`w-60\` exp.) / \`56px\` (\`w-14\` rec.) | Fixa no topo (\`top-0\`), borda direita \`1px\` | \`sticky top-0 h-screen w-60 / w-14 border-r bg-card z-20\` |
 | **\`ZONA 1.1\`** | **Brand Header do App Ativo (Ícone + Nome do Módulo, sem subtítulo)** | \`56px\` (\`h-14\`) | \`100%\` da Sidebar | Padding H: \`14px\` (\`px-3.5\`) • Gap: \`10px\` (\`gap-2.5\`) | \`h-14 border-b border-border px-3.5 flex items-center\` |
-| **\`ZONA 1.2\`** | **Seletor de Workspace (Alinhado à ZONA 2.1)** | \`44px\` (\`h-11\`) | \`100%\` da Sidebar | Padding H: \`10px\` (\`px-2.5\`) • Select: \`28px\` (\`h-7\`) | \`h-11 px-2.5 flex items-center border-b border-border bg-muted/30\` |
+| **\`ZONA 1.2\`** | **Seletor de Workspace (Alinhado à ZONA 2.1)** | \`38px\` (\`h-[38px]\`) | \`100%\` da Sidebar | Padding H: \`10px\` (\`px-2.5\`) • Select: \`28px\` (\`h-7\`) | \`h-[38px] px-2.5 flex items-center border-b border-border bg-muted/30\` |
 | **\`ZONA 1.3\`** | **Navegação de Slices (\`<nav>\`)** | \`flex-1\` | \`100%\` da Sidebar | Container: \`px-2 py-1.5 space-y-0.5\` • Item: \`px-2.5 py-1.5\` (\`14px\`) | \`px-2 py-1.5 space-y-0.5 text-sm\` |
 | **\`ZONA 1.4\`** | **Rodapé de Perfil & Sessão** | \`~45px\` | \`100%\` da Sidebar | Padding: \`10px × 8px\` (\`px-2.5 py-2\`) • Avatar: \`28x28px\` | \`border-t border-border bg-muted/20 px-2.5 py-2\` |
 | **\`ZONA 2\`** | **Topbar Global (\`<header>\`)** | \`56px\` (\`h-14\`) | \`calc(100vw - ZONA 1)\` | Padding H: \`24px\` (\`px-6\`) • Botões: \`32x32px\` (\`h-8 w-8\`) | \`h-14 sticky top-0 z-20 border-b bg-card/95 px-6\` |
-| **\`ZONA 2.1\`** | **Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)** | \`44px\` (\`h-11\`) ou \`0px\` | \`calc(100vw - ZONA 1)\` | Padding H: \`12px\` (\`px-3\`) • Menu dinâmico \`h-full\` • \`×\` hover (\`opacity-0 group-hover:opacity-100\`) | \`h-11 sticky top-14 z-20 border-b bg-background px-3 flex items-stretch\` (ativa: \`bg-card\` + linha \`2px bg-primary\`) |
-| **\`ZONA 3\`** | **Sub-Sidebar Contextual (\`<SecondarySidebar />\` )** | \`calc(100vh - 56px)\` | \`224px\` (\`w-56\`) ou \`0px\` | Topo busca: \`p-2.5\` (\`10px\`) • Nav: \`px-2 py-2 space-y-2\` | \`w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r\` |
-| **\`ZONA 4\`** | **Área Útil Principal (\`<main>\`)** | \`flex-1\` (fluida) | \`calc(100vw - ZONA 1 - ZONA 3)\` | Padding externo: \`16px 24px 24px\` (\`px-6 pt-4 pb-6\`) • Container: \`max-w-6xl mx-auto space-y-6\` | \`relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0\` |
-| **\`ZONA 4.1\`** | **Topo de Ações & Engrenagem (\`<PageHeader />\` / \`<ListingHeader />\` )** | \`32px\` (\`h-8\`) ou \`0px\` | \`100%\` do container | Sem título/subtítulo visíveis (\`sr-only\`) • Alinhado no canto superior direito (\`justify-end gap-2\`) | \`flex flex-wrap items-center justify-end gap-2 -mb-2\` |
+| **\`ZONA 2.1\`** | **Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)** | \`38px\` (\`h-[38px]\`) ou \`0px\` | \`calc(100vw - ZONA 1)\` | Padding H: \`12px\` (\`px-3\`) • Menu dinâmico \`h-full\` • \`×\` hover (\`opacity-0 group-hover:opacity-100\`) | \`h-[38px] sticky top-14 z-20 border-b bg-background px-3 flex items-stretch\` (ativa: \`bg-card\` + linha \`2px bg-primary\`) |
+| **\`ZONA 3\`** | **Sub-Sidebar Contextual (\`<SecondarySidebar />\` )** | \`calc(100vh - 56px)\` | \`224px\` (\`w-56\`) ou \`0px\` | Topo busca: \`p-2.5\` (\`10px\`) • Nav: \`px-2 py-2.5 space-y-5\` (itens sem ícone: \`pl-4\`, sem bolinhas) | \`w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r\` |
+| **\`ZONA 4\`** | **Área Útil Principal (\`<main>\`)** | \`flex-1\` (fluida) ou \`100vh\` (Tela Cheia) | \`calc(100vw - ZONA 1 - ZONA 3)\` ou \`100vw\` | Padding externo: \`16px 24px 24px\` (\`px-6 pt-4 pb-6\`) • Container: \`max-w-6xl mx-auto\` (\`w-full max-w-none\` em Tela Cheia) | \`relative flex-1\` (normal) / \`fixed inset-0 m-0 z-[45] h-screen w-screen overflow-y-auto\` (Tela Cheia) |
+| **\`ZONA 4.1\`** | **Topo de Ações & Engrenagem (\`<PageHeader />\` / \`<ListingHeader />\` )** | \`32px\` (\`h-8\`) ou \`0px\` | \`100%\` do container | Sem título/subtítulo visíveis (\`sr-only\`) • Alinhado no canto superior direito (\`justify-end gap-2\`) | \`!mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2\` |
 | **\`ZONA 4.2\`** | **Barra de Indicadores (\`<KpiGrid />\` / \`<KpiCard />\` )** | \`~68px\` | \`100%\` (\`2\` a \`5\` colunas) | Gap entre cards: \`12px\` (\`gap-3\`) • Card: \`px-4 py-3\` (\`16px × 12px\`) | \`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3\` |
 | **\`ZONA 4.3\`** | **Barra de Filtros (\`<ListingFilters />\` )** | \`~48px\` | \`100%\` do container | Padding: \`14px × 8px\` (\`px-3.5 py-2\`) • Busca: \`h-8 w-64\` (\`32px × 256px\`) | \`rounded-lg border border-border bg-card px-3.5 py-2\` |
 | **\`ZONA 4.4\`** | **Tabela Canônica (\`<DataTableCard />\` ) + Paginação** | Fluida | \`100%\` do container | 1ª Coluna Ações: \`48px\` (\`w-12\`) • Células: \`py-2 px-3\` • Paginação externa: \`space-y-2.5\` | \`overflow-x-auto rounded-lg border border-border bg-card\` |
@@ -113,15 +114,14 @@ export const CODE_SNIPPETS = {
   secondarySidebarSpec: `import type { FeatureMetadata } from "@/features/registry";
 import { IconLayout } from "@tabler/icons-react";
 
-// Qualquer fatia vertical ativa a Sub-Sidebar Contextual (entre a Sidebar e o Conteúdo)
-// declarando subNav no FEATURE_META exportado pela View (Regra Pétrea: Sem Badges em menus!):
+// Sub-Sidebar Contextual declarada via subNav no FEATURE_META:
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "design_system",
   slug: "design-system",
   label: "Design.md & UI",
   icon: IconLayout,
   category: "core",
-  subNavSearchPlaceholder: "Filtrar componente ou regra...",
+  subNavSearchPlaceholder: "Filtrar componente...",
   subNav: [
     {
       id: "fundamentos",
@@ -137,19 +137,19 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
 import { MaskedInput } from "@/components/ui/masked-input";
 import { IconSearch } from "@tabler/icons-react";
 
-// 1. Busca ou campo limpável com botão (×) automático
+// Busca limpável
 <ClearableInput
-  placeholder="Buscar por nome, protocolo ou tag..."
+  placeholder="Buscar..."
   leftIcon={<IconSearch size={14} />}
   value={search}
   onChange={(e) => setSearch(e.target.value)}
   onClear={() => setSearch("")}
 />
 
-// 2. Data Canônica DD/MM/AAAA (Proibido <input type="date">)
+// Data DD/MM/AAAA
 <MaskedInput mask="date" value={birthDate} onValueChange={(masked) => setBirthDate(masked)} />
 
-// 3. CPF/CNPJ, Moeda R$ e Código LPU (alinhados à direita com font-mono)
+// CPF/CNPJ, Moeda e LPU
 <MaskedInput mask="cpf_cnpj" value={doc} onValueChange={(masked) => setDoc(masked)} />
 <MaskedInput mask="currency" value={price} onValueChange={(masked) => setPrice(masked)} />
 <MaskedInput mask="lpu" value={lpuCode} onValueChange={(masked) => setLpuCode(masked)} />`,
@@ -159,48 +159,42 @@ import { Switch } from "@/components/ui/switch";
 
 <SearchableSelect
   options={[
-    { value: "sp", label: "São Paulo — Matriz", subtitle: "Datacenter Principal" },
-    { value: "bh", label: "Belo Horizonte — Filial", subtitle: "Operação Minas" },
+    { value: "sp", label: "São Paulo", subtitle: "Matriz" },
+    { value: "bh", label: "Belo Horizonte", subtitle: "Filial" },
   ]}
   value={city}
   onChange={setCity}
-  placeholder="Pesquisar cidade ou unidade..."
+  placeholder="Pesquisar cidade..."
 />
 
 <Switch
   checked={autoSync}
   onCheckedChange={setAutoSync}
-  label="Sincronização em Tempo Real"
-  description="Dispara webhooks automaticamente após salvar alterações."
+  label="Sincronização automática"
 />`,
 
   buttonsAndKebab: `import { Button } from "@/components/ui/button";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
 
-// Botões Canônicos (respeitam --sf-color-primary e --sf-radius)
 <Button size="sm" className="gap-1.5">
-  <IconPlus size={15} /> Novo Registro
+  <IconPlus size={15} /> Novo
 </Button>
-<Button size="sm" variant="outline">Exportar CSV</Button>
+<Button size="sm" variant="outline">Exportar</Button>
 
-// Menu Kebab 32x32px (Regra Pétrea: Ícone + Label Obrigatórios)
-<ActionMenu title="Ações do registro">
-  <ActionMenuItem icon={<IconEye size={14} />} label="Visualizar Detalhes" />
-  <ActionMenuItem icon={<IconEdit size={14} />} label="Editar Registro" />
+<ActionMenu title="Ações">
+  <ActionMenuItem icon={<IconEye size={14} />} label="Visualizar" />
+  <ActionMenuItem icon={<IconEdit size={14} />} label="Editar" />
   <ActionMenuSeparator />
-  <ActionMenuItem icon={<IconTrash size={14} />} label="Excluir Registro" variant="danger" />
+  <ActionMenuItem icon={<IconTrash size={14} />} label="Excluir" variant="danger" />
 </ActionMenu>`,
 
   listingTemplate: `import { ListingHeader, ListingFilters } from "@/components/ui/page-header";
-import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
-import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
-import { IconEdit, IconTrash } from "@tabler/icons-react";
+import { DataTableCard } from "@/components/ui/data-table-card";
 
 <ListingHeader
-  title="Catálogo de Projetos"
-  subtitle="Gestão de registros com filtros e tabela padronizada."
-  primaryActionLabel="Novo Projeto"
+  title="Projetos"
+  primaryActionLabel="Novo"
   onPrimaryAction={() => {}}
 />
 
@@ -219,7 +213,29 @@ import { IconEdit, IconTrash } from "@tabler/icons-react";
   pagination={{ page: 1, pageSize: 10, totalItems: 24, onPageChange: setPage }}
 >
   <table className="w-full text-left text-xs">
-    {/* 1ª Coluna fixa w-12 para Ações + Zebra Striping + Linha Ativa Amarela */}
+    {/* 1ª Coluna fixa w-12 para Ações */}
   </table>
 </DataTableCard>`,
+  pageFullscreenMenu: `import { ActionMenuItem } from "@/components/ui/action-menu";
+import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
+import { IconDownload } from "@tabler/icons-react";
+
+<Card>
+  <CardHeader>
+    <div className="flex items-center justify-between gap-3">
+      <CardTitle>Wireframe & Cotas do Esqueleto</CardTitle>
+      <PageFullscreenMenu
+        enableFullscreen
+        menuItems={
+          <ActionMenuItem
+            icon={<IconDownload size={14} />}
+            label="Exportar"
+            onClick={() => {}}
+          />
+        }
+      />
+    </div>
+  </CardHeader>
+</Card>`,
 };

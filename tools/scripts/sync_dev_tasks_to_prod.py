@@ -34,6 +34,7 @@ async def main():
         for t in tasks:
             out.append({
                 "task_number": t.task_number,
+                "code": t.code,
                 "slice_name": t.slice_name,
                 "title": t.title,
                 "description": t.description,
@@ -78,7 +79,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from src.core.database import AsyncSessionLocal, discover_and_import_models
 from src.slices.dev_tasks.mcp import resolve_target_workspace_id
-from src.slices.dev_tasks.models import DevTask, DevTaskNote
+from src.slices.dev_tasks.models import DevTask, DevTaskNote, generate_random_task_code
 
 payload = json.loads(sys.stdin.read())
 
@@ -92,15 +93,24 @@ async def main():
             .options(selectinload(DevTask.notes))
         )
         res = await session.execute(stmt)
-        by_num = {t.task_number: t for t in res.scalars().all()}
+        existing_tasks = res.scalars().all()
+        by_num = {t.task_number: t for t in existing_tasks}
+        by_code = {t.code: t for t in existing_tasks if getattr(t, "code", None)}
         synced = 0
         for item in payload:
             num = int(item["task_number"])
-            existing = by_num.get(num)
+            item_code = (item.get("code") or "").strip().upper() or None
+            existing = by_code.get(item_code) if item_code else None
             if existing is None:
+                existing = by_num.get(num)
+            if existing is None:
+                resolved_code = item_code or generate_random_task_code()
+                while resolved_code in by_code:
+                    resolved_code = generate_random_task_code()
                 task = DevTask(
                     workspace_id=ws_id,
                     task_number=num,
+                    code=resolved_code,
                     slice_name=item["slice_name"],
                     title=item["title"],
                     description=item["description"],
@@ -116,6 +126,7 @@ async def main():
                 )
                 session.add(task)
                 await session.flush()
+                by_code[resolved_code] = task
                 for n in item.get("notes", []):
                     session.add(
                         DevTaskNote(
@@ -127,6 +138,9 @@ async def main():
                     )
                 synced += 1
             else:
+                if item_code and item_code not in by_code:
+                    existing.code = item_code
+                    by_code[item_code] = existing
                 existing.slice_name = item["slice_name"]
                 existing.title = item["title"]
                 existing.description = item["description"]

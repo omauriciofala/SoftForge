@@ -62,6 +62,61 @@ export function formatChatDateDividerLabel(
   return `${WEEKDAYS_PT[d.getDay()]} · ${datePart}`;
 }
 
+export function buildFirstMessageIdByDayMap<
+  T extends { id: string; created_at: string | null | undefined }
+>(messages: readonly T[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const msg of messages) {
+    const dayKey = getMessageLocalDayKey(msg.created_at);
+    if (dayKey && !map.has(dayKey)) {
+      map.set(dayKey, msg.id);
+    }
+  }
+  return map;
+}
+
+export interface ChatBubbleTimestampProps {
+  isoDate: string | null | undefined;
+  firstDayMessageId?: string;
+  onJumpToFirstOfDay?: (messageId: string) => void;
+  className?: string;
+}
+
+/** Carimbo DD/MM/AA - HH:MM no rodapé do balão; quando clicado, salta à 1ª mensagem do dia. */
+export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = React.memo(
+  ({ isoDate, firstDayMessageId, onJumpToFirstOfDay, className }) => {
+    const formatted = formatChatBubbleTimestamp(isoDate);
+    if (!formatted) return null;
+
+    if (firstDayMessageId && onJumpToFirstOfDay) {
+      return (
+        <div className={cn("flex justify-end", className)}>
+          <button
+            type="button"
+            data-testid="chat-bubble-timestamp-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onJumpToFirstOfDay(firstDayMessageId);
+            }}
+            title="Ir para a primeira mensagem deste dia"
+            aria-label={`Data e hora ${formatted} — Ir para a primeira mensagem deste dia`}
+            className="text-[10px] opacity-75 hover:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:underline focus-visible:outline-none font-mono cursor-pointer transition-opacity text-right"
+          >
+            {formatted}
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className={cn("text-[10px] opacity-75 text-right font-mono", className)}>
+        {formatted}
+      </div>
+    );
+  }
+);
+ChatBubbleTimestamp.displayName = "ChatBubbleTimestamp";
+
 export interface ChatDateDividerProps {
   isoDate: string;
   className?: string;

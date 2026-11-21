@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -75,8 +75,9 @@ async def list_sessions(
     workspace_id: uuid.UUID,
     _current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> TerminalSessionListResponse:
-    items = await list_terminal_sessions(workspace_id)
+    items = await list_terminal_sessions(workspace_id, db=session)
     return TerminalSessionListResponse(items=items)
 
 
@@ -92,12 +93,14 @@ async def create_session(
     req: TerminalSessionCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> TerminalSessionResponse:
     return await create_terminal_session(
         workspace_id=workspace_id,
         user_id=current_user.id,
         user_email=current_user.email,
         req=req,
+        db=session,
     )
 
 
@@ -113,12 +116,14 @@ async def resize_session(
     req: TerminalResizeRequest,
     _current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> TerminalSessionResponse:
     return await resize_terminal_session(
         workspace_id=workspace_id,
         session_id=session_id,
         cols=req.cols,
         rows=req.rows,
+        db=session,
     )
 
 
@@ -134,12 +139,14 @@ async def send_session_input(
     req: TerminalSessionInputRequest,
     _current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> TerminalSessionResponse:
     return await send_terminal_session_input(
         workspace_id=workspace_id,
         session_id=session_id,
         data=req.data,
         append_newline=req.append_newline,
+        db=session,
     )
 
 
@@ -147,15 +154,25 @@ async def send_session_input(
     "/sessions/{session_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Encerrar sessão de terminal PTY",
-    description="Envia SIGHUP/SIGTERM ao processo no PTY e remove a sessão. Requer Admin.",
+    description="Envia SIGHUP/SIGTERM ao processo no PTY e remove a sessão. Permite optar por manter pendente ou cancelar tarefa aberta vinculada. Requer Admin.",
 )
 async def delete_session(
     workspace_id: uuid.UUID,
     session_id: str,
     _current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    unfinished_task_action: Literal["keep_pending", "cancel"] | None = Query(
+        default=None,
+        description="Ação opcional quando a aba possui tarefa salva ainda em aberto: keep_pending ou cancel",
+    ),
 ) -> Response:
-    await close_terminal_session(workspace_id=workspace_id, session_id=session_id)
+    await close_terminal_session(
+        workspace_id=workspace_id,
+        session_id=session_id,
+        unfinished_task_action=unfinished_task_action,
+        db=session,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -270,4 +287,5 @@ async def terminal_websocket_endpoint(
         session_id=session_id,
         cols=cols,
         rows=rows,
+        db=session,
     )

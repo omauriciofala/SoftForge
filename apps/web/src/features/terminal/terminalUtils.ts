@@ -1,4 +1,5 @@
 import {
+  IconCodeAsterisk,
   IconRobot,
   IconServer,
   IconSparkles,
@@ -6,7 +7,12 @@ import {
 } from "@tabler/icons-react";
 import { parseAppRouteSegments } from "@/features/registry";
 
-export type TerminalProfileType = "hermes" | "agy" | "host_bash" | "container_shell";
+export type TerminalProfileType =
+  | "hermes"
+  | "agy"
+  | "claude"
+  | "host_bash"
+  | "container_shell";
 export type TerminalActivityState = "idle" | "working" | "waiting_input";
 export type TerminalSnippetCategory =
   | "guardrails"
@@ -15,7 +21,13 @@ export type TerminalSnippetCategory =
   | "servidor"
   | "obsidian"
   | "custom";
-export type TerminalAppSlice = "console" | "hermes" | "agy" | "comandos" | "perfis";
+export type TerminalAppSlice =
+  | "console"
+  | "hermes"
+  | "agy"
+  | "claude"
+  | "comandos"
+  | "perfis";
 
 export interface TerminalProfileInfo {
   id: TerminalProfileType;
@@ -55,6 +67,11 @@ export interface TerminalSessionItem {
   attached_clients: number;
   execution_target: "host" | "container";
   activity_state?: TerminalActivityState;
+  task_code?: string | null;
+  task_persisted?: boolean;
+  task_id?: string | null;
+  task_title?: string | null;
+  task_status?: string | null;
 }
 
 export interface TerminalSnippetItem {
@@ -76,6 +93,10 @@ export interface PendingCloseSessionInfo {
   label: string;
   state: TerminalActivityState;
   pid: number;
+  taskCode?: string | null;
+  taskPersisted?: boolean;
+  taskTitle?: string | null;
+  taskStatus?: string | null;
 }
 
 export const SNIPPET_CATEGORY_LABELS: Record<TerminalSnippetCategory, string> = {
@@ -226,6 +247,9 @@ export function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice
   if (["agy", "gemini", "antigravity", "agy-cli"].includes(raw)) {
     return "agy";
   }
+  if (["claude", "claude-code", "anthropic", "claude-cli"].includes(raw)) {
+    return "claude";
+  }
   if (["cmd", "comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
     return "comandos";
   }
@@ -238,18 +262,21 @@ export function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice
 export function getSliceRouteForProfile(profile: TerminalProfileType): string {
   if (profile === "hermes") return "/ia/hermes";
   if (profile === "agy") return "/ia/agy";
+  if (profile === "claude") return "/ia/claude";
   return "/ia/console";
 }
 
 export function getDefaultProfileForSlice(slice: TerminalAppSlice): TerminalProfileType {
   if (slice === "hermes") return "hermes";
   if (slice === "agy") return "agy";
+  if (slice === "claude") return "claude";
   return "host_bash";
 }
 
 export function getSliceSettingsKeyForProfile(profile: TerminalProfileType): string {
   if (profile === "hermes") return "terminal_hermes";
   if (profile === "agy") return "terminal_agy";
+  if (profile === "claude") return "terminal_claude";
   return "terminal";
 }
 
@@ -258,6 +285,32 @@ export function isSameProfileGroup(a: TerminalProfileType, b: TerminalProfileTyp
     return b === "host_bash" || b === "container_shell";
   }
   return a === b;
+}
+
+export const AGENT_TASK_CODE_RE = /^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$/;
+
+const TASK_STATUS_LABELS: Record<string, string> = {
+  todo: "Pendente",
+  in_progress: "Em Execução",
+  review: "Em Revisão",
+  completed: "Concluída",
+  blocked: "Bloqueada",
+  failed: "Falhou",
+  cancelled: "Cancelada",
+};
+
+export function isAgentSessionProfile(profile: TerminalProfileType): boolean {
+  return profile === "hermes" || profile === "agy" || profile === "claude";
+}
+
+export function extractTaskCode(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^#/, "").trim().toUpperCase();
+  return AGENT_TASK_CODE_RE.test(cleaned) ? cleaned : null;
+}
+
+export function isOpenDevTaskStatus(status?: string | null): boolean {
+  return Boolean(status && ["todo", "in_progress", "review", "blocked"].includes(status));
 }
 
 export function formatTabNumber(num: number): string {
@@ -278,6 +331,18 @@ export function normalizeSessionsSequentialTitles(
   const counters: Record<string, number> = {};
   const sorted = [...rawList].sort((a, b) => a.created_at - b.created_at);
   return sorted.map((sess) => {
+    if (isAgentSessionProfile(sess.profile)) {
+      const resolvedCode =
+        extractTaskCode(sess.task_code) || extractTaskCode(sess.title);
+      if (resolvedCode) {
+        return {
+          ...sess,
+          title: resolvedCode,
+          task_code: sess.task_code || resolvedCode,
+        };
+      }
+      return sess;
+    }
     const groupKey =
       sess.profile === "host_bash" || sess.profile === "container_shell"
         ? "console"
@@ -322,8 +387,82 @@ export function formatDisplayTabLabel(
   sess: TerminalSessionItem,
   fallbackIndex: number
 ): string {
+  if (isAgentSessionProfile(sess.profile)) {
+    return (
+      extractTaskCode(sess.task_code) ||
+      extractTaskCode(sess.title) ||
+      sess.title ||
+      formatTabNumber(fallbackIndex + 1)
+    );
+  }
   const extracted = extractTabNumber(sess.title);
   return formatTabNumber(extracted ?? fallbackIndex + 1);
+}
+
+export function isAgentTerminalSlice(slice: TerminalAppSlice): boolean {
+  return slice === "hermes" || slice === "agy" || slice === "claude";
+}
+
+export function getTerminalSpawnButtonLabel(slice: TerminalAppSlice): string {
+  return isAgentTerminalSlice(slice) ? "Tarefa" : "Aba";
+}
+
+export function getTerminalSpawnButtonTooltip(
+  slice: TerminalAppSlice,
+  sliceHeaderLabel: string,
+  allSessions: TerminalSessionItem[]
+): string {
+  if (isAgentTerminalSlice(slice)) {
+    return `Abrir nova tarefa de ${sliceHeaderLabel} com código único`;
+  }
+  return `Abrir nova aba ${getNextSequentialTabTitle(
+    allSessions,
+    getDefaultProfileForSlice(slice)
+  )} de ${sliceHeaderLabel}`;
+}
+
+export function getTerminalEmptyStateMessage(
+  slice: TerminalAppSlice,
+  sliceHeaderLabel: string,
+  isBusy: boolean
+): string {
+  if (isBusy) {
+    return isAgentTerminalSlice(slice)
+      ? `Iniciando tarefa de ${sliceHeaderLabel}...`
+      : `Iniciando sessão #01 de ${sliceHeaderLabel}...`;
+  }
+  return isAgentTerminalSlice(slice)
+    ? `Nenhuma tarefa aberta em ${sliceHeaderLabel}.`
+    : `Nenhuma aba aberta em ${sliceHeaderLabel}.`;
+}
+
+export function getTerminalCloseTabTooltip(
+  slice: TerminalAppSlice,
+  tabLabel: string
+): string {
+  return isAgentTerminalSlice(slice)
+    ? `Encerrar tarefa ${tabLabel}`
+    : `Encerrar aba ${tabLabel}`;
+}
+
+export function formatAgentTabTooltip(
+  sess: TerminalSessionItem,
+  statusTitle: string
+): string {
+  if (!isAgentSessionProfile(sess.profile)) {
+    return statusTitle;
+  }
+  const code =
+    extractTaskCode(sess.task_code) || extractTaskCode(sess.title) || sess.title;
+  if (sess.task_persisted) {
+    const statusLabel =
+      (sess.task_status && TASK_STATUS_LABELS[sess.task_status]) ||
+      sess.task_status ||
+      "Salva";
+    const titleSuffix = sess.task_title ? ` — ${sess.task_title}` : "";
+    return `Tarefa ${code} (${statusLabel})${titleSuffix} • ${statusTitle}`;
+  }
+  return `Prévia ${code} (não salva — será descartada ao fechar sem trabalho) • ${statusTitle}`;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -346,7 +485,7 @@ export function detectWaitingForInteraction(
   if (WAITING_FOR_INTERACTION_RE.test(tail)) {
     return true;
   }
-  if (profile === "agy" || profile === "hermes") {
+  if (profile === "agy" || profile === "hermes" || profile === "claude") {
     const meaningfulLines: string[] = [];
     for (const rawLine of tail.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -434,6 +573,8 @@ export function getProfileIcon(profile: TerminalProfileType) {
       return IconRobot;
     case "agy":
       return IconSparkles;
+    case "claude":
+      return IconCodeAsterisk;
     case "host_bash":
       return IconServer;
     default:
@@ -447,6 +588,8 @@ export function getProfileLabel(profile: TerminalProfileType): string {
       return "Hermes Agent TUI";
     case "agy":
       return "Gemini (Agy)";
+    case "claude":
+      return "Claude (Claude Code)";
     case "host_bash":
       return "Console — Bash Host (agy1)";
     default:
@@ -462,7 +605,7 @@ export function isAgentExecutorProfile(
   if (found) {
     return found.badge.toLowerCase().includes("agente");
   }
-  return profile === "hermes" || profile === "agy";
+  return profile === "hermes" || profile === "agy" || profile === "claude";
 }
 
 export function getExecutorBadgeLabel(
@@ -473,6 +616,7 @@ export function getExecutorBadgeLabel(
   if (isAgentExecutorProfile(profile, catalogProfiles)) {
     if (profile === "hermes") return "Agente: Hermes";
     if (profile === "agy") return "Agente: Gemini (Agy)";
+    if (profile === "claude") return "Agente: Claude";
     return `Agente: ${found?.label || profile}`;
   }
   if (profile === "host_bash") return "Console: Bash Host";

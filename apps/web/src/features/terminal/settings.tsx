@@ -45,6 +45,18 @@ const AGY_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
   },
 ];
 
+const CLAUDE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
+  ...TERMINAL_SLICE_PRESET_FIELDS,
+  {
+    key: "skip_permissions",
+    label: "Iniciar com 'claude --dangerously-skip-permissions'",
+    description:
+      "Aprova automaticamente execuções de ferramentas na sessão interativa do Claude Code CLI.",
+    type: "boolean",
+    defaultValue: true,
+  },
+];
+
 function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNode {
   const resolvedTerminalDefaultCwd = String(
     ctx.customParams.default_cwd || getDefaultTerminalCwd()
@@ -135,6 +147,19 @@ function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNod
           </div>
         )}
 
+        {ctx.sliceId === "terminal_claude" && (
+          <div className="space-y-1 pt-1 border-t border-border/60">
+            <span className="text-[11px] font-semibold text-foreground block">
+              Comando de Inicialização do Claude
+            </span>
+            <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-primary break-all select-all">
+              {ctx.customParams.skip_permissions !== false
+                ? "claude --dangerously-skip-permissions"
+                : "claude"}
+            </div>
+          </div>
+        )}
+
         <div className="pt-1 flex items-center justify-between gap-2 border-t border-border/60">
           <span className="text-[10px] text-muted-foreground">Raiz do sistema SoftForge</span>
           <button
@@ -160,6 +185,11 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
     sliceIds: ["terminal_agy"],
     paramPresets: AGY_SLICE_PRESET_FIELDS,
+    renderTopBlocks: renderTerminalTopBlock,
+  },
+  {
+    sliceIds: ["terminal_claude"],
+    paramPresets: CLAUDE_SLICE_PRESET_FIELDS,
     renderTopBlocks: renderTerminalTopBlock,
   },
 ];
