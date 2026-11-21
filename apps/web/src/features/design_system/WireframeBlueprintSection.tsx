@@ -214,7 +214,10 @@ export const WireframeBlueprintSection: React.FC = () => {
                       {!sidebarCollapsed ? (
                         <div className="pt-1 space-y-1.5 text-[10px] text-muted-foreground">
                           <div className="rounded border border-dashed border-border px-2 py-1 bg-card">
-                            ZONA 1.3 • &lt;nav&gt;: px-2 py-1.5
+                            ZONA 1.3 • &lt;nav&gt;: px-2 py-2 space-y-3.5
+                          </div>
+                          <div className="px-1 text-[9px] font-bold uppercase tracking-wider text-muted-foreground/85">
+                            SEÇÃO SEMÂNTICA (10px)
                           </div>
                           <div className="rounded border border-primary/50 bg-primary/10 text-primary px-2 py-1.5 font-semibold">
                             • Slice Ativo (14px • Ícone 18px)
@@ -640,9 +643,9 @@ export const WireframeBlueprintSection: React.FC = () => {
                   <td className="py-2 px-3 font-semibold">Navegação de Slices (&lt;nav&gt;)</td>
                   <td className="py-2 px-3 font-mono">flex-1</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
-                  <td className="py-2 px-3 font-mono">Nav: px-2 py-1.5 • Item: px-2.5 py-1.5 (14px)</td>
+                  <td className="py-2 px-3 font-mono">Nav: px-2 py-2 space-y-3.5 • Seção: 10px • Item: px-2.5 py-1.5 (14px)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    px-2 py-1.5 space-y-0.5 text-sm
+                    px-2 py-2 space-y-3.5 text-sm (recolhida: lista contínua px-2 py-1.5 space-y-0.5)
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">

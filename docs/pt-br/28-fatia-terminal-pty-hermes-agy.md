@@ -33,7 +33,7 @@ Host PTY Bridge Daemon (scripts/softforge-pty-bridge.py — systemd user service
 | Perfil (`id`) | Nome na UI | Alvo de Execução | Diretórios Permitidos (`ALLOWED_CWDS`) |
 | :--- | :--- | :--- | :--- |
 | `hermes` | **Hermes Agent TUI** | Host `agy1` (`hermes --tui`) | `/home/mol`, `/home/mol/Dev/CoreDebian`, `/var/www/dev-*` |
-| `agy` | **Gemini (Agy)** (`agy`) | Host `agy1` (`~/.local/bin/agy`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
+| `agy` | **Gemini** (`/ia/agy` · `agy`) | Host `agy1` (`~/.local/bin/agy`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
 | `claude` | **Claude** (`claude`) | Host `agy1` (`~/.local/bin/claude`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
 | `codex` | **Codex** (`codex`) | Host `agy1` (`/usr/local/bin/codex`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
 | `host_bash` | **Bash Host (`agy1`)** | Host `agy1` (`/bin/bash -l`) | `/home/mol/Dev/CoreDebian`, `/home/mol`, `/var/www/dev-*` |
@@ -59,4 +59,6 @@ TUIs modernas baseadas em Go/BubbleTea (`agy`), Rust (`codex`) e Node.js (`herme
    - No **Console operacional** (`/ia/console` — Bash Host / Container), as abas mantêm a numeração sequencial local de 2 dígitos (`#01`, `#02`, `#03`...).
    - Clicar em **`+ Tarefa`** (nos Agentes) ou **`+ Aba`** (no Console) abre instantaneamente uma nova sessão do respectivo Agente ou Console selecionado na Sidebar, sem abrir modal redundante de escolha de perfil ou diretório, utilizando o `default_cwd` configurado na engrenagem da fatia (`SliceSettingsDrawer`).
 5. **Indicador de Execução na Sidebar do App `Agêntico` (`IconLoader2`):**
-   - Na Sidebar aberta (`w-60`) do App `Agêntico`, os agentes **`Hermes`**, **`Gemini (Agy)`**, **`Claude`** e **`Codex`** exibem automaticamente um ícone giratório `<IconLoader2 />` (`text-primary`) imediatamente após o nome sempre que existir ao menos uma `DevTask` com status `Em Execução` (`in_progress`) atribuída àquele agente, detalhando no tooltip os respectivos códigos `XXX-XXX` e títulos das tarefas.
+   - Na Sidebar aberta (`w-60`) do App `Agêntico`, os agentes **`Hermes`**, **`Gemini`** (`/ia/agy`), **`Claude`** e **`Codex`** exibem automaticamente um ícone giratório `<IconLoader2 />` (`text-primary`) imediatamente após o nome sempre que existir ao menos uma `DevTask` com status `Em Execução` (`in_progress`) atribuída àquele agente, detalhando no tooltip os respectivos códigos `XXX-XXX` e títulos das tarefas.
+6. **Organização Semântica da Sidebar do App `Agêntico` (`ZONA 1.3`):**
+   - Os menus laterais do App `Agêntico` são agrupados por objetivo em 4 seções fixas na barra aberta (`w-60`): **`Orquestração`** (`Tarefas`, `Skills`), **`Agentes`** (`Gemini` em `/ia/agy`, `Claude`, `Codex`), **`Agentes Autônomos`** (`Hermes`) e **`Operação`** (`Console`, `Comandos Rápidos`, `Perfis & Diretórios`), mantendo lista contínua de ícones quando recolhida (`w-14`).

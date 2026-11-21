@@ -233,10 +233,10 @@ describe("AgentSidebarWorkingIndicator — IconLoader2 na Sidebar do App Agênti
     expect(agySvg).not.toBeNull();
     expect(agySvg?.getAttribute("class")).toContain("animate-spin");
 
-    // Verifica que o texto "Gemini (Agy)" aparece imediatamente antes do spinner no mesmo wrapper
+    // Verifica que o texto "Gemini" aparece imediatamente antes do spinner no mesmo wrapper
     const sidebarNav = screen.getByRole("complementary", { name: "Navegação principal" });
-    const agyLink = within(sidebarNav).getByRole("link", { name: /Gemini \(Agy\)/i });
-    const agyLabelSpan = within(agyLink).getByText("Gemini (Agy)");
+    const agyLink = within(sidebarNav).getByRole("link", { name: /^Gemini\b/i });
+    const agyLabelSpan = within(agyLink).getByText("Gemini");
     expect(
       agyLabelSpan.compareDocumentPosition(agySpinner) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();

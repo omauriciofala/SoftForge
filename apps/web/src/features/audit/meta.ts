@@ -40,8 +40,9 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   label: "Auditoria",
   icon: IconShieldCheck,
   category: "core",
-  order: 60,
+  order: 90,
   showInSidebar: true,
+  sidebarSection: "Governança",
   subNavSearchPlaceholder: "Filtrar auditoria...",
   subNav: AUDIT_SUB_NAV,
 };
