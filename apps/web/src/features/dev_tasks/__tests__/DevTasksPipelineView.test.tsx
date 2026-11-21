@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider } from "@/core/router";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -144,6 +144,272 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
         "/api/v1/workspaces/ws-1/dev-tasks/task-1/return",
         { reason: "Ajustar espaçamento" }
       );
+    });
+  });
+
+  it("abre modal Executar em /ia/tarefas/plano com alerta de concorrência, checkbox padrão e redireciona para o agente", async () => {
+    const plannedTask = {
+      id: "task-plan",
+      task_number: 301,
+      code: "PLN-111",
+      formatted_number: "PLN-111",
+      terminal_session_id: null,
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Implementar botão Executar na UI",
+      instruction: "Criar modal de disparo",
+      description: "Criar modal de disparo",
+      plan_markdown: "## Plano\n- Modal",
+      delivery_summary: null,
+      dev_commit_sha: null,
+      prod_version: null,
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "high",
+      status: "planned",
+      target_files: ["DevTasksView.tsx"],
+      acceptance_criteria: ["Abrir sessão PTY"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "codex",
+      created_by_id: null,
+      created_at: "2026-11-21T00:00:00Z",
+      updated_at: "2026-11-21T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+    const runningTask = {
+      ...plannedTask,
+      id: "task-run",
+      task_number: 302,
+      code: "RUN-222",
+      formatted_number: "RUN-222",
+      status: "in_progress",
+      terminal_session_id: "sess-run-222",
+      assigned_agent: "antigravity",
+      title: "Tarefa já em andamento no mesmo domínio",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/terminal/catalog")) {
+        return {
+          data: {
+            host_bridge_connected: true,
+            profiles: [],
+            allowed_cwds: [
+              { path: "/var/www/dev-softforge.redepronta.com", label: "SoftForge DEV" },
+              { path: "/var/www/softforge.redepronta.com", label: "SoftForge PROD" },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/dev-tasks/task-plan")) {
+        return { data: plannedTask } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [plannedTask, runningTask], total: 2 } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        task: {
+          ...plannedTask,
+          status: "in_progress",
+          terminal_session_id: "sess-pln-999",
+          assigned_agent: "codex",
+        },
+        session_id: "sess-pln-999",
+        agent_profile: "codex",
+        agent_route: "/ia/codex?session=sess-pln-999",
+        cwd: "/var/www/dev-softforge.redepronta.com",
+        prompt_preview: "Execute a tarefa PLN-111",
+      },
+    } as never);
+
+    window.history.replaceState(null, "", "/ia/tarefas/plano");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    // Abrir pelo menu kebab da linha e fechar menu em seguida
+    expect(await screen.findByText("PLN-111")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa PLN-111"));
+    expect(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", { name: "Executar" })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa PLN-111"));
+
+    // Abrir Drawer e clicar em Executar
+    fireEvent.click(screen.getByText("Implementar botão Executar na UI"));
+    const execButton = await screen.findByTitle("Iniciar sessão PTY do agente para esta tarefa");
+    fireEvent.click(execButton);
+
+    // Modal exibe alerta de concorrência, exclui diretório PROD e traz checkbox marcado por padrão
+    expect(await screen.findByText("Executar tarefa PLN-111")).toBeInTheDocument();
+    expect(screen.getByText(/Concorrência detectada/i)).toBeInTheDocument();
+    expect(screen.getByText(/RUN-222/)).toBeInTheDocument();
+
+    const cwdSelect = screen.getByLabelText(/Diretório DEV/i) as HTMLSelectElement;
+    const optionValues = Array.from(cwdSelect.options).map((o) => o.value);
+    expect(optionValues).toContain("/var/www/dev-softforge.redepronta.com");
+    expect(optionValues).not.toContain("/var/www/softforge.redepronta.com");
+
+    const autoOpenCheckbox = screen.getByLabelText(
+      /Abrir sessão do agente automaticamente/i
+    ) as HTMLInputElement;
+    expect(autoOpenCheckbox.checked).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-plan/execute",
+        expect.objectContaining({
+          agent_profile: "codex",
+          cwd: "/var/www/dev-softforge.redepronta.com",
+        })
+      );
+      expect(window.location.pathname).toBe("/ia/codex");
+      expect(window.location.search).toBe("?session=sess-pln-999");
+    });
+  });
+
+  it("permite reexecutar em Bloqueadas sem auto-open exibindo banner Abrir Sessão e abre sessão em 3. Em Execução", async () => {
+    const blockedTask = {
+      id: "task-blk",
+      task_number: 401,
+      code: "BLK-444",
+      formatted_number: "BLK-444",
+      terminal_session_id: null,
+      slice_name: "webmail",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Corrigir falha SMTP",
+      instruction: "Reexecutar após ajuste",
+      description: "Reexecutar após ajuste",
+      plan_markdown: "## Plano\n- Corrigir",
+      domain_target: "softforge.redepronta.com",
+      task_type: "bugfix",
+      priority: "urgent",
+      status: "blocked",
+      target_files: ["service.py"],
+      acceptance_criteria: ["Enviar SMTP"],
+      verification_command: "pytest",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "hermes",
+      created_by_id: null,
+      created_at: "2026-11-21T00:00:00Z",
+      updated_at: "2026-11-21T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+    const runningTask = {
+      ...blockedTask,
+      id: "task-exec",
+      task_number: 402,
+      code: "EXE-555",
+      formatted_number: "EXE-555",
+      status: "in_progress",
+      assigned_agent: "claude",
+      terminal_session_id: "sess-claude-555",
+      title: "Tarefa rodando no Claude",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/terminal/catalog")) {
+        return { data: { host_bridge_connected: true, profiles: [], allowed_cwds: [] } } as never;
+      }
+      if (url.includes("/dev-tasks/task-blk")) {
+        return { data: blockedTask } as never;
+      }
+      if (url.includes("/dev-tasks/task-exec")) {
+        return { data: runningTask } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [blockedTask, runningTask], total: 2 } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        task: {
+          ...blockedTask,
+          status: "in_progress",
+          terminal_session_id: "sess-hermes-777",
+          assigned_agent: "hermes",
+        },
+        session_id: "sess-hermes-777",
+        agent_profile: "hermes",
+        agent_route: "/ia/hermes?session=sess-hermes-777",
+        cwd: "/var/www/dev-softforge.redepronta.com",
+        prompt_preview: "Execute BLK-444",
+      },
+    } as never);
+
+    window.history.replaceState(null, "", "/ia/tarefas/bloqueadas");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("BLK-444")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa BLK-444"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", { name: "Reexecutar" })
+    );
+
+    const checkbox = (await screen.findByLabelText(
+      /Abrir sessão do agente automaticamente/i
+    )) as HTMLInputElement;
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+
+    const openBannerBtn = await screen.findByRole("button", { name: "Abrir Sessão" });
+    expect(window.location.pathname).toBe("/ia/tarefas/bloqueadas");
+
+    fireEvent.click(openBannerBtn);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/hermes");
+      expect(window.location.search).toBe("?session=sess-hermes-777");
+    });
+
+    // Em 3. Em Execução, o menu de linha oferece Abrir Sessão direto
+    cleanup();
+    window.history.replaceState(null, "", "/ia/tarefas/execucao");
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("EXE-555")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa EXE-555"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Abrir Sessão",
+      })
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/claude");
+      expect(window.location.search).toBe("?session=sess-claude-555");
     });
   });
 });

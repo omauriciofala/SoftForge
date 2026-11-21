@@ -94,7 +94,21 @@ export { FEATURE_META } from "./meta";
 export const TerminalView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const workspaceId = activeWorkspace?.id;
-  const { segments, navigate } = useRouter();
+  const { segments, pathname = "/", search = "", navigate } = useRouter();
+
+  const requestedSessionId = useMemo(() => {
+    if (!search) return null;
+    const params = new URLSearchParams(search);
+    return params.get("session")?.trim() || null;
+  }, [search]);
+  const requestedSessionIdRef = useRef<string | null>(null);
+  const consumedQuerySessionRef = useRef<string | null>(null);
+  requestedSessionIdRef.current = requestedSessionId;
+  useEffect(() => {
+    if (!requestedSessionId) {
+      consumedQuerySessionRef.current = null;
+    }
+  }, [requestedSessionId]);
 
   const activeSlice = useMemo(() => resolveActiveTerminalSlice(segments), [segments]);
   const isEmulatorSlice =
@@ -307,16 +321,39 @@ export const TerminalView: React.FC = () => {
     return sessions;
   }, [sessions, activeSlice]);
 
-  // Garante que activeSessionId pertença às sessões visíveis da fatia atual
+  // Garante que activeSessionId pertença às sessões visíveis da fatia atual e respeita ?session=<id>
   useEffect(() => {
     if (!isEmulatorSlice) return;
+    if (requestedSessionId && consumedQuerySessionRef.current !== requestedSessionId) {
+      if (visibleSessions.some((s) => s.id === requestedSessionId)) {
+        consumedQuerySessionRef.current = requestedSessionId;
+        setActiveSessionId(requestedSessionId);
+        navigate(pathname, { replace: true });
+        return;
+      }
+      if (!hasLoadedCatalog || isLoading) {
+        return;
+      }
+      consumedQuerySessionRef.current = requestedSessionId;
+      navigate(pathname, { replace: true });
+    }
     if (activeSessionId && visibleSessions.some((s) => s.id === activeSessionId)) {
       return;
     }
     setActiveSessionId(
       visibleSessions.length > 0 ? visibleSessions[visibleSessions.length - 1].id : null
     );
-  }, [activeSlice, isEmulatorSlice, visibleSessions, activeSessionId]);
+  }, [
+    activeSlice,
+    isEmulatorSlice,
+    visibleSessions,
+    activeSessionId,
+    requestedSessionId,
+    hasLoadedCatalog,
+    isLoading,
+    navigate,
+    pathname,
+  ]);
 
   const activeSession = useMemo(
     () => visibleSessions.find((s) => s.id === activeSessionId) ?? null,
@@ -386,6 +423,10 @@ export const TerminalView: React.FC = () => {
       });
       setSliceDefaultCwds(nextSliceCwds);
       setActiveSessionId((prev) => {
+        const pendingSid = requestedSessionIdRef.current;
+        if (pendingSid && list.some((s) => s.id === pendingSid)) {
+          return pendingSid;
+        }
         if (prev && list.some((s) => s.id === prev)) {
           return prev;
         }
@@ -1936,6 +1977,7 @@ export const TerminalView: React.FC = () => {
       !hasLoadedCatalog ||
       isLoading ||
       isSpawning ||
+      (requestedSessionId && consumedQuerySessionRef.current !== requestedSessionId) ||
       (activeSlice !== "hermes" &&
         activeSlice !== "agy" &&
         activeSlice !== "claude" &&
@@ -1954,6 +1996,7 @@ export const TerminalView: React.FC = () => {
     hasLoadedCatalog,
     isLoading,
     isSpawning,
+    requestedSessionId,
     activeSlice,
     visibleSessions.length,
     resolveDefaultCwdForProfile,

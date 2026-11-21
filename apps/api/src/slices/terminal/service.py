@@ -24,6 +24,7 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect, status
 
 from src.config import settings
 from src.slices.terminal.schemas import (
+    AgentExecutorProfile,
     TerminalActivityState,
     TerminalAllowedCwd,
     TerminalCatalogResponse,
@@ -1241,6 +1242,93 @@ async def create_terminal_session(
         rows=req.rows,
     )
     return local_sess.to_response()
+
+
+async def spawn_agent_session_for_task(
+    *,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    user_email: str,
+    profile: AgentExecutorProfile,
+    task_code: str,
+    cwd: str,
+    initial_prompt: str,
+    skip_permissions: bool = True,
+    active_task_marker: dict[str, Any] | None = None,
+    cols: int = 120,
+    rows: int = 34,
+) -> TerminalSessionResponse:
+    """Dispara sessão PTY limpa do agente com prompt inicial e marcador do safety-gate."""
+    ws_str = str(workspace_id)
+    clean_code = task_code.strip().upper()
+    bridge_res = await _bridge_rpc(
+        {
+            "cmd": "create",
+            "workspace_id": ws_str,
+            "user_id": str(user_id),
+            "user_email": user_email,
+            "profile": profile,
+            "title": clean_code,
+            "cwd": cwd,
+            "cols": cols,
+            "rows": rows,
+            "skip_permissions": skip_permissions,
+            "initial_prompt": initial_prompt,
+            "active_task_marker": active_task_marker,
+        },
+        timeout=6.0,
+    )
+    if not bridge_res:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                f"Ponte PTY do host (agy1:9129) indisponível para iniciar o agente '{profile}'. "
+                "Verifique o serviço softforge-pty-bridge no servidor."
+            ),
+        )
+    if not bridge_res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=bridge_res.get("error", "Falha ao criar sessão PTY para a tarefa."),
+        )
+    sess_payload = dict(bridge_res["session"])
+    sess_payload["title"] = clean_code
+    return TerminalSessionResponse(
+        **sess_payload,
+        execution_target="host",
+        task_code=clean_code,
+        task_persisted=True,
+    )
+
+
+async def rollback_spawned_agent_session(
+    *,
+    workspace_id: uuid.UUID,
+    session_id: str,
+    task_code: str,
+) -> None:
+    """Desfaz best-effort uma sessão PTY recém-criada e remove seu marcador de tarefa."""
+    ws_str = str(workspace_id)
+    clean_code = task_code.strip().upper()
+    try:
+        await _bridge_rpc(
+            {"cmd": "close", "workspace_id": ws_str, "session_id": session_id},
+            timeout=2.5,
+        )
+    except Exception as exc:
+        logger.warning("Rollback de sessão PTY %s falhou: %s", session_id, exc)
+    if clean_code:
+        try:
+            await _bridge_rpc(
+                {
+                    "cmd": "clear_active_task_marker",
+                    "workspace_id": ws_str,
+                    "code": clean_code,
+                },
+                timeout=2.5,
+            )
+        except Exception as exc:
+            logger.warning("Rollback de marcador safety-gate %s falhou: %s", clean_code, exc)
 
 
 async def resize_terminal_session(

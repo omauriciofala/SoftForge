@@ -7,6 +7,7 @@ import {
   IconGitCommit,
   IconHistory,
   IconListDetails,
+  IconPlayerPlay,
   IconRefresh,
   IconRobot,
   IconRotate2,
@@ -24,6 +25,11 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { parseAppRouteSegments } from "@/features/registry";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import {
+  type DevTaskExecuteResponse,
+  ExecuteTaskModal,
+  resolveDefaultAgentProfile,
+} from "./ExecuteTaskModal";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
 
@@ -241,12 +247,18 @@ export const DevTasksView: React.FC = () => {
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
   const [copiedExecRef, setCopiedExecRef] = useState<string | null>(null);
 
-  // Estado de homologação (Concluir / Devolver)
+  // Estado de homologação (Concluir / Devolver) e disparo PTY (ExecuteTaskModal)
   const [isApproving, setIsApproving] = useState(false);
   const [showReturnForm, setShowReturnForm] = useState(false);
   const [returnReason, setReturnReason] = useState("");
   const [isReturning, setIsReturning] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [executeModalTask, setExecuteModalTask] = useState<DevTask | null>(null);
+  const [executionBanner, setExecutionBanner] = useState<{
+    taskCode: string;
+    agentRoute: string;
+    agentProfile: string;
+  } | null>(null);
 
   const fetchTasks = async () => {
     if (!activeWorkspace) return;
@@ -423,6 +435,34 @@ export const DevTasksView: React.FC = () => {
     setTimeout(() => setCopiedExecRef(null), 2000);
   };
 
+  const handleOpenAgentSession = (task: DevTask) => {
+    if (!task.terminal_session_id) return;
+    const profile = resolveDefaultAgentProfile(task.assigned_agent);
+    navigate(`/ia/${profile}?session=${encodeURIComponent(task.terminal_session_id)}`);
+  };
+
+  const handleTaskExecuted = (result: DevTaskExecuteResponse, autoOpen: boolean) => {
+    setExecuteModalTask(null);
+    if (selectedTaskId === result.task.id) {
+      setSelectedTaskDetail(result.task);
+    }
+    window.dispatchEvent(
+      new CustomEvent("softforge:dev-tasks-changed", {
+        detail: { workspaceId: activeWorkspace?.id },
+      })
+    );
+    void fetchTasks();
+    if (autoOpen) {
+      navigate(result.agent_route);
+      return;
+    }
+    setExecutionBanner({
+      taskCode: result.task.code || formatTaskNumber(result.task),
+      agentRoute: result.agent_route,
+      agentProfile: result.agent_profile,
+    });
+  };
+
   const handleApproveTask = async (task: DevTask) => {
     if (!activeWorkspace) return;
     setIsApproving(true);
@@ -510,6 +550,41 @@ export const DevTasksView: React.FC = () => {
         </div>
       )}
 
+      {executionBanner && (
+        <div className="p-3 text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-900 dark:text-emerald-200 rounded-md flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <IconTerminal2 size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>
+              Sessão <strong className="font-mono">{executionBanner.agentProfile}</strong> iniciada
+              para a tarefa <strong className="font-mono">{executionBanner.taskCode}</strong> em{" "}
+              <strong>3. Em Execução</strong>.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              onClick={() => navigate(executionBanner.agentRoute)}
+              className="h-7 text-xs gap-1"
+            >
+              <IconTerminal2 size={13} />
+              <span>Abrir Sessão</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => setExecutionBanner(null)}
+              className="h-7 w-7 p-0"
+              aria-label="Dispensar aviso"
+            >
+              <IconX size={14} />
+            </Button>
+          </div>
+        </div>
+      )}
+
       <ListingFilters
         searchValue={searchQuery}
         onSearchChange={setSearchQuery}
@@ -573,6 +648,7 @@ export const DevTasksView: React.FC = () => {
               const numFormatted = formatTaskNumber(task);
               const instructionText = getTaskInstruction(task);
               const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
+              const normalizedStatus = normalizeStatusKey(task.status);
               const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
               const typeLabel = TASK_TYPE_LABELS[task.task_type] || task.task_type;
               const subTotal = task.subtasks_total || 0;
@@ -600,6 +676,28 @@ export const DevTasksView: React.FC = () => {
                         label={isSelected ? "Fechar" : "Visualizar"}
                         onClick={() => setSelectedTaskId(isSelected ? null : task.id)}
                       />
+                      {(normalizedStatus === "planned" ||
+                        normalizedStatus === "blocked" ||
+                        normalizedStatus === "failed") && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconPlayerPlay size={14} />}
+                            label={normalizedStatus === "planned" ? "Executar" : "Reexecutar"}
+                            onClick={() => setExecuteModalTask(task)}
+                          />
+                        </>
+                      )}
+                      {normalizedStatus === "in_progress" && task.terminal_session_id && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconTerminal2 size={14} />}
+                            label="Abrir Sessão"
+                            onClick={() => handleOpenAgentSession(task)}
+                          />
+                        </>
+                      )}
                       <ActionMenuSeparator />
                       <ActionMenuItem
                         icon={
@@ -735,27 +833,51 @@ export const DevTasksView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {normalizeStatusKey(selectedTask.status) === "planned" && (
-                    <Button
-                      size="sm"
-                      variant="default"
-                      onClick={() => handleCopyExecuteCommand(selectedTask)}
-                      title={`Copiar comando: executar ${formatTaskNumber(selectedTask)}`}
-                      className="h-7 px-2.5 text-[11px] gap-1"
-                    >
-                      {copiedExecRef === selectedTask.id ? (
-                        <>
-                          <IconCheck size={13} />
-                          <span>Copiado</span>
-                        </>
-                      ) : (
-                        <>
+                  {(normalizeStatusKey(selectedTask.status) === "planned" ||
+                    normalizeStatusKey(selectedTask.status) === "blocked" ||
+                    normalizeStatusKey(selectedTask.status) === "failed") && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() => setExecuteModalTask(selectedTask)}
+                        title="Iniciar sessão PTY do agente para esta tarefa"
+                        className="h-7 px-2.5 text-[11px] gap-1"
+                      >
+                        <IconPlayerPlay size={13} />
+                        <span>
+                          {normalizeStatusKey(selectedTask.status) === "planned"
+                            ? "Executar"
+                            : "Reexecutar"}
+                        </span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCopyExecuteCommand(selectedTask)}
+                        title={`Copiar comando: executar ${formatTaskNumber(selectedTask)}`}
+                        className="h-7 px-2 text-[11px] gap-1"
+                      >
+                        {copiedExecRef === selectedTask.id ? (
+                          <IconCheck size={13} className="text-emerald-500" />
+                        ) : (
                           <IconCopy size={13} />
-                          <span>Executar</span>
-                        </>
-                      )}
-                    </Button>
+                        )}
+                      </Button>
+                    </>
                   )}
+                  {normalizeStatusKey(selectedTask.status) === "in_progress" &&
+                    selectedTask.terminal_session_id && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() => handleOpenAgentSession(selectedTask)}
+                        className="h-7 px-2.5 text-[11px] gap-1"
+                      >
+                        <IconTerminal2 size={13} />
+                        <span>Abrir Sessão</span>
+                      </Button>
+                    )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -1115,6 +1237,17 @@ export const DevTasksView: React.FC = () => {
             </div>
           </aside>
         </div>
+      )}
+
+      {activeWorkspace && (
+        <ExecuteTaskModal
+          open={Boolean(executeModalTask)}
+          workspaceId={activeWorkspace.id}
+          task={executeModalTask}
+          allTasks={tasks}
+          onClose={() => setExecuteModalTask(null)}
+          onExecuted={handleTaskExecuted}
+        />
       )}
     </div>
   );

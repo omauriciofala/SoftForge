@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 TerminalProfileType = Literal[
     "hermes", "agy", "claude", "codex", "host_bash", "container_shell"
 ]
+AgentExecutorProfile = Literal["agy", "claude", "codex", "hermes"]
 TerminalActivityState = Literal["idle", "working", "waiting_input"]
 TerminalSnippetCategory = Literal[
     "guardrails", "docker", "git", "servidor", "obsidian", "custom"

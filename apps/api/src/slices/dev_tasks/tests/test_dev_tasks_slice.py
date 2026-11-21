@@ -1,13 +1,19 @@
 import json
 import sys
+import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+import src.slices.terminal.service as terminal_service
 from src.config import settings
 from src.core.errors import AppException
+from src.slices.auth.models import User
 from src.slices.dev_tasks.mcp import handle_tool_call
 from src.slices.dev_tasks.models import TASK_CODE_RE
+from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 
 async def _setup_workspace(client: AsyncClient, email: str, ws_name: str) -> tuple[dict[str, str], str]:
@@ -570,3 +576,269 @@ async def test_create_dev_task_blocked_outside_production_and_pytest(
         headers=headers,
     )
     assert allowed_prod.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers, workspace_id = await _setup_workspace(
+        client, "exec_owner@softforge.com", "Exec Workspace"
+    )
+
+    # Registra um usuário comum com papel MEMBER (sem permissão ADMIN)
+    member_email = "exec_member@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": member_email, "password": "Password123!", "full_name": "Member User"},
+    )
+    member_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": member_email, "password": "Password123!"},
+    )
+    assert member_login.status_code == 200
+    member_headers = {"Authorization": f"Bearer {member_login.json()['access_token']}"}
+    member_user = (
+        await db_session.execute(select(User).where(User.email == member_email))
+    ).scalar_one()
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=uuid.UUID(workspace_id),
+            user_id=member_user.id,
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.flush()
+
+    bridge_calls: list[dict[str, object]] = []
+    bridge_mode = {"state": "ok"}
+
+    async def fake_bridge_rpc(payload: dict[str, object], timeout: float = 3.0) -> dict[str, object] | None:
+        _ = timeout
+        bridge_calls.append(dict(payload))
+        if bridge_mode["state"] == "down":
+            return None
+        cmd = payload.get("cmd")
+        if cmd == "create":
+            return {
+                "ok": True,
+                "session": {
+                    "id": "pty-sess-exec-1",
+                    "workspace_id": workspace_id,
+                    "user_id": str(member_user.id),
+                    "user_email": "exec_owner@softforge.com",
+                    "profile": payload["profile"],
+                    "title": payload["title"],
+                    "cwd": payload["cwd"],
+                    "cols": payload.get("cols", 120),
+                    "rows": payload.get("rows", 34),
+                    "pid": 42424,
+                    "is_alive": True,
+                    "exit_code": None,
+                    "created_at": 1700000000.0,
+                    "last_activity_at": 1700000000.0,
+                    "attached_clients": 0,
+                    "activity_state": "idle",
+                },
+            }
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge_rpc)
+
+    # 1. Tarefa planned com contrato completo
+    planned_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Executar diretamente da UI",
+            "slice_name": "dev_tasks",
+            "plan_markdown": "## Plano completo\n- Criar endpoint",
+            "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
+            "acceptance_criteria": ["Disparar PTY"],
+            "verification_command": "pytest apps/api/src/slices/dev_tasks/tests/test_dev_tasks_slice.py",
+            "domain_target": "softforge.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert planned_res.status_code == 201
+    planned_task = planned_res.json()
+    task_id = planned_task["id"]
+    task_code = planned_task["code"]
+
+    # RBAC: MEMBER não pode executar (HTTP 403)
+    forbidden_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "agy"},
+        headers=member_headers,
+    )
+    assert forbidden_res.status_code == 403
+
+    # Reject production cwd -> HTTP 400
+    prod_cwd_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "agy", "cwd": "/var/www/softforge.redepronta.com"},
+        headers=headers,
+    )
+    assert prod_cwd_res.status_code == 400
+
+    # Bridge offline -> HTTP 503 mantendo planned
+    bridge_mode["state"] = "down"
+    down_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "agy"},
+        headers=headers,
+    )
+    assert down_res.status_code == 503
+    still_planned = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}", headers=headers)
+    ).json()
+    assert still_planned["status"] == "planned"
+    assert still_planned["terminal_session_id"] is None
+
+    # Disparo com sucesso -> planned -> in_progress
+    bridge_mode["state"] = "ok"
+    bridge_calls.clear()
+    exec_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={
+            "agent_profile": "codex",
+            "extra_instruction": "Validar logs da bridge.",
+        },
+        headers=headers,
+    )
+    assert exec_res.status_code == 200, exec_res.text
+    exec_body = exec_res.json()
+    assert exec_body["session_id"] == "pty-sess-exec-1"
+    assert exec_body["agent_profile"] == "codex"
+    assert exec_body["agent_route"] == "/ia/codex?session=pty-sess-exec-1"
+    assert exec_body["cwd"] == "/var/www/dev-softforge.redepronta.com"
+    assert exec_body["task"]["status"] == "in_progress"
+    assert exec_body["task"]["assigned_agent"] == "codex"
+    assert exec_body["task"]["terminal_session_id"] == "pty-sess-exec-1"
+
+    create_call = next(c for c in bridge_calls if c.get("cmd") == "create")
+    assert create_call["title"] == task_code
+    assert task_code in str(create_call["initial_prompt"])
+    assert "Validar logs da bridge." in str(create_call["initial_prompt"])
+    assert "submit" in str(create_call["initial_prompt"])
+    marker = create_call["active_task_marker"]
+    assert isinstance(marker, dict)
+    assert marker["code"] == task_code
+    assert marker["task_id"] == task_id
+    assert marker["agent"] == "codex"
+    assert marker["target_files"] == ["apps/api/src/slices/dev_tasks/router.py"]
+
+    # Não pode disparar tarefa já em in_progress -> HTTP 400
+    already_running = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "agy"},
+        headers=headers,
+    )
+    assert already_running.status_code == 400
+
+    # 2. Reexecução a partir de blocked e failed funciona; review/completed/interview/incompleto -> HTTP 400
+    fail_blocked = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/fail",
+        json={"reason": "Dependência pendente", "is_blocked": True},
+        headers=headers,
+    )
+    assert fail_blocked.status_code == 200
+    reexec_blocked = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "hermes"},
+        headers=headers,
+    )
+    assert reexec_blocked.status_code == 200
+    assert reexec_blocked.json()["agent_route"] == "/ia/hermes?session=pty-sess-exec-1"
+
+    fail_failed = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/fail",
+        json={"reason": "Erro transitório", "is_blocked": False},
+        headers=headers,
+    )
+    assert fail_failed.status_code == 200
+    reexec_failed = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "claude"},
+        headers=headers,
+    )
+    assert reexec_failed.status_code == 200
+    assert reexec_failed.json()["task"]["status"] == "in_progress"
+
+    # Enviar para review e completed -> ambos bloqueados para /execute
+    submit_ok = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/submit",
+        json={"summary": "Tudo ok", "dev_commit_sha": "abc1234", "execute_verification": False},
+        headers=headers,
+    )
+    assert submit_ok.status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+            json={"agent_profile": "agy"},
+            headers=headers,
+        )
+    ).status_code == 400
+
+    approve_ok = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/approve",
+        json={},
+        headers=headers,
+    )
+    assert approve_ok.status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+            json={"agent_profile": "agy"},
+            headers=headers,
+        )
+    ).status_code == 400
+
+    # Tarefa em interview e tarefa planejada sem contrato -> HTTP 400
+    interview_task = (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+            json={"title": "Ainda em entrevista"},
+            headers=headers,
+        )
+    ).json()
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{interview_task['id']}/execute",
+            json={"agent_profile": "agy"},
+            headers=headers,
+        )
+    ).status_code == 400
+
+    # Falha no banco após spawn dispara rollback da sessão PTY e limpeza do marcador
+    planned_2 = (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+            json={
+                "title": "Teste rollback de banco",
+                "plan_markdown": "Plano ok",
+                "target_files": ["a.py"],
+                "acceptance_criteria": ["OK"],
+                "verification_command": "echo OK",
+            },
+            headers=headers,
+        )
+    ).json()
+    bridge_calls.clear()
+    import src.slices.dev_tasks.service as dev_tasks_service
+
+    async def boom_claim(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("DB failure simulated")
+
+    monkeypatch.setattr(dev_tasks_service, "claim_dev_task", boom_claim)
+    with pytest.raises(RuntimeError, match="DB failure simulated"):
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{planned_2['id']}/execute",
+            json={"agent_profile": "agy"},
+            headers=headers,
+        )
+    cmds = [c.get("cmd") for c in bridge_calls]
+    assert "create" in cmds
+    assert "close" in cmds
+    assert "clear_active_task_marker" in cmds

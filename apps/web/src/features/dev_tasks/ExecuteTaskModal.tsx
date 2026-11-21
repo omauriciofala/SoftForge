@@ -1,0 +1,358 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  IconAlertTriangle,
+  IconFolderCode,
+  IconPlayerPlay,
+  IconRobot,
+} from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+import type { DevTask } from "./DevTasksView";
+
+export type AgentExecutorProfile = "agy" | "claude" | "codex" | "hermes";
+
+export interface DevTaskExecuteResponse {
+  task: DevTask;
+  session_id: string;
+  agent_profile: AgentExecutorProfile;
+  agent_route: string;
+  cwd: string;
+  prompt_preview: string;
+}
+
+interface CatalogCwdOption {
+  path: string;
+  label: string;
+}
+
+const AGENT_OPTIONS: {
+  id: AgentExecutorProfile;
+  label: string;
+  hint: string;
+}[] = [
+  { id: "agy", label: "Gemini (Agy)", hint: "CLI /ia/agy" },
+  { id: "claude", label: "Claude", hint: "Claude Code CLI" },
+  { id: "codex", label: "Codex", hint: "OpenAI Codex CLI" },
+  { id: "hermes", label: "Hermes", hint: "Hermes TUI" },
+];
+
+export function resolveDefaultAgentProfile(assignedAgent?: string | null): AgentExecutorProfile {
+  const norm = (assignedAgent || "").trim().toLowerCase();
+  if (norm === "claude") return "claude";
+  if (norm === "codex") return "codex";
+  if (norm === "hermes") return "hermes";
+  return "agy";
+}
+
+export function normalizeDomainTarget(domainTarget?: string | null): string {
+  const clean = (domainTarget || "softforge.redepronta.com")
+    .trim()
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/^dev-/, "");
+  return clean || "softforge.redepronta.com";
+}
+
+export function deriveDevCwdFromDomain(domainTarget?: string | null): string {
+  return `/var/www/dev-${normalizeDomainTarget(domainTarget)}`;
+}
+
+export function isDevWorkspaceCwd(path: string): boolean {
+  return /^\/var\/www\/dev-[^/]+$/.test(path.trim());
+}
+
+function normalizeTaskStatus(status: string): string {
+  if (status === "todo") return "planned";
+  if (status === "homologation") return "review";
+  return status;
+}
+
+interface ExecuteTaskModalProps {
+  open: boolean;
+  workspaceId: string;
+  task: DevTask | null;
+  allTasks: DevTask[];
+  onClose: () => void;
+  onExecuted: (result: DevTaskExecuteResponse, autoOpen: boolean) => void;
+}
+
+export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
+  open,
+  workspaceId,
+  task,
+  allTasks,
+  onClose,
+  onExecuted,
+}) => {
+  const derivedCwd = useMemo(
+    () => deriveDevCwdFromDomain(task?.domain_target),
+    [task?.domain_target]
+  );
+
+  const [agentProfile, setAgentProfile] = useState<AgentExecutorProfile>("agy");
+  const [cwd, setCwd] = useState<string>(derivedCwd);
+  const [catalogCwds, setCatalogCwds] = useState<CatalogCwdOption[]>([]);
+  const [extraInstruction, setExtraInstruction] = useState<string>("");
+  const [autoOpen, setAutoOpen] = useState<boolean>(true);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !task) return;
+    setAgentProfile(resolveDefaultAgentProfile(task.assigned_agent));
+    setCwd(deriveDevCwdFromDomain(task.domain_target));
+    setExtraInstruction("");
+    setAutoOpen(true);
+    setErrorMsg(null);
+  }, [open, task]);
+
+  useEffect(() => {
+    if (!open || !workspaceId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{ allowed_cwds?: CatalogCwdOption[] }>(
+          `/api/v1/workspaces/${workspaceId}/terminal/catalog`
+        );
+        if (cancelled) return;
+        const devOptions = (res.data?.allowed_cwds || []).filter((item) =>
+          isDevWorkspaceCwd(item.path)
+        );
+        setCatalogCwds(devOptions);
+      } catch {
+        if (!cancelled) {
+          setCatalogCwds([]);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, workspaceId]);
+
+  const cwdOptions = useMemo(() => {
+    const map = new Map<string, CatalogCwdOption>();
+    map.set(derivedCwd, {
+      path: derivedCwd,
+      label: `DEV do domínio (${derivedCwd})`,
+    });
+    for (const item of catalogCwds) {
+      if (!map.has(item.path)) {
+        map.set(item.path, item);
+      }
+    }
+    return Array.from(map.values());
+  }, [catalogCwds, derivedCwd]);
+
+  const concurrentTasks = useMemo(() => {
+    if (!task) return [];
+    const targetDomain = normalizeDomainTarget(task.domain_target);
+    return allTasks.filter((item) => {
+      if (item.id === task.id) return false;
+      if (normalizeTaskStatus(item.status) !== "in_progress") return false;
+      return normalizeDomainTarget(item.domain_target) === targetDomain;
+    });
+  }, [allTasks, task]);
+
+  if (!task) {
+    return null;
+  }
+
+  const normalizedStatus = normalizeTaskStatus(task.status);
+  const isRetry = normalizedStatus === "blocked" || normalizedStatus === "failed";
+  const taskCode = task.code || task.formatted_number || `#${task.task_number}`;
+
+  const handleConfirm = async () => {
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const payload = {
+        agent_profile: agentProfile,
+        cwd,
+        skip_permissions: true,
+        extra_instruction: extraInstruction.trim() || null,
+      };
+      const res = await AXIOS_INSTANCE.post<DevTaskExecuteResponse>(
+        `/api/v1/workspaces/${workspaceId}/dev-tasks/${task.id}/execute`,
+        payload
+      );
+      onExecuted(res.data, autoOpen);
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível iniciar a sessão PTY do agente para esta tarefa.";
+      setErrorMsg(detail);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="lg"
+      icon={<IconPlayerPlay size={18} className="text-primary" />}
+      title={isRetry ? `Reexecutar tarefa ${taskCode}` : `Executar tarefa ${taskCode}`}
+      subtitle={
+        isRetry
+          ? "Reexecução -> 3. Em Execução em nova sessão PTY limpa"
+          : "2. Plano -> 3. Em Execução em nova sessão PTY limpa"
+      }
+      footer={
+        <>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={submitting}>
+            Cancelar
+          </Button>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            onClick={() => void handleConfirm()}
+            disabled={submitting}
+            className="gap-1.5"
+          >
+            <IconPlayerPlay size={14} />
+            <span>{submitting ? "Iniciando..." : "Confirmar"}</span>
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4 text-xs">
+        {/* Resumo da tarefa */}
+        <div className="rounded-md border border-border bg-muted/25 p-3 space-y-1">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-mono font-bold text-primary">{taskCode}</span>
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {task.slice_name} • {normalizeDomainTarget(task.domain_target)}
+            </span>
+          </div>
+          <div className="font-semibold text-sm text-foreground">{task.title}</div>
+          <div className="text-[11px] text-muted-foreground">
+            {isRetry ? "Reexecução -> 3. Em Execução" : "2. Plano -> 3. Em Execução"}
+          </div>
+        </div>
+
+        {/* Aviso visual de concorrência no mesmo repositório DEV */}
+        {concurrentTasks.length > 0 && (
+          <div
+            role="alert"
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-amber-900 dark:text-amber-200"
+          >
+            <IconAlertTriangle size={16} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-semibold">
+                Concorrência detectada em {normalizeDomainTarget(task.domain_target)}
+              </div>
+              <p className="text-[11px] leading-relaxed">
+                Já existe outra tarefa em andamento neste repositório. Você ainda pode prosseguir se as fatias forem independentes:
+              </p>
+              <ul className="list-disc pl-4 space-y-0.5 font-mono text-[11px]">
+                {concurrentTasks.map((ct) => (
+                  <li key={ct.id}>
+                    {ct.code || ct.formatted_number} — {ct.title}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 p-2.5 text-destructive"
+          >
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Escolha do Agente PTY */}
+        <div className="space-y-1.5">
+          <div className="font-semibold text-foreground flex items-center gap-1.5">
+            <IconRobot size={14} className="text-primary" />
+            <span>Agente Executor</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {AGENT_OPTIONS.map((opt) => {
+              const selected = agentProfile === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setAgentProfile(opt.id)}
+                  aria-pressed={selected}
+                  className={`rounded-md border px-3 py-2 text-left transition-colors ${
+                    selected
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                  }`}
+                >
+                  <div className="font-semibold text-xs text-foreground">{opt.label}</div>
+                  <div className="text-[10px] font-mono text-muted-foreground">{opt.hint}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Seleção do diretório DEV */}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="execute-task-cwd"
+            className="font-semibold text-foreground flex items-center gap-1.5"
+          >
+            <IconFolderCode size={14} className="text-primary" />
+            <span>Diretório DEV (cwd)</span>
+          </label>
+          <select
+            id="execute-task-cwd"
+            value={cwd}
+            onChange={(e) => setCwd(e.target.value)}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs font-mono text-foreground focus:border-primary focus:outline-hidden"
+          >
+            {cwdOptions.map((item) => (
+              <option key={item.path} value={item.path}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Instrução adicional opcional */}
+        <div className="space-y-1.5">
+          <label
+            htmlFor="execute-task-extra-instruction"
+            className="block font-semibold text-foreground"
+          >
+            Instrução adicional (opcional)
+          </label>
+          <textarea
+            id="execute-task-extra-instruction"
+            rows={2}
+            value={extraInstruction}
+            onChange={(e) => setExtraInstruction(e.target.value)}
+            placeholder="Observação pontual repassada ao agente no início da sessão..."
+            className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
+          />
+        </div>
+
+        {/* Checkbox Abrir sessão automaticamente */}
+        <label className="flex items-center gap-2 cursor-pointer select-none pt-1">
+          <input
+            type="checkbox"
+            checked={autoOpen}
+            onChange={(e) => setAutoOpen(e.target.checked)}
+            className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
+          />
+          <span className="text-xs font-medium text-foreground">
+            Abrir sessão do agente automaticamente
+          </span>
+        </label>
+      </div>
+    </Modal>
+  );
+};
+export default ExecuteTaskModal;
