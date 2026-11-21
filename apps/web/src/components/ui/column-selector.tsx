@@ -623,17 +623,17 @@ export const ColumnSelector: React.FC<ColumnSelectorProps> = ({
         aria-label="Selecionar colunas da grade"
         aria-expanded={open}
         className={cn(
-          "relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-card transition-colors shadow-2xs cursor-pointer",
+          "relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border bg-card transition-colors shadow-2xs cursor-pointer",
           open || customized
             ? "border-primary/50 text-primary bg-primary/5"
             : "border-border text-muted-foreground hover:text-foreground hover:border-border/80 hover:bg-muted/40",
           className
         )}
       >
-        <IconColumns size={16} stroke={1.8} />
+        <IconColumns size={15} stroke={1.8} />
         {customized && (
           <span
-            className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-primary"
+            className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-primary"
             aria-hidden="true"
           />
         )}
