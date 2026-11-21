@@ -5,6 +5,7 @@ import {
   CONVERSA_UNREAD_CHANGED_EVENT,
   SessionAppTabBar,
 } from "@/features/dashboard/SessionAppTabBar";
+import { DEV_TASKS_CHANGED_EVENT } from "@/features/dashboard/agentWorkingTasks";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 const SESSION_TABS_FIXTURE: SessionAppTab[] = [
@@ -158,5 +159,99 @@ describe("SessionAppTabBar (ZONA 2.1) — Menu dinâmico com X no hover e contad
       },
       { timeout: 4000 }
     );
+  });
+
+  it("exibe contador discreto na aba Agêntico (Plano + Execução + Homologação), atualiza via evento e oculta quando zerado", async () => {
+    let countsPayload = {
+      interview: 2,
+      planned: 3,
+      in_progress: 1,
+      review: 2,
+      completed: 8,
+      blocked: 1,
+      attention_total: 6,
+      total: 17,
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks/counts")) {
+        return { data: countsPayload } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const tabsWithAgentico: SessionAppTab[] = [
+      { app_id: "agentico", last_path: "/ia/tarefas/todas" },
+      { app_id: "financas", last_path: "/fin/fluxo" },
+    ];
+
+    render(
+      <SessionAppTabBar
+        sessionTabs={tabsWithAgentico}
+        activeAppId="financas"
+        workspaceId="ws-tab-agentico"
+        hasDevTasksFeature
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+      />
+    );
+
+    const counter = await screen.findByTestId(
+      "session-tab-agentico-attention",
+      {},
+      { timeout: 4000 }
+    );
+    expect(counter.textContent).toBe("6");
+    expect(counter.className).toContain("bg-muted");
+    expect(counter.className).toContain("text-muted-foreground");
+    expect(counter.getAttribute("title")).toBe(
+      "6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
+    );
+
+    // Atualiza ao disparar evento softforge:dev-tasks-changed
+    countsPayload = {
+      ...countsPayload,
+      planned: 0,
+      in_progress: 1,
+      review: 0,
+      attention_total: 1,
+    };
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DEV_TASKS_CHANGED_EVENT, {
+          detail: { workspaceId: "ws-tab-agentico" },
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("session-tab-agentico-attention").textContent).toBe("1");
+    });
+    expect(
+      screen.getByTestId("session-tab-agentico-attention").getAttribute("title")
+    ).toBe("1 tarefa em atenção: 1 em Execução");
+
+    // Quando attention_total zera (mesmo com interview/blocked > 0), oculta contador da aba
+    countsPayload = {
+      interview: 2,
+      planned: 0,
+      in_progress: 0,
+      review: 0,
+      completed: 9,
+      blocked: 1,
+      attention_total: 0,
+      total: 12,
+    };
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DEV_TASKS_CHANGED_EVENT, {
+          detail: { workspaceId: "ws-tab-agentico" },
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("session-tab-agentico-attention")).toBeNull();
+    });
   });
 });

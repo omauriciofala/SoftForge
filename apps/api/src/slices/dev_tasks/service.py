@@ -435,6 +435,51 @@ async def list_dev_tasks(
     return tasks, total
 
 
+async def get_dev_task_stage_counts(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    root_only: bool = True,
+) -> dict[str, int]:
+    """Retorna contagens agregadas por estágio e total em atenção (Plano + Execução + Homologação)."""
+    stmt = select(DevTask.status, func.count(DevTask.id)).where(
+        DevTask.workspace_id == workspace_id
+    )
+    if root_only:
+        stmt = stmt.where(DevTask.parent_task_id.is_(None))
+    stmt = stmt.group_by(DevTask.status)
+
+    result = await session.execute(stmt)
+    counts: dict[str, int] = {
+        "interview": 0,
+        "planned": 0,
+        "in_progress": 0,
+        "review": 0,
+        "completed": 0,
+        "blocked": 0,
+    }
+    total = 0
+
+    for raw_status, raw_count in result.all():
+        qty = int(raw_count or 0)
+        total += qty
+        try:
+            normalized = normalize_dev_task_status(raw_status) or ""
+        except ValueError:
+            normalized = (raw_status or "").strip().lower()
+
+        if normalized in ("blocked", "failed"):
+            counts["blocked"] += qty
+        elif normalized in counts:
+            counts[normalized] += qty
+
+    attention_total = counts["planned"] + counts["in_progress"] + counts["review"]
+    return {
+        **counts,
+        "attention_total": attention_total,
+        "total": total,
+    }
+
+
 async def resolve_dev_task_by_ref(
     session: AsyncSession,
     workspace_id: uuid.UUID,

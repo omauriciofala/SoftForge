@@ -24,6 +24,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskPromoteReleaseResponse,
     DevTaskResponse,
     DevTaskReturn,
+    DevTaskStageCountsResponse,
     DevTaskSubmit,
     DevTaskUpdate,
 )
@@ -36,6 +37,7 @@ from src.slices.dev_tasks.service import (
     delete_dev_task,
     execute_dev_task,
     fail_dev_task,
+    get_dev_task_stage_counts,
     list_dev_tasks,
     plan_dev_task,
     promote_release_tasks,
@@ -124,6 +126,22 @@ async def list_all(
         items=[DevTaskResponse.model_validate(i) for i in items],
         total=total,
     )
+
+
+@router.get("/counts", response_model=DevTaskStageCountsResponse)
+async def stage_counts(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    root_only: bool = Query(default=True, description="Conta apenas tarefas-raiz quando true"),
+) -> DevTaskStageCountsResponse:
+    _ = membership
+    counts = await get_dev_task_stage_counts(
+        session=session,
+        workspace_id=workspace_id,
+        root_only=root_only,
+    )
+    return DevTaskStageCountsResponse(**counts)
 
 
 @router.post("/promote-release", response_model=DevTaskPromoteReleaseResponse)
