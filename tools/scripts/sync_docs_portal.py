@@ -240,6 +240,13 @@ CHAPTER_CATALOG: list[tuple[str, str, str, str, str]] = [
         "Apps & Módulos de Negócio",
         "Business Apps & Modules",
     ),
+    (
+        "31-app-email-webmail-stalwart-jmap.md",
+        "31-email-app-stalwart-jmap-webmail.md",
+        "app-email-webmail-stalwart-jmap",
+        "Apps & Módulos de Negócio",
+        "Business Apps & Modules",
+    ),
 ]
 
 

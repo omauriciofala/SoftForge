@@ -1,6 +1,8 @@
 import React from "react";
 import {
   IconAddressBook,
+  IconAlertOctagon,
+  IconArchive,
   IconArrowsLeftRight,
   IconArrowDownLeft,
   IconArrowUpRight,
@@ -24,6 +26,7 @@ import {
   IconCreditCard,
   IconDatabase,
   IconFileCheck,
+  IconFilePencil,
   IconFileSpreadsheet,
   IconFolders,
   IconHome,
@@ -34,6 +37,7 @@ import {
   IconLayoutKanban,
   IconListCheck,
   IconListDetails,
+  IconMail,
   IconMessageCircle,
   IconMessageSearch,
   IconMessages,
@@ -43,12 +47,16 @@ import {
   IconPuzzle,
   IconRobot,
   IconScale,
+  IconSend,
   IconServer,
+  IconSettings,
   IconShieldCheck,
   IconSparkles,
+  IconStar,
   IconTerminal2,
   IconTicket,
   IconTools,
+  IconTrash,
   IconTruckDelivery,
   IconUser,
   IconUserCheck,
@@ -176,6 +184,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconMessages,
     order: 2,
   },
+  email: {
+    id: "email",
+    slug: "mail",
+    aliases: ["email", "e-mail", "webmail", "correio"],
+    label: "E-mail",
+    subtitle: "Webmail Corporativo & JMAP",
+    description: "Webmail corporativo nativo com múltiplas contas pessoais/equipe, JMAP direto, DKIM e vínculos com Pessoas e Arquivos.",
+    icon: IconMail,
+    order: 3,
+  },
   financas: {
     id: "financas",
     slug: "fin",
@@ -184,7 +202,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     subtitle: "Gestão Financeira & Caixa",
     description: "Fluxo de Caixa, Extrato de Movimentações, Contas a Pagar/Receber, Carteiras, Centros de Custo e Categorias.",
     icon: IconCoins,
-    order: 3,
+    order: 4,
   },
   pessoas: {
     id: "pessoas",
@@ -194,7 +212,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     subtitle: "Cadastro Único PF / PJ & Usuários",
     description: "Base mestra unificada de Pessoas Físicas e Jurídicas, Clientes, Fornecedores, Colaboradores, Usuários & RBAC e Grupos.",
     icon: IconUsers,
-    order: 4,
+    order: 5,
   },
   suprimentos: {
     id: "suprimentos",
@@ -204,7 +222,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     subtitle: "Estoque, Almoxarifado & WMS",
     description: "Saldos por depósito, movimentações, inventários, seriais, catálogos de materiais/serviços e auditoria de RAM.",
     icon: IconPackages,
-    order: 5,
+    order: 6,
   },
   tickets: {
     id: "tickets",
@@ -214,7 +232,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     subtitle: "Chamados, Tarefas & Acionamentos",
     description: "Central de Operação & Manutenção: Chamados (OM), Tarefas de BackOffice e Acionamentos de Campo (FSM).",
     icon: IconTicket,
-    order: 6,
+    order: 7,
   },
   arquivos: {
     id: "arquivos",
@@ -224,7 +242,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     subtitle: "Gerenciador de Arquivos & Pastas",
     description: "Explorador hierárquico de pastas e arquivos com permissões granulares (ACL), Meus Arquivos, Links Externos e Lixeira.",
     icon: IconFolders,
-    order: 7,
+    order: 8,
   },
   agentico: {
     id: "agentico",
@@ -234,7 +252,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     subtitle: "Tarefas Autônomas, Agentes IA & Terminais",
     description: "Central Agêntica de Tarefas Autônomas de IA, Agentes TUI (Hermes, Gemini/Agy, Claude & Codex), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
     icon: IconRobot,
-    order: 8,
+    order: 9,
   },
 };
 
@@ -827,6 +845,122 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 90,
     showInSidebar: false,
     sidebarSection: "Inteligência",
+  },
+
+  // =========================================================================
+  // APP: E-mail (`appId: "email"` — rotas `/mail/<slug>`)
+  // =========================================================================
+  webmail: {
+    id: "webmail",
+    appId: "email",
+    slug: "inbox",
+    aliases: ["entrada", "caixa-de-entrada", "email", "webmail"],
+    label: "Entrada",
+    icon: IconInbox,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 10,
+    showInSidebar: true,
+    sidebarSection: "Caixas",
+    customShellLayout: true,
+  },
+  webmail_starred: {
+    id: "webmail_starred",
+    appId: "email",
+    slug: "favoritos",
+    aliases: ["com-estrela", "starred"],
+    label: "Favoritos",
+    icon: IconStar,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 20,
+    showInSidebar: true,
+    sidebarSection: "Caixas",
+    customShellLayout: true,
+  },
+  webmail_sent: {
+    id: "webmail_sent",
+    appId: "email",
+    slug: "enviados",
+    aliases: ["sent", "enviadas"],
+    label: "Enviados",
+    icon: IconSend,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 30,
+    showInSidebar: true,
+    sidebarSection: "Caixas",
+    customShellLayout: true,
+  },
+  webmail_drafts: {
+    id: "webmail_drafts",
+    appId: "email",
+    slug: "rascunhos",
+    aliases: ["drafts", "rascunho"],
+    label: "Rascunhos",
+    icon: IconFilePencil,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+    sidebarSection: "Caixas",
+    customShellLayout: true,
+  },
+  webmail_archive: {
+    id: "webmail_archive",
+    appId: "email",
+    slug: "arquivo",
+    aliases: ["archive", "arquivados"],
+    label: "Arquivo",
+    icon: IconArchive,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 50,
+    showInSidebar: true,
+    sidebarSection: "Organização",
+    customShellLayout: true,
+  },
+  webmail_spam: {
+    id: "webmail_spam",
+    appId: "email",
+    slug: "spam",
+    aliases: ["lixo-eletronico", "junk"],
+    label: "Spam",
+    icon: IconAlertOctagon,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 60,
+    showInSidebar: true,
+    sidebarSection: "Organização",
+    customShellLayout: true,
+  },
+  webmail_trash: {
+    id: "webmail_trash",
+    appId: "email",
+    slug: "lixeira",
+    aliases: ["trash", "excluidos"],
+    label: "Lixeira",
+    icon: IconTrash,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 70,
+    showInSidebar: true,
+    sidebarSection: "Organização",
+    customShellLayout: true,
+  },
+  webmail_config: {
+    id: "webmail_config",
+    appId: "email",
+    slug: "config",
+    aliases: ["contas", "dominios", "assinaturas", "ferias", "configuracoes"],
+    label: "Configurações de E-mail",
+    icon: IconSettings,
+    exportName: "WebmailView",
+    category: "addon",
+    order: 80,
+    showInSidebar: false,
+    sidebarSection: "Organização",
+    customShellLayout: true,
   },
 
   // =========================================================================
@@ -1489,6 +1623,30 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
           ...entry,
           appId: entry.appId || "agentico",
           Component: terminalFeature.Component,
+        });
+      }
+    }
+  }
+
+  // Propaga as views virtuais do App `E-mail` reutilizando o componente `WebmailView`
+  const webmailFeature = discovered.get("webmail");
+  if (webmailFeature) {
+    const virtualWebmailIds = [
+      "webmail_starred",
+      "webmail_sent",
+      "webmail_drafts",
+      "webmail_archive",
+      "webmail_spam",
+      "webmail_trash",
+      "webmail_config",
+    ];
+    for (const vId of virtualWebmailIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "email",
+          Component: webmailFeature.Component,
         });
       }
     }

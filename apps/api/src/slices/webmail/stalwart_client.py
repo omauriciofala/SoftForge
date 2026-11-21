@@ -1,0 +1,882 @@
+"""Cliente JMAP + Management API para o Stalwart Mail Server v1.1.1 e sanitizador HTML anti-XSS."""
+
+from __future__ import annotations
+
+import base64
+import html
+import re
+import urllib.parse
+from html.parser import HTMLParser
+from typing import Any
+
+import httpx
+
+from src.config import settings
+from src.core.errors import AppException, NotFoundException
+
+_STRIPPED_TAGS = {"script", "iframe", "object", "embed", "form", "meta", "link", "base", "applet"}
+_VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+_URL_ATTRS = {"href", "src", "poster", "xlink:href"}
+
+
+def _is_safe_url(value: str, attr_name: str) -> bool:
+    cleaned = "".join(ch for ch in value if ord(ch) >= 32).strip()
+    lower = cleaned.lower()
+    if not lower:
+        return True
+    if lower.startswith(("#", "/")):
+        return True
+    if lower.startswith(("http://", "https://", "mailto:", "tel:", "cid:")):
+        return True
+    if attr_name == "src" and lower.startswith("data:image/"):
+        return not lower.startswith("data:image/svg+xml")
+    return False
+
+
+class _SafeEmailHtmlParser(HTMLParser):
+    """Sanitizador estrito de HTML de e-mails baseado na stdlib `html.parser`."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._chunks: list[str] = []
+        self._skip_depth = 0
+        self._in_style = False
+        self._style_buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        low_tag = tag.lower()
+        if low_tag in _STRIPPED_TAGS:
+            if low_tag not in _VOID_TAGS:
+                self._skip_depth += 1
+            return
+        if self._skip_depth > 0:
+            return
+        if low_tag == "style":
+            self._in_style = True
+            self._style_buf.clear()
+            return
+
+        safe_attrs: list[str] = []
+        has_rel = False
+        has_target = False
+        for k, v in attrs:
+            low_k = k.lower().strip()
+            if not low_k or low_k.startswith("on") or low_k in {"srcdoc", "formaction"}:
+                continue
+            val = v or ""
+            if low_k in _URL_ATTRS and not _is_safe_url(val, low_k):
+                continue
+            if low_k == "style":
+                lower_val = val.lower()
+                if any(bad in lower_val for bad in ("javascript:", "vbscript:", "expression(", "-moz-binding", "@import")):
+                    continue
+            if low_tag == "a" and low_k == "rel":
+                has_rel = True
+                val = "noopener noreferrer"
+            if low_tag == "a" and low_k == "target":
+                has_target = True
+                val = "_blank"
+            safe_attrs.append(f'{low_k}="{html.escape(val, quote=True)}"')
+
+        if low_tag == "a":
+            if not has_target:
+                safe_attrs.append('target="_blank"')
+            if not has_rel:
+                safe_attrs.append('rel="noopener noreferrer"')
+
+        attr_str = (" " + " ".join(safe_attrs)) if safe_attrs else ""
+        self._chunks.append(f"<{low_tag}{attr_str}>")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        low_tag = tag.lower()
+        if low_tag in _STRIPPED_TAGS or self._skip_depth > 0:
+            return
+        self.handle_starttag(tag, attrs)
+        if low_tag not in _VOID_TAGS:
+            self._chunks.append(f"</{low_tag}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        low_tag = tag.lower()
+        if low_tag in _STRIPPED_TAGS:
+            if low_tag not in _VOID_TAGS and self._skip_depth > 0:
+                self._skip_depth -= 1
+            return
+        if self._skip_depth > 0:
+            return
+        if low_tag == "style":
+            self._in_style = False
+            css = "".join(self._style_buf)
+            css = re.sub(r"@import[^;]+;?", "", css, flags=re.IGNORECASE)
+            css = re.sub(r"expression\s*\([^)]*\)", "", css, flags=re.IGNORECASE)
+            css = re.sub(r"javascript\s*:", "", css, flags=re.IGNORECASE)
+            css = re.sub(r"behavior\s*:[^;]+;?", "", css, flags=re.IGNORECASE)
+            if css.strip():
+                self._chunks.append(f"<style>{css}</style>")
+            self._style_buf.clear()
+            return
+        if low_tag not in _VOID_TAGS:
+            self._chunks.append(f"</{low_tag}>")
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
+        if self._in_style:
+            self._style_buf.append(data)
+        else:
+            self._chunks.append(html.escape(data, quote=False))
+
+    def handle_entityref(self, name: str) -> None:
+        if self._skip_depth == 0 and not self._in_style:
+            self._chunks.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        if self._skip_depth == 0 and not self._in_style:
+            self._chunks.append(f"&#{name};")
+
+    def get_html(self) -> str:
+        return "".join(self._chunks)
+
+
+def sanitize_email_html(raw_html: str | None) -> str:
+    """Remove vetores XSS preservando a formatação visual legítima do e-mail."""
+    if not raw_html:
+        return ""
+    parser = _SafeEmailHtmlParser()
+    parser.feed(raw_html)
+    parser.close()
+    return parser.get_html()
+
+
+def html_to_plain_text(raw_html: str | None) -> str:
+    if not raw_html:
+        return ""
+    text = re.sub(r"<\s*br\s*/?>", "\n", raw_html, flags=re.IGNORECASE)
+    text = re.sub(r"</\s*(p|div|li|tr|h[1-6])\s*>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html.unescape(text).strip()
+
+
+def parse_dns_zone_records(domain_name: str, dns_zone_file: str | None) -> list[dict[str, Any]]:
+    """Extrai registros DNS principais (MX, SPF, DKIM, DMARC) do dnsZoneFile retornado pelo Stalwart."""
+    if not dns_zone_file:
+        return []
+    # Junta blocos multi-linha entre parênteses (ex.: DKIM RSA)
+    joined = re.sub(
+        r"\(\s*\n(.*?)\n\)",
+        lambda m: " ".join(part.strip() for part in m.group(1).splitlines()),
+        dns_zone_file,
+        flags=re.DOTALL,
+    )
+    records: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for raw_line in joined.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(";"):
+            continue
+        m_mx = re.match(r"^(\S+)\s+IN\s+MX\s+(\d+)\s+(\S+)$", line)
+        if m_mx:
+            host = m_mx.group(1).rstrip(".")
+            prio = int(m_mx.group(2))
+            val = m_mx.group(3).rstrip(".")
+            key = ("MX", host, val)
+            if key not in seen:
+                seen.add(key)
+                records.append({"record_type": "MX", "host": host, "value": val, "priority": prio})
+            continue
+        m_txt = re.match(r'^(\S+)\s+IN\s+TXT\s+(.+)$', line)
+        if m_txt:
+            host = m_txt.group(1).rstrip(".")
+            parts = re.findall(r'"([^"]*)"', m_txt.group(2))
+            val = "".join(parts) if parts else m_txt.group(2).strip()
+            if "_domainkey" in host or "_dmarc" in host or host in (domain_name, f"mail.{domain_name}"):
+                key = ("TXT", host, val)
+                if key not in seen:
+                    seen.add(key)
+                    records.append({"record_type": "TXT", "host": host, "value": val, "priority": None})
+            continue
+    return records
+
+
+class StalwartClient:
+    """Cliente assíncrono JMAP + Admin REST/JMAP para o Stalwart Mail Server.
+
+    Invariante crítica: todas as URLs são montadas estritamente sobre `settings.STALWART_BASE_URL`
+    (bridge interna `172.18.0.1:18080`), nunca seguindo `apiUrl`/`uploadUrl`/`downloadUrl`
+    públicos anunciados em `/jmap/session`.
+    """
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        admin_user: str | None = None,
+        admin_password: str | None = None,
+        timeout: float = 15.0,
+    ) -> None:
+        self.base_url = (base_url if base_url is not None else settings.STALWART_BASE_URL).rstrip("/")
+        self.admin_user = (admin_user if admin_user is not None else settings.STALWART_ADMIN_USER).strip()
+        self.admin_password = admin_password if admin_password is not None else settings.STALWART_ADMIN_PASSWORD
+        self.timeout = timeout
+
+    def _require_configured(self) -> None:
+        if not self.base_url or not self.admin_user or not self.admin_password:
+            raise AppException(
+                message="Integração com o servidor de e-mail Stalwart não configurada neste ambiente.",
+                status_code=503,
+                code="STALWART_NOT_CONFIGURED",
+            )
+
+    def _auth_header(self, mailbox_email: str | None = None) -> str:
+        self._require_configured()
+        username = f"{mailbox_email}%{self.admin_user}" if mailbox_email else self.admin_user
+        token = base64.b64encode(f"{username}:{self.admin_password}".encode()).decode()
+        return f"Basic {token}"
+
+    async def jmap_call(
+        self,
+        using: list[str],
+        method_calls: list[list[Any]],
+        mailbox_email: str | None = None,
+    ) -> dict[str, Any]:
+        url = f"{self.base_url}/jmap/"
+        headers = {
+            "Authorization": self._auth_header(mailbox_email),
+            "Content-Type": "application/json",
+        }
+        payload = {"using": using, "methodCalls": method_calls}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            try:
+                resp = await client.post(url, json=payload, headers=headers)
+            except httpx.HTTPError as exc:
+                raise AppException(
+                    message=f"Falha ao conectar no servidor Stalwart: {exc}",
+                    status_code=502,
+                    code="STALWART_UNREACHABLE",
+                ) from exc
+
+        if resp.status_code == 401:
+            raise AppException(
+                message="Credencial administrativa recusada pelo Stalwart.",
+                status_code=502,
+                code="STALWART_AUTH_ERROR",
+            )
+        if resp.status_code >= 400:
+            raise AppException(
+                message=f"Erro JMAP do Stalwart (HTTP {resp.status_code}).",
+                status_code=502,
+                code="STALWART_JMAP_ERROR",
+            )
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise AppException(message="Resposta JMAP inválida do Stalwart.", status_code=502)
+        return data
+
+    async def get_session(self, mailbox_email: str) -> dict[str, Any]:
+        url = f"{self.base_url}/jmap/session"
+        headers = {"Authorization": self._auth_header(mailbox_email)}
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            try:
+                resp = await client.get(url, headers=headers)
+            except httpx.HTTPError as exc:
+                raise AppException(
+                    message=f"Falha ao consultar sessão JMAP no Stalwart: {exc}",
+                    status_code=502,
+                    code="STALWART_UNREACHABLE",
+                ) from exc
+        if resp.status_code >= 400:
+            raise AppException(
+                message=f"Sessão JMAP recusada para '{mailbox_email}' (HTTP {resp.status_code}).",
+                status_code=502,
+                code="STALWART_SESSION_ERROR",
+            )
+        data = resp.json()
+        accounts = data.get("accounts") or {}
+        primary_mail = (data.get("primaryAccounts") or {}).get("urn:ietf:params:jmap:mail")
+        account_id = primary_mail or (next(iter(accounts.keys()), None))
+        if not account_id:
+            raise AppException(
+                message=f"Conta JMAP '{mailbox_email}' não encontrada no Stalwart.",
+                status_code=404,
+                code="STALWART_ACCOUNT_NOT_FOUND",
+            )
+        return {
+            "account_id": str(account_id),
+            "state": str(data.get("state") or ""),
+            "username": str(data.get("username") or mailbox_email),
+        }
+
+    # ------------------------------------------------------------------
+    # Admin API (urn:stalwart:jmap)
+    # ------------------------------------------------------------------
+
+    async def admin_list_domains(self) -> list[dict[str, Any]]:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Domain/get", {"ids": None}, "0"]],
+        )
+        return list(res["methodResponses"][0][1].get("list") or [])
+
+    async def admin_create_domain(
+        self,
+        domain_name: str,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "name": domain_name.strip().lower(),
+            "enable": True,
+            "description": description or f"Domínio {domain_name}",
+            "dkimManagement": {
+                "@type": "Automatic",
+                "algorithms": {
+                    "Dkim1Ed25519Sha256": True,
+                    "Dkim1RsaSha256": True,
+                },
+                "selectorTemplate": "v{version}-{algorithm}-{date-%Y%m%d}",
+                "rotateAfter": 7776000000,
+                "retireAfter": 604800000,
+                "deleteAfter": 2592000000,
+            },
+            "dnsManagement": {"@type": "Manual"},
+        }
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Domain/set", {"create": {"d0": payload}}, "0"]],
+        )
+        set_body = res["methodResponses"][0][1]
+        not_created = set_body.get("notCreated") or {}
+        if "d0" in not_created:
+            raise AppException(
+                message=f"Stalwart recusou a criação do domínio '{domain_name}': {not_created['d0']}",
+                status_code=400,
+                code="STALWART_DOMAIN_CREATE_FAILED",
+            )
+        created_id = (set_body.get("created") or {}).get("d0", {}).get("id")
+        if not created_id:
+            raise AppException(message="Stalwart não retornou o ID do domínio criado.", status_code=502)
+        get_res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Domain/get", {"ids": [created_id]}, "0"]],
+        )
+        items = list(get_res["methodResponses"][0][1].get("list") or [])
+        return items[0] if items else {"id": created_id, "name": domain_name}
+
+    async def admin_list_accounts(self) -> list[dict[str, Any]]:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Account/get", {"ids": None}, "0"]],
+        )
+        return list(res["methodResponses"][0][1].get("list") or [])
+
+    async def admin_create_account(
+        self,
+        local_part: str,
+        stalwart_domain_id: str,
+        display_name: str,
+        password: str,
+        aliases: list[str],
+        quota_bytes: int,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "@type": "User",
+            "name": local_part.strip().lower(),
+            "domainId": stalwart_domain_id,
+            "description": display_name.strip(),
+            "credentials": {
+                "0": {
+                    "@type": "Password",
+                    "secret": password,
+                    "allowedIps": {},
+                }
+            },
+            "roles": {"@type": "User"},
+            "permissions": {"@type": "Inherit"},
+            "aliases": {a.strip().lower(): True for a in aliases if a.strip()},
+            "quotas": {"disk": quota_bytes} if quota_bytes > 0 else {},
+        }
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Account/set", {"create": {"a0": payload}}, "0"]],
+        )
+        set_body = res["methodResponses"][0][1]
+        not_created = set_body.get("notCreated") or {}
+        if "a0" in not_created:
+            raise AppException(
+                message=f"Stalwart recusou a criação da conta: {not_created['a0']}",
+                status_code=400,
+                code="STALWART_ACCOUNT_CREATE_FAILED",
+            )
+        created_id = (set_body.get("created") or {}).get("a0", {}).get("id")
+        if not created_id:
+            raise AppException(message="Stalwart não retornou o ID da conta criada.", status_code=502)
+        get_res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Account/get", {"ids": [created_id]}, "0"]],
+        )
+        items = list(get_res["methodResponses"][0][1].get("list") or [])
+        return items[0] if items else {"id": created_id}
+
+    async def admin_update_account(
+        self,
+        stalwart_account_id: str,
+        display_name: str | None = None,
+        password: str | None = None,
+        aliases: list[str] | None = None,
+        quota_bytes: int | None = None,
+    ) -> None:
+        patch: dict[str, Any] = {}
+        if display_name is not None:
+            patch["description"] = display_name.strip()
+        if password:
+            patch["credentials"] = {
+                "0": {
+                    "@type": "Password",
+                    "secret": password,
+                    "allowedIps": {},
+                }
+            }
+        if aliases is not None:
+            patch["aliases"] = {a.strip().lower(): True for a in aliases if a.strip()}
+        if quota_bytes is not None:
+            patch["quotas"] = {"disk": quota_bytes} if quota_bytes > 0 else {}
+        if not patch:
+            return
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
+            [["x:Account/set", {"update": {stalwart_account_id: patch}}, "0"]],
+        )
+        not_updated = res["methodResponses"][0][1].get("notUpdated") or {}
+        if stalwart_account_id in not_updated:
+            raise AppException(
+                message=f"Falha ao atualizar conta no Stalwart: {not_updated[stalwart_account_id]}",
+                status_code=400,
+                code="STALWART_ACCOUNT_UPDATE_FAILED",
+            )
+
+    # ------------------------------------------------------------------
+    # Mailboxes & Messages (RFC 8621 via Master Impersonation)
+    # ------------------------------------------------------------------
+
+    async def list_mailboxes(self, mailbox_email: str, stalwart_account_id: str) -> list[dict[str, Any]]:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [["Mailbox/get", {"accountId": stalwart_account_id}, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        return list(res["methodResponses"][0][1].get("list") or [])
+
+    async def create_mailbox(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        name: str,
+        parent_id: str | None = None,
+        role: str | None = None,
+    ) -> dict[str, Any]:
+        obj: dict[str, Any] = {"name": name.strip(), "parentId": parent_id}
+        if role:
+            obj["role"] = role
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [["Mailbox/set", {"accountId": stalwart_account_id, "create": {"m0": obj}}, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        set_body = res["methodResponses"][0][1]
+        if "m0" in (set_body.get("notCreated") or {}):
+            raise AppException(
+                message=f"Não foi possível criar a pasta '{name}': {set_body['notCreated']['m0']}",
+                status_code=400,
+            )
+        created = (set_body.get("created") or {}).get("m0") or {}
+        return {"id": created.get("id"), "name": name.strip(), "parentId": parent_id, "role": role}
+
+    async def rename_mailbox(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        mailbox_id: str,
+        name: str,
+    ) -> None:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [["Mailbox/set", {"accountId": stalwart_account_id, "update": {mailbox_id: {"name": name.strip()}}}, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        not_upd = res["methodResponses"][0][1].get("notUpdated") or {}
+        if mailbox_id in not_upd:
+            raise AppException(message=f"Falha ao renomear pasta: {not_upd[mailbox_id]}", status_code=400)
+
+    async def delete_mailbox(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        mailbox_id: str,
+    ) -> None:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [
+                [
+                    "Mailbox/set",
+                    {
+                        "accountId": stalwart_account_id,
+                        "destroy": [mailbox_id],
+                        "onDestroyRemoveEmails": False,
+                    },
+                    "0",
+                ]
+            ],
+            mailbox_email=mailbox_email,
+        )
+        not_del = res["methodResponses"][0][1].get("notDestroyed") or {}
+        if mailbox_id in not_del:
+            raise AppException(message=f"Falha ao remover pasta: {not_del[mailbox_id]}", status_code=400)
+
+    async def query_threads(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        filter_obj: dict[str, Any],
+        limit: int = 40,
+        position: int = 0,
+    ) -> dict[str, Any]:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [
+                [
+                    "Email/query",
+                    {
+                        "accountId": stalwart_account_id,
+                        "filter": filter_obj,
+                        "sort": [{"property": "receivedAt", "isAscending": False}],
+                        "collapseThreads": True,
+                        "position": position,
+                        "limit": limit,
+                        "calculateTotal": True,
+                    },
+                    "0",
+                ],
+                [
+                    "Email/get",
+                    {
+                        "accountId": stalwart_account_id,
+                        "#ids": {"resultOf": "0", "name": "Email/query", "path": "/ids"},
+                        "properties": [
+                            "id",
+                            "threadId",
+                            "mailboxIds",
+                            "keywords",
+                            "receivedAt",
+                            "sentAt",
+                            "from",
+                            "to",
+                            "subject",
+                            "preview",
+                            "hasAttachment",
+                        ],
+                    },
+                    "1",
+                ],
+                [
+                    "Thread/get",
+                    {
+                        "accountId": stalwart_account_id,
+                        "#ids": {"resultOf": "1", "name": "Email/get", "path": "/list/*/threadId"},
+                    },
+                    "2",
+                ],
+            ],
+            mailbox_email=mailbox_email,
+        )
+        responses = {r[2]: r[1] for r in res.get("methodResponses", [])}
+        q_res = responses.get("0") or {}
+        e_res = responses.get("1") or {}
+        t_res = responses.get("2") or {}
+        thread_counts = {
+            str(t.get("id")): len(t.get("emailIds") or [])
+            for t in (t_res.get("list") or [])
+        }
+        return {
+            "total": int(q_res.get("total") or len(e_res.get("list") or [])),
+            "emails": list(e_res.get("list") or []),
+            "thread_counts": thread_counts,
+        }
+
+    async def get_thread_detail(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        thread_id: str,
+    ) -> list[dict[str, Any]]:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [
+                [
+                    "Thread/get",
+                    {"accountId": stalwart_account_id, "ids": [thread_id]},
+                    "0",
+                ],
+                [
+                    "Email/get",
+                    {
+                        "accountId": stalwart_account_id,
+                        "#ids": {"resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"},
+                        "fetchAllBodyValues": True,
+                        "bodyProperties": ["partId", "blobId", "size", "name", "type", "disposition", "cid"],
+                        "properties": [
+                            "id",
+                            "threadId",
+                            "mailboxIds",
+                            "keywords",
+                            "size",
+                            "receivedAt",
+                            "sentAt",
+                            "from",
+                            "to",
+                            "cc",
+                            "bcc",
+                            "replyTo",
+                            "subject",
+                            "preview",
+                            "textBody",
+                            "htmlBody",
+                            "bodyValues",
+                            "attachments",
+                            "messageId",
+                            "inReplyTo",
+                            "references",
+                        ],
+                    },
+                    "1",
+                ],
+            ],
+            mailbox_email=mailbox_email,
+        )
+        responses = {r[2]: r[1] for r in res.get("methodResponses", [])}
+        if thread_id in (responses.get("0", {}).get("notFound") or []):
+            raise NotFoundException(message="Conversa de e-mail não encontrada.")
+        return list(responses.get("1", {}).get("list") or [])
+
+    async def update_emails(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        updates: dict[str, dict[str, Any]] | None = None,
+        destroy: list[str] | None = None,
+    ) -> int:
+        args: dict[str, Any] = {"accountId": stalwart_account_id}
+        if updates:
+            args["update"] = updates
+        if destroy:
+            args["destroy"] = destroy
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [["Email/set", args, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        body = res["methodResponses"][0][1]
+        return len(body.get("updated") or {}) + len(body.get("destroyed") or [])
+
+    async def upload_blob(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        data: bytes,
+        content_type: str,
+    ) -> dict[str, Any]:
+        url = f"{self.base_url}/jmap/upload/{stalwart_account_id}/"
+        headers = {
+            "Authorization": self._auth_header(mailbox_email),
+            "Content-Type": content_type or "application/octet-stream",
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, content=data, headers=headers)
+        if resp.status_code >= 400:
+            raise AppException(
+                message=f"Falha no upload do anexo no Stalwart (HTTP {resp.status_code}).",
+                status_code=502,
+            )
+        return dict(resp.json())
+
+    async def download_blob(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        blob_id: str,
+        filename: str,
+        content_type: str,
+    ) -> tuple[bytes, str]:
+        safe_name = urllib.parse.quote(filename or "anexo")
+        accept = urllib.parse.quote(content_type or "application/octet-stream")
+        url = f"{self.base_url}/jmap/download/{stalwart_account_id}/{blob_id}/{safe_name}?accept={accept}"
+        headers = {"Authorization": self._auth_header(mailbox_email)}
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code == 404:
+            raise NotFoundException(message="Anexo não encontrado no Stalwart.")
+        if resp.status_code >= 400:
+            raise AppException(
+                message=f"Falha ao baixar anexo do Stalwart (HTTP {resp.status_code}).",
+                status_code=502,
+            )
+        resolved_ct = resp.headers.get("content-type") or content_type or "application/octet-stream"
+        return resp.content, resolved_ct
+
+    async def ensure_identity(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        from_email: str,
+        display_name: str,
+    ) -> str:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:submission"],
+            [["Identity/get", {"accountId": stalwart_account_id}, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        identities = list(res["methodResponses"][0][1].get("list") or [])
+        target_email = from_email.strip().lower()
+        for ident in identities:
+            if str(ident.get("email") or "").strip().lower() == target_email:
+                return str(ident["id"])
+        create_res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:submission"],
+            [
+                [
+                    "Identity/set",
+                    {
+                        "accountId": stalwart_account_id,
+                        "create": {
+                            "i0": {
+                                "name": display_name,
+                                "email": target_email,
+                            }
+                        },
+                    },
+                    "0",
+                ]
+            ],
+            mailbox_email=mailbox_email,
+        )
+        created = (create_res["methodResponses"][0][1].get("created") or {}).get("i0")
+        if created and created.get("id"):
+            return str(created["id"])
+        if identities:
+            return str(identities[0]["id"])
+        raise AppException(message="Nenhuma identidade de envio disponível no Stalwart.", status_code=502)
+
+    async def save_draft(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        drafts_mailbox_id: str,
+        email_payload: dict[str, Any],
+        previous_draft_id: str | None = None,
+    ) -> dict[str, Any]:
+        set_args: dict[str, Any] = {
+            "accountId": stalwart_account_id,
+            "create": {
+                "d0": {
+                    **email_payload,
+                    "mailboxIds": {drafts_mailbox_id: True},
+                    "keywords": {"$draft": True, "$seen": True},
+                }
+            },
+        }
+        if previous_draft_id:
+            set_args["destroy"] = [previous_draft_id]
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [["Email/set", set_args, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        body = res["methodResponses"][0][1]
+        if "d0" in (body.get("notCreated") or {}):
+            raise AppException(message=f"Erro ao gravar rascunho: {body['notCreated']['d0']}", status_code=400)
+        created = (body.get("created") or {}).get("d0") or {}
+        return {"id": str(created.get("id") or ""), "threadId": created.get("threadId")}
+
+    async def send_email(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        drafts_mailbox_id: str,
+        sent_mailbox_id: str,
+        identity_id: str,
+        email_payload: dict[str, Any],
+        previous_draft_id: str | None = None,
+    ) -> dict[str, str]:
+        email_set_args: dict[str, Any] = {
+            "accountId": stalwart_account_id,
+            "create": {
+                "msg": {
+                    **email_payload,
+                    "mailboxIds": {drafts_mailbox_id: True},
+                    "keywords": {"$draft": True, "$seen": True},
+                }
+            },
+        }
+        if previous_draft_id:
+            email_set_args["destroy"] = [previous_draft_id]
+
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"],
+            [
+                ["Email/set", email_set_args, "0"],
+                [
+                    "EmailSubmission/set",
+                    {
+                        "accountId": stalwart_account_id,
+                        "create": {
+                            "sub": {
+                                "identityId": identity_id,
+                                "emailId": "#msg",
+                            }
+                        },
+                        "onSuccessUpdateEmail": {
+                            "#sub": {
+                                f"mailboxIds/{drafts_mailbox_id}": None,
+                                f"mailboxIds/{sent_mailbox_id}": True,
+                                "keywords/$draft": None,
+                            }
+                        },
+                    },
+                    "1",
+                ],
+            ],
+            mailbox_email=mailbox_email,
+        )
+        responses = {r[2]: r[1] for r in res.get("methodResponses", [])}
+        email_res = responses.get("0") or {}
+        sub_res = responses.get("1") or {}
+        if "msg" in (email_res.get("notCreated") or {}):
+            raise AppException(message=f"Falha ao montar e-mail: {email_res['notCreated']['msg']}", status_code=400)
+        if "sub" in (sub_res.get("notCreated") or {}):
+            raise AppException(message=f"Falha ao submeter envio SMTP/JMAP: {sub_res['notCreated']['sub']}", status_code=400)
+        created_email = (email_res.get("created") or {}).get("msg") or {}
+        created_sub = (sub_res.get("created") or {}).get("sub") or {}
+        return {
+            "email_id": str(created_email.get("id") or ""),
+            "submission_id": str(created_sub.get("id") or ""),
+        }
+
+    async def get_vacation_response(self, mailbox_email: str, stalwart_account_id: str) -> dict[str, Any]:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:vacationresponse"],
+            [["VacationResponse/get", {"accountId": stalwart_account_id, "ids": ["singleton"]}, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        items = list(res["methodResponses"][0][1].get("list") or [])
+        return items[0] if items else {"id": "singleton", "isEnabled": False}
+
+    async def set_vacation_response(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        patch: dict[str, Any],
+    ) -> None:
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:vacationresponse"],
+            [["VacationResponse/set", {"accountId": stalwart_account_id, "update": {"singleton": patch}}, "0"]],
+            mailbox_email=mailbox_email,
+        )
+        not_upd = res["methodResponses"][0][1].get("notUpdated") or {}
+        if "singleton" in not_upd:
+            raise AppException(message=f"Erro ao salvar resposta de férias: {not_upd['singleton']}", status_code=400)

@@ -79,8 +79,25 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     cleanup();
   });
 
-  it("agrupa exatamente as seções semânticas de todos os 7 Apps densos e mantém Home/Tickets sem rótulos", () => {
+  it("agrupa exatamente as seções semânticas de todos os Apps densos e mantém Home/Tickets sem rótulos", () => {
     expect(groupSidebarNavItems([])).toEqual([]);
+
+    const email = getSidebarSectionsForApp("email");
+    expect(
+      email.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Caixas",
+        ids: ["webmail", "webmail_starred", "webmail_sent", "webmail_drafts"],
+      },
+      {
+        label: "Organização",
+        ids: ["webmail_archive", "webmail_spam", "webmail_trash"],
+      },
+    ]);
 
     const agentico = getSidebarSectionsForApp("agentico");
     expect(

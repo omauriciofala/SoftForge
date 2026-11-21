@@ -9,6 +9,9 @@ x-app-env: &app-env
   REDIS_URL: redis://redis:6379/0
   WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085
   WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+  STALWART_BASE_URL: ${STALWART_BASE_URL:-http://172.18.0.1:18080}
+  STALWART_ADMIN_USER: ${STALWART_ADMIN_USER:-}
+  STALWART_ADMIN_PASSWORD: ${STALWART_ADMIN_PASSWORD:-}
 
 services:
   postgres:
