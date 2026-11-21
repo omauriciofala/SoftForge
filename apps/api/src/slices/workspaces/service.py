@@ -42,8 +42,12 @@ from src.slices.workspaces.schemas import (
 
 KNOWN_SLICES: list[str] = [
     "ai_chat",
+    "ai_providers",
+    "ai_assistants",
+    "ai_prompts",
     "projects",
     "dev_tasks",
+    "skills",
     "mcp",
     "knowledge",
     "whatsapp",
@@ -86,6 +90,12 @@ SLICE_APP_MAP: dict[str, str] = {
     "members": "pessoas",
     "storage": "arquivos",
     "dev_tasks": "agentico",
+    "ai_providers": "agentico",
+    "ai_assistants": "agentico",
+    "ai_prompts": "agentico",
+    "skills": "agentico",
+    "knowledge": "agentico",
+    "mcp": "agentico",
     "terminal": "agentico",
 }
 
@@ -161,7 +171,7 @@ def default_slice_permissions_for_base_role(
             "manage": slice_id != "billing",
         }
     if base_role == WorkspaceRole.MEMBER:
-        admin_only = {"apikeys", "webhooks", "themes", "billing"}
+        admin_only = {"apikeys", "webhooks", "themes", "billing", "ai_providers"}
         if slice_id in admin_only:
             return {
                 "view": True,

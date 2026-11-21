@@ -168,6 +168,12 @@ interface ConversaThreadMessageItem {
   metadata_json?: Record<string, unknown> | null;
   template_name?: string | null;
   status: string;
+  transcription_text?: string | null;
+  transcription_status?: string | null;
+  transcription_provider?: string | null;
+  transcription_model?: string | null;
+  transcription_error?: string | null;
+  transcribed_at?: string | null;
   created_at: string;
 }
 
@@ -263,14 +269,17 @@ function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
   if (items.length === 0) return "0";
   const first = items[0];
   const last = items[items.length - 1];
+  const transcribedCount = items.filter(
+    (m) => Boolean(m.transcription_status && m.transcription_status !== "none")
+  ).length;
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
+        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
 }
 
 interface InboxThreadListItemsProps {
@@ -428,6 +437,10 @@ interface InboxMessageTimelineProps {
   onReplyMessage: (msg: ConversaThreadMessageItem) => void;
   onForwardMessage: (msgs: ConversaThreadMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
+  transcribingIds: Record<string, boolean>;
+  transcriptionErrorsById: Record<string, string>;
+  onTranscribeMessage: (messageId: string, force?: boolean) => void;
+  onConfigureProviders: () => void;
 }
 
 const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
@@ -447,6 +460,10 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
+    transcribingIds,
+    transcriptionErrorsById,
+    onTranscribeMessage,
+    onConfigureProviders,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
     const registerAudioHandle = useCallback(
@@ -773,6 +790,13 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                             audioHandlesRef.current.get(nextId)?.playFromSequence(activeRate);
                           }
                         }}
+                        transcriptionText={m.transcription_text}
+                        transcriptionStatus={m.transcription_status}
+                        transcriptionError={transcriptionErrorsById[m.id] || m.transcription_error}
+                        transcriptionModel={m.transcription_model}
+                        isTranscribing={Boolean(transcribingIds[m.id])}
+                        onTranscribe={(force) => onTranscribeMessage(m.id, force)}
+                        onConfigureProviders={onConfigureProviders}
                       />
                     )}
                     {m.media_url && m.message_type === "image" && (
@@ -985,6 +1009,13 @@ export const ConversaInboxView: React.FC = () => {
   const [includeTests, setIncludeTests] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
+  const [transcribingIds, setTranscribingIds] = useState<Record<string, boolean>>({});
+  const [transcriptionErrorsById, setTranscriptionErrorsById] = useState<Record<string, string>>(
+    {}
+  );
+  const [remoteSearchMatchIds, setRemoteSearchMatchIds] = useState<Set<string> | null>(null);
+  const threadsRef = useRef<ConversaThreadItem[]>([]);
+  threadsRef.current = threads;
 
   // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
@@ -1316,8 +1347,89 @@ export const ConversaInboxView: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [fetchThreads, fetchThreadMessages, selectedThreadId]);
 
+  const handleConfigureProviders = useCallback(() => {
+    navigate("/ia/provedores");
+  }, [navigate]);
+
+  const handleTranscribeMessage = useCallback(
+    async (messageId: string, force = false) => {
+      if (!activeWorkspace || !selectedThreadId) return;
+      setTranscribingIds((prev) => ({ ...prev, [messageId]: true }));
+      setTranscriptionErrorsById((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+      try {
+        const res = await AXIOS_INSTANCE.post<ConversaThreadMessageItem>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${selectedThreadId}/messages/${messageId}/transcribe`,
+          { force }
+        );
+        const updated = res.data;
+        messagesSigRef.current = "";
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, ...updated } : m)));
+        if (updated.transcription_error) {
+          setTranscriptionErrorsById((prev) => ({
+            ...prev,
+            [messageId]: updated.transcription_error || "",
+          }));
+        }
+      } catch (err: unknown) {
+        const axiosErr = err as { response?: { data?: { detail?: string; message?: string } } };
+        const detail =
+          axiosErr?.response?.data?.detail ||
+          axiosErr?.response?.data?.message ||
+          "Falha ao transcrever áudio. Verifique a configuração em /ia/provedores.";
+        setTranscriptionErrorsById((prev) => ({ ...prev, [messageId]: detail }));
+      } finally {
+        setTranscribingIds((prev) => ({ ...prev, [messageId]: false }));
+      }
+    },
+    [activeWorkspace, selectedThreadId]
+  );
+
+  useEffect(() => {
+    const cleanQ = searchQuery.trim();
+    if (!activeWorkspace || cleanQ.length < 2) {
+      setRemoteSearchMatchIds(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        params.set("status", "open");
+        params.set("q", cleanQ);
+        if (channelFilter !== "all") params.set("channel", channelFilter);
+        if (includeTests) params.set("include_tests", "true");
+        const res = await AXIOS_INSTANCE.get<ConversaThreadItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads?${params.toString()}`
+        );
+        if (cancelled || !Array.isArray(res.data)) return;
+        const currentThreads = threadsRef.current;
+        const localIds = new Set(currentThreads.map((t) => t.id));
+        const looksFiltered =
+          res.data.length === 0 ||
+          res.data.length < currentThreads.length ||
+          currentThreads.length === 1 ||
+          res.data.some((item) => !localIds.has(item.id));
+        setRemoteSearchMatchIds(looksFiltered ? new Set(res.data.map((t) => t.id)) : null);
+      } catch {
+        if (!cancelled) setRemoteSearchMatchIds(null);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeWorkspace, searchQuery, channelFilter, includeTests]);
+
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const activeLoadedTranscriptionMatch =
+      Boolean(q) &&
+      Boolean(selectedThreadId) &&
+      messages.some((m) => (m.transcription_text || "").toLowerCase().includes(q));
     return threads.filter((t) => {
       if (t.status !== "open" || Boolean(t.closed_at)) return false;
       if (statusFilter === "unread" && t.unread_count <= 0) return false;
@@ -1328,10 +1440,12 @@ export const ConversaInboxView: React.FC = () => {
         t.contact_name.toLowerCase().includes(q) ||
         (t.contact_person_name && t.contact_person_name.toLowerCase().includes(q)) ||
         (t.contact_phone && t.contact_phone.toLowerCase().includes(q)) ||
-        matchesLastMessageSearch(t.last_message_preview, q)
+        matchesLastMessageSearch(t.last_message_preview, q) ||
+        (t.id === selectedThreadId && activeLoadedTranscriptionMatch) ||
+        (remoteSearchMatchIds !== null && remoteSearchMatchIds.has(t.id))
       );
     });
-  }, [threads, searchQuery, statusFilter]);
+  }, [threads, searchQuery, statusFilter, selectedThreadId, messages, remoteSearchMatchIds]);
 
   const counts = useMemo(() => {
     let open = 0;
@@ -2103,6 +2217,10 @@ export const ConversaInboxView: React.FC = () => {
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
+                  transcribingIds={transcribingIds}
+                  transcriptionErrorsById={transcriptionErrorsById}
+                  onTranscribeMessage={handleTranscribeMessage}
+                  onConfigureProviders={handleConfigureProviders}
                 />
                 <div ref={messagesEndRef} />
               </div>

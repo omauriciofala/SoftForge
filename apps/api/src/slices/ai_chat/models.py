@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, Float, ForeignKey, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -86,12 +86,34 @@ class AiConversation(Base):
         default="Nova Conversa",
         nullable=False,
     )
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    provider_connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
     provider: Mapped[str | None] = mapped_column(
         String(40),
         nullable=True,
     )
     model: Mapped[str | None] = mapped_column(
         String(120),
+        nullable=True,
+    )
+    prompt_tokens: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    completion_tokens: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    latency_ms: Mapped[int | None] = mapped_column(
+        Integer,
         nullable=True,
     )
 
@@ -134,6 +156,18 @@ class AiMessage(Base):
     )
     model: Mapped[str | None] = mapped_column(
         String(120),
+        nullable=True,
+    )
+    prompt_tokens: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    completion_tokens: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    latency_ms: Mapped[int | None] = mapped_column(
+        Integer,
         nullable=True,
     )
 

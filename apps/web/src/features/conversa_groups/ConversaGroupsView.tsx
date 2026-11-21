@@ -146,6 +146,12 @@ interface ConversaGroupMessageItem {
   quoted_text?: string | null;
   external_id?: string | null;
   metadata_json?: Record<string, unknown> | null;
+  transcription_text?: string | null;
+  transcription_status?: string | null;
+  transcription_provider?: string | null;
+  transcription_model?: string | null;
+  transcription_error?: string | null;
+  transcribed_at?: string | null;
   created_at: string;
 }
 
@@ -183,14 +189,17 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
   if (items.length === 0) return "0";
   const first = items[0];
   const last = items[items.length - 1];
+  const transcribedCount = items.filter(
+    (m) => Boolean(m.transcription_status && m.transcription_status !== "none")
+  ).length;
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}`
+        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
 }
 
 interface GroupListItemsProps {
@@ -332,6 +341,10 @@ interface GroupMessageTimelineProps {
   onReplyMessage: (msg: ConversaGroupMessageItem) => void;
   onForwardMessage: (msgs: ConversaGroupMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
+  transcribingIds: Record<string, boolean>;
+  transcriptionErrorsById: Record<string, string>;
+  onTranscribeMessage: (messageId: string, force?: boolean) => void;
+  onConfigureProviders: () => void;
 }
 
 const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
@@ -352,6 +365,10 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
+    transcribingIds,
+    transcriptionErrorsById,
+    onTranscribeMessage,
+    onConfigureProviders,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
     const registerAudioHandle = useCallback(
@@ -681,6 +698,13 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                             audioHandlesRef.current.get(nextId)?.playFromSequence(activeRate);
                           }
                         }}
+                        transcriptionText={m.transcription_text}
+                        transcriptionStatus={m.transcription_status}
+                        transcriptionError={transcriptionErrorsById[m.id] || m.transcription_error}
+                        transcriptionModel={m.transcription_model}
+                        isTranscribing={Boolean(transcribingIds[m.id])}
+                        onTranscribe={(force) => onTranscribeMessage(m.id, force)}
+                        onConfigureProviders={onConfigureProviders}
                       />
                     )}
                     {m.media_url && m.message_type === "image" && (
@@ -926,6 +950,13 @@ export const ConversaGroupsView: React.FC = () => {
   const includeArchivedRef = useRef<boolean>(false);
   includeArchivedRef.current = includeArchived;
   const [instanceFilter, setInstanceFilter] = useState<string>("all");
+  const [transcribingIds, setTranscribingIds] = useState<Record<string, boolean>>({});
+  const [transcriptionErrorsById, setTranscriptionErrorsById] = useState<Record<string, string>>(
+    {}
+  );
+  const [remoteSearchMatchIds, setRemoteSearchMatchIds] = useState<Set<string> | null>(null);
+  const groupsSearchSnapshotRef = useRef<ConversaGroupItem[]>([]);
+  groupsSearchSnapshotRef.current = groups;
   const [instancesList, setInstancesList] = useState<
     Array<{
       id: string;
@@ -1249,8 +1280,86 @@ export const ConversaGroupsView: React.FC = () => {
     }
   }, [activeWorkspace, loadingGroups, globalMonitoredUnread]);
 
+  const handleConfigureProviders = useCallback(() => {
+    navigate("/ia/provedores");
+  }, [navigate]);
+
+  const handleTranscribeMessage = useCallback(
+    async (messageId: string, force = false) => {
+      if (!activeWorkspace || !selectedGroupId) return;
+      setTranscribingIds((prev) => ({ ...prev, [messageId]: true }));
+      setTranscriptionErrorsById((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+      try {
+        const res = await AXIOS_INSTANCE.post<ConversaGroupMessageItem>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${selectedGroupId}/messages/${messageId}/transcribe`,
+          { force }
+        );
+        const updated = res.data;
+        messagesSigRef.current = "";
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, ...updated } : m)));
+        if (updated.transcription_error) {
+          setTranscriptionErrorsById((prev) => ({
+            ...prev,
+            [messageId]: updated.transcription_error || "",
+          }));
+        }
+      } catch (err: unknown) {
+        const axiosErr = err as { response?: { data?: { detail?: string; message?: string } } };
+        const detail =
+          axiosErr?.response?.data?.detail ||
+          axiosErr?.response?.data?.message ||
+          "Falha ao transcrever áudio. Verifique a configuração em /ia/provedores.";
+        setTranscriptionErrorsById((prev) => ({ ...prev, [messageId]: detail }));
+      } finally {
+        setTranscribingIds((prev) => ({ ...prev, [messageId]: false }));
+      }
+    },
+    [activeWorkspace, selectedGroupId]
+  );
+
+  useEffect(() => {
+    const cleanQ = searchQuery.trim();
+    if (!activeWorkspace || cleanQ.length < 2) {
+      setRemoteSearchMatchIds(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams();
+        params.set("q", cleanQ);
+        const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?${params.toString()}`
+        );
+        if (cancelled || !Array.isArray(res.data)) return;
+        const currentGroups = groupsSearchSnapshotRef.current;
+        const localIds = new Set(currentGroups.map((g) => g.id));
+        const looksFiltered =
+          res.data.length === 0 ||
+          res.data.length < currentGroups.length ||
+          currentGroups.length === 1 ||
+          res.data.some((item) => !localIds.has(item.id));
+        setRemoteSearchMatchIds(looksFiltered ? new Set(res.data.map((g) => g.id)) : null);
+      } catch {
+        if (!cancelled) setRemoteSearchMatchIds(null);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeWorkspace, searchQuery]);
+
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const activeLoadedTranscriptionMatch =
+      Boolean(q) &&
+      Boolean(selectedGroupId) &&
+      messages.some((m) => (m.transcription_text || "").toLowerCase().includes(q));
     return groups.filter((g) => {
       if (!includeArchived && !g.is_monitored) return false;
       if (statusFilter === "unread" && g.unread_count <= 0) return false;
@@ -1262,10 +1371,21 @@ export const ConversaGroupsView: React.FC = () => {
         g.subject.toLowerCase().includes(q) ||
         g.group_jid.toLowerCase().includes(q) ||
         g.instance_name.toLowerCase().includes(q) ||
-        matchesLastMessageSearch(g.last_message_preview, q)
+        matchesLastMessageSearch(g.last_message_preview, q) ||
+        (g.id === selectedGroupId && activeLoadedTranscriptionMatch) ||
+        (remoteSearchMatchIds !== null && remoteSearchMatchIds.has(g.id))
       );
     });
-  }, [groups, searchQuery, statusFilter, includeArchived, instanceFilter]);
+  }, [
+    groups,
+    searchQuery,
+    statusFilter,
+    includeArchived,
+    instanceFilter,
+    selectedGroupId,
+    messages,
+    remoteSearchMatchIds,
+  ]);
 
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === selectedGroupId) || null,
@@ -1994,6 +2114,10 @@ export const ConversaGroupsView: React.FC = () => {
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
+                  transcribingIds={transcribingIds}
+                  transcriptionErrorsById={transcriptionErrorsById}
+                  onTranscribeMessage={handleTranscribeMessage}
+                  onConfigureProviders={handleConfigureProviders}
                 />
                 <div ref={messagesEndRef} />
               </div>

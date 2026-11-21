@@ -4,7 +4,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-AiProviderType = Literal["openai", "gemini", "anthropic", "openai_compatible"]
+AiProviderType = Literal[
+    "openrouter",
+    "groq",
+    "openai",
+    "gemini",
+    "anthropic",
+    "openai_compatible",
+]
 
 
 class AiProviderConfigInfo(BaseModel):
@@ -27,7 +34,10 @@ class AiProviderConfigInfo(BaseModel):
 class AiSettingsOverviewResponse(BaseModel):
     """Estado consolidado da conexão de IA para o Workspace e para o Usuário autenticado."""
 
-    active_source: Literal["user_override", "workspace_global", "unconfigured"]
+    active_source: Literal["catalog", "user_override", "workspace_global", "unconfigured"]
+    catalog_configured: bool = False
+    active_connection_id: uuid.UUID | None = None
+    active_connection_name: str | None = None
     effective_provider: AiProviderType | None = None
     effective_model: str | None = None
     workspace_config: AiProviderConfigInfo | None = None
@@ -108,6 +118,9 @@ class AiMessageResponse(BaseModel):
     content: str
     provider: str | None = None
     model: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    latency_ms: int | None = None
     created_at: datetime
 
 
@@ -118,6 +131,8 @@ class AiConversationSummaryResponse(BaseModel):
     workspace_id: uuid.UUID
     user_id: uuid.UUID
     title: str
+    assistant_id: uuid.UUID | None = None
+    provider_connection_id: uuid.UUID | None = None
     provider: str | None = None
     model: str | None = None
     created_at: datetime
@@ -134,6 +149,9 @@ class AiConversationCreateRequest(BaseModel):
         min_length=1,
         max_length=255,
     )
+    assistant_id: uuid.UUID | None = None
+    provider_connection_id: uuid.UUID | None = None
+    model: str | None = Field(default=None, max_length=160)
 
 
 class AiConversationUpdateRequest(BaseModel):
@@ -155,11 +173,14 @@ class AiSendMessageRequest(BaseModel):
         default=True,
         description="Se verdadeiro e a fatia knowledge estiver disponível, injeta trechos relevantes da Base de Conhecimento do Workspace.",
     )
+    assistant_id: uuid.UUID | None = None
+    provider_connection_id: uuid.UUID | None = None
+    model_override: str | None = Field(default=None, max_length=160)
 
 
 class AiSendMessageResponse(BaseModel):
     conversation: AiConversationSummaryResponse
     user_message: AiMessageResponse
     assistant_message: AiMessageResponse
-    active_source: Literal["user_override", "workspace_global"]
+    active_source: Literal["catalog", "user_override", "workspace_global"]
     knowledge_sources: list[str] = Field(default_factory=list)

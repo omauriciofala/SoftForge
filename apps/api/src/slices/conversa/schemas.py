@@ -285,7 +285,18 @@ class ConversaThreadMessageResponse(BaseModel):
     quoted_text: str | None = None
     external_id: str | None = None
     status: str
+    transcription_text: str | None = None
+    transcription_status: str = "none"
+    transcription_provider: str | None = None
+    transcription_model: str | None = None
+    transcription_error: str | None = None
+    transcribed_at: datetime | None = None
     created_at: datetime
+
+
+class ConversaTranscribeAudioRequest(BaseModel):
+    force: bool = False
+    language: str | None = Field(default=None, max_length=16)
 
 
 class ConversaMessageDetailsUpdate(BaseModel):
@@ -398,6 +409,12 @@ class ConversaGroupMessageResponse(BaseModel):
     quoted_sender_name: str | None = None
     quoted_text: str | None = None
     external_id: str | None = None
+    transcription_text: str | None = None
+    transcription_status: str = "none"
+    transcription_provider: str | None = None
+    transcription_model: str | None = None
+    transcription_error: str | None = None
+    transcribed_at: datetime | None = None
     created_at: datetime
 
 
