@@ -498,6 +498,22 @@ fn collect_files_recursive(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn has_forbidden_compact_size_override(line: &str) -> bool {
+    let is_target_tag = line.contains("<ColumnSelector")
+        || (line.contains("<ActionMenu")
+            && !line.contains("<ActionMenuItem")
+            && !line.contains("<ActionMenuSeparator")
+            && !line.contains("<ActionMenuDivider"));
+    if !is_target_tag {
+        return false;
+    }
+    const FORBIDDEN_TOKENS: [&str; 6] = ["h-8", "w-8", "h-9", "w-9", "h-10", "w-10"];
+    line.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '{' | '}' | '(' | ')' | ',')
+    })
+    .any(|tok| FORBIDDEN_TOKENS.contains(&tok))
+}
+
 fn cmd_audit_design(repo_root: &Path) -> i32 {
     let t0 = Instant::now();
     let mut violations: Vec<String> = Vec::new();
@@ -594,6 +610,12 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                     .to_string(),
             );
         }
+        if !kebab_content.contains("h-7 w-7") || !kebab_content.contains("shrink-0") {
+            violations.push(
+                "apps/web/src/components/ui/action-menu.tsx: ActionMenu (Kebab) deve manter botão gatilho 28x28px ('h-7 w-7') com 'shrink-0' conforme DESIGN.md Seção 4.2."
+                    .to_string(),
+            );
+        }
     }
 
     // 1.4 Regra Pétrea DESIGN.md Seção 5.2: PageHeader subtitle sempre em 1 linha (truncate) e sem ícone duplicado (icon?:)
@@ -661,6 +683,18 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
         }
     }
 
+    // 1.8 Regra Pétrea DESIGN.md Seção 6.4: ColumnSelector deve manter botão gatilho 28x28px (h-7 w-7) com shrink-0 alinhado ao ActionMenu
+    if let Ok(col_sel_content) =
+        fs::read_to_string(repo_root.join("apps/web/src/components/ui/column-selector.tsx"))
+    {
+        if !col_sel_content.contains("h-7 w-7") || !col_sel_content.contains("shrink-0") {
+            violations.push(
+                "apps/web/src/components/ui/column-selector.tsx: ColumnSelector deve manter botão gatilho 28x28px ('h-7 w-7') com 'shrink-0' conforme DESIGN.md Seção 6.4."
+                    .to_string(),
+            );
+        }
+    }
+
     // 2. Audita todas as Views e Componentes em apps/web/src/features/
     let features_dir = repo_root.join("apps/web/src/features");
     let registry_content =
@@ -683,6 +717,30 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
             .unwrap_or_default();
 
         if let Ok(content) = fs::read_to_string(path) {
+            let is_test_file = rel.contains("/__tests__/") || file_name.ends_with(".test.tsx");
+            if !is_test_file {
+                for (line_idx, line) in content.lines().enumerate() {
+                    let trimmed = line.trim();
+                    if !trimmed.starts_with("//") && !trimmed.starts_with('*') {
+                        if trimmed.contains("IconDotsVertical") || trimmed.contains("IconDots") {
+                            violations.push(format!(
+                                "{}:{}: Uso proibido de ícone Kebab manual ('IconDots*') fora de <ActionMenu /> (use o componente canônico conforme DESIGN.md Seção 4.2).",
+                                rel,
+                                line_idx + 1
+                            ));
+                        }
+                        if has_forbidden_compact_size_override(trimmed) {
+                            violations.push(format!(
+                                "{}:{}: Override de dimensão proibido em <ColumnSelector /> / <ActionMenu /> ('{}'). Mantenha o tamanho canônico 28x28px (h-7 w-7) conforme DESIGN.md.",
+                                rel,
+                                line_idx + 1,
+                                trimmed
+                            ));
+                        }
+                    }
+                }
+            }
+
             // Regra DESIGN.md: Proibido usar <input type="date"> nativo nas telas (exceto menções em strings de documentação no DesignSystemView)
             if file_name != "DesignSystemView.tsx" {
                 for (line_idx, line) in content.lines().enumerate() {
@@ -969,5 +1027,24 @@ mod tests {
         let iso = epoch_to_iso8601(1729796400);
         assert!(iso.ends_with("+00:00"));
         assert_eq!(iso.len(), 25);
+    }
+
+    #[test]
+    fn test_has_forbidden_compact_size_override() {
+        assert!(has_forbidden_compact_size_override(
+            "<ColumnSelector className=\"h-9 w-9 rounded-lg\" />"
+        ));
+        assert!(has_forbidden_compact_size_override(
+            "<ActionMenu className=\"h-8 w-8\" title=\"Ações\">"
+        ));
+        assert!(!has_forbidden_compact_size_override(
+            "<ColumnSelector tableKey=\"/fin/extrato\" />"
+        ));
+        assert!(!has_forbidden_compact_size_override(
+            "<ActionMenu align=\"left\">"
+        ));
+        assert!(!has_forbidden_compact_size_override(
+            "<ActionMenuItem className=\"h-8\" icon={<IconEdit />} label=\"Editar\" />"
+        ));
     }
 }

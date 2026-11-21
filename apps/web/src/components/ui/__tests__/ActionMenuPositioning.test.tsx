@@ -187,4 +187,20 @@ describe("ActionMenu positioning & 4-side viewport clamping", () => {
     // idealTop = 90 - 140 - 4 = -54px -> clamped = 8px
     expect(menu.style.top).toBe("8px");
   });
+
+  it("renderiza botão gatilho 28x28px (h-7 w-7) com shrink-0 no botão e no wrapper", () => {
+    render(
+      <ActionMenu title="Menu compacto">
+        <ActionMenuItem icon={<IconUserEdit size={14} />} label="Meu Perfil" />
+      </ActionMenu>
+    );
+
+    const trigger = screen.getByRole("button", { name: "Menu compacto" });
+    expect(trigger.className).toContain("h-7");
+    expect(trigger.className).toContain("w-7");
+    expect(trigger.className).toContain("shrink-0");
+    expect(trigger.className).not.toContain("h-8");
+    expect(trigger.className).not.toContain("w-8");
+    expect(trigger.parentElement?.className).toContain("shrink-0");
+  });
 });

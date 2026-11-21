@@ -126,7 +126,7 @@ export function TicketsTemplatesView() {
               <IconPlus size={16} />
               <span>Novo Template</span>
             </Button>
-            <ColumnSelector className="h-9 w-9" />
+            <ColumnSelector />
           </div>
         }
       />

@@ -151,7 +151,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
 
   return (
     <ActionMenuContext.Provider value={{ closeMenu: () => updateOpen(false) }}>
-      <div className={cn("relative inline-flex", className)}>
+      <div className={cn("relative inline-flex shrink-0", className)}>
         <button
           ref={triggerRef}
           type="button"
@@ -163,7 +163,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
             updateOpen(!open);
           }}
           className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             open && "border-primary bg-primary/10 text-primary ring-1 ring-primary/30"
           )}
         >
