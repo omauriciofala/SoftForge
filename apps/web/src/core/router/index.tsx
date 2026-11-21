@@ -175,6 +175,24 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
     lastPath = `/ia${lastPath}`;
   } else if (
     appId === "agentico" &&
+    (lastPath === "/rag" ||
+      lastPath.startsWith("/rag/") ||
+      lastPath === "/conhecimento" ||
+      lastPath.startsWith("/conhecimento/") ||
+      lastPath === "/knowledge" ||
+      lastPath.startsWith("/knowledge/"))
+  ) {
+    lastPath = "/ia/rag";
+  } else if (
+    appId === "agentico" &&
+    (lastPath === "/mcp" ||
+      lastPath.startsWith("/mcp/") ||
+      lastPath === "/servidor-mcp" ||
+      lastPath.startsWith("/servidor-mcp/"))
+  ) {
+    lastPath = "/ia/mcp";
+  } else if (
+    appId === "agentico" &&
     (lastPath === "/ia/skills/acervo" || lastPath.startsWith("/ia/skills/acervo/"))
   ) {
     const suffix = lastPath.slice("/ia/skills/acervo".length);
@@ -190,6 +208,11 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
     (lastPath === "/tarefas" ||
       lastPath.startsWith("/tarefas/") ||
       lastPath === "/projetos" ||
+      lastPath === "/rag" ||
+      lastPath === "/conhecimento" ||
+      lastPath === "/knowledge" ||
+      lastPath === "/mcp" ||
+      lastPath === "/servidor-mcp" ||
       lastPath === "/equipe" ||
       lastPath.startsWith("/equipe/"))
   ) {

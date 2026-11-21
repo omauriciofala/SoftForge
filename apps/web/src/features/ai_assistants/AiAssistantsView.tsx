@@ -1,0 +1,414 @@
+import React, { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  IconBrain,
+  IconCheck,
+  IconEdit,
+  IconRobot,
+  IconStar,
+  IconTrash,
+} from "@tabler/icons-react";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { Button } from "@/components/ui/button";
+import { ClearableInput } from "@/components/ui/clearable-input";
+import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
+import { Modal } from "@/components/ui/modal";
+import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
+import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { Switch } from "@/components/ui/switch";
+import { aiPromptsKeys, listAiPrompts } from "@/features/ai_prompts/aiPromptsApi";
+import { aiProvidersKeys, getAiCatalog } from "@/features/ai_providers/aiProvidersApi";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import {
+  type AiAssistantItem,
+  aiAssistantsKeys,
+  createAiAssistant,
+  deleteAiAssistant,
+  listAiAssistants,
+  updateAiAssistant,
+} from "./aiAssistantsApi";
+
+export { FEATURE_META } from "./meta";
+
+export const AiAssistantsView: React.FC = () => {
+  const { activeWorkspace } = useWorkspaces();
+  const wsId = activeWorkspace?.id || "";
+  const queryClient = useQueryClient();
+
+  const [statusFilter, setStatusFilter] = useState<"all" | "active">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editing, setEditing] = useState<AiAssistantItem | null>(null);
+
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [systemPrompt, setSystemPrompt] = useState("");
+  const [promptTemplateId, setPromptTemplateId] = useState("");
+  const [selectedModelKey, setSelectedModelKey] = useState("");
+  const [temperature, setTemperature] = useState("0.7");
+  const [ragEnabled, setRagEnabled] = useState(true);
+  const [isDefault, setIsDefault] = useState(false);
+  const [isActive, setIsActive] = useState(true);
+
+  const assistantsQuery = useQuery({
+    queryKey: aiAssistantsKeys.all(wsId),
+    queryFn: () => listAiAssistants(wsId),
+    enabled: Boolean(wsId),
+  });
+
+  const promptsQuery = useQuery({
+    queryKey: aiPromptsKeys.all(wsId),
+    queryFn: () => listAiPrompts(wsId, undefined, true),
+    enabled: Boolean(wsId),
+  });
+
+  const catalogQuery = useQuery({
+    queryKey: aiProvidersKeys.catalog(wsId),
+    queryFn: () => getAiCatalog(wsId),
+    enabled: Boolean(wsId),
+  });
+
+  const assistants = assistantsQuery.data || [];
+  const prompts = promptsQuery.data || [];
+  const catalogModels = catalogQuery.data?.models || [];
+
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: aiAssistantsKeys.all(wsId) });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const [connIdPart, ...modelParts] = selectedModelKey
+        ? selectedModelKey.split("::")
+        : ["", ""];
+      const modelOverride = modelParts.join("::") || null;
+      const connId = connIdPart || null;
+      const parsedTemp = Math.min(2, Math.max(0, Number(temperature) || 0.7));
+
+      const payload = {
+        name: name.trim(),
+        description: description.trim() || null,
+        system_prompt: systemPrompt.trim(),
+        prompt_template_id: promptTemplateId || null,
+        provider_connection_id: connId,
+        model_override: modelOverride,
+        temperature: parsedTemp,
+        rag_enabled: ragEnabled,
+        is_default: isDefault,
+        is_active: isActive,
+      };
+      if (editing) {
+        return updateAiAssistant(wsId, editing.id, payload);
+      }
+      return createAiAssistant(wsId, payload);
+    },
+    onSuccess: () => {
+      setIsModalOpen(false);
+      invalidate();
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteAiAssistant(wsId, id),
+    onSuccess: invalidate,
+  });
+
+  const setDefaultMutation = useMutation({
+    mutationFn: (id: string) => updateAiAssistant(wsId, id, { is_default: true }),
+    onSuccess: invalidate,
+  });
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return assistants.filter((a) => {
+      if (statusFilter === "active" && !a.is_active) return false;
+      if (!q) return true;
+      return (
+        a.name.toLowerCase().includes(q) ||
+        (a.description || "").toLowerCase().includes(q) ||
+        a.system_prompt.toLowerCase().includes(q)
+      );
+    });
+  }, [assistants, statusFilter, searchQuery]);
+
+  const promptOptions: SearchableOption[] = useMemo(
+    () =>
+      prompts.map((p) => ({
+        value: p.id,
+        label: p.name,
+        subtitle: p.category,
+      })),
+    [prompts]
+  );
+
+  const modelOptions: SearchableOption[] = useMemo(
+    () =>
+      catalogModels
+        .filter((m) => m.capabilities.includes("chat") || m.capabilities.length === 0)
+        .map((m) => ({
+          value: `${m.connection_id}::${m.model_id}`,
+          label: `${m.display_name}`,
+          subtitle: `${m.connection_name} · ${m.model_id}`,
+        })),
+    [catalogModels]
+  );
+
+  const openCreateModal = () => {
+    setEditing(null);
+    setName("");
+    setDescription("");
+    setSystemPrompt("Você é um assistente especialista do Workspace. Responda em português de forma clara.");
+    setPromptTemplateId("");
+    setSelectedModelKey("");
+    setTemperature("0.7");
+    setRagEnabled(true);
+    setIsDefault(false);
+    setIsActive(true);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (a: AiAssistantItem) => {
+    setEditing(a);
+    setName(a.name);
+    setDescription(a.description || "");
+    setSystemPrompt(a.system_prompt);
+    setPromptTemplateId(a.prompt_template_id || "");
+    setSelectedModelKey(
+      a.provider_connection_id && a.model_override
+        ? `${a.provider_connection_id}::${a.model_override}`
+        : ""
+    );
+    setTemperature(String(a.temperature ?? 0.7));
+    setRagEnabled(a.rag_enabled);
+    setIsDefault(a.is_default);
+    setIsActive(a.is_active);
+    setIsModalOpen(true);
+  };
+
+  const activeCount = assistants.filter((a) => a.is_active).length;
+  const ragCount = assistants.filter((a) => a.rag_enabled).length;
+  const defaultAssistant = assistants.find((a) => a.is_default);
+
+  return (
+    <div className="space-y-6">
+      <ListingHeader
+        title="Assistentes de IA"
+        subtitle="Personas e agentes integrados ao Catálogo e Base RAG"
+        primaryActionLabel="Novo Assistente"
+        onPrimaryAction={openCreateModal}
+      />
+
+      <KpiGrid cols={4}>
+        <KpiCard label="Total" value={assistants.length} icon={<IconRobot size={18} />} />
+        <KpiCard
+          label="Ativos"
+          value={activeCount}
+          icon={<IconCheck size={18} />}
+          variant="success"
+        />
+        <KpiCard
+          label="Com RAG"
+          value={ragCount}
+          icon={<IconBrain size={18} />}
+        />
+        <KpiCard
+          label="Padrão"
+          value={defaultAssistant?.name || "—"}
+          icon={<IconStar size={18} />}
+        />
+      </KpiGrid>
+
+      <ListingFilters
+        tabs={[
+          { id: "all", label: "Todos", count: assistants.length },
+          { id: "active", label: "Ativos", count: activeCount },
+        ]}
+        activeTab={statusFilter}
+        onTabChange={(id) => setStatusFilter(id as "all" | "active")}
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Buscar assistentes..."
+        tableKey="ai_assistants_list"
+      />
+
+      <DataTableCard tableKey="ai_assistants_list">
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon={<IconRobot size={24} />}
+            title="Nenhum assistente encontrado"
+            description="Crie assistentes com prompts especializados para usar no /home/chat."
+            actionLabel="Novo Assistente"
+            onAction={openCreateModal}
+          />
+        ) : (
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <th className="w-12 py-2.5 px-3 text-center">Ações</th>
+                <th className="py-2.5 px-3">Nome</th>
+                <th className="py-2.5 px-3">Modelo</th>
+                <th className="py-2.5 px-3">Temp</th>
+                <th className="py-2.5 px-3">RAG</th>
+                <th className="py-2.5 px-3">Padrão</th>
+                <th className="py-2.5 px-3">Estado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border text-xs">
+              {filtered.map((item) => (
+                <tr key={item.id} className="hover:bg-muted/40 transition-colors">
+                  <td className="py-2 px-3 text-center">
+                    <ActionMenu>
+                      <ActionMenuItem
+                        icon={<IconEdit size={14} />}
+                        label="Editar"
+                        onClick={() => openEditModal(item)}
+                      />
+                      {!item.is_default && (
+                        <ActionMenuItem
+                          icon={<IconStar size={14} />}
+                          label="Definir como Padrão"
+                          onClick={() => setDefaultMutation.mutate(item.id)}
+                        />
+                      )}
+                      <ActionMenuSeparator />
+                      <ActionMenuItem
+                        icon={<IconTrash size={14} />}
+                        label="Excluir"
+                        variant="danger"
+                        onClick={() => deleteMutation.mutate(item.id)}
+                      />
+                    </ActionMenu>
+                  </td>
+                  <td className="py-2 px-3">
+                    <div className="font-semibold text-foreground">{item.name}</div>
+                    {item.description && (
+                      <div className="text-[11px] text-muted-foreground truncate max-w-md">
+                        {item.description}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2 px-3 font-mono text-muted-foreground">
+                    {item.model_override || "Rota Padrão (Chat)"}
+                  </td>
+                  <td className="py-2 px-3 font-mono">{item.temperature.toFixed(1)}</td>
+                  <td className="py-2 px-3">{item.rag_enabled ? "Sim" : "Não"}</td>
+                  <td className="py-2 px-3 font-medium">{item.is_default ? "Padrão" : "—"}</td>
+                  <td className="py-2 px-3">{item.is_active ? "Ativo" : "Inativo"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </DataTableCard>
+
+      <Modal
+        open={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        title={editing ? "Editar Assistente" : "Novo Assistente de IA"}
+        icon={<IconRobot size={16} />}
+        size="lg"
+        footer={
+          <div className="flex items-center justify-end gap-2 w-full">
+            <Button type="button" variant="outline" size="sm" onClick={() => setIsModalOpen(false)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={saveMutation.isPending || !name.trim() || !systemPrompt.trim()}
+              onClick={() => saveMutation.mutate()}
+            >
+              {saveMutation.isPending ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">Nome</label>
+              <ClearableInput
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onClear={() => setName("")}
+                placeholder="Ex: Analista Financeiro, Arquiteto"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">Temperatura (0.0 a 2.0)</label>
+              <ClearableInput
+                type="number"
+                value={temperature}
+                onChange={(e) => setTemperature(e.target.value)}
+                onClear={() => setTemperature("0.7")}
+                placeholder="0.7"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">Descrição</label>
+            <ClearableInput
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              onClear={() => setDescription("")}
+              placeholder="Resumo curto da finalidade do assistente"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Prompt Base da Biblioteca (Opcional)
+              </label>
+              <SearchableSelect
+                options={promptOptions}
+                value={promptTemplateId}
+                onChange={(val) => {
+                  setPromptTemplateId(val);
+                  const found = prompts.find((p) => p.id === val);
+                  if (found && !editing) {
+                    setSystemPrompt(found.content);
+                  }
+                }}
+                placeholder="Selecionar template..."
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Modelo Específico (Opcional)
+              </label>
+              <SearchableSelect
+                options={modelOptions}
+                value={selectedModelKey}
+                onChange={setSelectedModelKey}
+                placeholder="Herdar rota padrão do Catálogo"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Prompt de Sistema
+            </label>
+            <textarea
+              rows={5}
+              value={systemPrompt}
+              onChange={(e) => setSystemPrompt(e.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+              placeholder="Defina comportamento, tom de voz e regras do assistente..."
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-6 pt-1">
+            <Switch checked={ragEnabled} onCheckedChange={setRagEnabled} label="Consultar RAG por padrão" />
+            <Switch checked={isDefault} onCheckedChange={setIsDefault} label="Assistente padrão" />
+            <Switch checked={isActive} onCheckedChange={setIsActive} label="Ativo" />
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+};

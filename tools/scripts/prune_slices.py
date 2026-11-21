@@ -36,6 +36,8 @@ CORE_SLICES: tuple[str, ...] = (
 
 OPTIONAL_SLICES: tuple[str, ...] = (
     "ai_chat",
+    "ai_providers",
+    "ai_assistants",
     "projects",
     "dev_tasks",
     "terminal",
@@ -59,19 +61,23 @@ OPTIONAL_SLICE_ALIASES: dict[str, str] = {
 # Dependências entre fatias opcionais (ex.: tickets possui FK para suprimentos_depots)
 SLICE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     "tickets": ("suprimentos",),
+    "ai_assistants": ("ai_providers",),
+    "ai_chat": ("ai_providers", "ai_assistants"),
 }
 
 APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "core": (
         "ai_chat",
         "projects",
-        "knowledge",
         "billing",
     ),
     "agentico": (
         "dev_tasks",
+        "ai_providers",
+        "ai_assistants",
         "terminal",
         "skills",
+        "knowledge",
     ),
     "conversa": (
         "whatsapp",
@@ -94,6 +100,8 @@ APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
 # Pastas de frontend (apps/web/src/features/*) associadas a cada fatia opcional
 SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "ai_chat": ("ai_chat",),
+    "ai_providers": ("ai_providers",),
+    "ai_assistants": ("ai_assistants", "ai_prompts"),
     "projects": ("projects",),
     "dev_tasks": ("dev_tasks",),
     "terminal": ("terminal",),
@@ -178,6 +186,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0054_add_webmail_stalwart_slice": "webmail",
     "0055_mature_dev_tasks_5stage_pipeline_and_subtasks": "dev_tasks",
     "0056_add_webmail_user_smtp_config": "webmail",
+    "0057_add_ai_architecture_catalog_assistants_transcription": "ai_providers",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

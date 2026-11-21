@@ -9,7 +9,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   label: "Skills",
   icon: IconSparkles,
   category: "addon",
-  order: 15,
+  order: 16,
   showInSidebar: true,
-  sidebarSection: "Orquestração",
+  sidebarSection: "Plataforma IA",
 };

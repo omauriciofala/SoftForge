@@ -248,6 +248,20 @@ class ConversaThreadMessage(Base):
         default="sent",
         nullable=False,
     )  # sent | delivered | read | failed
+    transcription_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcription_status: Mapped[str] = mapped_column(
+        String(20),
+        default="none",
+        server_default="none",
+        nullable=False,
+    )  # none | processing | completed | failed
+    transcription_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    transcription_model: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    transcription_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcribed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     thread: Mapped[ConversaThread] = relationship(
         "ConversaThread",
@@ -318,6 +332,20 @@ class ConversaWhatsAppGroupMessage(Base):
     quoted_sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     quoted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     external_id: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    transcription_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcription_status: Mapped[str] = mapped_column(
+        String(20),
+        default="none",
+        server_default="none",
+        nullable=False,
+    )  # none | processing | completed | failed
+    transcription_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    transcription_model: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    transcription_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcribed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     group: Mapped[ConversaWhatsAppGroup] = relationship(
         "ConversaWhatsAppGroup",

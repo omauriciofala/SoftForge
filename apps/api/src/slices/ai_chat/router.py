@@ -2,6 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -25,7 +26,9 @@ from src.slices.ai_chat.service import (
     get_ai_settings_overview,
     get_conversation_detail,
     list_conversations,
+    prepare_stream_chat,
     send_chat_message,
+    stream_chat_message,
     test_ai_provider_connection,
     update_conversation_title,
     upsert_ai_provider_config,
@@ -198,12 +201,17 @@ async def create_new_conversation(
         workspace_id=workspace_id,
         user_id=current_user.id,
         title=req.title,
+        assistant_id=req.assistant_id,
+        provider_connection_id=req.provider_connection_id,
+        model=req.model,
     )
     return AiConversationDetailResponse(
         id=conv.id,
         workspace_id=conv.workspace_id,
         user_id=conv.user_id,
         title=conv.title,
+        assistant_id=conv.assistant_id,
+        provider_connection_id=conv.provider_connection_id,
         provider=conv.provider,
         model=conv.model,
         created_at=conv.created_at,
@@ -312,6 +320,9 @@ async def post_message(
         user_id=current_user.id,
         content=req.content,
         use_knowledge_rag=req.use_knowledge_rag,
+        assistant_id=req.assistant_id,
+        provider_connection_id=req.provider_connection_id,
+        model_override=req.model_override,
     )
     return AiSendMessageResponse(
         conversation=AiConversationSummaryResponse.model_validate(conv),
@@ -319,4 +330,43 @@ async def post_message(
         assistant_message=AiMessageResponse.model_validate(assistant_msg),
         active_source=active_source,
         knowledge_sources=sources,
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages/stream",
+    summary="Enviar mensagem ao Chat de IA com streaming em tempo real (SSE)",
+)
+async def post_message_stream(
+    workspace_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    req: AiSendMessageRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StreamingResponse:
+    prepared = await prepare_stream_chat(
+        session=session,
+        conversation_id=conversation_id,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        content=req.content,
+        use_knowledge_rag=req.use_knowledge_rag,
+        assistant_id=req.assistant_id,
+        provider_connection_id=req.provider_connection_id,
+        model_override=req.model_override,
+    )
+    return StreamingResponse(
+        stream_chat_message(
+            session=session,
+            workspace_id=workspace_id,
+            user_id=current_user.id,
+            prepared=prepared,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )

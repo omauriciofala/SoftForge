@@ -41,7 +41,12 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
 
     expect(sidebarIds).toEqual([
       "dev_tasks",
+      "ai_providers",
+      "ai_assistants",
+      "ai_prompts",
       "skills",
+      "knowledge",
+      "mcp",
       "terminal_agy",
       "terminal_claude",
       "terminal_codex",

@@ -106,7 +106,18 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ids: s.items.map((i) => i.id),
       }))
     ).toEqual([
-      { label: "Orquestração", ids: ["dev_tasks", "skills"] },
+      { label: "Orquestração", ids: ["dev_tasks"] },
+      {
+        label: "Plataforma IA",
+        ids: [
+          "ai_providers",
+          "ai_assistants",
+          "ai_prompts",
+          "skills",
+          "knowledge",
+          "mcp",
+        ],
+      },
       { label: "Agentes", ids: ["terminal_agy", "terminal_claude", "terminal_codex"] },
       { label: "Agentes Autônomos", ids: ["terminal_hermes"] },
       { label: "Operação", ids: ["terminal", "terminal_comandos", "terminal_perfis"] },
@@ -119,7 +130,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ids: s.items.map((i) => i.id),
       }))
     ).toEqual([
-      { label: "Produto & IA", ids: ["projects", "mcp", "knowledge"] },
+      { label: "Produto & IA", ids: ["projects"] },
       {
         label: "Integrações & Cobrança",
         ids: ["billing", "webhooks", "brasilapi", "apikeys"],
@@ -259,6 +270,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
 
     expect(sectionLabels).toEqual([
       "Orquestração",
+      "Plataforma IA",
       "Agentes",
       "Agentes Autônomos",
       "Operação",

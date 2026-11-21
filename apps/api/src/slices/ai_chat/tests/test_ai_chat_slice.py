@@ -100,3 +100,135 @@ async def test_ai_chat_hybrid_settings_and_conversation_flow(
     assert res_clear.status_code == 200
     assert res_clear.json()["active_source"] == "workspace_global"
     assert res_clear.json()["effective_provider"] == "openai"
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_with_catalog_assistant_and_sse_stream(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+) -> None:
+    ws_id = test_workspace["id"]
+
+    # 1. Cadastra conexão OpenRouter no Catálogo (/ia/provedores) e configura rota `chat`
+    conn_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+        headers=auth_headers,
+        json={
+            "name": "OpenRouter Principal",
+            "provider_slug": "openrouter",
+            "api_key": "sk-demo-openrouter-1234",
+            "is_active": True,
+        },
+    )
+    assert conn_res.status_code == 201
+    conn_id = conn_res.json()["id"]
+
+    sync_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections/{conn_id}/sync-models",
+        headers=auth_headers,
+    )
+    assert sync_res.status_code == 200
+    assert sync_res.json()["total_discovered"] >= 1
+    first_model_id = sync_res.json()["models"][0]["model_id"]
+
+    route_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/routes/chat",
+        headers=auth_headers,
+        json={
+            "primary_connection_id": conn_id,
+            "primary_model": first_model_id,
+        },
+    )
+    assert route_res.status_code == 200
+
+    # 2. Cria Assistente no Agêntico (/ia/assistentes)
+    asst_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-assistants",
+        headers=auth_headers,
+        json={
+            "name": "Arquiteto SoftForge",
+            "system_prompt": "Responda como arquiteto de software sênior.",
+            "temperature": 0.4,
+            "rag_enabled": False,
+        },
+    )
+    assert asst_res.status_code == 201
+    asst_id = asst_res.json()["id"]
+
+    # 3. Settings do Chat devem refletir o Catálogo como fonte ativa
+    settings_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/settings",
+        headers=auth_headers,
+    )
+    assert settings_res.status_code == 200
+    settings_data = settings_res.json()
+    assert settings_data["active_source"] == "catalog"
+    assert settings_data["catalog_configured"] is True
+    assert settings_data["active_connection_id"] == conn_id
+    assert settings_data["effective_provider"] == "openrouter"
+
+    # 4. Cria conversa vinculada ao Assistente e envia mensagem síncrona
+    conv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations",
+        headers=auth_headers,
+        json={"title": "Nova Conversa", "assistant_id": asst_id},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+    assert conv_res.json()["assistant_id"] == asst_id
+
+    sync_msg_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations/{conv_id}/messages",
+        headers=auth_headers,
+        json={
+            "content": "Analise a arquitetura modular do SoftForge",
+            "use_knowledge_rag": False,
+            "assistant_id": asst_id,
+        },
+    )
+    assert sync_msg_res.status_code == 200
+    sync_msg_data = sync_msg_res.json()
+    assert sync_msg_data["active_source"] == "catalog"
+    assert sync_msg_data["assistant_message"]["provider"] == "openrouter"
+    assert sync_msg_data["assistant_message"]["latency_ms"] >= 1
+
+    # 5. Envia mensagem em streaming SSE (/messages/stream) e valida headers, frames e telemetria
+    stream_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations/{conv_id}/messages/stream",
+        headers=auth_headers,
+        json={
+            "content": "Agora gere um checklist SSE de produção",
+            "use_knowledge_rag": False,
+            "assistant_id": asst_id,
+            "model_override": first_model_id,
+        },
+    )
+    assert stream_res.status_code == 200
+    assert "text/event-stream" in stream_res.headers.get("content-type", "")
+    assert stream_res.headers.get("cache-control") == "no-cache"
+    assert stream_res.headers.get("x-accel-buffering") == "no"
+
+    raw_body = stream_res.text
+    assert "event: meta" in raw_body
+    assert "event: delta" in raw_body
+    assert "event: done" in raw_body
+
+    # 6. Verifica histórico persistido e telemetria registrada em ai_usage_logs
+    detail_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations/{conv_id}",
+        headers=auth_headers,
+    )
+    assert detail_res.status_code == 200
+    msgs = detail_res.json()["messages"]
+    assert len(msgs) == 4
+    assert msgs[-1]["role"] == "assistant"
+    assert msgs[-1]["provider"] == "openrouter"
+    assert msgs[-1]["latency_ms"] >= 1
+
+    usage_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/usage",
+        headers=auth_headers,
+    )
+    assert usage_res.status_code == 200
+    assert usage_res.json()["total_calls"] >= 2

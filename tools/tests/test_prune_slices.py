@@ -104,6 +104,11 @@ def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path:
         "tickets_items",
         "knowledge_documents",
         "chat_sessions",
+        "ai_provider_connections",
+        "ai_capability_routes",
+        "ai_usage_logs",
+        "ai_assistants",
+        "ai_prompt_templates",
     ):
         assert optional_table not in created_tables
     for core_table in ("users", "workspaces", "pessoas_persons", "stored_files", "storage_file_module_links"):

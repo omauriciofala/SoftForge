@@ -140,6 +140,13 @@ CHAPTER_CATALOG: list[tuple[str, str, str, str, str]] = [
         "IA, MCP & Terminal PTY",
         "AI, MCP & PTY Terminal",
     ),
+    (
+        "32-arquitetura-ia-provedores-agentico-transcricao.md",
+        "32-ai-architecture-providers-agentico-transcription.md",
+        "arquitetura-ia-provedores-agentico",
+        "IA, MCP & Terminal PTY",
+        "AI, MCP & PTY Terminal",
+    ),
     # 4. Fatias Core & Plataforma
     (
         "15-fatia-storage-e-arquivos.md",

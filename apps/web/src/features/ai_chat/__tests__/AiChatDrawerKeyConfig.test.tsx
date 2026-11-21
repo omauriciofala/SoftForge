@@ -1,8 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { AiChatView } from "@/features/ai_chat/AiChatView";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 let mockRole: "owner" | "admin" | "member" | "viewer" = "owner";
 
@@ -63,7 +63,7 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
   useOptionalWorkspaces: () => STATE_BY_ROLE[mockRole],
 }));
 
-describe("AiChatView (/home/chat) — Conectar Chave de API no Menu Drawer", () => {
+describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SSE Streaming", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mockNavigate.mockReset();
@@ -77,36 +77,78 @@ describe("AiChatView (/home/chat) — Conectar Chave de API no Menu Drawer", () 
         return {
           data: configured
             ? {
-                active_source: "workspace_global",
-                effective_provider: "openai",
-                effective_model: "gpt-4o-mini",
-                workspace_config: {
-                  id: "cfg-1",
-                  workspace_id: "ws-ai-chat-1",
-                  user_id: null,
-                  provider: "openai",
-                  model: "gpt-4o-mini",
-                  api_key_masked: "sk-••••1234",
-                  has_api_key: true,
-                  base_url: null,
-                  system_prompt: null,
-                  temperature: 0.7,
-                  is_active: true,
-                  updated_at: "2026-11-20T12:00:00Z",
-                },
-                user_config: null,
+                active_source: "catalog",
+                catalog_configured: true,
+                active_connection_id: "conn-1",
+                active_connection_name: "OpenRouter Principal",
+                effective_provider: "openrouter",
+                effective_model: "openai/gpt-4o-mini",
               }
             : {
                 active_source: "unconfigured",
+                catalog_configured: false,
+                active_connection_id: null,
+                active_connection_name: null,
                 effective_provider: null,
                 effective_model: null,
-                workspace_config: null,
-                user_config: null,
               },
-        } as any;
+        } as never;
       }
       if (url.endsWith("/ai-chat/conversations")) {
-        return { data: [] } as any;
+        return { data: [] } as never;
+      }
+      if (url.includes("/ai-assistants")) {
+        return {
+          data: [
+            {
+              id: "asst-1",
+              name: "Arquiteto SoftForge",
+              slug: "arquiteto",
+              description: "Assistente técnico",
+              icon: "robot",
+              system_prompt: "Responda como arquiteto.",
+              temperature: 0.5,
+              rag_enabled: true,
+              is_default: true,
+              is_active: true,
+            },
+          ],
+        } as never;
+      }
+      if (url.includes("/ai-providers/catalog")) {
+        return {
+          data: {
+            workspace_id: "ws-ai-chat-1",
+            capabilities: [],
+            models: [
+              {
+                connection_id: "conn-1",
+                connection_name: "OpenRouter Principal",
+                provider_slug: "openrouter",
+                model_id: "openai/gpt-4o-mini",
+                display_name: "GPT-4o Mini",
+                capabilities: ["chat"],
+                is_primary_for: ["chat"],
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/ai-prompts")) {
+        return {
+          data: [
+            {
+              id: "tpl-1",
+              name: "Revisão de Código",
+              slug: "revisao-de-codigo",
+              category: "engenharia",
+              description: "Revisa mudanças de um módulo.",
+              content: "Revise o módulo {{modulo}} considerando {{criterio}}.",
+              variables_json: ["modulo", "criterio"],
+              is_active: true,
+            },
+          ],
+        } as never;
       }
       if (url.includes("/slices/ai_chat/settings")) {
         return {
@@ -119,14 +161,15 @@ describe("AiChatView (/home/chat) — Conectar Chave de API no Menu Drawer", () 
             custom_params: {},
             role_permissions: [],
           },
-        } as any;
+        } as never;
       }
-      return { data: {} } as any;
+      return { data: {} } as never;
     });
   }
 
-  it("remove o botão e status de API Key da subsidebar mantendo apenas Nova Conversa e Histórico", async () => {
+  it("mantém subsidebar minimalista, oculta modal duplicado de API Key e direciona CTA para /ia/provedores", async () => {
     mockBackendEndpoints({ configured: false });
+    const user = userEvent.setup();
 
     render(<AiChatView />);
 
@@ -136,16 +179,18 @@ describe("AiChatView (/home/chat) — Conectar Chave de API no Menu Drawer", () 
 
     expect(within(aside).getByRole("button", { name: /Nova Conversa/i })).toBeInTheDocument();
     expect(within(aside).getByText("Histórico Recente")).toBeInTheDocument();
-    expect(within(aside).queryByText(/Conectar Chave de API/i)).not.toBeInTheDocument();
-    expect(within(aside).queryByText(/Configurar IA/i)).not.toBeInTheDocument();
-    expect(within(aside).queryByText(/API Key pendente/i)).not.toBeInTheDocument();
+    expect(within(aside).queryByText(/Minha Chave Pessoal/i)).not.toBeInTheDocument();
+
+    const cta = await screen.findByTestId("ai-chat-unconfigured-cta");
+    await user.click(within(cta).getByRole("button", { name: /Configurar Provedores de IA/i }));
+    expect(mockNavigate).toHaveBeenCalledWith("/ia/provedores");
   });
 
-  it("exibe card direto Conectar Chave de API no topo do Drawer para Owner e abre o modal em 1 clique sem Opções Específicas", async () => {
+  it("exibe atalho Provedores de IA no Drawer do Owner para /ia/provedores e oculta para member", async () => {
     mockBackendEndpoints({ configured: true });
     const user = userEvent.setup();
 
-    render(<AiChatView />);
+    const { unmount } = render(<AiChatView />);
 
     const gearBtn = await screen.findByRole("button", {
       name: "Configurações do Slice Assistente IA",
@@ -155,44 +200,188 @@ describe("AiChatView (/home/chat) — Conectar Chave de API no Menu Drawer", () 
     const drawer = await screen.findByRole("dialog", {
       name: "Painel de Operações de Assistente IA",
     });
-    expect(within(drawer).queryByText(/Opções Específicas/i)).not.toBeInTheDocument();
 
-    const connectCard = within(drawer).getByTestId("ai-chat-drawer-connect-key-card");
-    expect(connectCard).toHaveTextContent("Conectar Chave de API");
+    const providersCard = within(drawer).getByTestId("ai-chat-drawer-providers-card");
+    expect(providersCard).toHaveTextContent("Provedores de IA");
     await waitFor(() => {
-      expect(connectCard).toHaveTextContent("Conectado: OpenAI · gpt-4o-mini");
+      expect(providersCard).toHaveTextContent("Ativo: OpenRouter · openai/gpt-4o-mini");
     });
 
-    await user.click(connectCard);
+    await user.click(providersCard);
+    expect(mockNavigate).toHaveBeenCalledWith("/ia/provedores");
 
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Painel de Operações de Assistente IA" })
-      ).not.toBeInTheDocument();
-    });
+    unmount();
 
-    const configModal = await screen.findByRole("dialog", {
-      name: "Configurar Conexão de IA",
-    });
-    expect(
-      within(configModal).getByText(/Configurar Conexão & Chave de API de IA/i)
-    ).toBeInTheDocument();
-  });
-
-  it("oculta o botão de engrenagem e o Drawer quando o usuário é member", async () => {
     mockRole = "member";
     mockBackendEndpoints({ configured: false });
-
     render(<AiChatView />);
 
     await screen.findByRole("complementary", {
       name: "Histórico de conversas de IA",
     });
+    expect(
+      screen.queryByRole("button", { name: "Configurações do Slice Assistente IA" })
+    ).not.toBeInTheDocument();
+  });
+
+  it("preenche template da Biblioteca de Prompts ({{variáveis}}) e executa streaming SSE com botão Parar", async () => {
+    mockBackendEndpoints({ configured: true });
+    const user = userEvent.setup();
+
+    vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "conv-sse-1",
+        workspace_id: "ws-ai-chat-1",
+        user_id: "user-1",
+        title: "Nova Conversa",
+        assistant_id: "asst-1",
+        created_at: "2026-11-21T12:00:00Z",
+        updated_at: "2026-11-21T12:00:00Z",
+        messages: [],
+      },
+    } as never);
+
+    const encoder = new TextEncoder();
+    const sseBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `event: meta\ndata: ${JSON.stringify({
+              conversation_id: "conv-sse-1",
+              provider: "openrouter",
+              model: "openai/gpt-4o-mini",
+              active_source: "catalog",
+              knowledge_sources: [],
+              user_message: {
+                id: "msg-u-1",
+                conversation_id: "conv-sse-1",
+                workspace_id: "ws-ai-chat-1",
+                role: "user",
+                content: "Revise o módulo ai_providers considerando segurança.",
+                created_at: "2026-11-21T12:00:01Z",
+              },
+            })}\n\n`
+          )
+        );
+        controller.enqueue(
+          encoder.encode(
+            `event: delta\ndata: ${JSON.stringify({
+              text: "Análise SSE: ",
+              provider: "openrouter",
+              model: "openai/gpt-4o-mini",
+            })}\n\n`
+          )
+        );
+        controller.enqueue(
+          encoder.encode(
+            `event: done\ndata: ${JSON.stringify({
+              conversation: {
+                id: "conv-sse-1",
+                workspace_id: "ws-ai-chat-1",
+                user_id: "user-1",
+                title: "Revise o módulo ai_providers",
+                assistant_id: "asst-1",
+                provider: "openrouter",
+                model: "openai/gpt-4o-mini",
+                created_at: "2026-11-21T12:00:00Z",
+                updated_at: "2026-11-21T12:00:02Z",
+              },
+              user_message: {
+                id: "msg-u-1",
+                conversation_id: "conv-sse-1",
+                workspace_id: "ws-ai-chat-1",
+                role: "user",
+                content: "Revise o módulo ai_providers considerando segurança.",
+                created_at: "2026-11-21T12:00:01Z",
+              },
+              assistant_message: {
+                id: "msg-a-1",
+                conversation_id: "conv-sse-1",
+                workspace_id: "ws-ai-chat-1",
+                role: "assistant",
+                content: "Análise SSE: criptografia encv1: validada.",
+                provider: "openrouter",
+                model: "openai/gpt-4o-mini",
+                latency_ms: 42,
+                created_at: "2026-11-21T12:00:02Z",
+              },
+              active_source: "catalog",
+              knowledge_sources: [],
+            })}\n\n`
+          )
+        );
+        controller.close();
+      },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(sseBody, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      })
+    );
+
+    render(<AiChatView />);
+
+    await screen.findByTestId("ai-chat-assistant-selector");
+    await user.click(screen.getByTestId("ai-chat-open-prompts-btn"));
+
+    const promptOption = await screen.findByTestId("ai-chat-prompt-option-revisao-de-codigo");
+    await user.click(promptOption);
+
+    const modInput = await screen.findByPlaceholderText("Informe modulo...");
+    const critInput = await screen.findByPlaceholderText("Informe criterio...");
+    await user.type(modInput, "ai_providers");
+    await user.type(critInput, "segurança");
+
+    await user.click(screen.getByTestId("ai-chat-insert-rendered-prompt-btn"));
+
+    const textarea = screen.getByPlaceholderText(/Digite sua pergunta/i) as HTMLTextAreaElement;
+    expect(textarea.value).toContain("Revise o módulo ai_providers considerando segurança.");
+
+    await user.click(screen.getByRole("button", { name: /Enviar Mensagem/i }));
 
     await waitFor(() => {
-      expect(
-        screen.queryByRole("button", { name: "Configurações do Slice Assistente IA" })
-      ).not.toBeInTheDocument();
+      expect(screen.getByText(/criptografia encv1: validada/i)).toBeInTheDocument();
+    });
+  });
+
+  it("permite interromper geração em streaming pelo botão Parar (AbortController)", async () => {
+    mockBackendEndpoints({ configured: true });
+    const user = userEvent.setup();
+
+    vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "conv-abort-1",
+        workspace_id: "ws-ai-chat-1",
+        user_id: "user-1",
+        title: "Nova Conversa",
+        created_at: "2026-11-21T12:00:00Z",
+        updated_at: "2026-11-21T12:00:00Z",
+        messages: [],
+      },
+    } as never);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+
+    render(<AiChatView />);
+
+    const textarea = await screen.findByPlaceholderText(/Digite sua pergunta/i);
+    await user.type(textarea, "Gere um relatório longo");
+    await user.click(screen.getByRole("button", { name: /Enviar Mensagem/i }));
+
+    const stopBtn = await screen.findByTestId("ai-chat-stop-btn");
+    expect(stopBtn).toHaveTextContent("Parar");
+    await user.click(stopBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("ai-chat-stop-btn")).not.toBeInTheDocument();
     });
   });
 });

@@ -762,7 +762,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             </a>
           </div>
 
-          {/* ZONA 1.2: Workspace Switcher - Altura exata 38px (h-[38px]) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.1) */}
+          {/* ZONA 1.2: Workspace Switcher - Altura exata 38px (h-[38px]) e fundo #f8fafb (bg-background) alinhado à Barra de Abas (ZONA 2.2) */}
           {!sidebarCollapsed && (
             <div
               className={`${
@@ -1281,7 +1281,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "94px" : "56px",
         }}
       >
-        {/* Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
+        {/* ZONA 2.1: Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
         <header
           className={`h-14 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
             isDevEnv
@@ -1481,7 +1481,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           </div>
         </header>
 
-        {/* ZONA 2.1: Barra de Abas Internas estilo menu dinâmico (38px / h-[38px], fixa abaixo da Topbar quando há outras abas abertas) */}
+        {/* ZONA 2.2: Barra de Abas Internas estilo menu dinâmico (38px / h-[38px], fixa abaixo da Topbar quando há outras abas abertas) */}
         <SessionAppTabBar
           sessionTabs={sessionTabs}
           activeAppId={activeAppId}

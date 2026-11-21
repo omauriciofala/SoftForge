@@ -55,6 +55,7 @@ from src.slices.conversa.schemas import (
     ConversaThreadMessageResponse,
     ConversaThreadResponse,
     ConversaThreadUpdate,
+    ConversaTranscribeAudioRequest,
 )
 from src.slices.conversa.service import (
     auto_resolve_inactive_conversations,
@@ -103,6 +104,8 @@ from src.slices.conversa.service import (
     run_lab_simulation,
     send_thread_message,
     sync_channel_connection,
+    transcribe_group_audio_message,
+    transcribe_thread_audio_message,
     update_agent_config,
     update_booking,
     update_channel,
@@ -434,6 +437,7 @@ async def get_threads_endpoint(
     status_filter: str | None = Query(default=None, alias="status"),
     include_tests: bool = Query(default=False),
     contact_id: uuid.UUID | None = Query(default=None),
+    q: str | None = Query(default=None),
 ) -> list[ConversaThreadResponse]:
     _ = membership
     return await list_threads(
@@ -443,6 +447,7 @@ async def get_threads_endpoint(
         status_filter,
         include_tests,
         contact_id=contact_id,
+        q=q,
     )
 
 
@@ -503,9 +508,10 @@ async def get_thread_messages_endpoint(
     thread_id: uuid.UUID,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
+    q: str | None = Query(default=None),
 ) -> list[ConversaThreadMessageResponse]:
     _ = membership
-    items = await list_thread_messages(session, workspace_id, thread_id)
+    items = await list_thread_messages(session, workspace_id, thread_id, q=q)
     return [ConversaThreadMessageResponse.model_validate(m) for m in items]
 
 
@@ -547,6 +553,30 @@ async def update_thread_message_details_endpoint(
 ) -> ConversaThreadMessageResponse:
     _ = membership
     msg = await update_thread_message_details(session, workspace_id, thread_id, message_id, req)
+    return ConversaThreadMessageResponse.model_validate(msg)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages/{message_id}/transcribe",
+    response_model=ConversaThreadMessageResponse,
+    summary="Transcrever áudio sob demanda na Caixa de Entrada 1:1",
+)
+async def transcribe_thread_audio_endpoint(
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    message_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: ConversaTranscribeAudioRequest | None = None,
+) -> ConversaThreadMessageResponse:
+    msg = await transcribe_thread_audio_message(
+        session,
+        workspace_id,
+        thread_id,
+        message_id,
+        user_id=membership.user_id if membership else None,
+        req=req,
+    )
     return ConversaThreadMessageResponse.model_validate(msg)
 
 
@@ -605,9 +635,10 @@ async def get_groups_endpoint(
     session: Annotated[AsyncSession, Depends(get_db)],
     instance_name: str | None = Query(default=None),
     monitored_only: bool = Query(default=False),
+    q: str | None = Query(default=None),
 ) -> list[ConversaGroupResponse]:
     _ = membership
-    items = await list_groups(session, workspace_id, instance_name, monitored_only)
+    items = await list_groups(session, workspace_id, instance_name, monitored_only, q=q)
     return [ConversaGroupResponse.model_validate(g) for g in items]
 
 
@@ -670,9 +701,10 @@ async def get_group_messages_endpoint(
     group_id: uuid.UUID,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
+    q: str | None = Query(default=None),
 ) -> list[ConversaGroupMessageResponse]:
     _ = membership
-    items = await list_group_messages(session, workspace_id, group_id)
+    items = await list_group_messages(session, workspace_id, group_id, q=q)
     return [ConversaGroupMessageResponse.model_validate(m) for m in items]
 
 
@@ -714,6 +746,30 @@ async def update_group_message_details_endpoint(
 ) -> ConversaGroupMessageResponse:
     _ = membership
     msg = await update_group_message_details(session, workspace_id, group_id, message_id, req)
+    return ConversaGroupMessageResponse.model_validate(msg)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/messages/{message_id}/transcribe",
+    response_model=ConversaGroupMessageResponse,
+    summary="Transcrever áudio sob demanda em Grupo de WhatsApp",
+)
+async def transcribe_group_audio_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    message_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: ConversaTranscribeAudioRequest | None = None,
+) -> ConversaGroupMessageResponse:
+    msg = await transcribe_group_audio_message(
+        session,
+        workspace_id,
+        group_id,
+        message_id,
+        user_id=membership.user_id if membership else None,
+        req=req,
+    )
     return ConversaGroupMessageResponse.model_validate(msg)
 
 

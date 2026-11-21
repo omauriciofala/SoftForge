@@ -1,5 +1,10 @@
+from __future__ import annotations
+
+import json
 import time
 import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -12,9 +17,12 @@ from sqlalchemy.orm import selectinload
 from src.core.logging import logger
 from src.slices.ai_chat.models import AiConversation, AiMessage, AiProviderConfig
 from src.slices.ai_chat.schemas import (
+    AiConversationSummaryResponse,
+    AiMessageResponse,
     AiProviderConfigInfo,
     AiProviderConfigUpsertRequest,
     AiProviderType,
+    AiSendMessageResponse,
     AiSettingsOverviewResponse,
     AiTestConnectionRequest,
     AiTestConnectionResponse,
@@ -82,6 +90,116 @@ async def get_provider_configs(
     return ws_cfg, user_cfg
 
 
+_VALID_AI_PROVIDERS: frozenset[str] = frozenset(
+    {"openrouter", "groq", "openai", "gemini", "anthropic", "openai_compatible"}
+)
+
+
+def _normalize_provider_type(raw: str | None) -> AiProviderType:
+    if raw and raw in _VALID_AI_PROVIDERS:
+        return raw  # type: ignore[return-value]
+    return "openai_compatible"
+
+
+async def _try_resolve_catalog_chat_route(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    connection_id_override: uuid.UUID | None = None,
+    model_override: str | None = None,
+    raise_on_override_error: bool = False,
+) -> Any | None:
+    try:
+        from sqlalchemy import func
+
+        from src.slices.ai_providers.gateway import resolve_route
+        from src.slices.ai_providers.models import AiProviderConnection
+    except ImportError:
+        return None
+
+    active_count = (
+        await session.scalar(
+            select(func.count())
+            .select_from(AiProviderConnection)
+            .where(
+                AiProviderConnection.workspace_id == workspace_id,
+                AiProviderConnection.is_active.is_(True),
+            )
+        )
+        or 0
+    )
+    if active_count == 0 and connection_id_override is None:
+        return None
+
+    try:
+        return await resolve_route(
+            session,
+            workspace_id,
+            "chat",
+            connection_id_override=connection_id_override,
+            model_override=model_override,
+        )
+    except Exception as exc:
+        if raise_on_override_error and connection_id_override is not None:
+            detail = getattr(exc, "message", None) or str(exc)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from exc
+        return None
+
+
+async def _resolve_optional_assistant(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    assistant_id: uuid.UUID | None,
+) -> tuple[uuid.UUID | None, str, uuid.UUID | None, str | None, float, int | None]:
+    """Resolve assistente ativo (ou padrão do Agêntico) preservando Deletion Test."""
+    try:
+        from src.slices.ai_assistants.service import (
+            ensure_default_assistant,
+            get_assistant_or_404,
+            get_prompt_template_or_404,
+        )
+    except ImportError:
+        return None, DEFAULT_SYSTEM_PROMPT, None, None, 0.7, None
+
+    try:
+        if assistant_id is not None:
+            assistant = await get_assistant_or_404(session, workspace_id, assistant_id)
+        else:
+            assistant = await ensure_default_assistant(
+                session, workspace_id, created_by_user_id=user_id
+            )
+    except Exception as exc:
+        if assistant_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Assistente de IA não encontrado neste Workspace.",
+            ) from exc
+        logger.debug(f"[AI Chat] Assistente padrão indisponível: {exc}")
+        return None, DEFAULT_SYSTEM_PROMPT, None, None, 0.7, None
+
+    sys_prompt = (assistant.system_prompt or "").strip()
+    if not sys_prompt and assistant.prompt_template_id is not None:
+        try:
+            tpl = await get_prompt_template_or_404(
+                session, workspace_id, assistant.prompt_template_id
+            )
+            sys_prompt = (tpl.content or "").strip()
+        except Exception:
+            pass
+    if not sys_prompt:
+        sys_prompt = DEFAULT_SYSTEM_PROMPT
+
+    return (
+        assistant.id,
+        sys_prompt,
+        assistant.provider_connection_id,
+        assistant.model_override,
+        assistant.temperature,
+        assistant.max_tokens,
+    )
+
+
 async def get_ai_settings_overview(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -89,7 +207,23 @@ async def get_ai_settings_overview(
 ) -> AiSettingsOverviewResponse:
     ws_cfg, user_cfg = await get_provider_configs(session, workspace_id, user_id)
 
-    active_source: Literal["user_override", "workspace_global", "unconfigured"] = "unconfigured"
+    resolved_catalog = await _try_resolve_catalog_chat_route(session, workspace_id)
+    if resolved_catalog is not None:
+        primary_conn = resolved_catalog.primary.connection
+        return AiSettingsOverviewResponse(
+            active_source="catalog",
+            catalog_configured=True,
+            active_connection_id=primary_conn.id,
+            active_connection_name=primary_conn.name,
+            effective_provider=_normalize_provider_type(primary_conn.provider_slug),
+            effective_model=resolved_catalog.primary.model_id,
+            workspace_config=to_config_info(ws_cfg) if ws_cfg else None,
+            user_config=to_config_info(user_cfg) if user_cfg else None,
+        )
+
+    active_source: Literal["catalog", "user_override", "workspace_global", "unconfigured"] = (
+        "unconfigured"
+    )
     effective_cfg: AiProviderConfig | None = None
 
     if user_cfg and user_cfg.is_active and user_cfg.api_key.strip():
@@ -99,17 +233,15 @@ async def get_ai_settings_overview(
         active_source = "workspace_global"
         effective_cfg = ws_cfg
 
-    eff_provider: AiProviderType | None = None
-    if effective_cfg and effective_cfg.provider in (
-        "openai",
-        "gemini",
-        "anthropic",
-        "openai_compatible",
-    ):
-        eff_provider = effective_cfg.provider  # type: ignore[assignment]
+    eff_provider: AiProviderType | None = (
+        _normalize_provider_type(effective_cfg.provider) if effective_cfg else None
+    )
 
     return AiSettingsOverviewResponse(
         active_source=active_source,
+        catalog_configured=False,
+        active_connection_id=None,
+        active_connection_name=None,
         effective_provider=eff_provider,
         effective_model=effective_cfg.model if effective_cfg else None,
         workspace_config=to_config_info(ws_cfg) if ws_cfg else None,
@@ -429,11 +561,17 @@ async def create_conversation(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     title: str = "Nova Conversa",
+    assistant_id: uuid.UUID | None = None,
+    provider_connection_id: uuid.UUID | None = None,
+    model: str | None = None,
 ) -> AiConversation:
     conv = AiConversation(
         workspace_id=workspace_id,
         user_id=user_id,
         title=title.strip() or "Nova Conversa",
+        assistant_id=assistant_id,
+        provider_connection_id=provider_connection_id,
+        model=model.strip() if model else None,
     )
     session.add(conv)
     await session.commit()
@@ -529,14 +667,37 @@ async def _fetch_optional_knowledge_context(
         return "", []
 
 
-async def send_chat_message(
+@dataclass(slots=True)
+class _PreparedChatTurn:
+    conv: AiConversation
+    user_msg: AiMessage
+    history_messages: list[dict[str, str]]
+    knowledge_sources: list[str]
+    resolved_assistant_id: uuid.UUID | None
+    effective_system_prompt: str
+    temperature: float
+    max_tokens: int | None
+    active_source: Literal["catalog", "user_override", "workspace_global"]
+    use_catalog: bool
+    catalog_connection_id: uuid.UUID | None
+    catalog_model_override: str | None
+    resolved_provider: str
+    resolved_model: str
+    legacy_cfg: AiProviderConfig | None
+
+
+async def _prepare_chat_turn(
     session: AsyncSession,
     conversation_id: uuid.UUID,
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     content: str,
+    *,
     use_knowledge_rag: bool = True,
-) -> tuple[AiConversation, AiMessage, AiMessage, Literal["user_override", "workspace_global"], list[str]]:
+    assistant_id: uuid.UUID | None = None,
+    provider_connection_id: uuid.UUID | None = None,
+    model_override: str | None = None,
+) -> _PreparedChatTurn:
     conv = await get_conversation_detail(session, conversation_id, workspace_id, user_id)
     if not conv:
         raise HTTPException(
@@ -544,38 +705,82 @@ async def send_chat_message(
             detail="Conversa não encontrada neste Workspace.",
         )
 
-    ws_cfg, user_cfg = await get_provider_configs(session, workspace_id, user_id)
-    active_cfg: AiProviderConfig | None = None
-    active_source: Literal["user_override", "workspace_global"] = "workspace_global"
+    chosen_assistant_id = assistant_id or conv.assistant_id
+    (
+        resolved_asst_id,
+        asst_system_prompt,
+        asst_conn_id,
+        asst_model_override,
+        asst_temp,
+        asst_max_tokens,
+    ) = await _resolve_optional_assistant(session, workspace_id, user_id, chosen_assistant_id)
 
-    if user_cfg and user_cfg.is_active and user_cfg.api_key.strip():
-        active_cfg = user_cfg
-        active_source = "user_override"
-    elif ws_cfg and ws_cfg.is_active and ws_cfg.api_key.strip():
-        active_cfg = ws_cfg
-        active_source = "workspace_global"
+    chosen_conn_id = provider_connection_id or asst_conn_id or conv.provider_connection_id
+    chosen_model = (model_override or "").strip() or (asst_model_override or "").strip() or None
 
-    if not active_cfg:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Nenhuma Chave de API de IA está configurada. Clique em 'Configurar Conexão de IA' no topo da página para informar a chave do serviço.",
-        )
+    resolved_route = await _try_resolve_catalog_chat_route(
+        session,
+        workspace_id,
+        connection_id_override=chosen_conn_id,
+        model_override=chosen_model,
+        raise_on_override_error=True,
+    )
+
+    legacy_cfg: AiProviderConfig | None = None
+    active_source: Literal["catalog", "user_override", "workspace_global"]
+    use_catalog = False
+    catalog_conn_id: uuid.UUID | None = None
+    resolved_provider: str
+    resolved_model: str
+    effective_system_base = asst_system_prompt
+    effective_temperature = asst_temp
+
+    if resolved_route is not None:
+        use_catalog = True
+        active_source = "catalog"
+        catalog_conn_id = resolved_route.primary.connection.id
+        resolved_provider = resolved_route.primary.connection.provider_slug
+        resolved_model = resolved_route.primary.model_id
+    else:
+        ws_cfg, user_cfg = await get_provider_configs(session, workspace_id, user_id)
+        if user_cfg and user_cfg.is_active and user_cfg.api_key.strip():
+            legacy_cfg = user_cfg
+            active_source = "user_override"
+        elif ws_cfg and ws_cfg.is_active and ws_cfg.api_key.strip():
+            legacy_cfg = ws_cfg
+            active_source = "workspace_global"
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Nenhum provedor de IA configurado para Chat. "
+                    "Configure uma conexão e rota de chat em Agêntico > Provedores (/ia/provedores)."
+                ),
+            )
+        resolved_provider = legacy_cfg.provider
+        resolved_model = chosen_model or legacy_cfg.model
+        if assistant_id is None and legacy_cfg.system_prompt:
+            effective_system_base = legacy_cfg.system_prompt
+        effective_temperature = legacy_cfg.temperature
 
     clean_content = content.strip()
-
-    # Atualiza automaticamente o título da conversa na 1ª mensagem se ainda estiver com o título padrão
     if conv.title == "Nova Conversa" and not conv.messages:
         short_title = clean_content.splitlines()[0][:60].strip()
         if short_title:
             conv.title = short_title
+
+    if resolved_asst_id is not None:
+        conv.assistant_id = resolved_asst_id
+    if catalog_conn_id is not None:
+        conv.provider_connection_id = catalog_conn_id
 
     user_msg = AiMessage(
         conversation_id=conv.id,
         workspace_id=workspace_id,
         role="user",
         content=clean_content,
-        provider=active_cfg.provider,
-        model=active_cfg.model,
+        provider=resolved_provider,
+        model=resolved_model,
     )
     session.add(user_msg)
     await session.flush()
@@ -597,30 +802,115 @@ async def send_chat_message(
             query_text=clean_content,
         )
 
-    effective_system_prompt = (active_cfg.system_prompt or DEFAULT_SYSTEM_PROMPT) + rag_block
-
-    reply_text = await call_llm_provider(
-        provider=active_cfg.provider,
-        model=active_cfg.model,
-        api_key=active_cfg.api_key,
-        messages=history_messages,
-        base_url=active_cfg.base_url,
-        system_prompt=effective_system_prompt,
-        temperature=active_cfg.temperature,
+    effective_system_prompt = effective_system_base + rag_block
+    return _PreparedChatTurn(
+        conv=conv,
+        user_msg=user_msg,
+        history_messages=history_messages,
+        knowledge_sources=knowledge_sources,
+        resolved_assistant_id=resolved_asst_id,
+        effective_system_prompt=effective_system_prompt,
+        temperature=effective_temperature,
+        max_tokens=asst_max_tokens,
+        active_source=active_source,
+        use_catalog=use_catalog,
+        catalog_connection_id=catalog_conn_id,
+        catalog_model_override=chosen_model,
+        resolved_provider=resolved_provider,
+        resolved_model=resolved_model,
+        legacy_cfg=legacy_cfg,
     )
+
+
+async def send_chat_message(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    content: str,
+    use_knowledge_rag: bool = True,
+    assistant_id: uuid.UUID | None = None,
+    provider_connection_id: uuid.UUID | None = None,
+    model_override: str | None = None,
+) -> tuple[
+    AiConversation,
+    AiMessage,
+    AiMessage,
+    Literal["catalog", "user_override", "workspace_global"],
+    list[str],
+]:
+    prepared = await _prepare_chat_turn(
+        session,
+        conversation_id,
+        workspace_id,
+        user_id,
+        content,
+        use_knowledge_rag=use_knowledge_rag,
+        assistant_id=assistant_id,
+        provider_connection_id=provider_connection_id,
+        model_override=model_override,
+    )
+
+    conv = prepared.conv
+    user_msg = prepared.user_msg
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    latency_ms: int | None = None
+    final_provider = prepared.resolved_provider
+    final_model = prepared.resolved_model
+
+    if prepared.use_catalog:
+        from src.slices.ai_providers.gateway import chat_complete
+
+        gw_res = await chat_complete(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            source_module="ai_chat",
+            messages=prepared.history_messages,
+            capability="chat",
+            system_prompt=prepared.effective_system_prompt,
+            temperature=prepared.temperature,
+            max_tokens=prepared.max_tokens,
+            connection_id_override=prepared.catalog_connection_id,
+            model_override=prepared.catalog_model_override,
+        )
+        reply_text = gw_res.content
+        final_provider = gw_res.provider_slug
+        final_model = gw_res.model_id
+        conv.provider_connection_id = gw_res.connection_id
+        prompt_tokens = gw_res.prompt_tokens
+        completion_tokens = gw_res.completion_tokens
+        latency_ms = gw_res.latency_ms
+    else:
+        assert prepared.legacy_cfg is not None
+        t0 = time.perf_counter()
+        reply_text = await call_llm_provider(
+            provider=prepared.legacy_cfg.provider,
+            model=prepared.resolved_model,
+            api_key=prepared.legacy_cfg.api_key,
+            messages=prepared.history_messages,
+            base_url=prepared.legacy_cfg.base_url,
+            system_prompt=prepared.effective_system_prompt,
+            temperature=prepared.temperature,
+        )
+        latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
     assistant_msg = AiMessage(
         conversation_id=conv.id,
         workspace_id=workspace_id,
         role="assistant",
         content=reply_text,
-        provider=active_cfg.provider,
-        model=active_cfg.model,
+        provider=final_provider,
+        model=final_model,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        latency_ms=latency_ms,
     )
     session.add(assistant_msg)
 
-    conv.provider = active_cfg.provider
-    conv.model = active_cfg.model
+    conv.provider = final_provider
+    conv.model = final_model
     conv.updated_at = datetime.now(UTC)
 
     await session.commit()
@@ -628,4 +918,167 @@ async def send_chat_message(
     await session.refresh(user_msg)
     await session.refresh(assistant_msg)
 
-    return conv, user_msg, assistant_msg, active_source, knowledge_sources
+    return conv, user_msg, assistant_msg, prepared.active_source, prepared.knowledge_sources
+
+
+def _sse_frame(event_name: str, payload: dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+
+
+async def prepare_stream_chat(
+    session: AsyncSession,
+    conversation_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    content: str,
+    use_knowledge_rag: bool = True,
+    assistant_id: uuid.UUID | None = None,
+    provider_connection_id: uuid.UUID | None = None,
+    model_override: str | None = None,
+) -> _PreparedChatTurn:
+    return await _prepare_chat_turn(
+        session,
+        conversation_id,
+        workspace_id,
+        user_id,
+        content,
+        use_knowledge_rag=use_knowledge_rag,
+        assistant_id=assistant_id,
+        provider_connection_id=provider_connection_id,
+        model_override=model_override,
+    )
+
+
+async def stream_chat_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    prepared: _PreparedChatTurn,
+) -> AsyncIterator[str]:
+    """Executa streaming SSE (`meta` -> `delta` -> `done` | `error`) persistindo histórico e telemetria."""
+    conv = prepared.conv
+    user_msg = prepared.user_msg
+
+    yield _sse_frame(
+        "meta",
+        {
+            "conversation_id": str(conv.id),
+            "assistant_id": str(prepared.resolved_assistant_id)
+            if prepared.resolved_assistant_id
+            else None,
+            "provider": prepared.resolved_provider,
+            "model": prepared.resolved_model,
+            "active_source": prepared.active_source,
+            "knowledge_sources": prepared.knowledge_sources,
+            "user_message": AiMessageResponse.model_validate(user_msg).model_dump(mode="json"),
+        },
+    )
+
+    chunks: list[str] = []
+    final_provider = prepared.resolved_provider
+    final_model = prepared.resolved_model
+    final_conn_id = prepared.catalog_connection_id
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    latency_ms: int | None = None
+
+    try:
+        if prepared.use_catalog:
+            from src.slices.ai_providers.gateway import chat_stream
+
+            async for ev in chat_stream(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                source_module="ai_chat",
+                messages=prepared.history_messages,
+                capability="chat",
+                system_prompt=prepared.effective_system_prompt,
+                temperature=prepared.temperature,
+                max_tokens=prepared.max_tokens,
+                connection_id_override=prepared.catalog_connection_id,
+                model_override=prepared.catalog_model_override,
+            ):
+                if ev.connection_id is not None:
+                    final_conn_id = ev.connection_id
+                if ev.provider_slug:
+                    final_provider = ev.provider_slug
+                if ev.model_id:
+                    final_model = ev.model_id
+                if ev.kind == "delta" and ev.delta:
+                    chunks.append(ev.delta)
+                    yield _sse_frame(
+                        "delta",
+                        {
+                            "text": ev.delta,
+                            "provider": final_provider,
+                            "model": final_model,
+                        },
+                    )
+                elif ev.kind == "final":
+                    prompt_tokens = ev.prompt_tokens
+                    completion_tokens = ev.completion_tokens
+                    latency_ms = ev.latency_ms
+        else:
+            assert prepared.legacy_cfg is not None
+            t0 = time.perf_counter()
+            full_reply = await call_llm_provider(
+                provider=prepared.legacy_cfg.provider,
+                model=prepared.resolved_model,
+                api_key=prepared.legacy_cfg.api_key,
+                messages=prepared.history_messages,
+                base_url=prepared.legacy_cfg.base_url,
+                system_prompt=prepared.effective_system_prompt,
+                temperature=prepared.temperature,
+            )
+            latency_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            step = 48
+            for idx in range(0, len(full_reply), step):
+                part = full_reply[idx : idx + step]
+                chunks.append(part)
+                yield _sse_frame(
+                    "delta",
+                    {
+                        "text": part,
+                        "provider": final_provider,
+                        "model": final_model,
+                    },
+                )
+
+        reply_text = "".join(chunks).strip() or "(Sem resposta)"
+        assistant_msg = AiMessage(
+            conversation_id=conv.id,
+            workspace_id=workspace_id,
+            role="assistant",
+            content=reply_text,
+            provider=final_provider,
+            model=final_model,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            latency_ms=latency_ms,
+        )
+        session.add(assistant_msg)
+        if final_conn_id is not None:
+            conv.provider_connection_id = final_conn_id
+        conv.provider = final_provider
+        conv.model = final_model
+        conv.updated_at = datetime.now(UTC)
+
+        await session.commit()
+        await session.refresh(conv)
+        await session.refresh(user_msg)
+        await session.refresh(assistant_msg)
+
+        done_payload = AiSendMessageResponse(
+            conversation=AiConversationSummaryResponse.model_validate(conv),
+            user_message=AiMessageResponse.model_validate(user_msg),
+            assistant_message=AiMessageResponse.model_validate(assistant_msg),
+            active_source=prepared.active_source,
+            knowledge_sources=prepared.knowledge_sources,
+        ).model_dump(mode="json")
+        yield _sse_frame("done", done_payload)
+    except Exception as exc:
+        await session.rollback()
+        detail = getattr(exc, "detail", None) or getattr(exc, "message", None) or str(exc)
+        logger.warning(f"[AI Chat SSE] Falha no stream: {detail}")
+        yield _sse_frame("error", {"message": detail})
