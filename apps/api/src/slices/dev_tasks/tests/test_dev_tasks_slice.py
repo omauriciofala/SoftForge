@@ -842,3 +842,224 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     assert "create" in cmds
     assert "close" in cmds
     assert "clear_active_task_marker" in cmds
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
+    headers_a, ws_a = await _setup_workspace(
+        client, "counts_a@softforge.com", "Counts Workspace A"
+    )
+    headers_b, ws_b = await _setup_workspace(
+        client, "counts_b@softforge.com", "Counts Workspace B"
+    )
+
+    plan_payload = {
+        "plan_markdown": "## Plano completo\n- Implementar contadores",
+        "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
+        "acceptance_criteria": ["Contagem por estágio exata"],
+        "verification_command": "echo OK",
+    }
+
+    # 1) 1 tarefa em interview
+    res_interview = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Entrevista", "slice_name": "dev_tasks"},
+        headers=headers_a,
+    )
+    assert res_interview.status_code == 201
+
+    # 2) 2 tarefas em planned (incluindo alias legado 'todo')
+    res_planned = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Plano 1", "slice_name": "dev_tasks", **plan_payload},
+        headers=headers_a,
+    )
+    assert res_planned.status_code == 201
+    planned_id = res_planned.json()["id"]
+
+    res_todo = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={
+            "title": "Tarefa Plano Todo",
+            "slice_name": "dev_tasks",
+            "initial_status": "todo",
+            **plan_payload,
+        },
+        headers=headers_a,
+    )
+    assert res_todo.status_code == 201
+    assert res_todo.json()["status"] == "planned"
+
+    # 3) 1 tarefa em in_progress
+    res_exec = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Execução", "slice_name": "dev_tasks", **plan_payload},
+        headers=headers_a,
+    )
+    assert res_exec.status_code == 201
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{res_exec.json()['id']}/claim",
+            json={"agent_name": "antigravity"},
+            headers=headers_a,
+        )
+    ).status_code == 200
+
+    # 4) 1 tarefa em review
+    res_review = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Homologação", "slice_name": "dev_tasks", **plan_payload},
+        headers=headers_a,
+    )
+    assert res_review.status_code == 201
+    rev_id = res_review.json()["id"]
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{rev_id}/claim",
+            json={"agent_name": "antigravity"},
+            headers=headers_a,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{rev_id}/submit",
+            json={
+                "summary": "Pronta para revisão",
+                "dev_commit_sha": "abc1234",
+                "execute_verification": False,
+            },
+            headers=headers_a,
+        )
+    ).status_code == 200
+
+    # 5) 1 tarefa em completed
+    res_done = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Concluída", "slice_name": "dev_tasks", **plan_payload},
+        headers=headers_a,
+    )
+    assert res_done.status_code == 201
+    done_id = res_done.json()["id"]
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{done_id}/claim",
+            json={"agent_name": "antigravity"},
+            headers=headers_a,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{done_id}/submit",
+            json={
+                "summary": "Concluída",
+                "dev_commit_sha": "def5678",
+                "execute_verification": False,
+            },
+            headers=headers_a,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{done_id}/approve",
+            json={},
+            headers=headers_a,
+        )
+    ).status_code == 200
+
+    # 6) 1 tarefa blocked e 1 tarefa failed (agregam juntas em blocked = 2)
+    res_blocked = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Bloqueada", "slice_name": "dev_tasks"},
+        headers=headers_a,
+    )
+    assert res_blocked.status_code == 201
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{res_blocked.json()['id']}/fail",
+            json={"reason": "Dependência externa", "is_blocked": True},
+            headers=headers_a,
+        )
+    ).status_code == 200
+
+    res_failed = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Falhou", "slice_name": "dev_tasks"},
+        headers=headers_a,
+    )
+    assert res_failed.status_code == 201
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{res_failed.json()['id']}/fail",
+            json={"reason": "Erro de build", "is_blocked": False},
+            headers=headers_a,
+        )
+    ).status_code == 200
+
+    # 7) 1 subtarefa em planned (não deve contar com root_only=true)
+    res_sub = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={
+            "title": "Subtarefa filha",
+            "parent_task_id": planned_id,
+            "assigned_agent": "claude",
+            "verification_command": "echo OK",
+        },
+        headers=headers_a,
+    )
+    assert res_sub.status_code == 201
+
+    # 8) Workspace B com 1 tarefa em planned (isolamento multi-tenant)
+    res_ws_b = await client.post(
+        f"/api/v1/workspaces/{ws_b}/dev-tasks",
+        json={"title": "Tarefa Workspace B", "slice_name": "dev_tasks", **plan_payload},
+        headers=headers_b,
+    )
+    assert res_ws_b.status_code == 201
+
+    counts_root_res = await client.get(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks/counts",
+        headers=headers_a,
+    )
+    assert counts_root_res.status_code == 200, counts_root_res.text
+    assert counts_root_res.json() == {
+        "interview": 1,
+        "planned": 2,
+        "in_progress": 1,
+        "review": 1,
+        "completed": 1,
+        "blocked": 2,
+        "attention_total": 4,
+        "total": 8,
+    }
+
+    counts_all_res = await client.get(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks/counts?root_only=false",
+        headers=headers_a,
+    )
+    assert counts_all_res.status_code == 200
+    assert counts_all_res.json() == {
+        "interview": 1,
+        "planned": 3,
+        "in_progress": 1,
+        "review": 1,
+        "completed": 1,
+        "blocked": 2,
+        "attention_total": 5,
+        "total": 9,
+    }
+
+    counts_b_res = await client.get(
+        f"/api/v1/workspaces/{ws_b}/dev-tasks/counts",
+        headers=headers_b,
+    )
+    assert counts_b_res.status_code == 200
+    assert counts_b_res.json() == {
+        "interview": 0,
+        "planned": 1,
+        "in_progress": 0,
+        "review": 0,
+        "completed": 0,
+        "blocked": 0,
+        "attention_total": 1,
+        "total": 1,
+    }

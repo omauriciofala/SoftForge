@@ -51,6 +51,11 @@ import {
   formatAgentRunningTasksTooltip,
   useAgentRunningTasksByFeature,
 } from "./agentWorkingTasks";
+import {
+  buildDevTasksSubNavCounters,
+  formatDevTasksAttentionTooltip,
+  useDevTasksStageCounts,
+} from "./devTasksCounts";
 
 // Icones oficiais do Tabler (layout shell)
 import {
@@ -438,6 +443,27 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     enabled: hasAgenticoWorkingSupport,
   });
 
+  const hasDevTasksFeature = useMemo(
+    () => accessibleFeatures.some((f) => f.id === "dev_tasks"),
+    [accessibleFeatures]
+  );
+  const hasAgenticoTab = useMemo(
+    () => sessionTabs.some((t) => t.app_id === "agentico"),
+    [sessionTabs]
+  );
+  const devTasksCounts = useDevTasksStageCounts({
+    workspaceId: activeWorkspace?.id,
+    enabled: hasDevTasksFeature && (activeAppId === "agentico" || hasAgenticoTab),
+  });
+  const devTasksAttentionTooltip = useMemo(
+    () => formatDevTasksAttentionTooltip(devTasksCounts),
+    [devTasksCounts]
+  );
+  const devTasksSubNavCounters = useMemo(
+    () => buildDevTasksSubNavCounters(devTasksCounts),
+    [devTasksCounts]
+  );
+
   const activeSidebarPlugin = useMemo(() => getSidebarPluginForApp(activeAppId), [activeAppId]);
   const [sidebarContribution, setSidebarContribution] =
     useState<DynamicAppSidebarContribution | null>(null);
@@ -810,12 +836,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 const href = getFeatureBasePath(item);
+                const collapsedTitle =
+                  item.id === "dev_tasks" && devTasksAttentionTooltip
+                    ? `${item.label} — ${devTasksAttentionTooltip}`
+                    : item.label;
 
                 return (
                   <a
                     key={item.id}
                     href={href}
-                    title={item.label}
+                    title={collapsedTitle}
                     aria-label={item.label}
                     onClick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
@@ -873,12 +903,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                       ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
                       : [];
                     const runningTooltip = formatAgentRunningTasksTooltip(itemRunningTasks);
+                    const devTasksTooltip =
+                      item.id === "dev_tasks" ? devTasksAttentionTooltip : "";
 
                     return (
                       <div key={item.id} className="space-y-0.5">
                         <a
                           href={href}
-                          title={runningTooltip || undefined}
+                          title={runningTooltip || devTasksTooltip || undefined}
                           onClick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                               e.preventDefault();
@@ -916,6 +948,15 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                             </span>
                           </span>
                           <span className="flex items-center gap-1 shrink-0">
+                            {item.id === "dev_tasks" && devTasksCounts.attention_total > 0 && (
+                              <span
+                                data-testid="sidebar-dev-tasks-attention"
+                                title={devTasksAttentionTooltip}
+                                className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-primary px-1.5 text-[11px] font-semibold leading-none text-primary-foreground tabular-nums"
+                              >
+                                {devTasksCounts.attention_total}
+                              </span>
+                            )}
                             {typeof itemState?.count === "number" && itemState.count > 0 && (
                               <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-muted text-foreground leading-none">
                                 {itemState.count}
@@ -1447,6 +1488,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           workspaceId={activeWorkspace?.id}
           hasConversaInboxFeature={accessibleFeatures.some((f) => f.id === "conversa_inbox")}
           hasConversaGroupsFeature={accessibleFeatures.some((f) => f.id === "conversa_groups")}
+          hasDevTasksFeature={hasDevTasksFeature}
+          devTasksCounts={devTasksCounts}
           onNavigate={(to) => navigate(to)}
           onCloseTab={handleCloseAppTab}
         />
@@ -1476,6 +1519,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   onNavigate={(to) => navigate(to)}
                   searchPlaceholder={
                     activeFeature.subNavSearchPlaceholder || "Filtrar seção..."
+                  }
+                  itemCounters={
+                    activeFeature.id === "dev_tasks" ? devTasksSubNavCounters : undefined
                   }
                   className={
                     sessionTabs.length > 0

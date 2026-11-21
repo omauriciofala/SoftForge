@@ -238,6 +238,17 @@ class DevTaskListResponse(BaseModel):
     total: int
 
 
+class DevTaskStageCountsResponse(BaseModel):
+    interview: int = 0
+    planned: int = 0
+    in_progress: int = 0
+    review: int = 0
+    completed: int = 0
+    blocked: int = 0
+    attention_total: int = 0
+    total: int = 0
+
+
 class DevTaskPromoteReleaseResponse(BaseModel):
     promoted_count: int
     promoted_codes: list[str]
