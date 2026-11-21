@@ -12,7 +12,7 @@ from typing import Any
 from typing import cast as typing_cast
 
 import httpx
-from sqlalchemy import String, cast, func, or_, select, update
+from sqlalchemy import String, cast, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -75,6 +75,7 @@ from src.slices.conversa.schemas import (
     ConversaThreadMessageCreate,
     ConversaThreadResponse,
     ConversaThreadUpdate,
+    ConversaTranscribeAudioRequest,
 )
 from src.slices.whatsapp.media_storage_bridge import (
     decode_base64_media_payload,
@@ -1238,6 +1239,7 @@ async def list_threads(
     status_filter: str | None = None,
     include_tests: bool = False,
     contact_id: uuid.UUID | None = None,
+    q: str | None = None,
 ) -> list[ConversaThreadResponse]:
     if status_filter == "open" and contact_id is None:
         await _maybe_sweep_workspace_inactivity(session, workspace_id)
@@ -1257,6 +1259,34 @@ async def list_threads(
         stmt = stmt.where(ConversaThread.status.in_(("resolved", "closed")))
     elif status_filter:
         stmt = stmt.where(ConversaThread.status == status_filter)
+
+    clean_q = (q or "").strip()
+    if clean_q:
+        pattern = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                ConversaThread.last_message_preview.ilike(pattern),
+                ConversaThread.code.ilike(pattern),
+                exists(
+                    select(ConversaContact.id).where(
+                        ConversaContact.id == ConversaThread.contact_id,
+                        or_(
+                            ConversaContact.name.ilike(pattern),
+                            ConversaContact.phone.ilike(pattern),
+                        ),
+                    )
+                ),
+                exists(
+                    select(ConversaThreadMessage.id).where(
+                        ConversaThreadMessage.thread_id == ConversaThread.id,
+                        or_(
+                            ConversaThreadMessage.body.ilike(pattern),
+                            ConversaThreadMessage.transcription_text.ilike(pattern),
+                        ),
+                    )
+                ),
+            )
+        )
 
     if contact_id is not None:
         stmt = stmt.order_by(ConversaThread.started_at.desc(), ConversaThread.updated_at.desc())
@@ -1620,6 +1650,7 @@ async def list_thread_messages(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     thread_id: uuid.UUID,
+    q: str | None = None,
 ) -> list[ConversaThreadMessage]:
     t_stmt = select(ConversaThread).where(
         ConversaThread.workspace_id == workspace_id,
@@ -1636,8 +1667,17 @@ async def list_thread_messages(
             ConversaThreadMessage.workspace_id == workspace_id,
             ConversaThreadMessage.thread_id == thread_id,
         )
-        .order_by(ConversaThreadMessage.created_at.asc())
     )
+    clean_q = (q or "").strip()
+    if clean_q:
+        pattern = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                ConversaThreadMessage.body.ilike(pattern),
+                ConversaThreadMessage.transcription_text.ilike(pattern),
+            )
+        )
+    stmt = stmt.order_by(ConversaThreadMessage.created_at.asc())
     res = await session.execute(stmt)
     items = list(res.scalars().all())
 
@@ -2407,6 +2447,7 @@ async def list_groups(
     workspace_id: uuid.UUID,
     instance_name: str | None = None,
     monitored_only: bool = False,
+    q: str | None = None,
 ) -> list[ConversaWhatsAppGroup]:
     await _maybe_sweep_workspace_inactivity(session, workspace_id)
     stmt = select(ConversaWhatsAppGroup).where(
@@ -2416,6 +2457,25 @@ async def list_groups(
         stmt = stmt.where(ConversaWhatsAppGroup.instance_name == instance_name)
     if monitored_only:
         stmt = stmt.where(ConversaWhatsAppGroup.is_monitored.is_(True))
+    clean_q = (q or "").strip()
+    if clean_q:
+        pattern = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                ConversaWhatsAppGroup.subject.ilike(pattern),
+                ConversaWhatsAppGroup.group_jid.ilike(pattern),
+                ConversaWhatsAppGroup.last_message_preview.ilike(pattern),
+                exists(
+                    select(ConversaWhatsAppGroupMessage.id).where(
+                        ConversaWhatsAppGroupMessage.group_id == ConversaWhatsAppGroup.id,
+                        or_(
+                            ConversaWhatsAppGroupMessage.body.ilike(pattern),
+                            ConversaWhatsAppGroupMessage.transcription_text.ilike(pattern),
+                        ),
+                    )
+                ),
+            )
+        )
     stmt = stmt.order_by(ConversaWhatsAppGroup.updated_at.desc())
     res = await session.execute(stmt)
     return list(res.scalars().all())
@@ -2805,6 +2865,7 @@ async def list_group_messages(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     group_id: uuid.UUID,
+    q: str | None = None,
 ) -> list[ConversaWhatsAppGroupMessage]:
     g_stmt = select(ConversaWhatsAppGroup).where(
         ConversaWhatsAppGroup.workspace_id == workspace_id,
@@ -2820,8 +2881,17 @@ async def list_group_messages(
             ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
             ConversaWhatsAppGroupMessage.group_id == group_id,
         )
-        .order_by(ConversaWhatsAppGroupMessage.created_at.asc())
     )
+    clean_q = (q or "").strip()
+    if clean_q:
+        pattern = f"%{clean_q}%"
+        stmt = stmt.where(
+            or_(
+                ConversaWhatsAppGroupMessage.body.ilike(pattern),
+                ConversaWhatsAppGroupMessage.transcription_text.ilike(pattern),
+            )
+        )
+    stmt = stmt.order_by(ConversaWhatsAppGroupMessage.created_at.asc())
     res = await session.execute(stmt)
     items = list(res.scalars().all())
 
@@ -4493,5 +4563,277 @@ async def forward_conversa_messages(
         failed_count=failed_count,
         results=results,
     )
+
+
+# =========================================================================
+# 9. Transcrição Sob Demanda de Áudios (Inbox & Grupos)
+# =========================================================================
+
+
+async def _load_conversa_audio_bytes(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    media_url: str | None,
+    explicit_mime: str | None,
+) -> tuple[bytes, str, str, uuid.UUID | None]:
+    """Carrega os bytes reais de um áudio do Conversa a partir do Storage ou mídia legada."""
+    from src.slices.storage.core_io import read_bytes
+    from src.slices.storage.models import StoredFile
+    from src.slices.whatsapp.media_storage_bridge import (
+        extract_stored_file_id_from_url,
+        parse_gateway_media_locator,
+        resolve_legacy_whatsapp_media_from_storage,
+    )
+
+    stored_fid = extract_stored_file_id_from_url(media_url)
+    if stored_fid is not None:
+        stored = (
+            await session.execute(
+                select(StoredFile).where(
+                    StoredFile.id == stored_fid,
+                    StoredFile.workspace_id == workspace_id,
+                    StoredFile.is_trashed.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
+        if stored is not None and stored.storage_path:
+            raw_bytes = read_bytes(stored.storage_path)
+            if raw_bytes:
+                fname = stored.filename or "audio.ogg"
+                mime = stored.content_type or explicit_mime or "audio/ogg"
+                return raw_bytes, fname, mime, stored.id
+
+    inst_id, gw_fname = parse_gateway_media_locator(None, media_url)
+    if inst_id is not None and gw_fname:
+        legacy_res = await resolve_legacy_whatsapp_media_from_storage(session, inst_id, gw_fname)
+        if legacy_res is not None:
+            raw_bytes, mime = legacy_res
+            if raw_bytes:
+                return raw_bytes, gw_fname, mime or explicit_mime or "audio/ogg", None
+        try:
+            from src.slices.whatsapp.service import fetch_gateway_media
+
+            gw_bytes, gw_ct = await fetch_gateway_media(inst_id, gw_fname)
+            if gw_bytes:
+                return gw_bytes, gw_fname, gw_ct or explicit_mime or "audio/ogg", None
+        except Exception:
+            pass
+
+    raise AppException(
+        message="Arquivo de áudio indisponível para transcrição.",
+        status_code=404,
+        code="CONVERSA_AUDIO_MEDIA_NOT_FOUND",
+    )
+
+
+async def _find_cached_transcription_by_stored_file(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    stored_file_id: uuid.UUID,
+) -> tuple[str, str | None, str | None] | None:
+    """Reaproveita transcrição concluída para o mesmo `stored_file_id` no Workspace (dedup)."""
+    fid_str = str(stored_file_id)
+    for model_cls in (ConversaThreadMessage, ConversaWhatsAppGroupMessage):
+        row = (
+            await session.execute(
+                select(
+                    model_cls.transcription_text,
+                    model_cls.transcription_provider,
+                    model_cls.transcription_model,
+                )
+                .where(
+                    model_cls.workspace_id == workspace_id,
+                    model_cls.transcription_status == "completed",
+                    model_cls.transcription_text.is_not(None),
+                    model_cls.media_url.contains(fid_str),
+                )
+                .order_by(model_cls.transcribed_at.desc())
+                .limit(1)
+            )
+        ).first()
+        if row and (row[0] or "").strip():
+            return str(row[0]), row[1], row[2]
+    return None
+
+
+async def _enrich_single_conversa_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    msg: ConversaThreadMessage | ConversaWhatsAppGroupMessage,
+) -> None:
+    try:
+        from src.slices.whatsapp.media_storage_bridge import enrich_messages_with_storage_state
+
+        storage_map = await enrich_messages_with_storage_state(session, workspace_id, [msg])
+        if msg.id in storage_map:
+            fid, fcode, deleted = storage_map[msg.id]
+            msg_any: Any = msg
+            msg_any.stored_file_id = fid
+            msg_any.stored_file_code = fcode
+            msg_any.media_deleted = deleted
+    except Exception:
+        pass
+
+
+async def _transcribe_conversa_audio_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    msg: ConversaThreadMessage | ConversaWhatsAppGroupMessage,
+    *,
+    user_id: uuid.UUID | None,
+    source_module: str,
+    req: ConversaTranscribeAudioRequest | None = None,
+) -> ConversaThreadMessage | ConversaWhatsAppGroupMessage:
+    if msg.message_type != "audio":
+        raise AppException(
+            message="Apenas mensagens do tipo áudio podem ser transcritas.",
+            status_code=400,
+            code="CONVERSA_NOT_AUDIO_MESSAGE",
+        )
+
+    force = bool(req.force) if req else False
+    language = (req.language or "").strip() or None if req else None
+
+    if not force and msg.transcription_status == "completed" and (msg.transcription_text or "").strip():
+        await _enrich_single_conversa_message(session, workspace_id, msg)
+        return msg
+
+    from src.slices.whatsapp.media_storage_bridge import extract_stored_file_id_from_url
+
+    stored_fid = extract_stored_file_id_from_url(msg.media_url)
+    if not force and stored_fid is not None:
+        cached = await _find_cached_transcription_by_stored_file(session, workspace_id, stored_fid)
+        if cached is not None:
+            cached_text, cached_prov, cached_model = cached
+            msg.transcription_text = cached_text
+            msg.transcription_status = "completed"
+            msg.transcription_provider = cached_prov
+            msg.transcription_model = cached_model
+            msg.transcription_error = None
+            msg.transcribed_at = datetime.now(UTC)
+            session.add(msg)
+            await session.commit()
+            await session.refresh(msg)
+            await _enrich_single_conversa_message(session, workspace_id, msg)
+            return msg
+
+    try:
+        from src.slices.ai_providers.gateway import transcribe_audio
+    except ImportError as exc:
+        raise AppException(
+            message="Módulo Provedores de IA (`ai_providers`) não está instalado neste projeto.",
+            status_code=501,
+            code="AI_PROVIDERS_UNAVAILABLE",
+        ) from exc
+
+    raw_bytes, filename, mime_type, _ = await _load_conversa_audio_bytes(
+        session,
+        workspace_id,
+        msg.media_url,
+        getattr(msg, "media_mime_type", None),
+    )
+
+    try:
+        gw_res = await transcribe_audio(
+            session,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            source_module=source_module,
+            audio_bytes=raw_bytes,
+            filename=filename,
+            mime_type=mime_type,
+            language=language,
+        )
+        msg.transcription_text = gw_res.text
+        msg.transcription_status = "completed"
+        msg.transcription_provider = gw_res.provider_slug
+        msg.transcription_model = gw_res.model_id
+        msg.transcription_error = None
+        msg.transcribed_at = datetime.now(UTC)
+        session.add(msg)
+        await session.commit()
+        await session.refresh(msg)
+        await _enrich_single_conversa_message(session, workspace_id, msg)
+        return msg
+    except AppException as exc:
+        msg.transcription_status = "failed"
+        msg.transcription_error = exc.message[:1000]
+        session.add(msg)
+        await session.commit()
+        raise
+    except Exception as exc:
+        err_msg = str(exc) or "Erro inesperado ao transcrever áudio."
+        msg.transcription_status = "failed"
+        msg.transcription_error = err_msg[:1000]
+        session.add(msg)
+        await session.commit()
+        raise AppException(
+            message=err_msg,
+            status_code=502,
+            code="CONVERSA_AUDIO_TRANSCRIPTION_FAILED",
+        ) from exc
+
+
+async def transcribe_thread_audio_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    message_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID | None,
+    req: ConversaTranscribeAudioRequest | None = None,
+) -> ConversaThreadMessage:
+    msg = (
+        await session.execute(
+            select(ConversaThreadMessage).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.thread_id == thread_id,
+                ConversaThreadMessage.id == message_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if msg is None:
+        raise NotFoundException(message="Mensagem de áudio não encontrada nesta conversa.")
+    result = await _transcribe_conversa_audio_message(
+        session,
+        workspace_id,
+        msg,
+        user_id=user_id,
+        source_module="conversa_inbox",
+        req=req,
+    )
+    return typing_cast(ConversaThreadMessage, result)
+
+
+async def transcribe_group_audio_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    message_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID | None,
+    req: ConversaTranscribeAudioRequest | None = None,
+) -> ConversaWhatsAppGroupMessage:
+    msg = (
+        await session.execute(
+            select(ConversaWhatsAppGroupMessage).where(
+                ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                ConversaWhatsAppGroupMessage.group_id == group_id,
+                ConversaWhatsAppGroupMessage.id == message_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if msg is None:
+        raise NotFoundException(message="Mensagem de áudio não encontrada neste grupo.")
+    result = await _transcribe_conversa_audio_message(
+        session,
+        workspace_id,
+        msg,
+        user_id=user_id,
+        source_module="conversa_groups",
+        req=req,
+    )
+    return typing_cast(ConversaWhatsAppGroupMessage, result)
+
 
 

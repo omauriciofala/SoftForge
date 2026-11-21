@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  IconAlertTriangle,
+  IconCheck,
+  IconChevronDown,
+  IconChevronUp,
+  IconCopy,
+  IconFileText,
+  IconLoader2,
   IconPlayerPauseFilled,
   IconPlayerPlayFilled,
+  IconRefresh,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +28,13 @@ export interface ChatAudioPlayerProps {
   className?: string;
   registerHandle?: (messageId: string, handle: ChatAudioPlaybackHandle | null) => void;
   onEndedSequence?: (activeRate: number) => void;
+  transcriptionText?: string | null;
+  transcriptionStatus?: string | null;
+  transcriptionError?: string | null;
+  transcriptionModel?: string | null;
+  isTranscribing?: boolean;
+  onTranscribe?: (force?: boolean) => void;
+  onConfigureProviders?: () => void;
 }
 
 const HEARD_STORAGE_KEY = "softforge_heard_audio_ids";
@@ -112,6 +127,13 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
   className,
   registerHandle,
   onEndedSequence,
+  transcriptionText,
+  transcriptionStatus,
+  transcriptionError,
+  transcriptionModel,
+  isTranscribing = false,
+  onTranscribe,
+  onConfigureProviders,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const waveformRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +147,8 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<AudioPlaybackRate>(1);
   const [hasError, setHasError] = useState(false);
+  const [copiedTranscription, setCopiedTranscription] = useState(false);
+  const [expandedTranscription, setExpandedTranscription] = useState(false);
   const [heard, setHeard] = useState<boolean>(
     () => direction === "outbound" || isAudioMessageHeard(messageId)
   );
@@ -147,6 +171,8 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
     setHasError(false);
     setPlaybackRate(1);
     playbackRateRef.current = 1;
+    setCopiedTranscription(false);
+    setExpandedTranscription(false);
   }, [src, messageId]);
 
   const markAsHeardNow = useCallback(() => {
@@ -373,6 +399,33 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
     return formatAudioSeconds(duration);
   }, [isPlaying, currentTime, duration]);
 
+  const cleanTranscription = (transcriptionText || "").trim();
+  const isLongTranscription = cleanTranscription.length > 240;
+  const displayedTranscription =
+    isLongTranscription && !expandedTranscription
+      ? `${cleanTranscription.slice(0, 240).trimEnd()}...`
+      : cleanTranscription;
+
+  const showTranscriptionArea = Boolean(
+    onTranscribe ||
+      cleanTranscription ||
+      isTranscribing ||
+      transcriptionError ||
+      transcriptionStatus === "failed"
+  );
+
+  const handleCopyTranscription = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!cleanTranscription || typeof navigator === "undefined" || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(cleanTranscription);
+      setCopiedTranscription(true);
+      window.setTimeout(() => setCopiedTranscription(false), 1800);
+    } catch {
+      // ignora erro de clipboard
+    }
+  };
+
   return (
     <div
       data-testid="chat-audio-player"
@@ -381,13 +434,14 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
       tabIndex={0}
       onKeyDown={handleContainerKeyDown}
       className={cn(
-        "flex items-center gap-2.5 rounded-xl border border-border/70 bg-background/85 dark:bg-background/50 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/50 select-none my-1",
+        "flex flex-col gap-1.5 rounded-xl border border-border/70 bg-background/85 dark:bg-background/50 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary/50 select-none my-1",
         compact ? "px-2.5 py-1.5 min-w-[230px]" : "px-3 py-2 min-w-[260px] max-w-[340px]",
         className
       )}
     >
-      {/* Elemento de áudio real preservado no DOM sem atributo controls (zero kebab) */}
-      <audio ref={audioRef} src={src} preload="metadata" className="hidden" />
+      <div className="flex items-center gap-2.5">
+        {/* Elemento de áudio real preservado no DOM sem atributo controls (zero kebab) */}
+        <audio ref={audioRef} src={src} preload="metadata" className="hidden" />
 
       <button
         type="button"
@@ -470,6 +524,151 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
       >
         {formatRateLabel(playbackRate)}
       </button>
+      </div>
+
+      {showTranscriptionArea && (
+        <div className="pt-1.5 border-t border-border/50 flex flex-col gap-1.5">
+          {isTranscribing ? (
+            <div
+              data-testid="chat-audio-transcribing"
+              className="flex items-center gap-1.5 text-[11px] text-muted-foreground"
+            >
+              <IconLoader2 size={13} className="animate-spin text-primary shrink-0" />
+              <span>Transcrevendo áudio...</span>
+            </div>
+          ) : cleanTranscription ? (
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-medium">
+                  <IconFileText size={11} />
+                  <span>Transcrição</span>
+                </span>
+                {transcriptionModel && (
+                  <span className="truncate max-w-[140px] opacity-80" title={transcriptionModel}>
+                    {transcriptionModel}
+                  </span>
+                )}
+              </div>
+              <p
+                data-testid="chat-audio-transcription-text"
+                className="text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words select-text"
+              >
+                {displayedTranscription}
+              </p>
+              <div className="flex items-center flex-wrap gap-2 pt-0.5">
+                {isLongTranscription && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedTranscription((prev) => !prev);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    {expandedTranscription ? (
+                      <>
+                        <IconChevronUp size={12} />
+                        <span>Recolher</span>
+                      </>
+                    ) : (
+                      <>
+                        <IconChevronDown size={12} />
+                        <span>Ver completo</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="chat-audio-copy-transcription-btn"
+                  onClick={handleCopyTranscription}
+                  className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  {copiedTranscription ? (
+                    <>
+                      <IconCheck size={12} className="text-emerald-600" />
+                      <span>Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <IconCopy size={12} />
+                      <span>Copiar</span>
+                    </>
+                  )}
+                </button>
+                {onTranscribe && (
+                  <button
+                    type="button"
+                    data-testid="chat-audio-retranscribe-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTranscribe(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors ml-auto"
+                  >
+                    <IconRefresh size={12} />
+                    <span>Re-transcrever</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : transcriptionError || transcriptionStatus === "failed" ? (
+            <div
+              data-testid="chat-audio-transcription-error"
+              className="flex flex-col gap-1 text-[11px] text-destructive"
+            >
+              <div className="flex items-start gap-1.5">
+                <IconAlertTriangle size={13} className="shrink-0 mt-0.5" />
+                <span className="whitespace-pre-wrap break-words">
+                  {transcriptionError || "Falha ao transcrever este áudio."}
+                </span>
+              </div>
+              <div className="flex items-center flex-wrap gap-2">
+                {onTranscribe && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTranscribe(false);
+                    }}
+                    className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                  >
+                    <IconRefresh size={12} />
+                    <span>Tentar novamente</span>
+                  </button>
+                )}
+                {onConfigureProviders && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onConfigureProviders();
+                    }}
+                    className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                  >
+                    <span>Configurar provedor</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : onTranscribe ? (
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="chat-audio-transcribe-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTranscribe(false);
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground hover:text-primary transition-colors"
+              >
+                <IconFileText size={13} />
+                <span>Transcrever</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 };

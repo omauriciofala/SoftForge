@@ -21,6 +21,8 @@ import {
   IconX,
 } from "@tabler/icons-react";
 
+export { FEATURE_META } from "./meta";
+
 interface KnowledgeDocument {
   id: string;
   workspace_id: string;
