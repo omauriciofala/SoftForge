@@ -678,6 +678,11 @@ export const TerminalView: React.FC = () => {
         await AXIOS_INSTANCE.delete(
           `/api/v1/workspaces/${workspaceId}/terminal/sessions/${sessionId}${qs}`
         );
+        window.dispatchEvent(
+          new CustomEvent("softforge:dev-tasks-changed", {
+            detail: { workspaceId },
+          })
+        );
       } catch {
         // Ignora erro caso já encerrada
       }

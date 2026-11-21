@@ -178,6 +178,11 @@ export const DevTasksView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks?limit=100`
       );
       setTasks(res.data.items || []);
+      window.dispatchEvent(
+        new CustomEvent("softforge:dev-tasks-changed", {
+          detail: { workspaceId: activeWorkspace.id },
+        })
+      );
     } catch (err: unknown) {
       console.error("Erro ao listar tarefas autônomas do agente:", err);
       setErrorMsg("Não foi possível carregar a fila de tarefas autônomas dos agentes.");

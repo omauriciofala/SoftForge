@@ -19,6 +19,6 @@ export default defineConfig({
     restoreMocks: true,
     testTimeout: 15000,
     minWorkers: 1,
-    maxWorkers: 3,
+    maxWorkers: 2,
   },
 });

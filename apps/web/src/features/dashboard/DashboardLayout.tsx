@@ -40,6 +40,11 @@ import {
 } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { SessionAppTabBar } from "./SessionAppTabBar";
+import {
+  type AgentSidebarFeatureId,
+  formatAgentRunningTasksTooltip,
+  useAgentRunningTasksByFeature,
+} from "./agentWorkingTasks";
 
 // Icones oficiais do Tabler (layout shell)
 import {
@@ -48,6 +53,7 @@ import {
   IconCode,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
+  IconLoader2,
   IconLogout,
   IconMoon,
   IconPlus,
@@ -383,6 +389,25 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
       return localStorage.getItem(STORAGE_PRIMARY_COLLAPSED_KEY) === "1";
     }
     return false;
+  });
+
+  const hasAgenticoWorkingSupport = useMemo(
+    () =>
+      activeAppId === "agentico" &&
+      !sidebarCollapsed &&
+      accessibleFeatures.some((f) => f.id === "dev_tasks") &&
+      accessibleFeatures.some(
+        (f) =>
+          f.id === "terminal_hermes" ||
+          f.id === "terminal_agy" ||
+          f.id === "terminal_claude"
+      ),
+    [activeAppId, sidebarCollapsed, accessibleFeatures]
+  );
+
+  const agentRunningTasksByFeature = useAgentRunningTasksByFeature({
+    workspaceId: activeWorkspace?.id,
+    enabled: hasAgenticoWorkingSupport,
   });
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
@@ -754,10 +779,20 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 );
               }
 
+              const isAgentSidebarItem =
+                item.id === "terminal_hermes" ||
+                item.id === "terminal_agy" ||
+                item.id === "terminal_claude";
+              const itemRunningTasks = isAgentSidebarItem
+                ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
+                : [];
+              const runningTooltip = formatAgentRunningTasksTooltip(itemRunningTasks);
+
               return (
                 <a
                   key={item.id}
                   href={href}
+                  title={runningTooltip || undefined}
                   onClick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                       e.preventDefault();
@@ -770,7 +805,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
                       size={18}
                       stroke={isActive ? 2 : 1.7}
@@ -778,7 +813,19 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                         isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground"
                       }`}
                     />
-                    <span className="truncate leading-tight">{item.label}</span>
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span className="truncate leading-tight">{item.label}</span>
+                      {itemRunningTasks.length > 0 && (
+                        <span
+                          data-testid={`sidebar-agent-working-${item.id}`}
+                          title={runningTooltip}
+                          aria-label={runningTooltip}
+                          className="inline-flex shrink-0 items-center text-primary"
+                        >
+                          <IconLoader2 size={14} stroke={2} className="animate-spin" />
+                        </span>
+                      )}
+                    </span>
                   </span>
                 </a>
               );
