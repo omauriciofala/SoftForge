@@ -1,8 +1,10 @@
 import asyncio
 import os
+import posixpath
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,12 +27,19 @@ from src.slices.dev_tasks.models import (
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
     DevTaskCreate,
+    DevTaskExecuteRequest,
+    DevTaskExecuteResponse,
     DevTaskNoteCreate,
     DevTaskPlan,
     DevTaskPromoteRelease,
+    DevTaskResponse,
     DevTaskReturn,
     DevTaskSubmit,
     DevTaskUpdate,
+)
+from src.slices.terminal.service import (
+    rollback_spawned_agent_session,
+    spawn_agent_session_for_task,
 )
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
 
@@ -660,12 +669,13 @@ async def claim_dev_task(
     if task.status not in (
         DevTaskStatus.PLANNED.value,
         DevTaskStatus.BLOCKED.value,
+        DevTaskStatus.FAILED.value,
         "todo",
     ) and not is_same_agent_reclaim:
         raise AppException(
             message=(
                 f"Não é possível assumir a tarefa {task.formatted_number} no status '{task.status}'. "
-                "Ela precisa estar em '2. Plano' (planned) ou 'blocked'."
+                "Ela precisa estar em '2. Plano' (planned), 'blocked' ou 'failed'."
             ),
             status_code=400,
         )
@@ -1117,3 +1127,215 @@ async def ensure_default_workspace(session: AsyncSession) -> uuid.UUID:
     await session.flush()
 
     return new_ws.id
+
+
+_AGENT_PROFILE_TO_ASSIGNED_AGENT: dict[str, str] = {
+    "agy": "antigravity",
+    "claude": "claude",
+    "codex": "codex",
+    "hermes": "hermes",
+}
+
+
+def resolve_dev_cwd_for_task(domain_target: str, requested_cwd: str | None = None) -> str:
+    """Resolve e valida o diretório DEV (/var/www/dev-<dominio>) bloqueando caminhos de produção."""
+    clean_domain = (domain_target or "softforge.redepronta.com").strip().strip("/")
+    clean_domain = clean_domain.removeprefix("dev-") or "softforge.redepronta.com"
+    derived_cwd = f"/var/www/dev-{clean_domain}"
+
+    raw = (requested_cwd or "").strip()
+    if not raw:
+        return derived_cwd
+
+    raw_path = Path(raw)
+    if not raw_path.is_absolute() or ".." in raw_path.parts:
+        raise AppException(
+            message=f"Diretório DEV inválido: '{raw}'. Informe um caminho absoluto sem '..'.",
+            status_code=400,
+        )
+
+    norm = posixpath.normpath(raw)
+    parts = Path(norm).parts
+    is_dev_www = (
+        len(parts) == 4
+        and parts[1] == "var"
+        and parts[2] == "www"
+        and Path(norm).name.startswith("dev-")
+        and len(Path(norm).name) > 4
+    )
+    if not is_dev_www:
+        raise AppException(
+            message=(
+                f"Execução permitida apenas em diretórios DEV (/var/www/dev-*). "
+                f"Caminho rejeitado: '{norm}'."
+            ),
+            status_code=400,
+        )
+    return norm
+
+
+def build_execution_bootstrap_prompt(
+    task: DevTask,
+    *,
+    agent_profile: str,
+    cwd: str,
+    extra_instruction: str | None = None,
+) -> str:
+    """Gera prompt enxuto de bootstrap para os CLIs agênticos no Momento 2."""
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+    domain_clean = (task.domain_target or "softforge.redepronta.com").strip().removeprefix("dev-")
+
+    homologation_note: str | None = None
+    notes_list = list(getattr(task, "notes", None) or [])
+    for note in reversed(notes_list):
+        if getattr(note, "note_type", None) == DevTaskNoteType.HOMOLOGATION.value and getattr(
+            note, "content", ""
+        ).strip():
+            homologation_note = note.content.strip()
+            break
+
+    lines = [
+        f"Execute a tarefa SoftForge {code} — {task.title}",
+        f"Slice: {task.slice_name} | Agente: {agent_profile} | Diretório DEV: {cwd} | Domínio: {domain_clean}",
+        (
+            f"Estado: tarefa já assumida em '3. Em Execução' (in_progress) com marcador ativo do safety-gate "
+            f"(/run/user/1001/softforge-active-tasks/{code}.json)."
+        ),
+        "",
+        "Roteiro determinístico obrigatório (Momento 2 — Dev-First):",
+        f"1. Leia o contrato completo atualizado via: python3 tools/scripts/dev_tasks.py get {code} (ou MCP get_dev_task).",
+        f"2. Implemente estritamente em DEV ({cwd}) cobrindo target_files e acceptance_criteria.",
+        "3. Execute verification_command + guardrails (./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py) até exit 0.",
+        f"4. Faça commit na branch dev contendo ({code}) na mensagem (nunca edite produção nem incremente versão).",
+        (
+            f"5. Ao concluir com 100% dos checks verdes, entregue para '4. Homologação' (review) via: "
+            f'python3 tools/scripts/dev_tasks.py submit {code} --commit HEAD --summary "<resumo>" '
+            f'(ou, em caso de impedimento real, python3 tools/scripts/dev_tasks.py fail {code} --blocked --reason "<motivo>"). '
+            "Nunca pule direto para '5. Concluída'."
+        ),
+    ]
+
+    if homologation_note:
+        lines.extend(
+            [
+                "",
+                f"ATENÇÃO — Nota recente de devolução da Homologação (priorize este ajuste): {homologation_note}",
+            ]
+        )
+
+    extra = (extra_instruction or "").strip()
+    if extra:
+        lines.extend(["", f"Observação adicional do operador:\n{extra}"])
+
+    return "\n".join(lines)
+
+
+async def execute_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    req: DevTaskExecuteRequest,
+    *,
+    user_id: uuid.UUID,
+    user_email: str,
+) -> DevTaskExecuteResponse:
+    """Dispara sessão PTY limpa para a tarefa, gravando marcador safety-gate e assumindo '3. Em Execução'."""
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    normalized_status = normalize_dev_task_status(task.status) or task.status
+
+    eligible_statuses = {
+        DevTaskStatus.PLANNED.value,
+        DevTaskStatus.BLOCKED.value,
+        DevTaskStatus.FAILED.value,
+    }
+    if normalized_status not in eligible_statuses:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} está no estágio '{task.status}' e não pode ser disparada. "
+                "Apenas tarefas em '2. Plano' (planned), 'blocked' ou 'failed' podem iniciar execução."
+            ),
+            status_code=400,
+        )
+
+    if not _has_complete_plan_contract(
+        task.plan_markdown,
+        task.target_files,
+        task.acceptance_criteria,
+        task.verification_command,
+    ):
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} está com o contrato de '2. Plano' incompleto "
+                "(plan_markdown, target_files, acceptance_criteria e verification_command são obrigatórios)."
+            ),
+            status_code=400,
+        )
+
+    resolved_cwd = resolve_dev_cwd_for_task(task.domain_target, req.cwd)
+    assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[req.agent_profile]
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+
+    prompt = build_execution_bootstrap_prompt(
+        task,
+        agent_profile=req.agent_profile,
+        cwd=resolved_cwd,
+        extra_instruction=req.extra_instruction,
+    )
+    marker_payload = {
+        "code": code,
+        "task_code": code,
+        "task_id": str(task.id),
+        "agent": assigned_agent,
+        "domain_target": task.domain_target or "softforge.redepronta.com",
+        "target_files": list(task.target_files or []),
+    }
+
+    spawned = await spawn_agent_session_for_task(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+        profile=req.agent_profile,
+        task_code=code,
+        cwd=resolved_cwd,
+        initial_prompt=prompt,
+        skip_permissions=req.skip_permissions,
+        active_task_marker=marker_payload,
+    )
+
+    try:
+        updated_task = await claim_dev_task(
+            session=session,
+            workspace_id=workspace_id,
+            task_id=task.id,
+            agent_name=assigned_agent,
+            terminal_session_id=spawned.id,
+        )
+        dispatch_note = DevTaskNote(
+            task_id=updated_task.id,
+            author=user_email or "Operador",
+            note_type=DevTaskNoteType.PROGRESS.value,
+            content=(
+                f"Execução disparada via UI (/ia/tarefas): agente={req.agent_profile} ({assigned_agent}), "
+                f"cwd={resolved_cwd}, session_id={spawned.id}."
+            ),
+        )
+        session.add(dispatch_note)
+        await session.flush()
+        await session.refresh(updated_task)
+        await hydrate_dev_tasks_subtasks(session, workspace_id, [updated_task])
+    except Exception:
+        await rollback_spawned_agent_session(
+            workspace_id=workspace_id,
+            session_id=spawned.id,
+            task_code=code,
+        )
+        raise
+
+    return DevTaskExecuteResponse(
+        task=DevTaskResponse.model_validate(updated_task),
+        session_id=spawned.id,
+        agent_profile=req.agent_profile,
+        agent_route=f"/ia/{req.agent_profile}?session={spawned.id}",
+        cwd=resolved_cwd,
+        prompt_preview=prompt[:240],
+    )

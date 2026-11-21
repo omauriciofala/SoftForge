@@ -13,6 +13,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskClaim,
     DevTaskComplete,
     DevTaskCreate,
+    DevTaskExecuteRequest,
+    DevTaskExecuteResponse,
     DevTaskFail,
     DevTaskListResponse,
     DevTaskNoteCreate,
@@ -32,6 +34,7 @@ from src.slices.dev_tasks.service import (
     complete_dev_task,
     create_dev_task,
     delete_dev_task,
+    execute_dev_task,
     fail_dev_task,
     list_dev_tasks,
     plan_dev_task,
@@ -298,3 +301,48 @@ async def fail(
         blocker_details=req.blocker_details,
     )
     return DevTaskResponse.model_validate(task)
+
+
+@router.post("/{task_id}/execute", response_model=DevTaskExecuteResponse)
+async def execute(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskExecuteRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> DevTaskExecuteResponse:
+    _ = membership
+    result = await execute_dev_task(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req,
+        user_id=current_user.id,
+        user_email=current_user.email,
+    )
+    await log_audit_event(
+        action="dev_task.executed",
+        resource_type="dev_task",
+        resource_id=str(result.task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    await trigger_webhook_event(
+        session=session,
+        workspace_id=workspace_id,
+        event_type="dev_task.executed",
+        payload={
+            "task_id": str(result.task.id),
+            "code": result.task.code,
+            "agent_profile": result.agent_profile,
+            "session_id": result.session_id,
+            "cwd": result.cwd,
+            "status": result.task.status,
+            "workspace_id": str(workspace_id),
+        },
+    )
+    return result
