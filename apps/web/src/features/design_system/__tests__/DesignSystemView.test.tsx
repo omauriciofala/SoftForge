@@ -102,7 +102,11 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/\(Default\)/i)).toBeNull();
     expect(screen.queryByText(/\(Outline\)/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Ações" }));
+    const kebabTrigger = screen.getByRole("button", { name: "Ações" });
+    expect(kebabTrigger.className).toContain("h-7");
+    expect(kebabTrigger.className).toContain("w-7");
+    expect(kebabTrigger.className).not.toContain("h-8");
+    fireEvent.click(kebabTrigger);
     expect(screen.getByRole("button", { name: "Visualizar" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Editar" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Anexos" })).toBeInTheDocument();

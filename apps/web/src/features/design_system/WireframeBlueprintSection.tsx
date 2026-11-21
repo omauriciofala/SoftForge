@@ -100,7 +100,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                   )}
                 />
                 <IconLayout size={14} />
-                <span>Zona 2.1 • Barra de Abas (48px)</span>
+                <span>Zona 2.1 • Barra de Abas (38px)</span>
               </button>
 
               <button
@@ -181,14 +181,14 @@ export const WireframeBlueprintSection: React.FC = () => {
                     )}
                   </div>
 
-                  {/* ZONA 1.2: SELETOR DE WORKSPACE (48px / h-12, alinhado à ZONA 2.1) */}
+                  {/* ZONA 1.2: SELETOR DE WORKSPACE (38px / h-[38px], alinhado à ZONA 2.1) */}
                   {!sidebarCollapsed && (
-                    <div className="h-12 border-b-2 border-dashed border-foreground/80 px-3 flex items-center justify-between gap-2 bg-muted/30">
+                    <div className="h-[38px] border-b-2 border-dashed border-foreground/80 px-3 flex items-center justify-between gap-2 bg-muted/30">
                       <span className="font-bold text-[10px] text-foreground shrink-0">
                         ZONA 1.2 • WORKSPACE
                       </span>
                       <span className="text-[10px] text-muted-foreground truncate">
-                        48px (h-12) • Select h-7 + [+]
+                        38px (h-[38px]) • Select h-7 + [+]
                       </span>
                     </div>
                   )}
@@ -247,8 +247,8 @@ export const WireframeBlueprintSection: React.FC = () => {
                   </div>
                   <div className="text-[10px] text-muted-foreground mt-0.5 leading-snug">
                     {sidebarCollapsed
-                      ? "Avatar 28×28 + Menu 32×32"
-                      : "px-2.5 py-2 • Avatar 28×28 + ActionMenu 32×32"}
+                      ? "Avatar 28×28 + Menu 28×28"
+                      : "px-2.5 py-2 • Avatar 28×28 + ActionMenu 28×28"}
                   </div>
                 </div>
               </div>
@@ -285,15 +285,15 @@ export const WireframeBlueprintSection: React.FC = () => {
                   </div>
                 </div>
 
-                {/* ZONA 2.1: BARRA DE ABAS DE APLICATIVOS (sticky top-14 z-20 • h-12 / 48px) */}
+                {/* ZONA 2.1: BARRA DE ABAS DE APLICATIVOS (sticky top-14 z-20 • h-[38px] / 38px) */}
                 {showTabBar && (
-                  <div className="min-h-12 w-full border-b-2 border-dashed border-foreground/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-card/95">
+                  <div className="min-h-[38px] w-full border-b-2 border-dashed border-foreground/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-card/95">
                     <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <span className="inline-flex items-center px-2 py-0.5 rounded border border-primary bg-primary/10 font-bold text-[10px] text-primary shrink-0">
                         ZONA 2.1 • BARRA DE ABAS (sticky top-14 z-20)
                       </span>
                       <span className="text-[10px] text-muted-foreground">
-                        H: <strong className="text-foreground">48px (h-12)</strong> • Itens{" "}
+                        H: <strong className="text-foreground">38px (h-[38px])</strong> • Itens{" "}
                         <strong className="text-foreground">h-full</strong> estilo menu dinâmico • 1ª aba fixa{" "}
                         <strong className="text-foreground">[🏠 Home]</strong> + abas da sessão (
                         <code>workspace_members.open_tabs</code>) com <code>×</code> no hover
@@ -351,11 +351,11 @@ export const WireframeBlueprintSection: React.FC = () => {
                               <div className="font-bold uppercase tracking-wider text-muted-foreground">
                                 1. GRUPO (10px uppercase)
                               </div>
-                              <div className="rounded border border-primary/50 bg-primary/10 text-primary px-2 py-1 font-semibold">
-                                • Sub-rota Ativa (13px)
+                              <div className="rounded border border-primary/50 bg-primary/10 text-primary pl-4 pr-2 py-1 font-semibold">
+                                Sub-rota Ativa (13px • pl-4)
                               </div>
-                              <div className="rounded border border-dashed border-border px-2 py-1">
-                                • Sub-rota Inativa (px-2 py-1.5)
+                              <div className="rounded border border-dashed border-border pl-4 pr-2 py-1">
+                                Sub-rota Inativa (pl-4 py-1.5)
                               </div>
                             </div>
                           </div>
@@ -486,7 +486,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                                 ZONA 4.4 • MOLDURA DA TABELA (&lt;DataTableCard /&gt;)
                               </span>
                               <span className="text-[10px] text-muted-foreground">
-                                1ª Coluna Fixa: Ações [⋮ 32×32 em Portal fixed] • W: 48px (w-12)
+                                1ª Coluna Fixa: Ações [⋮ 28×28 em Portal fixed] • W: 48px (w-12)
                               </span>
                             </div>
 
@@ -628,11 +628,11 @@ export const WireframeBlueprintSection: React.FC = () => {
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 1.2</td>
                   <td className="py-2 px-3 font-semibold">Seletor de Workspace (Alinhado à ZONA 2.1)</td>
-                  <td className="py-2 px-3 font-mono">48px (h-12)</td>
+                  <td className="py-2 px-3 font-mono">38px (h-[38px])</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
                   <td className="py-2 px-3 font-mono">Padding H: 10px (px-2.5) • Select: 28px (h-7)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-12 px-2.5 flex items-center border-b border-border bg-muted/30
+                    h-[38px] px-2.5 flex items-center border-b border-border bg-muted/30
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
@@ -670,13 +670,13 @@ export const WireframeBlueprintSection: React.FC = () => {
                   <td className="py-2 px-3 font-semibold">
                     Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)
                   </td>
-                  <td className="py-2 px-3 font-mono">48px (h-12) ou 0px</td>
+                  <td className="py-2 px-3 font-mono">38px (h-[38px]) ou 0px</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
                   <td className="py-2 px-3 font-mono">
                     Padding H: 12px (px-3) • Itens h-full • × hover (opacity-0 group-hover:opacity-100)
                   </td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-12 sticky top-14 z-20 border-b bg-background px-3 flex items-stretch
+                    h-[38px] sticky top-14 z-20 border-b bg-background px-3 flex items-stretch
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
@@ -684,7 +684,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                   <td className="py-2 px-3 font-semibold">Sub-Sidebar (&lt;SecondarySidebar /&gt;)</td>
                   <td className="py-2 px-3 font-mono">calc(100vh - 56px)</td>
                   <td className="py-2 px-3 font-mono">224px (w-56) ou 0px</td>
-                  <td className="py-2 px-3 font-mono">Busca: p-2.5 (10px) • Nav: px-2 py-2 (13px)</td>
+                  <td className="py-2 px-3 font-mono">Busca: p-2.5 (10px) • Nav: px-2 py-2.5 space-y-5 (pl-4)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                     w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r
                   </td>

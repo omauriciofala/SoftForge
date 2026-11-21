@@ -227,9 +227,9 @@ export const PageFullscreenMenu: React.FC<PageFullscreenMenuProps> = ({
           onClick={() => setFullscreen(false)}
           title="Restaurar"
           aria-label="Restaurar"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 transition-colors shadow-2xs"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 transition-colors shadow-2xs"
         >
-          <IconArrowsMinimize size={16} stroke={1.8} />
+          <IconArrowsMinimize size={15} stroke={1.8} />
         </button>
       )}
 
