@@ -97,6 +97,7 @@ export interface FeatureMetadata {
   category: "core" | "addon";
   order: number;
   showInSidebar?: boolean;
+  sidebarSection?: string;
   customShellLayout?: boolean;
   subNav?: SubNavGroup[];
   subNavSearchPlaceholder?: string;
@@ -105,6 +106,38 @@ export interface FeatureMetadata {
 export interface RegisteredFeature extends FeatureMetadata {
   appId: string;
   Component: React.ComponentType;
+}
+
+export interface SidebarNavSection {
+  id: string;
+  label?: string;
+  items: RegisteredFeature[];
+}
+
+export function groupSidebarNavItems(
+  items: RegisteredFeature[]
+): SidebarNavSection[] {
+  if (items.length === 0) return [];
+  const hasAnyNamedSection = items.some((item) => Boolean(item.sidebarSection?.trim()));
+  if (!hasAnyNamedSection) {
+    return [{ id: "__default__", items }];
+  }
+  const sectionsByKey = new Map<string, SidebarNavSection>();
+  for (const item of items) {
+    const cleanLabel = item.sidebarSection?.trim();
+    const key = cleanLabel ? `sec:${cleanLabel.toLowerCase()}` : "__ungrouped__";
+    let group = sectionsByKey.get(key);
+    if (!group) {
+      group = {
+        id: key,
+        label: cleanLabel || (sectionsByKey.size > 0 ? "Outros" : undefined),
+        items: [],
+      };
+      sectionsByKey.set(key, group);
+    }
+    group.items.push(item);
+  }
+  return Array.from(sectionsByKey.values());
 }
 
 /**
@@ -256,6 +289,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 5,
     showInSidebar: true,
+    sidebarSection: "Orquestração",
   },
   skills: {
     id: "skills",
@@ -268,31 +302,20 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 15,
     showInSidebar: true,
-  },
-  terminal_hermes: {
-    id: "terminal_hermes",
-    appId: "agentico",
-    slug: "hermes",
-    aliases: ["agentes", "agentes-tui", "hermes-tui"],
-    label: "Hermes",
-    icon: IconRobot,
-    exportName: "TerminalView",
-    category: "addon",
-    order: 20,
-    showInSidebar: true,
-    customShellLayout: true,
+    sidebarSection: "Orquestração",
   },
   terminal_agy: {
     id: "terminal_agy",
     appId: "agentico",
     slug: "agy",
-    aliases: ["gemini", "antigravity", "agy-cli"],
-    label: "Gemini (Agy)",
+    aliases: ["gemini", "gemini-agy", "antigravity", "agy-cli"],
+    label: "Gemini",
     icon: IconSparkles,
     exportName: "TerminalView",
     category: "addon",
-    order: 25,
+    order: 20,
     showInSidebar: true,
+    sidebarSection: "Agentes",
     customShellLayout: true,
   },
   terminal_claude: {
@@ -304,8 +327,9 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     icon: IconCodeAsterisk,
     exportName: "TerminalView",
     category: "addon",
-    order: 27,
+    order: 22,
     showInSidebar: true,
+    sidebarSection: "Agentes",
     customShellLayout: true,
   },
   terminal_codex: {
@@ -317,8 +341,23 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     icon: IconBrandOpenai,
     exportName: "TerminalView",
     category: "addon",
+    order: 24,
+    showInSidebar: true,
+    sidebarSection: "Agentes",
+    customShellLayout: true,
+  },
+  terminal_hermes: {
+    id: "terminal_hermes",
+    appId: "agentico",
+    slug: "hermes",
+    aliases: ["agentes", "agentes-tui", "hermes-tui"],
+    label: "Hermes",
+    icon: IconRobot,
+    exportName: "TerminalView",
+    category: "addon",
     order: 28,
     showInSidebar: true,
+    sidebarSection: "Agentes Autônomos",
     customShellLayout: true,
   },
   terminal: {
@@ -344,6 +383,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Operação",
     customShellLayout: true,
   },
   terminal_comandos: {
@@ -357,6 +397,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 40,
     showInSidebar: true,
+    sidebarSection: "Operação",
     customShellLayout: true,
   },
   terminal_perfis: {
@@ -370,6 +411,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 50,
     showInSidebar: true,
+    sidebarSection: "Operação",
     customShellLayout: true,
   },
 
@@ -387,6 +429,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 10,
     showInSidebar: true,
+    sidebarSection: "Produto & IA",
   },
   mcp: {
     id: "mcp",
@@ -399,6 +442,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 25,
     showInSidebar: true,
+    sidebarSection: "Produto & IA",
   },
   knowledge: {
     id: "knowledge",
@@ -411,6 +455,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Produto & IA",
   },
   billing: {
     id: "billing",
@@ -423,6 +468,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 50,
     showInSidebar: true,
+    sidebarSection: "Integrações & Cobrança",
   },
   notifications: {
     id: "notifications",
@@ -435,6 +481,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 55,
     showInSidebar: false,
+    sidebarSection: "Governança",
   },
   audit: {
     id: "audit",
@@ -445,8 +492,9 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     icon: IconShieldCheck,
     exportName: "AuditView",
     category: "core",
-    order: 60,
+    order: 90,
     showInSidebar: true,
+    sidebarSection: "Governança",
   },
   webhooks: {
     id: "webhooks",
@@ -459,6 +507,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 70,
     showInSidebar: true,
+    sidebarSection: "Integrações & Cobrança",
   },
   brasilapi: {
     id: "brasilapi",
@@ -471,6 +520,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 75,
     showInSidebar: true,
+    sidebarSection: "Integrações & Cobrança",
   },
   apikeys: {
     id: "apikeys",
@@ -483,6 +533,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 80,
     showInSidebar: true,
+    sidebarSection: "Integrações & Cobrança",
   },
   arquivos_inicio: {
     id: "arquivos_inicio",
@@ -495,6 +546,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 5,
     showInSidebar: true,
+    sidebarSection: "Acervo",
     customShellLayout: true,
   },
   arquivos_pessoais: {
@@ -508,6 +560,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 10,
     showInSidebar: true,
+    sidebarSection: "Acervo",
     customShellLayout: true,
   },
   storage: {
@@ -529,6 +582,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 20,
     showInSidebar: true,
+    sidebarSection: "Acervo",
     customShellLayout: true,
   },
   arquivos_repo: {
@@ -542,6 +596,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 25,
     showInSidebar: true,
+    sidebarSection: "Acervo",
     customShellLayout: true,
   },
   arquivos_modulos: {
@@ -555,6 +610,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Acervo",
     customShellLayout: true,
   },
   arquivos_links: {
@@ -568,6 +624,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 40,
     showInSidebar: true,
+    sidebarSection: "Governança",
     customShellLayout: true,
   },
   arquivos_lixeira: {
@@ -581,6 +638,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 50,
     showInSidebar: true,
+    sidebarSection: "Governança",
     customShellLayout: true,
   },
   tenant_branding: {
@@ -594,6 +652,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 105,
     showInSidebar: true,
+    sidebarSection: "Identidade & UI",
   },
   themes: {
     id: "themes",
@@ -606,6 +665,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 110,
     showInSidebar: true,
+    sidebarSection: "Identidade & UI",
   },
   design_system: {
     id: "design_system",
@@ -618,6 +678,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 115,
     showInSidebar: true,
+    sidebarSection: "Identidade & UI",
   },
   profile: {
     id: "profile",
@@ -646,6 +707,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 10,
     showInSidebar: true,
+    sidebarSection: "Atendimento",
     customShellLayout: true,
   },
   conversa_conversas: {
@@ -659,6 +721,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 12,
     showInSidebar: false,
+    sidebarSection: "Atendimento",
   },
   conversa_groups: {
     id: "conversa_groups",
@@ -671,6 +734,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 20,
     showInSidebar: true,
+    sidebarSection: "Atendimento",
     customShellLayout: true,
   },
   conversa_social: {
@@ -684,6 +748,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Atendimento",
   },
   conversa_pipeline: {
     id: "conversa_pipeline",
@@ -696,6 +761,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 40,
     showInSidebar: true,
+    sidebarSection: "Comercial",
   },
   conversa_contacts: {
     id: "conversa_contacts",
@@ -708,6 +774,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 50,
     showInSidebar: true,
+    sidebarSection: "Comercial",
   },
   conversa_bookings: {
     id: "conversa_bookings",
@@ -720,6 +787,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 60,
     showInSidebar: true,
+    sidebarSection: "Comercial",
   },
   conversa_agent: {
     id: "conversa_agent",
@@ -732,6 +800,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 70,
     showInSidebar: false,
+    sidebarSection: "Inteligência",
   },
   conversa_results: {
     id: "conversa_results",
@@ -744,6 +813,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 80,
     showInSidebar: true,
+    sidebarSection: "Inteligência",
   },
   whatsapp: {
     id: "whatsapp",
@@ -756,6 +826,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 90,
     showInSidebar: false,
+    sidebarSection: "Inteligência",
   },
 
   // =========================================================================
@@ -772,6 +843,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 10,
     showInSidebar: true,
+    sidebarSection: "Caixa",
   },
   financas_statement: {
     id: "financas_statement",
@@ -784,6 +856,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 20,
     showInSidebar: true,
+    sidebarSection: "Caixa",
   },
   financas_payables: {
     id: "financas_payables",
@@ -796,6 +869,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Contas",
   },
   financas_receivables: {
     id: "financas_receivables",
@@ -808,6 +882,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 40,
     showInSidebar: true,
+    sidebarSection: "Contas",
   },
   financas_accounts: {
     id: "financas_accounts",
@@ -860,6 +935,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 10,
     showInSidebar: true,
+    sidebarSection: "Cadastro Único",
   },
   pessoas_clientes: {
     id: "pessoas_clientes",
@@ -872,6 +948,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 20,
     showInSidebar: true,
+    sidebarSection: "Cadastro Único",
   },
   pessoas_fornecedores: {
     id: "pessoas_fornecedores",
@@ -884,6 +961,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Cadastro Único",
   },
   pessoas_colaboradores: {
     id: "pessoas_colaboradores",
@@ -896,6 +974,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 40,
     showInSidebar: true,
+    sidebarSection: "Cadastro Único",
   },
   pessoas_contatos: {
     id: "pessoas_contatos",
@@ -908,6 +987,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 42,
     showInSidebar: true,
+    sidebarSection: "Cadastro Único",
   },
   members: {
     id: "members",
@@ -920,6 +1000,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 45,
     showInSidebar: true,
+    sidebarSection: "Acesso",
   },
   pessoas_grupos: {
     id: "pessoas_grupos",
@@ -944,6 +1025,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 10,
     showInSidebar: true,
+    sidebarSection: "Operação",
   },
   suprimentos_movimentacoes: {
     id: "suprimentos_movimentacoes",
@@ -956,6 +1038,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 20,
     showInSidebar: true,
+    sidebarSection: "Operação",
   },
   suprimentos_inventario: {
     id: "suprimentos_inventario",
@@ -968,6 +1051,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 30,
     showInSidebar: true,
+    sidebarSection: "Operação",
   },
   suprimentos_seriais: {
     id: "suprimentos_seriais",
@@ -980,6 +1064,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 40,
     showInSidebar: true,
+    sidebarSection: "Operação",
   },
   suprimentos_materiais: {
     id: "suprimentos_materiais",
@@ -992,6 +1077,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 50,
     showInSidebar: true,
+    sidebarSection: "Catálogo & Auditoria",
   },
   suprimentos_servicos: {
     id: "suprimentos_servicos",
@@ -1004,6 +1090,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 60,
     showInSidebar: true,
+    sidebarSection: "Catálogo & Auditoria",
   },
   suprimentos_auditoria_rfo: {
     id: "suprimentos_auditoria_rfo",
@@ -1016,6 +1103,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 70,
     showInSidebar: true,
+    sidebarSection: "Catálogo & Auditoria",
   },
   suprimentos_depositos: {
     id: "suprimentos_depositos",
@@ -1350,6 +1438,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
       category: customMeta.category || catalogEntry?.category || "addon",
       order: customMeta.order ?? catalogEntry?.order ?? 45,
       showInSidebar: customMeta.showInSidebar ?? catalogEntry?.showInSidebar ?? true,
+      sidebarSection: customMeta.sidebarSection ?? catalogEntry?.sidebarSection,
       customShellLayout:
         customMeta.customShellLayout ?? catalogEntry?.customShellLayout ?? false,
       subNav: customMeta.subNav ?? catalogEntry?.subNav,

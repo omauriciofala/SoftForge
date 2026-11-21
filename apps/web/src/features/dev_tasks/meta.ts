@@ -31,6 +31,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "addon",
   order: 5,
   showInSidebar: true,
+  sidebarSection: "Orquestração",
   subNavSearchPlaceholder: "Filtrar status...",
   subNav: DEV_TASKS_SUB_NAV,
 };
