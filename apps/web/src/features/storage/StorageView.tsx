@@ -1706,7 +1706,7 @@ export const StorageView: React.FC = () => {
 
       {/* ÁREA DE CONTEÚDO À DIREITA (Apenas lista de arquivos da pasta selecionada) */}
       <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
-        <div className="max-w-6xl mx-auto space-y-4">
+        <div className="w-full max-w-none space-y-4">
           {/* Input oculto para Upload Rápido de Múltiplos Arquivos */}
           <input
             ref={quickUploadInputRef}

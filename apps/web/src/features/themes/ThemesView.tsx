@@ -348,7 +348,7 @@ export const ThemesView: React.FC = () => {
           </div>
         )}
 
-        <Card className="border-border max-w-3xl">
+        <Card className="border-border">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
               <IconCpu size={16} className="text-primary" />
@@ -421,7 +421,7 @@ export const ThemesView: React.FC = () => {
           </div>
         )}
 
-        <Card className="border-border max-w-3xl">
+        <Card className="border-border">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
               <IconPalette size={16} className="text-primary" />
@@ -495,7 +495,7 @@ export const ThemesView: React.FC = () => {
           </div>
         )}
 
-        <Card className="border-border max-w-3xl">
+        <Card className="border-border">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
               <IconSquare size={16} className="text-primary" />
@@ -583,7 +583,7 @@ export const ThemesView: React.FC = () => {
           </div>
         )}
 
-        <Card className="border-border max-w-3xl">
+        <Card className="border-border">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm flex items-center gap-2">
               <IconTypography size={16} className="text-primary" />
@@ -924,7 +924,7 @@ export const ThemesView: React.FC = () => {
         </div>
       )}
 
-      <Card className="border-border max-w-3xl">
+      <Card className="border-border">
         <CardHeader className="pb-3">
           <CardTitle className="text-sm flex items-center gap-2">
             <IconCode size={16} className="text-primary" />

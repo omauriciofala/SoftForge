@@ -77,6 +77,13 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     });
     const kebabBtn = screen.getByRole("button", { name: "Opções da página" });
     expect(wireframeTitle.parentElement?.contains(kebabBtn)).toBe(true);
+    expect(
+      screen.getByText(/w-full max-w-none space-y-6 \(100% horizontal • 24px entre seções\)/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/16px \(pt-4\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Padding Esq: 24px \(px-6\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Padding Dir: 24px \(px-6\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/max-w-6xl/i)).toBeNull();
     unmount();
 
     mockSegments = ["design", "topos-filtros"];

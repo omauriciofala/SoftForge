@@ -371,27 +371,27 @@ export const WireframeBlueprintSection: React.FC = () => {
                     </div>
                   )}
 
-                  {/* ZONA 4: ÁREA ÚTIL PRINCIPAL (<main className="flex-1 p-6">) */}
+                  {/* ZONA 4: ÁREA ÚTIL PRINCIPAL (<main className="relative flex-1 px-6 pt-4 pb-6">) */}
                   <div className="flex-1 flex flex-col justify-between min-w-0 bg-background">
-                    {/* Guia de Padding Superior de <main>: 24px (p-6) */}
+                    {/* Guia de Padding Superior de <main>: 16px (pt-4) */}
                     <div className="h-6 border-b border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15">
-                      ↕ Padding Superior de &lt;main&gt;: 24px (p-6)
+                      ↕ Padding Superior de &lt;main&gt;: 16px (pt-4)
                     </div>
 
                     {/* Corpo Central com Guias de Margem Esquerda (24px) e Direita (24px) */}
                     <div className="flex-1 flex items-stretch min-w-0">
-                      {/* Guia de Padding Esquerdo de <main>: 24px (p-6) */}
+                      {/* Guia de Padding Esquerdo de <main>: 24px (px-6) */}
                       <div className="w-6 border-r border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15 [writing-mode:vertical-lr] rotate-180 shrink-0">
-                        Padding Esq: 24px (p-6)
+                        Padding Esq: 24px (px-6)
                       </div>
 
-                      {/* CONTAINER INTERNO (max-w-6xl mx-auto space-y-6) */}
+                      {/* CONTAINER INTERNO (w-full max-w-none space-y-6) */}
                       <div className="flex-1 p-3.5 flex flex-col justify-between gap-3 min-w-0">
                         {/* Cabeçalho Informativo da Zona 4 */}
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground border border-dashed border-border rounded-md px-3 py-1.5 bg-muted/20">
                           <span>
                             <strong className="text-foreground">ZONA 4 • CONTAINER (&lt;main&gt;)</strong>{" "}
-                            • <code>max-w-6xl mx-auto space-y-6 (24px entre seções)</code>
+                            • <code>w-full max-w-none space-y-6 (100% horizontal • 24px entre seções)</code>
                           </span>
                           <span>
                             Largura Útil ={" "}
@@ -528,15 +528,15 @@ export const WireframeBlueprintSection: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Guia de Padding Direito de <main>: 24px (p-6) */}
+                      {/* Guia de Padding Direito de <main>: 24px (px-6) */}
                       <div className="w-6 border-l border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15 [writing-mode:vertical-lr] shrink-0">
-                        Padding Dir: 24px (p-6)
+                        Padding Dir: 24px (px-6)
                       </div>
                     </div>
 
-                    {/* Guia de Padding Inferior de <main>: 24px (p-6) */}
+                    {/* Guia de Padding Inferior de <main>: 24px (pb-6) */}
                     <div className="h-6 border-t border-dashed border-border flex items-center justify-center text-[10px] text-muted-foreground bg-muted/15">
-                      ↕ Padding Inferior de &lt;main&gt;: 24px (p-6)
+                      ↕ Padding Inferior de &lt;main&gt;: 24px (pb-6)
                     </div>
                   </div>
 
@@ -697,7 +697,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                   <td className="py-2 px-3 font-semibold">Área Útil Principal (&lt;main&gt;)</td>
                   <td className="py-2 px-3 font-mono">flex-1 / 100vh (Tela Cheia)</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - Z1 - Z3) / 100vw</td>
-                  <td className="py-2 px-3 font-mono">Padding: px-6 pt-4 pb-6 • max-w-6xl (w-full em Tela Cheia)</td>
+                  <td className="py-2 px-3 font-mono">Padding: px-6 pt-4 pb-6 • w-full max-w-none (100% horizontal)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                     relative flex-1 / fixed inset-0 m-0 z-[45] h-screen w-screen
                   </td>
