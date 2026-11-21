@@ -10,17 +10,17 @@
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
    - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/atualizar-produção`** (`/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh <dominio>`).
-2. **Abertura e Fechamento Obrigatórios no App `Agêntico` (`/app/agentico/tarefas/todas` — `dev_tasks.py`):**
-   - **TODA tarefa técnica, nova funcionalidade, ajuste de UI ou correção de bug** executada por qualquer agente (`Antigravity` ou `Hermes`) neste repositório **DEVE obrigatoriamente**:
-     1. **Ao iniciar:** Criar e assumir a tarefa em `/app/agentico/tarefas/todas` (ou via alias legado `/tarefas/todas`):
+2. **Pipeline de 5 Estágios, Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
+   - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
+   - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
+     1. **Momento 1 (Definição):** `create` (`1. Entrevista` / `interview`) → `plan` (`2. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`). **Encerre o turno em `2. Plano` sem editar código.**
+     2. **Momento 2 (Execução — após `executar XXX-XXX`):**
         ```bash
-        python3 tools/scripts/dev_tasks.py create --slice "<slice>" --task-type "<feature|bugfix|refactor|doc|chore>" --priority "<medium|high|urgent>" --title "<título>" --instruction "<instrução>" --target-files "<arquivos>" --verify-cmd "./tools/sf-cli/target/release/sf audit-design"
-        python3 tools/scripts/dev_tasks.py claim <codigo> --agent "antigravity"
+        python3 tools/scripts/dev_tasks.py claim <codigo> --agent "<agente>"
+        # ... implementar (ou delegar com --parent <codigo>) + verificar guardrails + git commit "(<codigo>)" ...
+        python3 tools/scripts/dev_tasks.py submit <codigo> --commit HEAD --summary "<resumo da entrega>"
         ```
-     2. **Ao concluir (junto com o commit e o registro no Obsidian):** Concluir a tarefa disparando a verificação:
-        ```bash
-        python3 tools/scripts/dev_tasks.py complete <codigo> --summary "<resumo da entrega>"
-        ```
+        *(Tarefas-raiz vão sempre para `4. Homologação` (`review`); apenas subtarefas encerram direto em `5. Concluída` via guardrail).*
 3. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**
    - Mantenha sincronizados na pasta canônica do projeto no Obsidian: `Ficha-Tecnica.md`, `Glossario.md` (Linguagem Ubíqua), `ADRs/`, `Planos/`, `Relatórios/` e `Change-log.md`.
 4. **Princípios Karpathy + Verificação Determinística (`verify.py` / `sf audit-design`):**

@@ -473,8 +473,8 @@ export const CloseSessionConfirmModal: React.FC<CloseSessionConfirmModalProps> =
             <p className="text-muted-foreground leading-relaxed">
               Esta aba já iniciou trabalho formal na tarefa{" "}
               <strong className="font-mono text-foreground">{taskCodeLabel}</strong>.
-              Escolha se deseja mantê-la como{" "}
-              <strong className="text-foreground">Pendente</strong> em Tarefas para
+              Escolha se deseja mantê-la em{" "}
+              <strong className="text-foreground">Plano / Entrevista</strong> em Tarefas para
               retomar depois em outra aba ou marcá-la como{" "}
               <strong className="text-foreground">Cancelada</strong>.
             </p>

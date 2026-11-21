@@ -1,7 +1,7 @@
 """Servidor MCP (Model Context Protocol) nativo para gestão de DevTasks no SoftForge.
 
 Implementa JSON-RPC 2.0 sobre stdio com zero dependências externas, compatível
-com Google Antigravity, Claude Code, Cursor e Windsurf.
+com Google Antigravity, Claude Code, Codex e Hermes.
 """
 
 import asyncio
@@ -20,19 +20,27 @@ from src.slices.dev_tasks.models import (
     DevTaskType,
 )
 from src.slices.dev_tasks.schemas import (
+    DevTaskApprove,
     DevTaskCreate,
     DevTaskNoteCreate,
+    DevTaskPlan,
     DevTaskResponse,
+    DevTaskReturn,
+    DevTaskSubmit,
 )
 from src.slices.dev_tasks.service import (
     add_dev_task_note,
+    approve_dev_task,
     claim_dev_task,
     complete_dev_task,
     create_dev_task,
     ensure_default_workspace,
     fail_dev_task,
     list_dev_tasks,
+    plan_dev_task,
     resolve_dev_task_by_ref,
+    return_dev_task,
+    submit_dev_task,
 )
 
 # Silencia logs de SQLAlchemy no stdout para não corromper o protocolo JSON-RPC do MCP
@@ -40,14 +48,14 @@ logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
 logging.getLogger("sqlalchemy").setLevel(logging.WARNING)
 
 SERVER_NAME = "softforge-dev-tasks"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "2.0.0"
 PROTOCOL_VERSION = "2024-11-05"
 
 SLICE_MCP_META = {
     "slice_id": "dev_tasks",
     "slice_label": "Tarefas Autônomas (DevTasks)",
     "category": "addon",
-    "description": "Orquestração de tarefas autônomas de desenvolvimento para agentes de IA (código único XXX-XXX, claim, notas de progresso e verificação determinística).",
+    "description": "Orquestração de tarefas agênticas em pipeline de 5 estágios (Entrevista, Plano, Execução, Homologação, Concluída) com subtarefas e código XXX-XXX.",
 }
 
 
@@ -72,18 +80,17 @@ async def resolve_target_workspace_id(session: Any, explicit_id: str | None = No
     return await ensure_default_workspace(session)
 
 
-# Catálogo de Ferramentas MCP
 TOOLS_DEFINITIONS = [
     {
         "name": "list_dev_tasks",
-        "description": "Lista tarefas autônomas registradas pelo agente no SoftForge com filtros opcionais.",
+        "description": "Lista tarefas autônomas registradas no SoftForge (oculta subtarefas da raiz por padrão).",
         "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "status": {
                     "type": "string",
-                    "enum": ["todo", "in_progress", "review", "completed", "failed", "blocked", "cancelled"],
+                    "enum": ["interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
                     "description": "Filtrar por status",
                 },
                 "priority": {
@@ -93,162 +100,207 @@ TOOLS_DEFINITIONS = [
                 },
                 "slice_name": {
                     "type": "string",
-                    "description": "Filtrar por fatia vertical (slice), ex: 'storage', 'auth', 'design_system'",
+                    "description": "Filtrar por fatia vertical (slice)",
                 },
                 "task_type": {
                     "type": "string",
                     "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"],
                     "description": "Filtrar por tipo de tarefa",
                 },
+                "root_only": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Se verdadeiro, lista apenas tarefas-raiz (sem subtarefas)",
+                },
                 "workspace_id": {
                     "type": "string",
-                    "description": "UUID do workspace (opcional, detectado automaticamente se omitido)",
+                    "description": "UUID do workspace (opcional)",
                 },
                 "limit": {
                     "type": "integer",
                     "default": 20,
-                    "description": "Limite máximo de tarefas a retornar",
+                    "description": "Limite máximo de tarefas",
                 },
             },
         },
     },
     {
         "name": "get_dev_task",
-        "description": "Obtém todos os detalhes técnicos, instrução de execução e notas de progresso de uma tarefa pelo código (ex: K7M-9P2), número legado (#001 / 1) ou UUID.",
+        "description": "Obtém contrato completo, plano, subtarefas e notas pelo código (XXX-XXX), número legado ou UUID.",
         "required_scope": "read",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task_id": {
                     "type": "string",
-                    "description": "Código da tarefa (ex: 'K7M-9P2'), número legado ('1' ou '#001') ou UUID",
+                    "description": "Código (ex: 'K7M-9P2'), número legado ou UUID",
                 },
-                "workspace_id": {
-                    "type": "string",
-                    "description": "UUID do workspace (opcional)",
-                },
+                "workspace_id": {"type": "string"},
             },
             "required": ["task_id"],
         },
     },
     {
         "name": "create_dev_task",
-        "description": "Cria uma nova tarefa autônoma para o próprio agente executar (gera código alfanumérico único XXX-XXX automaticamente).",
+        "description": "Cria nova tarefa (inicia em 'interview' por padrão, ou 'planned' se contrato completo / subtarefa com parent_task_id).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "Título conciso da tarefa"},
-                "instruction": {"type": "string", "description": "Instrução detalhada para o agente executar a tarefa"},
+                "instruction": {"type": "string", "description": "Instrução detalhada"},
                 "description": {"type": "string", "description": "Alias para instruction"},
-                "slice_name": {
-                    "type": "string",
-                    "default": "core",
-                    "description": "Fatia vertical (slice) alvo da tarefa (ex: 'storage', 'auth', 'design_system', 'core')",
-                },
-                "task_type": {
-                    "type": "string",
-                    "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"],
-                    "default": "feature",
-                },
-                "priority": {
-                    "type": "string",
-                    "enum": ["low", "medium", "high", "urgent"],
-                    "default": "medium",
-                },
-                "target_files": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Lista de arquivos impactados ou alvo",
-                },
-                "acceptance_criteria": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Checklist de critérios de aceite",
-                },
-                "verification_command": {
-                    "type": "string",
-                    "description": "Comando a ser executado para verificar a tarefa (ex: 'python tools/scripts/verify.py')",
-                },
-                "git_branch": {"type": "string", "description": "Branch git associada"},
-                "assigned_agent": {"type": "string", "description": "Identificador do agente alocado"},
-                "code": {"type": "string", "description": "Código XXX-XXX opcional (ex.: código provisório da aba)"},
-                "terminal_session_id": {"type": "string", "description": "UUID da sessão PTY vinculada (opcional)"},
-                "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
+                "parent_task_id": {"type": "string", "description": "Código XXX-XXX ou UUID da Tarefa-Mãe (subtarefa)"},
+                "slice_name": {"type": "string", "default": "core"},
+                "task_type": {"type": "string", "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"], "default": "feature"},
+                "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"], "default": "medium"},
+                "target_files": {"type": "array", "items": {"type": "string"}},
+                "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+                "verification_command": {"type": "string"},
+                "interview_summary": {"type": "string"},
+                "plan_markdown": {"type": "string"},
+                "domain_target": {"type": "string", "default": "softforge.redepronta.com"},
+                "initial_status": {"type": "string", "enum": ["interview", "planned"]},
+                "git_branch": {"type": "string"},
+                "assigned_agent": {"type": "string"},
+                "code": {"type": "string"},
+                "terminal_session_id": {"type": "string"},
+                "workspace_id": {"type": "string"},
             },
             "required": ["title"],
         },
     },
     {
-        "name": "claim_dev_task",
-        "description": "Assume a execução de uma tarefa por um agente de IA pelo código (K7M-9P2), número legado (#001) ou UUID, alterando seu status para 'in_progress'.",
+        "name": "plan_dev_task",
+        "description": "Fecha o contrato completo (plan_markdown, target_files, acceptance_criteria, verification_command) e move para '2. Plano' (planned).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
-                "agent_name": {"type": "string", "description": "Nome ou identificador do agente (ex: 'antigravity')"},
-                "terminal_session_id": {"type": "string", "description": "UUID da sessão PTY vinculada (opcional)"},
-                "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
+                "task_id": {"type": "string"},
+                "plan_markdown": {"type": "string"},
+                "target_files": {"type": "array", "items": {"type": "string"}},
+                "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+                "verification_command": {"type": "string"},
+                "interview_summary": {"type": "string"},
+                "instruction": {"type": "string"},
+                "domain_target": {"type": "string"},
+                "author": {"type": "string", "default": "agent"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id", "plan_markdown", "target_files", "acceptance_criteria", "verification_command"],
+        },
+    },
+    {
+        "name": "claim_dev_task",
+        "description": "Assume tarefa em '2. Plano' (planned) ou 'blocked', movendo para '3. Em Execução' (in_progress). Rejeita 'interview'.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "agent_name": {"type": "string"},
+                "terminal_session_id": {"type": "string"},
+                "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "agent_name"],
         },
     },
     {
         "name": "log_dev_task_progress",
-        "description": "Registra notas de progresso, decisões arquiteturais ou bloqueios encontrados durante o desenvolvimento.",
+        "description": "Registra nota de progresso, decisão, bloqueio, verificação ou homologação.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
-                "content": {"type": "string", "description": "Texto da anotação de progresso ou decisão"},
-                "author": {"type": "string", "default": "agent", "description": "Autor da nota"},
+                "task_id": {"type": "string"},
+                "content": {"type": "string"},
+                "author": {"type": "string", "default": "agent"},
                 "note_type": {
                     "type": "string",
-                    "enum": ["progress", "decision", "blocker", "verification"],
+                    "enum": ["progress", "decision", "blocker", "verification", "homologation"],
                     "default": "progress",
                 },
-                "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
+                "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "content"],
         },
     },
     {
-        "name": "complete_dev_task",
-        "description": "Conclui a tarefa de desenvolvimento pelo código (K7M-9P2), número legado (#001) ou UUID. Executa estritamente o comando de verificação configurado e exige retorno código 0.",
+        "name": "submit_dev_task",
+        "description": "Entrega tarefa após guardrail código 0: subtarefa vai direto para 'completed'; Tarefa-Mãe exige 100% das subtarefas concluídas + dev_commit_sha e vai para '4. Homologação' (review).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
-                "summary": {"type": "string", "description": "Resumo das alterações realizadas e justificativa"},
-                "execute_verification": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Executa o comando de teste/guardrail configurado antes de concluir",
-                },
-                "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
+                "task_id": {"type": "string"},
+                "summary": {"type": "string"},
+                "dev_commit_sha": {"type": "string"},
+                "execute_verification": {"type": "boolean", "default": True},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id", "summary"],
+        },
+    },
+    {
+        "name": "approve_dev_task",
+        "description": "Aprova tarefa em '4. Homologação' (review) para '5. Concluída' (completed).",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "prod_version": {"type": "string"},
+                "note": {"type": "string"},
+                "author": {"type": "string", "default": "Operador"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id"],
+        },
+    },
+    {
+        "name": "return_dev_task",
+        "description": "Devolve tarefa de '4. Homologação' (review) para '2. Plano' (planned) com motivo obrigatório.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "reason": {"type": "string"},
+                "author": {"type": "string", "default": "Operador"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id", "reason"],
+        },
+    },
+    {
+        "name": "complete_dev_task",
+        "description": "Compatibilidade: finaliza subtarefa em 'completed' ou move Tarefa-Mãe para 'review' após guardrail.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "summary": {"type": "string"},
+                "dev_commit_sha": {"type": "string"},
+                "execute_verification": {"type": "boolean", "default": True},
+                "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "summary"],
         },
     },
     {
         "name": "fail_dev_task",
-        "description": "Reporta falha técnica ou impedimento irrecuperável na tarefa pelo código (K7M-9P2), número legado (#001) ou UUID, alterando status para 'blocked' ou 'failed'.",
+        "description": "Reporta falha técnica ou impedimento ('blocked' ou 'failed').",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "Código da tarefa (ex: 'K7M-9P2'), número legado (#001) ou UUID"},
-                "reason": {"type": "string", "description": "Motivo da falha ou impedimento"},
-                "is_blocked": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Se verdadeiro, marca como 'blocked'; se falso, marca como 'failed'",
-                },
-                "blocker_details": {"type": "string", "description": "Detalhes técnicos adicionais ou stack trace"},
-                "workspace_id": {"type": "string", "description": "UUID do workspace (opcional)"},
+                "task_id": {"type": "string"},
+                "reason": {"type": "string"},
+                "is_blocked": {"type": "boolean", "default": False},
+                "blocker_details": {"type": "string"},
+                "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "reason"],
         },
@@ -275,6 +327,7 @@ async def execute_slice_tool(
             priority=arguments.get("priority"),
             slice_name=arguments.get("slice_name"),
             task_type=arguments.get("task_type"),
+            root_only=arguments.get("root_only", True),
             limit=arguments.get("limit", 20),
         )
         payload = [
@@ -283,6 +336,7 @@ async def execute_slice_tool(
                 "code": t.code,
                 "task_number": t.task_number,
                 "formatted_number": t.formatted_number,
+                "parent_task_id": str(t.parent_task_id) if t.parent_task_id else None,
                 "terminal_session_id": t.terminal_session_id,
                 "slice_name": t.slice_name,
                 "title": t.title,
@@ -292,6 +346,11 @@ async def execute_slice_tool(
                 "task_type": t.task_type,
                 "assigned_agent": t.assigned_agent,
                 "verification_command": t.verification_command,
+                "domain_target": t.domain_target,
+                "dev_commit_sha": t.dev_commit_sha,
+                "prod_version": t.prod_version,
+                "subtasks_total": t.subtasks_total,
+                "subtasks_completed": t.subtasks_completed,
             }
             for t in tasks
         ]
@@ -311,12 +370,17 @@ async def execute_slice_tool(
             title=arguments["title"],
             instruction=instruction_text,
             description=instruction_text,
+            parent_task_id=arguments.get("parent_task_id"),
             slice_name=arguments.get("slice_name") or "core",
             task_type=DevTaskType(arguments.get("task_type", "feature")),
             priority=DevTaskPriority(arguments.get("priority", "medium")),
             target_files=arguments.get("target_files") or [],
             acceptance_criteria=arguments.get("acceptance_criteria") or [],
             verification_command=arguments.get("verification_command"),
+            interview_summary=arguments.get("interview_summary"),
+            plan_markdown=arguments.get("plan_markdown"),
+            domain_target=arguments.get("domain_target") or "softforge.redepronta.com",
+            initial_status=arguments.get("initial_status"),
             git_branch=arguments.get("git_branch"),
             assigned_agent=arguments.get("assigned_agent") or "antigravity",
             code=arguments.get("code"),
@@ -327,19 +391,43 @@ async def execute_slice_tool(
         await session.commit()
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
 
-    elif tool_name == "claim_dev_task":
+    elif tool_name == "plan_dev_task":
         task_ref = str(arguments["task_id"])
-        agent_name = arguments["agent_name"]
-        task = await claim_dev_task(
-            session,
-            ws_id,
-            task_ref,
-            agent_name,
-            terminal_session_id=arguments.get("terminal_session_id"),
+        plan_req = DevTaskPlan(
+            plan_markdown=arguments["plan_markdown"],
+            target_files=arguments.get("target_files") or [],
+            acceptance_criteria=arguments.get("acceptance_criteria") or [],
+            verification_command=arguments["verification_command"],
+            interview_summary=arguments.get("interview_summary"),
+            instruction=arguments.get("instruction"),
+            domain_target=arguments.get("domain_target"),
+            author=arguments.get("author", "agent"),
         )
+        task = await plan_dev_task(session, ws_id, task_ref, plan_req)
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "claim_dev_task":
+        task_ref = str(arguments["task_id"])
+        agent_name = arguments["agent_name"]
+        try:
+            task = await claim_dev_task(
+                session,
+                ws_id,
+                task_ref,
+                agent_name,
+                terminal_session_id=arguments.get("terminal_session_id"),
+            )
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            await session.commit()
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.rollback()
+            return {
+                "content": [{"type": "text", "text": f"Erro ao assumir tarefa: {exc}"}],
+                "isError": True,
+            }
 
     elif tool_name == "log_dev_task_progress":
         task_ref = str(arguments["task_id"])
@@ -359,6 +447,54 @@ async def execute_slice_tool(
             ]
         }
 
+    elif tool_name == "submit_dev_task":
+        task_ref = str(arguments["task_id"])
+        submit_req = DevTaskSubmit(
+            summary=arguments["summary"],
+            delivery_summary=arguments["summary"],
+            dev_commit_sha=arguments.get("dev_commit_sha"),
+            execute_verification=arguments.get("execute_verification", True),
+        )
+        try:
+            task = await submit_dev_task(
+                session=session,
+                workspace_id=ws_id,
+                task_id=task_ref,
+                req=submit_req,
+            )
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.commit()
+            return {
+                "content": [{"type": "text", "text": f"Erro de verificação ou entrega: {exc}"}],
+                "isError": True,
+            }
+
+    elif tool_name == "approve_dev_task":
+        task_ref = str(arguments["task_id"])
+        approve_req = DevTaskApprove(
+            prod_version=arguments.get("prod_version"),
+            note=arguments.get("note"),
+            author=arguments.get("author", "Operador"),
+        )
+        task = await approve_dev_task(session, ws_id, task_ref, approve_req)
+        await session.commit()
+        task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "return_dev_task":
+        task_ref = str(arguments["task_id"])
+        return_req = DevTaskReturn(
+            reason=arguments["reason"],
+            author=arguments.get("author", "Operador"),
+        )
+        task = await return_dev_task(session, ws_id, task_ref, return_req)
+        await session.commit()
+        task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
     elif tool_name == "complete_dev_task":
         task_ref = str(arguments["task_id"])
         summary = arguments["summary"]
@@ -371,12 +507,13 @@ async def execute_slice_tool(
                 task_id=task_ref,
                 summary=summary,
                 execute_verification=execute_verification,
+                dev_commit_sha=arguments.get("dev_commit_sha"),
             )
             await session.commit()
             task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
             return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
         except Exception as exc:
-            await session.commit()  # Salva anotações de falha se houver
+            await session.commit()
             return {
                 "content": [{"type": "text", "text": f"Erro de verificação ou conclusão: {exc}"}],
                 "isError": True,
@@ -466,7 +603,7 @@ async def run_mcp_server() -> None:
                 },
             }
         elif method == "notifications/initialized":
-            continue  # Notificação sem resposta
+            continue
         elif method == "ping":
             resp = {"jsonrpc": "2.0", "id": req_id, "result": {}}
         elif method == "tools/list":

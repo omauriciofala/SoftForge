@@ -1,110 +1,58 @@
 # 22. Slice: Development Task Manager & AI MCP Server
 
-> **Native Slice:** `apps/api/src/slices/dev_tasks/`  
-> **Convenience Wrapper:** `python tools/scripts/dev_tasks.py`  
-> **MCP Protocol:** Native JSON-RPC 2.0 over `stdio` (zero extra dependencies)  
-> **Philosophy:** Andrej Karpathy Principle 4 (*Goal-Driven Execution & Automated Verification*)
+> **Native Slice:** `apps/api/src/slices/dev_tasks/` (`https://<domain>/ia/tarefas/todas`)  
+> **Single Controller:** `python3 tools/scripts/dev_tasks.py` (targets `softforge-prod-api` by default, with `--env dev` for automated tests)  
+> **MCP Protocol:** Native JSON-RPC 2.0 over `stdio` and HTTP `/api/v1/mcp`  
+> **Philosophy:** Definition × Execution Separation (`ADR-0011`) + *Goal-Driven Execution*
 
 ---
 
-## 1. Overview
+## 1. Canonical 5-Stage Pipeline & Subtasks
 
-The **DevTasks** slice (`dev_tasks`) is an independent module within SoftForge designed for both human engineers and **Autonomous AI Agents** (Google Antigravity, Claude Code, Cursor, Windsurf) to manage and advance software development lifecycles.
+The **DevTasks** slice (`dev_tasks`) orchestrates agentic workflows across **Gemini**, **Claude**, **Codex**, and **Hermes** using unique **`XXX-XXX`** workspace codes (excluding ambiguous `0/O/1/I`):
 
-Unlike generic todo items, development tasks receive a **unique workspace alphanumeric code (`XXX-XXX`, excluding ambiguous `0/O/1/I`)** (with backwards compatibility for legacy `#001` numbers and UUIDs) and model technical reality:
-- **Agent Tab Binding (`terminal_session_id`):** When an agent in `/ia/agy` or `/ia/hermes` formally creates or claims a task, it persists using the tab's provisional code (or dynamically switches the tab to the claimed/newly created task). Closing a tab with no formal work discards the provisional code without touching the database.
-- **Target Files (`target_files`):** Explicit surgical scope boundaries.
-- **Acceptance Criteria (`acceptance_criteria`):** Unambiguous completion checklists.
-- **Verification Command (`verification_command`):** Automated deterministic test/guardrail command.
-- **Technical Notes History (`notes`):** Granular audit trail of agent progress, decisions, and roadblocks.
-
----
-
-## 2. Direct Database Access (Zero Uvicorn Dependency)
-
-A key benefit for autonomous agents and CLI workflows:
-- Both the **CLI** and the **MCP Server** connect directly to the database via async SQLAlchemy.
-- You do **not** need the FastAPI HTTP server running on port 8000 for agents or scripts to query, claim, update, or resolve tasks.
-- Local SQLite database and default development workspaces are automatically auto-initialized on demand.
+1. **`1. Entrevista` (`interview`):** Initial discovery stage (`/grill-me`).
+2. **`2. Plano` (`planned`):** Validated execution contract (`plan_markdown`, `target_files`, `acceptance_criteria`, and `verification_command`), automatically mirrored to Obsidian `Planos/`. The agent ends its turn here waiting for `executar XXX-XXX`.
+3. **`3. Em Execução` (`in_progress`):** Started only via `claim` from `planned` (or `blocked`), writing a local active-task marker so edits in `dev` are permitted.
+4. **`4. Homologação` (`review`):** Mandatory target for root task `submit` after exit code `0` guardrail, 100% completed subtasks, and a `dev` commit (`dev_commit_sha`), automatically writing the Obsidian `Relatórios/` document. Operators can **Concluir** or **Devolver** back to `2. Plano`.
+5. **`5. Concluída` (`completed`):** Reached via `/atualizar-produção` (`promote-release` recording `prod_version`), the UI **Concluir** action, or directly by subagents completing **Subtasks** (`parent_task_id`).
 
 ---
 
-## 3. Strict Verification Guardrail
+## 2. Three-Layer Deterministic Enforcement
 
-In accordance with SoftForge's non-negotiable Karpathy principles (*"Never declare victory without automated verification"*):
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Agent as AI Agent
-    participant DevTasks as DevTasks Module (MCP / CLI)
-    participant Subprocess as Isolated Subprocess (Pytest / Verify)
-
-    Agent->>DevTasks: complete_dev_task(task_id, summary)
-    DevTasks->>DevTasks: Check if verification_command is defined
-    DevTasks->>Subprocess: Execute verification command
-    alt Exit Code == 0
-        Subprocess-->>DevTasks: Success (Exit Code 0)
-        DevTasks->>DevTasks: Append verification note & Status = COMPLETED
-        DevTasks-->>Agent: 200 OK with completed task
-    else Exit Code != 0
-        Subprocess-->>DevTasks: Failed (Exit Code != 0)
-        DevTasks->>DevTasks: Record failure trace & Keep in TODO/IN_PROGRESS
-        DevTasks-->>Agent: 400 Bad Request (Strict verification failed)
-    end
-```
+1. **Layer 1 (API / CLI):** `claim` rejects `interview`; `plan` requires the complete contract; `submit` requires exit `0` verification, 100% completed subtasks, and `dev_commit_sha`.
+2. **Layer 2 (`PreToolUse` `safety-gate.py`):** Blocks direct production edits and blocks edits inside `/var/www/dev-softforge.redepronta.com/` without an active `in_progress` marker under `/run/user/1001/softforge-active-tasks/`.
+3. **Layer 3 (Git Hook `commit-msg`):** Requires an active `in_progress` `(XXX-XXX)` code in every commit message.
 
 ---
 
-## 4. Command Line Usage (CLI)
+## 3. Command Line Usage (CLI)
 
 ```bash
-# List pending tasks
-python tools/scripts/dev_tasks.py list --status todo
-
-# Create a technical task
-python tools/scripts/dev_tasks.py create \
-  --title "Implement WebAuthn Authentication" \
-  --desc "Add passkeys support to auth slice" \
-  --target-files "apps/api/src/slices/auth/passkeys.py" \
-  --criteria "Unit tests pass,OpenAPI spec exported" \
-  --verify-cmd "pytest apps/api/src/slices/auth/tests/test_passkeys.py"
-
-# Claim task for an agent
-python tools/scripts/dev_tasks.py claim <TASK_ID> --agent "antigravity"
-
-# Log progress note
-python tools/scripts/dev_tasks.py note <TASK_ID> --content "Initial schemas created."
-
-# Complete task (triggers automated verification)
-python tools/scripts/dev_tasks.py complete <TASK_ID> --summary "Passkeys implemented and verified."
-
-# Report a blocker
-python tools/scripts/dev_tasks.py fail <TASK_ID> --reason "External API key missing" --blocked
+python3 tools/scripts/dev_tasks.py create --slice "storage" --title "Validate SHA-256 upload" --initial-status interview
+python3 tools/scripts/dev_tasks.py plan XXX-XXX --plan-file /tmp/plan.md --target-files "apps/api/src/slices/storage/service.py" --criteria "Tests pass" --verify-cmd "pytest src/slices/storage/tests/ -q"
+python3 tools/scripts/dev_tasks.py create --parent XXX-XXX --title "Test subtask" --target-files "test.py" --criteria "Pytest ok" --verify-cmd "pytest" --agent "subagent"
+python3 tools/scripts/dev_tasks.py claim XXX-XXX --agent "antigravity"
+python3 tools/scripts/dev_tasks.py submit XXX-XXX --commit HEAD --summary "Verified and committed to dev."
+python3 tools/scripts/dev_tasks.py approve XXX-XXX --version v1.1.18
+python3 tools/scripts/dev_tasks.py return XXX-XXX --reason "Adjust visual spacing"
+python3 tools/scripts/dev_tasks.py promote-release --domain softforge.redepronta.com --version v1.1.18
 ```
 
 ---
 
-## 5. Model Context Protocol (MCP) Integration
+## 4. Model Context Protocol (MCP) Tools
 
-Configure the MCP server in your AI agent client (Antigravity, Claude Code, Cursor):
-
-```json
-{
-  "mcpServers": {
-    "softforge-dev-tasks": {
-      "command": "python",
-      "args": ["tools/scripts/dev_tasks.py", "mcp"]
-    }
-  }
-}
-```
-
-Exposed native tools:
+Exposed natively on `/api/v1/mcp` and `python3 tools/scripts/dev_tasks.py mcp`:
 - `list_dev_tasks`
 - `get_dev_task`
 - `create_dev_task`
+- `plan_dev_task`
 - `claim_dev_task`
 - `log_dev_task_progress`
+- `submit_dev_task`
+- `approve_dev_task`
+- `return_dev_task`
 - `complete_dev_task`
 - `fail_dev_task`

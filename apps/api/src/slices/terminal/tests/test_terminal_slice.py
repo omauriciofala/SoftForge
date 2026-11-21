@@ -436,13 +436,19 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
     assert listed_hermes["task_code"] == prov_code
     assert listed_hermes["title"] == prov_code
     assert listed_hermes["task_title"] == "Executar diagnóstico via Hermes"
-    assert listed_hermes["task_status"] == "todo"
+    assert listed_hermes["task_status"] == "interview"
 
-    # 4. Assumir tarefa já existente na mesma aba -> aba troca dinamicamente para o código da tarefa assumida
+    # 4. Assumir tarefa já existente planejada na mesma aba -> aba troca dinamicamente para o código da tarefa assumida
     res_existing = await client.post(
         f"/api/v1/workspaces/{ws_id}/dev-tasks",
         headers=auth_headers,
-        json={"title": "Tarefa pré-existente para assumir"},
+        json={
+            "title": "Tarefa pré-existente para assumir",
+            "plan_markdown": "## Plano",
+            "target_files": ["apps/api/src/slices/terminal/service.py"],
+            "acceptance_criteria": ["Teste aprovado"],
+            "verification_command": "echo OK",
+        },
     )
     assert res_existing.status_code == 201
     existing_task = res_existing.json()
@@ -465,7 +471,7 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
     assert listed_after_claim["title"] == existing_task["code"]
     assert listed_after_claim["task_status"] == "in_progress"
 
-    # 5. Fechar aba escolhendo keep_pending -> volta status para 'todo' e desvincula sessão
+    # 5. Fechar aba escolhendo keep_pending -> volta status para 'planned' e desvincula sessão
     res_close_keep = await client.delete(
         f"/api/v1/workspaces/{ws_id}/terminal/sessions/{hermes_sess['id']}?unfinished_task_action=keep_pending",
         headers=auth_headers,
@@ -476,7 +482,7 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
         headers=auth_headers,
     )
     assert res_check_keep.status_code == 200
-    assert res_check_keep.json()["status"] == "todo"
+    assert res_check_keep.json()["status"] == "planned"
     assert res_check_keep.json()["terminal_session_id"] is None
     assert len(res_check_keep.json()["notes"]) >= 1
 
