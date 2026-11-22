@@ -77,3 +77,43 @@ O erro lista todos os problemas de uma vez, sem ecoar os valores. A regra está 
 - **WhatsApp:** o gateway guarda a sessão pareada no volume `whatsapp_data`. Ele roda numa única instância (o whatsmeow não escala horizontalmente) e não fica exposto: a API fala com ele pela rede interna.
 - **Uploads:** ficam no volume `uploads`. Inclua esse volume, junto com `pgdata` e `whatsapp_data`, na rotina de backup.
 - **CI:** o job `docker-images` constrói as três imagens, valida o compose de produção e o Caddyfile e confirma que a imagem da API recusa configuração insegura e roda como não-root.
+
+---
+
+## 6. Topologia no `agy1` — Traefik → Caddy (rede overlay `traefik`)
+
+No servidor `agy1`, o **Traefik** (`traefik_traefik` em Docker Swarm) é a borda única TLS/HTTPS (portas `80`/`443`). Os blocos de SoftForge e Skills foram removidos do Nginx do host (`ADR-0015`), evitando um salto intermediário desnecessário (`Traefik → Nginx → Caddy/Vite`):
+
+```text
+Internet
+  → Traefik (TLS Let's Encrypt, rede overlay `traefik`)
+  → `softforge-prod-web:80` (Caddy) / `softforge-dev-web:5173` (Vite, sob demanda)
+  → `api:8000` (FastAPI) ou SPA estática
+```
+
+- Os overrides locais `docker-compose.agy1.yml` (fora do Git) mantêm as portas `127.0.0.1:3010:80` (prod) e `127.0.0.1:3011:5173` (dev) restritas a loopback e conectam o serviço `web` às redes `[default, traefik]` (`traefik` declarada como `external: true`).
+- Em `/var/www/softforge.redepronta.com`, o script oficial `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` garante de forma idempotente essa rede no `docker-compose.agy1.yml` a cada promoção.
+- Artefatos e exemplos da operação no servidor ficam versionados em [`deploy/agy1/`](file:///var/www/dev-softforge.redepronta.com/deploy/agy1/README.md).
+
+---
+
+## 7. Ambiente Dev Sob Demanda (`agy1`)
+
+Para preservar memória RAM no servidor, a stack `softforge-dev-*` permanece **parada por padrão** fora das janelas de desenvolvimento e testes:
+
+```bash
+# Subir ambiente dev, anexar na rede traefik e aguardar /health 200
+bash deploy/agy1/dev-env.sh up
+
+# Executar guardrails (obrigatório dev ligado antes de verify.py)
+python3 tools/scripts/verify.py
+
+# Parar containers dev preservando volumes e dados (`docker compose stop`)
+bash deploy/agy1/dev-env.sh down
+
+# Validar borda (use --with-dev durante janela ativa; sem flag valida estado padrão parado)
+bash deploy/agy1/verify-edge.sh
+```
+
+> [!IMPORTANT]
+> Nunca execute `docker volume prune` no `agy1`. Para higiene de disco segura, utilize `docker builder prune -af && docker image prune -f`.

@@ -77,3 +77,43 @@ The error lists every problem at once without echoing the values. The rule lives
 - **WhatsApp:** the gateway stores the paired session in the `whatsapp_data` volume. It runs as a single instance (whatsmeow does not scale horizontally) and is not exposed: the API reaches it over the internal network.
 - **Uploads:** stored in the `uploads` volume. Back it up together with `pgdata` and `whatsapp_data`.
 - **CI:** the `docker-images` job builds all three images, validates the production compose file and the Caddyfile, and checks that the API image rejects insecure configuration and runs as non-root.
+
+---
+
+## 6. `agy1` Host Topology — Traefik → Caddy (`traefik` overlay network)
+
+On the `agy1` host, **Traefik** (`traefik_traefik` in Docker Swarm) is the single TLS/HTTPS edge (ports `80`/`443`). SoftForge and Skills server blocks were removed from the host Nginx (`ADR-0015`), avoiding an extra proxy hop (`Traefik → Nginx → Caddy/Vite`):
+
+```text
+Internet
+  → Traefik (TLS Let's Encrypt, `traefik` overlay network)
+  → `softforge-prod-web:80` (Caddy) / `softforge-dev-web:5173` (Vite, on demand)
+  → `api:8000` (FastAPI) or static SPA
+```
+
+- Local `docker-compose.agy1.yml` overrides (gitignored) keep `127.0.0.1:3010:80` (prod) and `127.0.0.1:3011:5173` (dev) bound to loopback only and attach the `web` service to `[default, traefik]` (`traefik` declared as `external: true`).
+- The promotion script `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` idempotently ensures those network settings in production's `docker-compose.agy1.yml` on every release.
+- Host operational helpers and sanitized Traefik examples live under `deploy/agy1/`.
+
+---
+
+## 7. On-Demand Dev Environment (`agy1`)
+
+To save host memory, the `softforge-dev-*` stack stays **stopped by default** outside development and verification windows:
+
+```bash
+# Start dev stack, attach to traefik network, and wait for /health 200
+bash deploy/agy1/dev-env.sh up
+
+# Run guardrails (dev stack must be running before verify.py)
+python3 tools/scripts/verify.py
+
+# Stop dev containers preserving all volumes and data (`docker compose stop`)
+bash deploy/agy1/dev-env.sh down
+
+# Verify edge routing (pass --with-dev while dev is up; default checks stopped state)
+bash deploy/agy1/verify-edge.sh
+```
+
+> [!IMPORTANT]
+> Never run `docker volume prune` on `agy1`. For safe disk cleanup, use `docker builder prune -af && docker image prune -f`.
