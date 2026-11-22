@@ -2,7 +2,7 @@
 # Arquivos reais no host:
 #   - /srv/docker/core/traefik/dynamic/softforge-site.yml
 #   - /srv/docker/core/traefik/dynamic/skills-site.yml
-# Referência arquitetural: ADR-0015 (HDB-572)
+# Referência arquitetural: ADR-0016 (UTV-QPC)
 
 http:
   routers:
@@ -10,7 +10,7 @@ http:
       rule: "Host(`softforge.redepronta.com`) || Host(`softforge.agy1.redepronta.com`)"
       entryPoints:
         - websecure
-      service: softforge-prod-web
+      service: softforge-prod-api
       tls:
         certResolver: le
 
@@ -18,7 +18,7 @@ http:
       rule: "Host(`dev-softforge.redepronta.com`) || Host(`dev-softforge.agy1.redepronta.com`)"
       entryPoints:
         - websecure
-      service: softforge-dev-web
+      service: softforge-dev-api
       tls:
         certResolver: le
 
@@ -26,7 +26,7 @@ http:
       rule: "Host(`skills.redepronta.com`)"
       entryPoints:
         - websecure
-      service: softforge-prod-web
+      service: softforge-prod-api
       tls:
         certResolver: le
 
@@ -34,7 +34,7 @@ http:
       rule: "Host(`skills.agy1.redepronta.com`)"
       entryPoints:
         - websecure
-      service: softforge-prod-web
+      service: softforge-prod-api
       tls:
         certResolver: le
 
@@ -42,7 +42,7 @@ http:
       rule: "Host(`dev-skills.redepronta.com`)"
       entryPoints:
         - websecure
-      service: softforge-dev-web
+      service: softforge-dev-api
       tls:
         certResolver: le
 
@@ -50,17 +50,17 @@ http:
       rule: "Host(`dev-skills.agy1.redepronta.com`)"
       entryPoints:
         - websecure
-      service: softforge-dev-web
+      service: softforge-dev-api
       tls:
         certResolver: le
 
   services:
-    softforge-prod-web:
+    softforge-prod-api:
       loadBalancer:
         servers:
-          - url: "http://softforge-prod-web:80"
+          - url: "http://softforge-prod-api:8000"
 
-    softforge-dev-web:
+    softforge-dev-api:
       loadBalancer:
         servers:
-          - url: "http://softforge-dev-web:5173"
+          - url: "http://softforge-dev-api:8000"

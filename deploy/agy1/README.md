@@ -1,85 +1,76 @@
 # Infraestrutura SoftForge no Servidor `agy1`
 
-Este diretório documenta e automatiza a topologia de borda, operação sob demanda do ambiente `dev` e verificação determinística do SoftForge no servidor **`agy1`**, conforme o **`ADR-0015`** (`HDB-572`).
+Este diretório documenta e automatiza a topologia final de borda do SoftForge no servidor **`agy1`**, conforme o **`ADR-0016`** (`UTV-QPC`, sucedendo o `ADR-0015` / `HDB-572`).
 
 ---
 
-## 1. Topologia de Borda
+## 1. Topologia Final (`Traefik → API`)
 
-### Etapa 1 (atual — `HDB-572`)
 ```text
 Internet
   → Traefik (TLS Let's Encrypt, Swarm, portas 80/443, rede overlay `traefik`)
-  → `softforge-prod-web:80` (Caddy) / `softforge-dev-web:5173` (Vite, sob demanda)
-  → `api:8000` (FastAPI) ou SPA estática
+  → `softforge-prod-api:8000` / `softforge-dev-api:8000` (FastAPI + SPA estática)
 ```
 
-- **Sem Nginx no caminho do SoftForge/Skills:** os blocos `softforge*` e `skills*` foram removidos de `/etc/nginx/sites-available/softforge.redepronta.com`. O Nginx permanece ativo apenas para projetos distintos no servidor (como `agy1.redepronta.com`).
-- **Rede overlay `traefik` (`Attachable=true`):** `softforge-prod-web` e `softforge-dev-web` comunicam-se diretamente com o Traefik dentro da rede `traefik`. As portas `127.0.0.1:3010->80` (prod) e `127.0.0.1:3011->5173` (dev) permanecem restritas a loopback apenas para diagnóstico local.
-- **Etapa 2 planejada (`UTV-QPC`):** a API servirá a SPA diretamente na rede `traefik` (`http://softforge-prod-api:8000` / `http://softforge-dev-api:8000`), eliminando o container `web` no `agy1`.
+- **Sem Nginx e sem Caddy no caminho do SoftForge/Skills:** os blocos do SoftForge foram removidos do Nginx (que continua atendendo outros projetos do servidor, como `agy1.redepronta.com`) e o container `web` (Caddy) foi desativado por padrão via `profiles: ["web"]`.
+- **API servindo a SPA (`SERVE_SPA=true`):** `src.core.spa.mount_spa()` serve `/assets` com cache longo (`max-age=31536000, immutable`), entrega `index.html` (`Cache-Control: no-cache`) em `/` e nas rotas profundas da SPA (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com 404 JSON quando inexistentes.
+- **Rede overlay `traefik` (`Attachable=true`):** `softforge-prod-api` e `softforge-dev-api` comunicam-se diretamente com o Traefik dentro da rede `traefik`. As portas `127.0.0.1:3010:8000` (prod) e `127.0.0.1:3011:8000` (dev) ficam restritas a loopback apenas para diagnóstico local.
+- **Caddy opcional (deploy standalone):** `apps/api/Dockerfile` mantém o target `prod` (sem SPA), `docker-compose.prod.yml` preserva o serviço `web` com `deploy/caddy/Caddyfile` e `apps/web/Dockerfile` para VPS externas sem Traefik.
 
 ---
 
 ## 2. Persistência do `docker-compose.agy1.yml`
 
-O arquivo `docker-compose.agy1.yml` continua fora do Git (`.gitignore`), pois contém nomes de containers e bind mounts específicos de cada ambiente (`/var/repo/softforge.redepronta.com/` vs `/var/repo/dev-softforge.redepronta.com/`).
+O arquivo `docker-compose.agy1.yml` permanece ignorado pelo Git (`.gitignore`), pois contém nomes de containers e bind mounts específicos de cada ambiente (`/var/repo/softforge.redepronta.com/` vs `/var/repo/dev-softforge.redepronta.com/`). Um exemplo sanitizado das rotas do Traefik está em [`softforge-site.example.yml`](file:///var/www/dev-softforge.redepronta.com/deploy/agy1/softforge-site.example.yml).
 
-Estrutura exigida no serviço `web` e no nível raiz de ambos os ambientes:
+Configuração aplicada no serviço `api` (e `worker` com `target: prod` sem SPA):
 
-```yaml
-services:
-  web:
-    # ...
-    networks:
-      - default
-      - traefik
-
-networks:
-  traefik:
-    external: true
-```
-
-Em produção (`/var/www/softforge.redepronta.com/docker-compose.agy1.yml`), o script oficial de promoção `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` garante de forma idempotente a presença de `networks: [default, traefik]` em `web` e `networks.traefik.external: true` antes de rodar `docker compose up -d --build`.
+- **Produção (`agy1`):** `build: { context: ., dockerfile: apps/api/Dockerfile, target: prod-spa }`, `SERVE_SPA: "true"`, `WEB_DIST_DIR: "/app/web_dist"`, `ports: !override ["127.0.0.1:3010:8000"]`, `networks: [default, traefik]`, `web` com `profiles: ["web"]`.
+- **Desenvolvimento (`agy1`):** `build: { context: ., dockerfile: apps/api/Dockerfile, target: dev }`, `SERVE_SPA: "true"`, `WEB_DIST_DIR: "/app/web_dist"`, volume `./apps/web/dist:/app/web_dist:ro`, `ports: !override ["127.0.0.1:3011:8000"]`, `networks: [default, traefik]`, `web` com `profiles: ["web"]`.
+- Em produção, o script oficial `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` garante idempotentemente essas configurações em `/var/www/softforge.redepronta.com/docker-compose.agy1.yml` e realiza o cutover do Traefik para `softforge-prod-api:8000`.
 
 ---
 
 ## 3. Ambiente `dev` Sob Demanda (`dev-env.sh`)
 
-Para economizar memória no `agy1` (~440 MB), a stack `softforge-dev-*` fica **parada por padrão** fora das janelas de desenvolvimento/verificação:
+A stack `softforge-dev-*` (5 containers: `api`, `worker`, `postgres`, `redis`, `whatsapp-gateway`) permanece **parada por padrão** fora das janelas de desenvolvimento e testes:
 
 ```bash
-# Subir dev, conectar softforge-dev-web na rede traefik e aguardar 200 em / e /health
+# Subir dev (compila apps/web/dist se ausente, remove eventual softforge-dev-web e conecta api na rede traefik)
 bash deploy/agy1/dev-env.sh up
 
-# Parar containers dev usando `docker compose stop` (preserva volumes e bancos)
+# Recompilar a SPA explicitamente ao subir dev
+bash deploy/agy1/dev-env.sh up --build-web
+
+# Parar containers dev usando `docker compose stop` (preserva volumes e dados)
 bash deploy/agy1/dev-env.sh down
 
 # Consultar estado dos containers softforge-dev-*
 bash deploy/agy1/dev-env.sh status
 ```
 
-> **Importante:** execute sempre `bash deploy/agy1/dev-env.sh up` antes de testar rotas locais ou rodar `python3 tools/scripts/verify.py` quando os containers `dev` estiverem parados.
+> **Importante:** execute sempre `bash deploy/agy1/dev-env.sh up` antes de testar rotas locais ou rodar `python3 tools/scripts/verify.py`.
 
 ---
 
-## 4. Verificação Determinística (`verify-edge.sh`)
+## 4. Verificação Determinística (`verify-spa.sh` e `verify-edge.sh`)
 
 ```bash
-# Durante janela com dev ligado: valida 4 hosts prod + 4 hosts dev + /health (sem server: nginx) + Nginx ativo
-bash deploy/agy1/verify-edge.sh --with-dev
+# Validar SPA servida pela API + rotas reservadas + ausência do container web
+bash deploy/agy1/verify-spa.sh dev
+bash deploy/agy1/verify-spa.sh prod
 
-# Estado operacional padrão (dev parado): valida prod + /health + zero softforge-dev-* + build cache <= 100 MB + 0 dangling + >= 23 GiB livres
+# Validar borda Traefik e higiene de disco com dev parado
 bash deploy/agy1/verify-edge.sh
 ```
 
-Ciclo completo recomendado de validação:
+Ciclo oficial de verificação em desenvolvimento:
 
 ```bash
 bash deploy/agy1/dev-env.sh up && \
-bash deploy/agy1/verify-edge.sh --with-dev && \
+bash deploy/agy1/verify-spa.sh dev && \
 python3 tools/scripts/verify.py && \
-bash deploy/agy1/dev-env.sh down && \
-bash deploy/agy1/verify-edge.sh
+bash deploy/agy1/dev-env.sh down
 ```
 
 ---
@@ -90,18 +81,21 @@ bash deploy/agy1/verify-edge.sh
   ```bash
   docker builder prune -af && docker image prune -f
   ```
-- **NUNCA execute `docker volume prune`:** os volumes Docker armazenam bancos PostgreSQL (`pgdata`), Redis (`redisdata`) e configurações de sessão.
+- **NUNCA execute `docker volume prune`:** os volumes Docker armazenam bancos PostgreSQL (`pgdata`), Redis (`redisdata`) e configurações persistentes.
 
 ---
 
 ## 6. Rollback
 
-Em caso de anomalia na borda após alterações de roteamento:
+Em caso de necessidade de retornar temporariamente ao Caddy em `prod` ou `dev`:
 
-1. Restaurar os backups com timestamp em `/var/repo/dev-softforge.redepronta.com/backups/hdb-572-*` para:
-   - `/srv/docker/core/traefik/dynamic/softforge-site.yml`
-   - `/srv/docker/core/traefik/dynamic/skills-site.yml`
-   - `/etc/nginx/sites-available/softforge.redepronta.com`
-   - `/var/www/dev-softforge.redepronta.com/docker-compose.agy1.yml`
-2. Executar `sudo nginx -t && sudo systemctl reload nginx` (o Traefik recarrega os arquivos dinâmicos automaticamente).
-3. Se necessário para diagnóstico em desenvolvimento, rodar `bash deploy/agy1/dev-env.sh up`.
+1. Parar o container `api` correspondente (evita conflito de porta `3010`/`3011`):
+   ```bash
+   docker compose -p softforge-<env> --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml stop api
+   ```
+2. Subir o serviço `web` com `--profile web`:
+   ```bash
+   docker compose -p softforge-<env> --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml --profile web up -d web
+   ```
+3. Restaurar os arquivos de Traefik (`/srv/docker/core/traefik/dynamic/{softforge-site,skills-site}.yml`) e `docker-compose.agy1.yml` a partir do backup em `/var/repo/dev-softforge.redepronta.com/backups/utv-qpc-*`.
+4. Subir novamente `docker compose ... up -d` e validar `/health`. Nenhum dado ou schema é alterado.

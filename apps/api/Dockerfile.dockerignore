@@ -1,0 +1,26 @@
+# Whitelist estrita para build da API (contexto = raiz do repositório)
+*
+!apps/api
+!apps/web
+
+# Nunca enviar segredos, bancos locais, ambientes virtuais ou artefatos gerados
+**/.env
+**/.env.*
+!**/*.example
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.coverage
+**/htmlcov
+**/*.db
+**/*.db-*
+**/*.sqlite3
+apps/api/.venv
+apps/api/venv
+apps/api/uploads
+apps/api/openapi.json
+apps/web/node_modules
+apps/web/dist
+apps/web/.vite

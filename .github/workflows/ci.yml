@@ -106,7 +106,10 @@ jobs:
           docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml config --quiet
 
       - name: Build API image (prod stage)
-        run: docker build --target prod -t softforge-api:ci apps/api
+        run: docker build -f apps/api/Dockerfile --target prod -t softforge-api:ci .
+
+      - name: Build API+SPA image (prod-spa stage)
+        run: docker build -f apps/api/Dockerfile --target prod-spa -t softforge-api-spa:ci .
 
       - name: Build Web image (Caddy + static bundle)
         run: docker build -f apps/web/Dockerfile -t softforge-web:ci .
@@ -127,8 +130,11 @@ jobs:
             exit 1
           fi
 
-      - name: API image runs as non-root
-        run: test "$(docker run --rm softforge-api:ci id -u)" != "0"
+      - name: API image runs as non-root and prod-spa bundles SPA
+        run: |
+          test "$(docker run --rm softforge-api:ci id -u)" != "0"
+          test "$(docker run --rm softforge-api-spa:ci id -u)" != "0"
+          docker run --rm softforge-api-spa:ci test -f /app/web_dist/index.html
 
   deploy-docs:
     name: Deploy Docs to GitHub Pages

@@ -21,7 +21,7 @@ done
 
 FAILURES=0
 
-check_https_no_nginx() {
+check_https_no_proxy() {
   local url="$1"
   local headers status server_hdr
   headers="$(curl -sI --max-time 8 "${url}" 2>/dev/null | tr -d '\r' || true)"
@@ -34,16 +34,16 @@ check_https_no_nginx() {
     return
   fi
 
-  if printf '%s\n' "${server_hdr}" | grep -qi 'nginx'; then
+  if printf '%s\n' "${server_hdr}" | grep -qiE 'nginx|caddy'; then
     echo "[FAIL] ${url} ainda expõe header '${server_hdr}'" >&2
     FAILURES=$((FAILURES + 1))
     return
   fi
 
-  echo "[OK] ${url} -> HTTP 200 (sem server: nginx)"
+  echo "[OK] ${url} -> HTTP 200 (sem server: nginx/caddy)"
 }
 
-check_health_no_nginx() {
+check_health_no_proxy() {
   local url="$1"
   local tmp_hdr status server_hdr
   tmp_hdr="$(mktemp)"
@@ -57,13 +57,13 @@ check_health_no_nginx() {
     return
   fi
 
-  if printf '%s\n' "${server_hdr}" | grep -qi 'nginx'; then
+  if printf '%s\n' "${server_hdr}" | grep -qiE 'nginx|caddy'; then
     echo "[FAIL] ${url} ainda expõe header '${server_hdr}'" >&2
     FAILURES=$((FAILURES + 1))
     return
   fi
 
-  echo "[OK] ${url} -> HTTP 200 (sem server: nginx)"
+  echo "[OK] ${url} -> HTTP 200 (sem server: nginx/caddy)"
 }
 
 echo "=== Verificação da Borda Traefik (modo: $([[ "${WITH_DEV}" -eq 1 ]] && echo 'with-dev' || echo 'padrao-dev-parado')) ==="
@@ -76,9 +76,9 @@ PROD_HOSTS=(
 )
 
 for host in "${PROD_HOSTS[@]}"; do
-  check_https_no_nginx "https://${host}/"
+  check_https_no_proxy "https://${host}/"
 done
-check_health_no_nginx "https://softforge.redepronta.com/health"
+check_health_no_proxy "https://softforge.redepronta.com/health"
 
 if systemctl is-active --quiet nginx; then
   echo "[OK] Serviço nginx ativo para demais projetos"
@@ -103,9 +103,9 @@ if [[ "${WITH_DEV}" -eq 1 ]]; then
     "dev-skills.agy1.redepronta.com"
   )
   for host in "${DEV_HOSTS[@]}"; do
-    check_https_no_nginx "https://${host}/"
+    check_https_no_proxy "https://${host}/"
   done
-  check_health_no_nginx "https://dev-softforge.redepronta.com/health"
+  check_health_no_proxy "https://dev-softforge.redepronta.com/health"
 else
   running_dev="$(docker ps --filter 'name=^/softforge-dev-' --format '{{.Names}}' || true)"
   if [[ -z "${running_dev}" ]]; then

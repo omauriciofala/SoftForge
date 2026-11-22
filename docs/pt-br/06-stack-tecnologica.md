@@ -9,10 +9,14 @@
 O SoftForge foi desenhado com base em um critério rigoroso: **cada tecnologia da stack deve ser determinística, fortemente tipada e com superfície de contexto ideal para Agentes de IA (LLMs) e desenvolvedores humanos.**
 
 ```text
+Internet ──► Traefik (TLS/Swarm, borda única no agy1) ou Caddy (standalone opcional)
+                 │
+                 ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        FRONTEND (apps/web)                             │
 │      React + TypeScript + Vite + Tailwind CSS + shadcn/ui             │
 │      TanStack Query (React Query v5) + Tabler Icons                    │
+│      (Build embarcado em /app/web_dist no target prod-spa da API)      │
 └───────────────────────────────────▲────────────────────────────────────┘
                                     │
                        Contrato OpenAPI 3.1 & DTOs
@@ -20,6 +24,7 @@ O SoftForge foi desenhado com base em um critério rigoroso: **cada tecnologia d
 ┌───────────────────────────────────▼────────────────────────────────────┐
 │                         BACKEND (apps/api)                             │
 │     Python 3.12+ + FastAPI + Pydantic v2 + SQLAlchemy 2.0 Async        │
+│     SPA Serving (src/core/spa.py) + WebSocket/SSE + /s/* + /mcp        │
 │     Loguru (Logs Estruturados) + JWT/HttpOnly Cookies + Ruff Linter    │
 └───────────────────▲────────────────────────────────▲───────────────────┘
                     │                                │

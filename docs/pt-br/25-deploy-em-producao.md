@@ -80,38 +80,51 @@ O erro lista todos os problemas de uma vez, sem ecoar os valores. A regra está 
 
 ---
 
-## 6. Topologia no `agy1` — Traefik → Caddy (rede overlay `traefik`)
+## 6. `agy1`: Traefik → API (SPA na API)
 
-No servidor `agy1`, o **Traefik** (`traefik_traefik` em Docker Swarm) é a borda única TLS/HTTPS (portas `80`/`443`). Os blocos de SoftForge e Skills foram removidos do Nginx do host (`ADR-0015`), evitando um salto intermediário desnecessário (`Traefik → Nginx → Caddy/Vite`):
+No servidor `agy1`, o **Traefik** (`traefik_traefik` em Docker Swarm) é a borda única TLS/HTTPS (portas `80`/`443`), sem Nginx e sem Caddy no caminho do SoftForge (`ADR-0016` / `UTV-QPC`):
 
 ```text
 Internet
-  → Traefik (TLS Let's Encrypt, rede overlay `traefik`)
-  → `softforge-prod-web:80` (Caddy) / `softforge-dev-web:5173` (Vite, sob demanda)
-  → `api:8000` (FastAPI) ou SPA estática
+  → Traefik (TLS Let's Encrypt, Swarm, rede overlay `traefik`)
+  → `softforge-prod-api:8000` / `softforge-dev-api:8000` (FastAPI + SPA estática)
 ```
 
-- Os overrides locais `docker-compose.agy1.yml` (fora do Git) mantêm as portas `127.0.0.1:3010:80` (prod) e `127.0.0.1:3011:5173` (dev) restritas a loopback e conectam o serviço `web` às redes `[default, traefik]` (`traefik` declarada como `external: true`).
-- Em `/var/www/softforge.redepronta.com`, o script oficial `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` garante de forma idempotente essa rede no `docker-compose.agy1.yml` a cada promoção.
-- Artefatos e exemplos da operação no servidor ficam versionados em [`deploy/agy1/`](file:///var/www/dev-softforge.redepronta.com/deploy/agy1/README.md).
+- **SPA servida pela API (`src/core/spa.py`):** quando `SERVE_SPA=true` e `WEB_DIST_DIR` existe, a API monta `/assets` com cache longo (`public, max-age=31536000, immutable`), serve `index.html` com `Cache-Control: no-cache` em `/` e nas rotas profundas da SPA (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com `404` JSON quando inexistentes.
+- **Target `prod-spa`:** `apps/api/Dockerfile` usa contexto na raiz do repositório (`.`) com `apps/api/Dockerfile.dockerignore` em BuildKit e gera o estágio `prod-spa` (imagem da API não-root com `/app/web_dist` embarcado). Em `dev`, a API usa `target: dev` montando `./apps/web/dist:/app/web_dist:ro`.
+- **Rede e Loopback:** o serviço `api` conecta-se às redes `[default, traefik]` (`traefik` declarada como `external: true`) e mantém apenas `127.0.0.1:3010:8000` (prod) e `127.0.0.1:3011:8000` (dev) para diagnóstico local. Os arquivos `docker-compose.agy1.yml` permanecem ignorados pelo Git; o exemplo sanitizado do Traefik está em [`deploy/agy1/softforge-site.example.yml`](file:///var/www/dev-softforge.redepronta.com/deploy/agy1/softforge-site.example.yml).
+- **Promoção em produção:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` atualiza `docker-compose.agy1.yml` de forma idempotente, executa pré-build de `api` e `worker`, desativa o container legado `web`, sobe `softforge-prod-api` na rede `traefik`, alterna os roteadores do Traefik e valida com `deploy/agy1/verify-spa.sh prod`.
 
 ---
 
-## 7. Ambiente Dev Sob Demanda (`agy1`)
+## 7. Deploy standalone: Caddy opcional
+
+Para implantações em VPS externas sem Traefik (topologia da Seção 1), o caminho standalone com Caddy permanece 100% funcional:
+
+- `apps/api/Dockerfile` preserva o estágio `prod` sem bundle da SPA (`SERVE_SPA=false` por padrão).
+- `docker-compose.prod.yml` usa `context: .`, `dockerfile: apps/api/Dockerfile`, `target: prod` para `api`/`worker` e mantém o serviço `web` com `apps/web/Dockerfile` e `deploy/caddy/Caddyfile`.
+- No `agy1`, o serviço `web` fica preservado no `docker-compose.agy1.yml` sob `profiles: ["web"]` apenas como caminho rápido de rollback.
+
+---
+
+## 8. Ambiente Dev Sob Demanda (`agy1`)
 
 Para preservar memória RAM no servidor, a stack `softforge-dev-*` permanece **parada por padrão** fora das janelas de desenvolvimento e testes:
 
 ```bash
-# Subir ambiente dev, anexar na rede traefik e aguardar /health 200
+# Compilar apps/web/dist (se ausente), subir dev na rede traefik e aguardar /health 200
 bash deploy/agy1/dev-env.sh up
 
-# Executar guardrails (obrigatório dev ligado antes de verify.py)
+# Validar SPA servida pela API + rotas reservadas + ausência do container web
+bash deploy/agy1/verify-spa.sh dev
+
+# Executar guardrails completos (obrigatório dev ligado antes de verify.py)
 python3 tools/scripts/verify.py
 
 # Parar containers dev preservando volumes e dados (`docker compose stop`)
 bash deploy/agy1/dev-env.sh down
 
-# Validar borda (use --with-dev durante janela ativa; sem flag valida estado padrão parado)
+# Validar borda Traefik e higiene de disco com dev parado
 bash deploy/agy1/verify-edge.sh
 ```
 

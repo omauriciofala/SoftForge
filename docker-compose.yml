@@ -48,7 +48,8 @@ services:
 
   worker:
     build:
-      context: ./apps/api
+      context: .
+      dockerfile: apps/api/Dockerfile
       target: dev
     container_name: softforge-worker
     restart: unless-stopped
@@ -62,7 +63,8 @@ services:
 
   api:
     build:
-      context: ./apps/api
+      context: .
+      dockerfile: apps/api/Dockerfile
       target: dev
     container_name: softforge-api
     restart: unless-stopped
