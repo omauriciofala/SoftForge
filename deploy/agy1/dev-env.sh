@@ -14,11 +14,12 @@ LIMITS_SCRIPT="/home/mol/Dev/CoreDebian/scripts/apply-container-limits.sh"
 
 usage() {
   cat << 'EOF'
-Uso: deploy/agy1/dev-env.sh <up|down|status>
+Uso: deploy/agy1/dev-env.sh <up|down|status> [--build-web]
 
 Comandos:
-  up      Sobe o ambiente dev (softforge-dev-*), conecta softforge-dev-web na rede
-          overlay 'traefik' e aguarda SPA e API responderem (200).
+  up      Garante apps/web/dist compilado, remove eventual softforge-dev-web antigo,
+          sobe softforge-dev-* (API servindo a SPA na rede 'traefik' + 127.0.0.1:3011)
+          e aguarda SPA e API responderem (200). Use --build-web para recompilar a SPA.
   down    Para os containers softforge-dev-* com 'docker compose stop' (preserva
           integralmente volumes e dados).
   status  Exibe o estado atual dos containers softforge-dev-*.
@@ -26,42 +27,61 @@ EOF
 }
 
 cmd_up() {
-  echo "[dev-env] Subindo stack softforge-dev (sem rebuild)..."
+  local build_web=0
+  for arg in "$@"; do
+    case "${arg}" in
+      --build-web) build_web=1 ;;
+      *)
+        echo "Argumento desconhecido para 'up': ${arg}" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  if (( build_web == 1 )) || [[ ! -f "${REPO_ROOT}/apps/web/dist/index.html" ]]; then
+    echo "[dev-env] Compilando SPA em apps/web/dist..."
+    (cd "${REPO_ROOT}/apps/web" && npm run build)
+  fi
+
+  # Garante ausência do container legado softforge-dev-web (liberando porta 3011)
+  docker rm -f softforge-dev-web >/dev/null 2>&1 || true
+
+  echo "[dev-env] Subindo stack softforge-dev (sem Caddy, sem rebuild de imagem)..."
   (cd "${REPO_ROOT}" && "${COMPOSE_CMD[@]}" up -d)
 
-  if ! docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' softforge-dev-web 2>/dev/null | grep -qw "traefik"; then
-    echo "[dev-env] Anexando softforge-dev-web à rede overlay 'traefik'..."
-    docker network connect traefik softforge-dev-web
+  if ! docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' softforge-dev-api 2>/dev/null | grep -qw "traefik"; then
+    echo "[dev-env] Anexando softforge-dev-api à rede overlay 'traefik'..."
+    docker network connect traefik softforge-dev-api
   fi
 
   if [[ -x "${LIMITS_SCRIPT}" ]]; then
     "${LIMITS_SCRIPT}" >/dev/null 2>&1 || true
   fi
 
-  echo "[dev-env] Aguardando softforge-dev-web (127.0.0.1:3011), API (/health) e borda Traefik..."
+  echo "[dev-env] Aguardando softforge-dev-api (127.0.0.1:3011), /health e borda Traefik..."
   local deadline=$((SECONDS + 60))
-  local ok_local_web=0
+  local ok_local_spa=0
   local ok_local_health=0
   local ok_https_health=0
 
   while (( SECONDS < deadline )); do
-    local code_web code_local_health code_https_health
-    code_web="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3011/ || true)"
+    local code_spa code_local_health code_https_health
+    code_spa="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3011/ || true)"
     code_local_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3011/health || true)"
-    code_https_health="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 https://dev-softforge.redepronta.com/health || true)"
+    code_https_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://dev-softforge.redepronta.com/health || true)"
 
-    [[ "${code_web}" == "200" ]] && ok_local_web=1 || ok_local_web=0
+    [[ "${code_spa}" == "200" ]] && ok_local_spa=1 || ok_local_spa=0
     [[ "${code_local_health}" == "200" ]] && ok_local_health=1 || ok_local_health=0
     [[ "${code_https_health}" == "200" ]] && ok_https_health=1 || ok_https_health=0
 
-    if (( ok_local_web == 1 && ok_local_health == 1 && ok_https_health == 1 )); then
+    if (( ok_local_spa == 1 && ok_local_health == 1 && ok_https_health == 1 )); then
       echo "[dev-env] Ambiente dev pronto: 127.0.0.1:3011=/ (200), /health (200), https://dev-softforge.redepronta.com/health (200)."
       return 0
     fi
     sleep 2
   done
 
-  echo "[dev-env] ERRO: Timeout aguardando softforge-dev responder (web=${ok_local_web}, local_health=${ok_local_health}, https_health=${ok_https_health})." >&2
+  echo "[dev-env] ERRO: Timeout aguardando softforge-dev responder (spa=${ok_local_spa}, local_health=${ok_local_health}, https_health=${ok_https_health})." >&2
   return 1
 }
 
@@ -89,7 +109,8 @@ cmd_status() {
 
 case "${1:-}" in
   up)
-    cmd_up
+    shift
+    cmd_up "$@"
     ;;
   down)
     cmd_down

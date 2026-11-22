@@ -80,30 +80,42 @@ The error lists every problem at once without echoing the values. The rule lives
 
 ---
 
-## 6. `agy1` Host Topology — Traefik → Caddy (`traefik` overlay network)
+## 6. `agy1`: Traefik → API (SPA Served by the API)
 
-On the `agy1` host, **Traefik** (`traefik_traefik` in Docker Swarm) is the single TLS/HTTPS edge (ports `80`/`443`). SoftForge and Skills server blocks were removed from the host Nginx (`ADR-0015`), avoiding an extra proxy hop (`Traefik → Nginx → Caddy/Vite`):
+On the `agy1` host, **Traefik** (`traefik_traefik` on Docker Swarm) is the single TLS/HTTPS edge (ports `80`/`443`), with neither Nginx nor Caddy in front of SoftForge (`ADR-0016` / `UTV-QPC`):
 
 ```text
 Internet
-  → Traefik (TLS Let's Encrypt, `traefik` overlay network)
-  → `softforge-prod-web:80` (Caddy) / `softforge-dev-web:5173` (Vite, on demand)
-  → `api:8000` (FastAPI) or static SPA
+  → Traefik (TLS Let's Encrypt, Swarm, `traefik` overlay network)
+  → `softforge-prod-api:8000` / `softforge-dev-api:8000` (FastAPI + static SPA)
 ```
 
-- Local `docker-compose.agy1.yml` overrides (gitignored) keep `127.0.0.1:3010:80` (prod) and `127.0.0.1:3011:5173` (dev) bound to loopback only and attach the `web` service to `[default, traefik]` (`traefik` declared as `external: true`).
-- The promotion script `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` idempotently ensures those network settings in production's `docker-compose.agy1.yml` on every release.
-- Host operational helpers and sanitized Traefik examples live under `deploy/agy1/`.
+- **SPA serving (`src/core/spa.py`):** when `SERVE_SPA=true` and `WEB_DIST_DIR` exists, FastAPI serves `/assets` with immutable long cache (`public, max-age=31536000, immutable`), serves `index.html` with `Cache-Control: no-cache` on `/` and SPA deep links (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.), and preserves `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp`, and `/s/*` with JSON `404` when missing.
+- **`prod-spa` target:** `apps/api/Dockerfile` builds from the repository root (`.`) with BuildKit `apps/api/Dockerfile.dockerignore`, producing `prod-spa` (non-root API image embedding `/app/web_dist`). In `dev`, `api` uses `target: dev` with `./apps/web/dist:/app/web_dist:ro`.
+- **Network & Loopback:** `api` attaches to `[default, traefik]` (`traefik` external overlay network) and binds only `127.0.0.1:3010:8000` (prod) / `127.0.0.1:3011:8000` (dev) for local diagnostics. `docker-compose.agy1.yml` stays gitignored; sanitized Traefik config lives in `deploy/agy1/softforge-site.example.yml`.
 
 ---
 
-## 7. On-Demand Dev Environment (`agy1`)
+## 7. Standalone Deployment: Optional Caddy
+
+For standalone VPS deployments without Traefik (Section 1 topology), the Caddy path remains fully supported:
+
+- `apps/api/Dockerfile` keeps the `prod` target without the embedded SPA (`SERVE_SPA=false` by default).
+- `docker-compose.prod.yml` builds `api`/`worker` with `context: .`, `dockerfile: apps/api/Dockerfile`, `target: prod` and preserves the `web` Caddy service (`apps/web/Dockerfile` + `deploy/caddy/Caddyfile`).
+- On `agy1`, the `web` service stays under `profiles: ["web"]` strictly as a quick rollback option.
+
+---
+
+## 8. On-Demand Dev Environment (`agy1`)
 
 To save host memory, the `softforge-dev-*` stack stays **stopped by default** outside development and verification windows:
 
 ```bash
-# Start dev stack, attach to traefik network, and wait for /health 200
+# Build apps/web/dist if absent, start dev on traefik network, and wait for /health 200
 bash deploy/agy1/dev-env.sh up
+
+# Verify SPA served by the API, reserved API routes, and absence of web container
+bash deploy/agy1/verify-spa.sh dev
 
 # Run guardrails (dev stack must be running before verify.py)
 python3 tools/scripts/verify.py
@@ -111,7 +123,7 @@ python3 tools/scripts/verify.py
 # Stop dev containers preserving all volumes and data (`docker compose stop`)
 bash deploy/agy1/dev-env.sh down
 
-# Verify edge routing (pass --with-dev while dev is up; default checks stopped state)
+# Verify edge routing and disk hygiene with dev stopped
 bash deploy/agy1/verify-edge.sh
 ```
 

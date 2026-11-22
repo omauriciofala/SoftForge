@@ -119,3 +119,11 @@ async def get_i18n_status(request: Request) -> dict[str, Any]:
         "translations_count": len(get_translations_catalog(locale)),
     }
 
+
+if settings.SERVE_SPA:
+    from pathlib import Path
+
+    from src.core.spa import mount_spa
+
+    mount_spa(app, Path(settings.WEB_DIST_DIR))
+
