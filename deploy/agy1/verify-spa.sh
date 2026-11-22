@@ -110,9 +110,51 @@ rm -f "${api_hdr}" "${api_body}"
 health_hdr="$(mktemp)"
 health_body="$(mktemp)"
 health_status="$(curl -s -D "${health_hdr}" -o "${health_body}" -w '%{http_code}' --max-time 8 "${BASE_URL}/health" || true)"
-if [[ "${health_status}" == "200" ]] && grep -Eq '"status"[[:space:]]*:[[:space:]]*"healthy"' "${health_body}"; then
-  if check_no_proxy_server_header "$(cat "${health_hdr}")" "${BASE_URL}/health"; then
-    echo "[OK] ${BASE_URL}/health -> HTTP 200 (healthy)"
+if [[ "${health_status}" == "200" ]]; then
+  if health_version="$(python3 - "${health_body}" "${EXPECTED_VERSION:-}" << 'PY'
+import json
+import sys
+from pathlib import Path
+
+
+def normalize(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s[0] in ("v", "V") and s[1].isdigit():
+        return s[1:]
+    return s
+
+
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as exc:
+    print(f"JSON inválido em /health: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+if data.get("status") != "healthy":
+    print(f"status inesperado em /health: {data.get('status')!r}", file=sys.stderr)
+    sys.exit(1)
+
+ver = data.get("version")
+if not isinstance(ver, str) or not ver.strip():
+    print(f"version ausente ou vazia em /health: {ver!r}", file=sys.stderr)
+    sys.exit(1)
+
+expected_raw = sys.argv[2]
+if expected_raw.strip():
+    expected = normalize(expected_raw)
+    if ver != expected:
+        print(f"version divergente em /health: recebido {ver!r}, esperado {expected!r}", file=sys.stderr)
+        sys.exit(1)
+
+print(ver)
+PY
+  )"; then
+    if check_no_proxy_server_header "$(cat "${health_hdr}")" "${BASE_URL}/health"; then
+      echo "[OK] ${BASE_URL}/health -> HTTP 200 (healthy, version=${health_version})"
+    fi
+  else
+    echo "[FAIL] ${BASE_URL}/health retornou JSON ou versão inválida" >&2
+    FAILURES=$((FAILURES + 1))
   fi
 else
   echo "[FAIL] ${BASE_URL}/health -> HTTP ${health_status}" >&2

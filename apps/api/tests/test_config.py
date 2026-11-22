@@ -1,9 +1,13 @@
-"""Fail-fast de configuração: produção não pode iniciar com segredos públicos ou modo debug."""
+"""Fail-fast de configuração e resolução determinística da versão da API."""
+
+from importlib import metadata
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from src.config import Settings
+import src.config as config_module
+from src.config import Settings, _normalize_version, _read_package_version
 
 STRONG = "a" * 64
 
@@ -45,3 +49,64 @@ def test_development_keeps_insecure_defaults() -> None:
 def test_insecure_production_config_is_rejected(overrides: dict[str, object], expected: str) -> None:
     with pytest.raises(ValidationError, match=expected):
         build(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("v1.2.3", "1.2.3"),
+        (" 1.2.3 ", "1.2.3"),
+        ("V2.0.0-rc1", "2.0.0-rc1"),
+        ("dev", "dev"),
+        ("vnext", "vnext"),
+        ("", None),
+        ("   ", None),
+        (None, None),
+    ],
+)
+def test_normalize_version(raw: str | None, expected: str | None) -> None:
+    assert _normalize_version(raw) == expected
+
+
+def test_settings_prefers_app_version_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.delenv("VERSION", raising=False)
+    monkeypatch.setenv("APP_VERSION", "v1.1.24")
+    settings = Settings(_env_file=None, ENVIRONMENT="development")  # type: ignore[call-arg]
+    assert settings.VERSION == "1.1.24"
+
+
+def test_settings_version_precedence_and_blank_app_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.delenv("VERSION", raising=False)
+
+    both = Settings(_env_file=None, ENVIRONMENT="development", APP_VERSION="1.2.0", VERSION="0.9.0")  # type: ignore[call-arg]
+    assert both.VERSION == "1.2.0"
+
+    fallback_to_version = Settings(_env_file=None, ENVIRONMENT="development", APP_VERSION="   ", VERSION="v0.9.5")  # type: ignore[call-arg]
+    assert fallback_to_version.VERSION == "0.9.5"
+
+
+def test_settings_version_fallback_to_pyproject_when_env_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.delenv("VERSION", raising=False)
+
+    settings = Settings(_env_file=None, ENVIRONMENT="development", APP_VERSION="", VERSION="")  # type: ignore[call-arg]
+    assert settings.VERSION == _read_package_version()
+
+
+def test_settings_version_final_fallback_when_pyproject_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.delenv("VERSION", raising=False)
+    monkeypatch.setattr(config_module, "_PYPROJECT_PATH", tmp_path / "missing-pyproject.toml")
+
+    def _raise_not_found(_name: str) -> str:
+        raise metadata.PackageNotFoundError("softforge-api")
+
+    monkeypatch.setattr(config_module.metadata, "version", _raise_not_found)
+
+    settings = Settings(_env_file=None, ENVIRONMENT="development")  # type: ignore[call-arg]
+    assert settings.VERSION == "1.0.0"

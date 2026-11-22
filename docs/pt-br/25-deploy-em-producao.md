@@ -76,6 +76,7 @@ O erro lista todos os problemas de uma vez, sem ecoar os valores. A regra está 
 - **`DATABASE_URL`:** é montada pelo compose a partir de `POSTGRES_*`. Não a defina no `.env.prod`.
 - **WhatsApp:** o gateway guarda a sessão pareada no volume `whatsapp_data`. Ele roda numa única instância (o whatsmeow não escala horizontalmente) e não fica exposto: a API fala com ele pela rede interna.
 - **Uploads:** ficam no volume `uploads`. Inclua esse volume, junto com `pgdata` e `whatsapp_data`, na rotina de backup.
+- **Versão da release (`APP_VERSION`):** `docker-compose.yml` propaga `APP_VERSION` em `x-app-env` para `api` e `worker`. Em deploys standalone, você pode definir `APP_VERSION=1.2.3` no `.env.prod` ou antes de `dc up -d --build` (vazio usa o fallback determinístico de `apps/api/pyproject.toml` → `1.0.0`).
 - **CI:** o job `docker-images` constrói as três imagens, valida o compose de produção e o Caddyfile e confirma que a imagem da API recusa configuração insegura e roda como não-root.
 
 ---
@@ -93,7 +94,7 @@ Internet
 - **SPA servida pela API (`src/core/spa.py`):** quando `SERVE_SPA=true` e `WEB_DIST_DIR` existe, a API monta `/assets` com cache longo (`public, max-age=31536000, immutable`), serve `index.html` com `Cache-Control: no-cache` em `/` e nas rotas profundas da SPA (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com `404` JSON quando inexistentes.
 - **Target `prod-spa`:** `apps/api/Dockerfile` usa contexto na raiz do repositório (`.`) com `apps/api/Dockerfile.dockerignore` em BuildKit e gera o estágio `prod-spa` (imagem da API não-root com `/app/web_dist` embarcado). Em `dev`, a API usa `target: dev` montando `./apps/web/dist:/app/web_dist:ro`.
 - **Rede e Loopback:** o serviço `api` conecta-se às redes `[default, traefik]` (`traefik` declarada como `external: true`) e mantém apenas `127.0.0.1:3010:8000` (prod) e `127.0.0.1:3011:8000` (dev) para diagnóstico local. Os arquivos `docker-compose.agy1.yml` permanecem ignorados pelo Git; o exemplo sanitizado do Traefik está em [`deploy/agy1/softforge-site.example.yml`](file:///var/www/dev-softforge.redepronta.com/deploy/agy1/softforge-site.example.yml).
-- **Promoção em produção:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` atualiza `docker-compose.agy1.yml` de forma idempotente, executa pré-build de `api` e `worker`, desativa o container legado `web`, sobe `softforge-prod-api` na rede `traefik`, alterna os roteadores do Traefik e valida com `deploy/agy1/verify-spa.sh prod`.
+- **Promoção em produção:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` calcula a versão SemVer alvo da release e persiste `APP_VERSION` no `.env.prod` de produção antes de subir `softforge-prod-api`, atualiza `docker-compose.agy1.yml` de forma idempotente, executa pré-build de `api` e `worker`, desativa o container legado `web`, sobe `softforge-prod-api` na rede `traefik`, alterna os roteadores do Traefik e valida SPA + versão em `/health` com `EXPECTED_VERSION=<versão> deploy/agy1/verify-spa.sh prod`.
 
 ---
 
