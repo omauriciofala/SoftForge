@@ -5,6 +5,7 @@
 # ou do arquivo passado em --env-file .env.prod (produção).
 x-app-env: &app-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
+  APP_VERSION: ${APP_VERSION:-}
   DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@postgres:5432/${POSTGRES_DB:-softforge_db}
   REDIS_URL: redis://redis:6379/0
   WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085

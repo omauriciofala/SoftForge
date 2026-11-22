@@ -76,6 +76,7 @@ The error lists every problem at once without echoing the values. The rule lives
 - **`DATABASE_URL`:** compose builds it from `POSTGRES_*`. Do not set it in `.env.prod`.
 - **WhatsApp:** the gateway stores the paired session in the `whatsapp_data` volume. It runs as a single instance (whatsmeow does not scale horizontally) and is not exposed: the API reaches it over the internal network.
 - **Uploads:** stored in the `uploads` volume. Back it up together with `pgdata` and `whatsapp_data`.
+- **Release version (`APP_VERSION`):** `docker-compose.yml` forwards `APP_VERSION` in `x-app-env` to both `api` and `worker`. In standalone deployments, set `APP_VERSION=1.2.3` in `.env.prod` or export it before running `dc up -d --build` (when blank, the API falls back deterministically to `apps/api/pyproject.toml` → `1.0.0`).
 - **CI:** the `docker-images` job builds all three images, validates the production compose file and the Caddyfile, and checks that the API image rejects insecure configuration and runs as non-root.
 
 ---
@@ -93,6 +94,7 @@ Internet
 - **SPA serving (`src/core/spa.py`):** when `SERVE_SPA=true` and `WEB_DIST_DIR` exists, FastAPI serves `/assets` with immutable long cache (`public, max-age=31536000, immutable`), serves `index.html` with `Cache-Control: no-cache` on `/` and SPA deep links (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.), and preserves `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp`, and `/s/*` with JSON `404` when missing.
 - **`prod-spa` target:** `apps/api/Dockerfile` builds from the repository root (`.`) with BuildKit `apps/api/Dockerfile.dockerignore`, producing `prod-spa` (non-root API image embedding `/app/web_dist`). In `dev`, `api` uses `target: dev` with `./apps/web/dist:/app/web_dist:ro`.
 - **Network & Loopback:** `api` attaches to `[default, traefik]` (`traefik` external overlay network) and binds only `127.0.0.1:3010:8000` (prod) / `127.0.0.1:3011:8000` (dev) for local diagnostics. `docker-compose.agy1.yml` stays gitignored; sanitized Traefik config lives in `deploy/agy1/softforge-site.example.yml`.
+- **Production promotion:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` computes the target release SemVer tag and persists `APP_VERSION` in production `.env.prod` before starting `softforge-prod-api`, then validates both SPA routing and the reported `/health` version via `EXPECTED_VERSION=<version> deploy/agy1/verify-spa.sh prod`.
 
 ---
 
