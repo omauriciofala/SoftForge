@@ -1,3 +1,6 @@
+import tomllib
+from importlib import metadata
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import computed_field, model_validator
@@ -10,6 +13,43 @@ _KNOWN_INSECURE_SECRETS = {
     "whatsapp-webhook-secret-dev",
 }
 _MIN_SECRET_LENGTH = 32
+_DEFAULT_FALLBACK_VERSION = "1.0.0"
+_PYPROJECT_PATH = Path(__file__).resolve().parent.parent / "pyproject.toml"
+
+
+def _normalize_version(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) >= 2 and cleaned[0] in ("v", "V") and cleaned[1].isdigit():
+        cleaned = cleaned[1:]
+    return cleaned or None
+
+
+def _read_package_version() -> str:
+    try:
+        if _PYPROJECT_PATH.is_file():
+            data = tomllib.loads(_PYPROJECT_PATH.read_text(encoding="utf-8"))
+            project = data.get("project")
+            if isinstance(project, dict):
+                version = project.get("version")
+                if isinstance(version, str):
+                    normalized = _normalize_version(version)
+                    if normalized:
+                        return normalized
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+
+    try:
+        normalized = _normalize_version(metadata.version("softforge-api"))
+        if normalized:
+            return normalized
+    except metadata.PackageNotFoundError:
+        pass
+
+    return _DEFAULT_FALLBACK_VERSION
 
 
 class Settings(BaseSettings):
@@ -26,7 +66,8 @@ class Settings(BaseSettings):
 
     # Servidor
     PROJECT_NAME: str = "SoftForge API"
-    VERSION: str = "1.0.0"
+    APP_VERSION: str = ""
+    VERSION: str = ""
     API_V1_STR: str = "/api/v1"
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
@@ -96,6 +137,16 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @model_validator(mode="after")
+    def _resolve_version(self) -> Self:
+        """Resolve a versão efetiva: APP_VERSION -> VERSION -> pyproject.toml/metadata -> 1.0.0."""
+        self.VERSION = (
+            _normalize_version(self.APP_VERSION)
+            or _normalize_version(self.VERSION)
+            or _read_package_version()
+        )
+        return self
 
     @model_validator(mode="after")
     def _reject_insecure_production_config(self) -> Self:

@@ -108,3 +108,18 @@ Apply any new database migrations:
 python tools/scripts/migrate.py upgrade
 python tools/scripts/verify.py
 ```
+
+---
+
+## 5. Runtime Version Reporting (`/health`, OpenAPI & Release Pipeline)
+
+So that `GET /health`, the OpenAPI metadata (`FastAPI(version=...)`), and the startup log always report the promoted production release without modifying version strings in development commits, `apps/api/src/config.py` resolves `settings.VERSION` in deterministic order:
+
+1. **`APP_VERSION`** — preferred environment variable injected by the release pipeline and forwarded via `x-app-env` in `docker-compose.yml`;
+2. **`VERSION`** — backward-compatible environment override;
+3. **`[project].version` in `apps/api/pyproject.toml`** (or `importlib.metadata.version("softforge-api")`);
+4. **`"1.0.0"`** — guaranteed final fallback when package metadata is unavailable.
+
+Values prefixed with `v`/`V` before a digit (such as `v1.1.24`) are automatically normalized to plain SemVer (`1.1.24`), while non-numeric labels (such as `dev`) are kept as-is.
+
+On `agy1`, `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` and `promover-versao.sh` compute the target release version prior to restarting containers, persist `APP_VERSION=<version>` into production `.env.prod`, and verify via `deploy/agy1/verify-spa.sh` that `GET /health` reports the promoted version.

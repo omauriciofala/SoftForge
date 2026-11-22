@@ -3,6 +3,9 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
+from src import main as main_module
+from src.config import settings
+
 
 @pytest.mark.asyncio
 async def test_healthcheck(client: AsyncClient) -> None:
@@ -10,12 +13,29 @@ async def test_healthcheck(client: AsyncClient) -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
-    assert "version" in data
+    assert data["service"] == settings.PROJECT_NAME
+    assert data["version"] == settings.VERSION
+    assert data["environment"] == settings.ENVIRONMENT
+    assert isinstance(data["timestamp"], str) and data["timestamp"]
     # Valida injeção defensiva dos cabeçalhos de segurança (OWASP API8)
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
     assert response.headers["permissions-policy"] == "geolocation=(), camera=(), microphone=(self)"
+
+
+@pytest.mark.asyncio
+async def test_healthcheck_reflects_resolved_version(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main_module.settings, "VERSION", "1.9.4")
+    response = await client.get("/health")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "healthy"
+    assert data["version"] == "1.9.4"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.asyncio
