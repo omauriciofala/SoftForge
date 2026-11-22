@@ -9,10 +9,14 @@
 SoftForge was built on a single architectural principle: **every technology must be strictly typed, deterministic, and maintain an optimal context window footprint for autonomous AI Agents (LLMs).**
 
 ```text
+Internet ──► Traefik (TLS/Swarm, agy1 single edge) or Caddy (optional standalone)
+                 │
+                 ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        FRONTEND (apps/web)                             │
 │      React + TypeScript + Vite + Tailwind CSS + shadcn/ui             │
 │      TanStack Query (React Query v5) + Tabler Icons                    │
+│      (Bundled in /app/web_dist on API prod-spa target)                 │
 └───────────────────────────────────▲────────────────────────────────────┘
                                     │
                        OpenAPI 3.1 Contract & DTOs
@@ -20,6 +24,7 @@ SoftForge was built on a single architectural principle: **every technology must
 ┌───────────────────────────────────▼────────────────────────────────────┐
 │                         BACKEND (apps/api)                             │
 │     Python 3.12+ + FastAPI + Pydantic v2 + SQLAlchemy 2.0 Async        │
+│     SPA Serving (src/core/spa.py) + WebSocket/SSE + /s/* + /mcp        │
 │     Loguru (Structured Logs) + JWT/HttpOnly Cookies + Ruff Linter      │
 └───────────────────▲────────────────────────────────▲───────────────────┘
                     │                                │

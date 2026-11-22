@@ -47,6 +47,8 @@ class Settings(BaseSettings):
 
     # CORS & Frontend
     FRONTEND_URL: str = "http://localhost:5173"
+    SERVE_SPA: bool = False
+    WEB_DIST_DIR: str = "/app/web_dist"
     BACKEND_CORS_ORIGINS: list[str] = [
         "http://localhost:3000",
         "http://localhost:5173",

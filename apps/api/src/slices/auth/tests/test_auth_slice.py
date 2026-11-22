@@ -15,7 +15,7 @@ async def test_healthcheck(client: AsyncClient) -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
-    assert response.headers["permissions-policy"] == "geolocation=(), camera=(), microphone=()"
+    assert response.headers["permissions-policy"] == "geolocation=(), camera=(), microphone=(self)"
 
 
 @pytest.mark.asyncio
