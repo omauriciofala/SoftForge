@@ -1,0 +1,66 @@
+# Exemplo sanitizado de configuração dinâmica do Traefik no servidor agy1
+# Arquivos reais no host:
+#   - /srv/docker/core/traefik/dynamic/softforge-site.yml
+#   - /srv/docker/core/traefik/dynamic/skills-site.yml
+# Referência arquitetural: ADR-0015 (HDB-572)
+
+http:
+  routers:
+    softforge-prod:
+      rule: "Host(`softforge.redepronta.com`) || Host(`softforge.agy1.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-prod-web
+      tls:
+        certResolver: le
+
+    softforge-dev:
+      rule: "Host(`dev-softforge.redepronta.com`) || Host(`dev-softforge.agy1.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-dev-web
+      tls:
+        certResolver: le
+
+    skills-prod:
+      rule: "Host(`skills.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-prod-web
+      tls:
+        certResolver: le
+
+    skills-agy1-prod:
+      rule: "Host(`skills.agy1.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-prod-web
+      tls:
+        certResolver: le
+
+    skills-dev:
+      rule: "Host(`dev-skills.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-dev-web
+      tls:
+        certResolver: le
+
+    skills-agy1-dev:
+      rule: "Host(`dev-skills.agy1.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-dev-web
+      tls:
+        certResolver: le
+
+  services:
+    softforge-prod-web:
+      loadBalancer:
+        servers:
+          - url: "http://softforge-prod-web:80"
+
+    softforge-dev-web:
+      loadBalancer:
+        servers:
+          - url: "http://softforge-dev-web:5173"
