@@ -772,7 +772,7 @@ export const FinancasCashFlowView: React.FC = () => {
           </div>
 
           <div className="lg:ml-auto lg:self-end">
-            <ColumnSelector className="h-9 w-9 rounded-lg" />
+            <ColumnSelector />
           </div>
         </div>
 

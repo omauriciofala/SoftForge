@@ -118,7 +118,10 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
           "mcp",
         ],
       },
-      { label: "Agentes", ids: ["terminal_agy", "terminal_claude", "terminal_codex"] },
+      {
+        label: "Agentes",
+        ids: ["terminal_agy", "terminal_claude", "terminal_codex", "terminal_opencode"],
+      },
       { label: "Agentes Autônomos", ids: ["terminal_hermes"] },
       { label: "Operação", ids: ["terminal", "terminal_comandos", "terminal_perfis"] },
     ]);
@@ -281,6 +284,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     expect(geminiLink.getAttribute("href")).toBe("/ia/agy");
     expect(within(sidebarAside).getByRole("link", { name: /^Claude$/i })).toBeInTheDocument();
     expect(within(sidebarAside).getByRole("link", { name: /^Codex$/i })).toBeInTheDocument();
+    expect(within(sidebarAside).getByRole("link", { name: /^OpenCode$/i })).toBeInTheDocument();
     expect(within(sidebarAside).getByRole("link", { name: /^Hermes$/i })).toBeInTheDocument();
 
     // Recolhe a Sidebar Principal: deve ocultar rótulos de seção e NÃO renderizar divisores horizontais

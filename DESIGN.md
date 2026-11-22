@@ -150,7 +150,7 @@
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
 4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`) — Obrigatório em Toda Grid:**
    - **REGRA PÉTREA:** Toda grade/tabela de listagem em `apps/web/src/features/` **DEVE** ser encapsulada em `<DataTableCard />` e expor obrigatoriamente o `<ColumnSelector />` (via `<ListingFilters />` ou diretamente na barra de ações/filtros acima da tabela).
-   - Na extremidade direita da barra de filtros (`<ListingFilters />` ou barra de ferramentas da seção), exibe um botão quadrado `32x32px` (`h-8 w-8`) contendo apenas o ícone `IconColumns`.
+   - Na extremidade direita da barra de filtros (`<ListingFilters />` ou barra de ferramentas da seção), exibe um botão quadrado `28x28px` (`h-7 w-7`, ícone `IconColumns` `15px`, alinhado ao `<ActionMenu />`) contendo apenas o ícone `IconColumns`.
    - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo as colunas fixas (`Ações` / `Seleção`) travadas, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
 5. **Estado Vazio (`<EmptyState />`):**
    - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).

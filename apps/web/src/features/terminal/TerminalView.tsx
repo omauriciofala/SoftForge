@@ -21,6 +21,7 @@ import {
   IconPower,
   IconRobot,
   IconSettings,
+  IconSourceCode,
   IconSparkles,
   IconTerminal2,
   IconX,
@@ -116,7 +117,8 @@ export const TerminalView: React.FC = () => {
     activeSlice === "hermes" ||
     activeSlice === "agy" ||
     activeSlice === "claude" ||
-    activeSlice === "codex";
+    activeSlice === "codex" ||
+    activeSlice === "opencode";
 
   const [catalog, setCatalog] = useState<TerminalCatalogResponse | null>(null);
   const [sessions, setSessions] = useState<TerminalSessionItem[]>([]);
@@ -139,6 +141,7 @@ export const TerminalView: React.FC = () => {
   const [agySkipPermissions, setAgySkipPermissions] = useState<boolean>(true);
   const [claudeSkipPermissions, setClaudeSkipPermissions] = useState<boolean>(true);
   const [codexSkipPermissions, setCodexSkipPermissions] = useState<boolean>(true);
+  const [opencodeSkipPermissions, setOpencodeSkipPermissions] = useState<boolean>(true);
 
   // Filtros e Modal de Snippets (`/app/agentico/comandos` + Drawer Rápido em Tela)
   const [snippetExecutorFilter, setSnippetExecutorFilter] = useState<string>("all");
@@ -313,6 +316,9 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "codex") {
       return sessions.filter((s) => s.profile === "codex");
     }
+    if (activeSlice === "opencode") {
+      return sessions.filter((s) => s.profile === "opencode");
+    }
     if (activeSlice === "console") {
       return sessions.filter(
         (s) => s.profile === "host_bash" || s.profile === "container_shell"
@@ -381,13 +387,14 @@ export const TerminalView: React.FC = () => {
       setSessions(list);
       setSnippets(snipRes.data.items || []);
 
-      // Carrega os diretórios padrão customizados por fatia (terminal, terminal_hermes, terminal_agy, terminal_claude, terminal_codex)
+      // Carrega os diretórios padrão customizados por fatia (terminal, terminal_hermes, terminal_agy, terminal_claude, terminal_codex, terminal_opencode)
       const sliceIdsToLoad = [
         "terminal",
         "terminal_hermes",
         "terminal_agy",
         "terminal_claude",
         "terminal_codex",
+        "terminal_opencode",
       ] as const;
       const settingsResults = await Promise.allSettled(
         sliceIdsToLoad.map((sid) =>
@@ -418,6 +425,12 @@ export const TerminalView: React.FC = () => {
             params.skip_permissions !== undefined
           ) {
             setCodexSkipPermissions(Boolean(params.skip_permissions));
+          }
+          if (
+            sliceIdsToLoad[idx] === "terminal_opencode" &&
+            params.skip_permissions !== undefined
+          ) {
+            setOpencodeSkipPermissions(Boolean(params.skip_permissions));
           }
         }
       });
@@ -551,6 +564,12 @@ export const TerminalView: React.FC = () => {
       ) {
         setCodexSkipPermissions(Boolean(detail.customParams.skip_permissions));
       }
+      if (
+        detail.sliceId === "terminal_opencode" &&
+        detail.customParams?.skip_permissions !== undefined
+      ) {
+        setOpencodeSkipPermissions(Boolean(detail.customParams.skip_permissions));
+      }
     };
     window.addEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
     return () => {
@@ -680,7 +699,9 @@ export const TerminalView: React.FC = () => {
                   ? claudeSkipPermissions
                   : prof === "codex"
                     ? codexSkipPermissions
-                    : true,
+                    : prof === "opencode"
+                      ? opencodeSkipPermissions
+                      : true,
           }
         );
         const created: TerminalSessionItem = isAgentProf
@@ -723,6 +744,7 @@ export const TerminalView: React.FC = () => {
       agySkipPermissions,
       claudeSkipPermissions,
       codexSkipPermissions,
+      opencodeSkipPermissions,
     ]
   );
 
@@ -884,6 +906,8 @@ export const TerminalView: React.FC = () => {
         defaultProf = "claude";
       } else if (activeSlice === "codex") {
         defaultProf = "codex";
+      } else if (activeSlice === "opencode") {
+        defaultProf = "opencode";
       } else if (snippetExecutorFilter.startsWith("agent:")) {
         defaultProf = snippetExecutorFilter.replace(
           "agent:",
@@ -1559,6 +1583,14 @@ export const TerminalView: React.FC = () => {
         badge: "Agente IA",
         available: true,
       },
+      {
+        id: "opencode",
+        label: "OpenCode",
+        description: "Agente autônomo OpenCode CLI (opencode) no servidor agy1.",
+        default_cwd: getDefaultTerminalCwd(),
+        badge: "Agente IA",
+        available: true,
+      },
     ];
   }, [catalog]);
 
@@ -1600,7 +1632,9 @@ export const TerminalView: React.FC = () => {
               ? "Agente: Claude"
               : prof.id === "codex"
                 ? "Agente: Codex"
-                : `Agente: ${prof.label}`;
+                : prof.id === "opencode"
+                  ? "Agente: OpenCode"
+                  : `Agente: ${prof.label}`;
       return {
         id: `agent:${prof.id}`,
         label: shortName,
@@ -1656,6 +1690,9 @@ export const TerminalView: React.FC = () => {
     if (activeSlice === "codex") {
       return snippets.filter((s) => s.target_profile === "codex").length;
     }
+    if (activeSlice === "opencode") {
+      return snippets.filter((s) => s.target_profile === "opencode").length;
+    }
     return snippets.filter(
       (s) => s.target_profile === "host_bash" || s.target_profile === "container_shell"
     ).length;
@@ -1669,6 +1706,7 @@ export const TerminalView: React.FC = () => {
         if (activeSlice === "agy" && s.target_profile !== "agy") return false;
         if (activeSlice === "claude" && s.target_profile !== "claude") return false;
         if (activeSlice === "codex" && s.target_profile !== "codex") return false;
+        if (activeSlice === "opencode" && s.target_profile !== "opencode") return false;
         if (
           activeSlice === "console" &&
           s.target_profile !== "host_bash" &&
@@ -1982,6 +2020,7 @@ export const TerminalView: React.FC = () => {
         activeSlice !== "agy" &&
         activeSlice !== "claude" &&
         activeSlice !== "codex" &&
+        activeSlice !== "opencode" &&
         activeSlice !== "console")
     ) {
       return;
@@ -2117,7 +2156,7 @@ export const TerminalView: React.FC = () => {
     );
   }
 
-  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `claude`, `codex`)
+  // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `claude`, `codex`, `opencode`)
   // =========================================================================
   const sliceHeaderLabel =
     activeSlice === "hermes"
@@ -2128,7 +2167,9 @@ export const TerminalView: React.FC = () => {
           ? "Claude"
           : activeSlice === "codex"
             ? "Codex"
-            : "Console";
+            : activeSlice === "opencode"
+              ? "OpenCode"
+              : "Console";
 
   const activeEmulatorSliceId =
     activeSlice === "hermes"
@@ -2139,7 +2180,9 @@ export const TerminalView: React.FC = () => {
           ? "terminal_claude"
           : activeSlice === "codex"
             ? "terminal_codex"
-            : "terminal";
+            : activeSlice === "opencode"
+              ? "terminal_opencode"
+              : "terminal";
 
   const activeEmulatorSliceSlug =
     activeSlice === "hermes"
@@ -2150,7 +2193,9 @@ export const TerminalView: React.FC = () => {
           ? "app/terminal/claude"
           : activeSlice === "codex"
             ? "app/terminal/codex"
-            : "app/terminal/console";
+            : activeSlice === "opencode"
+              ? "app/terminal/opencode"
+              : "app/terminal/console";
 
   return (
     <div
@@ -2174,6 +2219,8 @@ export const TerminalView: React.FC = () => {
                 <IconCodeAsterisk className="h-4 w-4" />
               ) : activeSlice === "codex" ? (
                 <IconBrandOpenai className="h-4 w-4" />
+              ) : activeSlice === "opencode" ? (
+                <IconSourceCode className="h-4 w-4" />
               ) : (
                 <IconTerminal2 className="h-4 w-4" />
               )}
@@ -2511,6 +2558,8 @@ export const TerminalView: React.FC = () => {
                   <IconCodeAsterisk className="h-6 w-6" />
                 ) : activeSlice === "codex" ? (
                   <IconBrandOpenai className="h-6 w-6" />
+                ) : activeSlice === "opencode" ? (
+                  <IconSourceCode className="h-6 w-6" />
                 ) : (
                   <IconTerminal2 className="h-6 w-6" />
                 )}
@@ -2597,7 +2646,9 @@ export const TerminalView: React.FC = () => {
                             ? "claude"
                             : activeSlice === "codex"
                               ? "codex"
-                              : "host_bash"
+                              : activeSlice === "opencode"
+                                ? "opencode"
+                                : "host_bash"
                     )
                   }
                   className="h-7 px-2 text-[11px]"
@@ -2689,7 +2740,9 @@ export const TerminalView: React.FC = () => {
                               ? "claude"
                               : activeSlice === "codex"
                                 ? "codex"
-                                : "host_bash"
+                                : activeSlice === "opencode"
+                                  ? "opencode"
+                                  : "host_bash"
                       )
                     }
                     className="h-7 text-xs"

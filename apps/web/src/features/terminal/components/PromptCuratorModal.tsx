@@ -96,6 +96,73 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
   onClearPromptHistory,
   onSendCuratedPrompt,
 }) => {
+  const lastSelectionRef = React.useRef<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+
+  React.useEffect(() => {
+    if (open) {
+      const len = promptDraft.length;
+      lastSelectionRef.current = { start: len, end: len };
+    }
+    // Só inicializa a seleção ao abrir o modal para preservar o cursor durante a redação
+  }, [open]);
+
+  const syncTextareaSelection = React.useCallback(() => {
+    const el = promptTextareaRef.current;
+    if (!el) return;
+    lastSelectionRef.current = {
+      start: typeof el.selectionStart === "number" ? el.selectionStart : el.value.length,
+      end: typeof el.selectionEnd === "number" ? el.selectionEnd : el.value.length,
+    };
+  }, [promptTextareaRef]);
+
+  const insertTextAtCursor = React.useCallback(
+    (snippetText: string) => {
+      if (!promptDraft.trim()) {
+        const nextPos = snippetText.length;
+        lastSelectionRef.current = { start: nextPos, end: nextPos };
+        setPromptDraft(snippetText);
+        requestAnimationFrame(() => {
+          const targetEl = promptTextareaRef.current;
+          if (targetEl) {
+            targetEl.focus();
+            targetEl.setSelectionRange(nextPos, nextPos);
+          }
+        });
+        return;
+      }
+
+      const el = promptTextareaRef.current;
+      const len = promptDraft.length;
+      const rawStart =
+        el && document.activeElement === el && typeof el.selectionStart === "number"
+          ? el.selectionStart
+          : lastSelectionRef.current.start;
+      const rawEnd =
+        el && document.activeElement === el && typeof el.selectionEnd === "number"
+          ? el.selectionEnd
+          : lastSelectionRef.current.end;
+      const start = Math.max(0, Math.min(len, rawStart));
+      const end = Math.max(start, Math.min(len, rawEnd));
+
+      const nextValue = promptDraft.slice(0, start) + snippetText + promptDraft.slice(end);
+      const nextPos = start + snippetText.length;
+      lastSelectionRef.current = { start: nextPos, end: nextPos };
+      setPromptDraft(nextValue);
+
+      requestAnimationFrame(() => {
+        const targetEl = promptTextareaRef.current;
+        if (targetEl) {
+          targetEl.focus();
+          targetEl.setSelectionRange(nextPos, nextPos);
+        }
+      });
+    },
+    [promptDraft, promptTextareaRef, setPromptDraft]
+  );
+
   if (!open) return null;
 
   const targetProf = activeSession?.profile || getDefaultProfileForSlice(activeSlice);
@@ -108,7 +175,9 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
           ? "Claude"
           : targetProf === "codex"
             ? "Codex"
-            : "Console (Bash)";
+            : targetProf === "opencode"
+              ? "OpenCode"
+              : "Console (Bash)";
   const TargetIcon = getProfileIcon(targetProf);
 
   const charCount = promptDraft.length;
@@ -125,7 +194,8 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
       (targetProf === "hermes" ||
         targetProf === "agy" ||
         targetProf === "claude" ||
-        targetProf === "codex") &&
+        targetProf === "codex" ||
+        targetProf === "opencode") &&
       s.target_profile !== targetProf
     ) {
       return false;
@@ -257,16 +327,6 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
               type="button"
               size="sm"
               variant="outline"
-              onClick={onClose}
-              className="text-xs"
-            >
-              Fechar (Manter Rascunho)
-            </Button>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
               disabled={!trimmedPrompt || isSendingPrompt}
               onClick={() => onSendCuratedPrompt(false)}
               className="gap-1.5 text-xs"
@@ -374,7 +434,14 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
               ref={promptTextareaRef}
               rows={12}
               value={promptDraft}
-              onChange={(e) => setPromptDraft(e.target.value)}
+              onChange={(e) => {
+                setPromptDraft(e.target.value);
+                syncTextareaSelection();
+              }}
+              onSelect={syncTextareaSelection}
+              onKeyUp={syncTextareaSelection}
+              onMouseUp={syncTextareaSelection}
+              onFocus={syncTextareaSelection}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                   e.preventDefault();
@@ -559,31 +626,11 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
                         <Button
                           type="button"
                           size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setPromptDraft((prev) =>
-                              prev.trim()
-                                ? `${prev.trimEnd()}\n\n${snip.command}`
-                                : snip.command
-                            );
-                            promptTextareaRef.current?.focus();
-                          }}
-                          className="h-7 px-2 text-[11px]"
-                          title="Anexa este prompt ao final do rascunho atual"
-                        >
-                          + Anexar
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => {
-                            setPromptDraft(snip.command);
-                            promptTextareaRef.current?.focus();
-                          }}
+                          onClick={() => insertTextAtCursor(snip.command)}
                           className="h-7 px-2.5 text-[11px]"
-                          title="Carrega este prompt no editor para curar antes de enviar"
+                          title="Insere este prompt na posição atual do cursor no editor (ou carrega completo se vazio)"
                         >
-                          Carregar no Editor
+                          Inserir no Cursor
                         </Button>
                       </div>
                     </div>
@@ -630,13 +677,11 @@ export const PromptCuratorModal: React.FC<PromptCuratorModalProps> = ({
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => {
-                        setPromptDraft(item.prompt);
-                        promptTextareaRef.current?.focus();
-                      }}
+                      onClick={() => insertTextAtCursor(item.prompt)}
                       className="h-7 px-2.5 text-[11px]"
+                      title="Insere este prompt do histórico na posição atual do cursor no editor (ou carrega completo se vazio)"
                     >
-                      Reutilizar no Editor
+                      Inserir no Cursor
                     </Button>
                   </div>
                 </div>

@@ -173,7 +173,7 @@ export function TicketsCanaisSlaView() {
               <IconPlus size={16} />
               <span>Novo Canal</span>
             </Button>
-            <ColumnSelector className="h-9 w-9" />
+            <ColumnSelector />
           </div>
         }
       />

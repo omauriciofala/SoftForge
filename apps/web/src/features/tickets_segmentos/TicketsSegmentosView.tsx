@@ -118,7 +118,7 @@ export function TicketsSegmentosView() {
               <IconPlus size={16} />
               <span>Novo Segmento</span>
             </Button>
-            <ColumnSelector className="h-9 w-9" />
+            <ColumnSelector />
           </div>
         }
       />

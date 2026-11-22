@@ -433,7 +433,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         (f) =>
           f.id === "terminal_hermes" ||
           f.id === "terminal_agy" ||
-          f.id === "terminal_claude"
+          f.id === "terminal_claude" ||
+          f.id === "terminal_codex" ||
+          f.id === "terminal_opencode"
       ),
     [activeAppId, sidebarCollapsed, accessibleFeatures]
   );
@@ -898,7 +900,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                       item.id === "terminal_hermes" ||
                       item.id === "terminal_agy" ||
                       item.id === "terminal_claude" ||
-                      item.id === "terminal_codex";
+                      item.id === "terminal_codex" ||
+                      item.id === "terminal_opencode";
                     const itemRunningTasks = isAgentSidebarItem
                       ? agentRunningTasksByFeature[item.id as AgentSidebarFeatureId] || []
                       : [];

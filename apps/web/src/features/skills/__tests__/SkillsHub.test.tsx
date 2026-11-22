@@ -429,7 +429,7 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     expect(stripped).toBe("# Título\nCorpo");
   });
 
-  it("gera snippets MCP para Claude Code, Antigravity e Codex com e sem X-API-Key", () => {
+  it("gera snippets MCP para Claude Code, Antigravity, Codex e OpenCode com e sem X-API-Key", () => {
     const publicCat = {
       slug: "public",
       mcp_path: "/mcp",
@@ -457,6 +457,12 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     );
     expect(buildCatalogAgentSnippet("codex", privateCat, "https://skills.redepronta.com")).toContain(
       'http_headers = { "X-API-Key" = "SUA_CHAVE_API_SOFTFORGE" }'
+    );
+    expect(buildCatalogAgentSnippet("opencode", publicCat, "https://skills.redepronta.com")).toBe(
+      "opencode mcp add --global --url https://skills.redepronta.com/mcp skills-hub"
+    );
+    expect(buildCatalogAgentSnippet("opencode", privateCat, "https://skills.redepronta.com")).toBe(
+      'opencode mcp add --global --url https://skills.redepronta.com/mcp/devops --header "X-API-Key=SUA_CHAVE_API_SOFTFORGE" skills-devops'
     );
   });
 
@@ -505,6 +511,13 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     expect(screen.getByRole("tab", { name: "Claude Code" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Antigravity" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "OpenAI Codex" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "OpenCode" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "OpenCode" }));
+    expect(
+      screen.getByText(
+        /opencode mcp add --global --url https?:\/\/[^/\s]+\/mcp skills-hub/
+      )
+    ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Visualizar" }));
@@ -665,6 +678,13 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     expect(screen.getByRole("tab", { name: "Claude Code" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Antigravity" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "OpenAI Codex" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "OpenCode" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "OpenCode" }));
+    expect(
+      screen.getByText(
+        /opencode mcp add --global --url https?:\/\/[^/\s]+\/mcp skills-hub/
+      )
+    ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     // 2. Abrir edição do catálogo (/ia/skills/catalogos/public/editar)

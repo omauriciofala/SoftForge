@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy", "claude", "codex"})
+_AGENT_PROFILES: frozenset[str] = frozenset({"hermes", "agy", "claude", "codex", "opencode"})
 _AGENT_TASK_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 _AGENT_TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
 _provisional_agent_codes: dict[str, dict[str, str]] = {}
@@ -555,7 +555,7 @@ def detect_waiting_for_interaction(clean_tail: str, profile: str = "host_bash") 
     tail = clean_tail[-1400:]
     if _WAITING_INPUT_RE.search(tail):
         return True
-    if profile in ("agy", "hermes", "claude", "codex"):
+    if profile in ("agy", "hermes", "claude", "codex", "opencode"):
         meaningful_lines: list[str] = []
         for raw_line in tail.splitlines():
             line = raw_line.strip()
@@ -777,7 +777,7 @@ class LocalPtyManager:
         for s in list(self._sessions.values()):
             if s.workspace_id != workspace_id or s.closed:
                 continue
-            if s.profile in ("hermes", "agy", "claude", "codex"):
+            if s.profile in ("hermes", "agy", "claude", "codex", "opencode"):
                 self.close(s)
                 continue
             items.append(s.to_response())
@@ -1039,6 +1039,14 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
             available=True,
         ),
         TerminalProfileInfo(
+            id="opencode",
+            label="OpenCode",
+            description="Agente autônomo OpenCode CLI (opencode) no servidor agy1 conectado ao serviço compartilhado com suporte a AGENTS.md, Skills e MCP.",
+            default_cwd=default_root_cwd,
+            badge="Agente IA",
+            available=True,
+        ),
+        TerminalProfileInfo(
             id="host_bash",
             label="Bash Host (agy1)",
             description="Shell Bash interativo do operador mol no servidor agy1 (acesso a herdr, docker, git e scripts).",
@@ -1221,7 +1229,7 @@ async def create_terminal_session(
                 )
             return TerminalSessionResponse(**sess_payload, execution_target="host")
 
-        if req.profile in ("hermes", "agy", "claude", "codex"):
+        if req.profile in ("hermes", "agy", "claude", "codex", "opencode"):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -1781,6 +1789,46 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Codex para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "codex",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-opencode-mcp-list",
+        "title": "Verificar Servidores MCP Conectados",
+        "command": "Execute opencode mcp list via bash e resuma os servidores MCP e tools disponíveis nesta sessão do OpenCode.",
+        "description": "Inspeciona a conectividade dos 5 MCPs configurados em ~/.config/opencode/opencode.json.",
+        "category": "servidor",
+        "target_profile": "opencode",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-opencode-audit-fix",
+        "title": "Auditar Design System e Guardrails",
+        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
+        "description": "Comanda o OpenCode a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
+        "category": "guardrails",
+        "target_profile": "opencode",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-opencode-code-review",
+        "title": "Revisão Estruturada de Código",
+        "command": "Faça uma revisão estruturada das alterações recentes verificando conformidade arquitetural, blast radius e cobertura de testes.",
+        "description": "Solicita ao OpenCode uma revisão completa das mudanças recentes antes do commit ou homologação.",
+        "category": "guardrails",
+        "target_profile": "opencode",
+        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "auto_execute": True,
+    },
+    {
+        "id": "builtin-opencode-tarefas",
+        "title": "Verificar Fila de Tarefas (/ia/tarefas)",
+        "command": "Liste as tarefas pendentes em python3 tools/scripts/dev_tasks.py list e resuma o status atual.",
+        "description": "Pede ao OpenCode para inspecionar a fila de tarefas técnicas do SoftForge.",
+        "category": "guardrails",
+        "target_profile": "opencode",
         "cwd": "/var/www/dev-softforge.redepronta.com",
         "auto_execute": True,
     },

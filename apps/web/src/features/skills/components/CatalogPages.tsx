@@ -20,7 +20,7 @@ import {
   type SkillSummaryItem,
 } from "./skillsTypes";
 
-export type CatalogAgentClient = "claude" | "antigravity" | "codex";
+export type CatalogAgentClient = "claude" | "antigravity" | "codex" | "opencode";
 
 export function buildCatalogAgentSnippet(
   client: CatalogAgentClient,
@@ -44,6 +44,13 @@ export function buildCatalogAgentSnippet(
       return `[mcp_servers.${serverKey}]\nurl = "${endpoint}"`;
     }
     return `[mcp_servers.${serverKey}]\nurl = "${endpoint}"\nhttp_headers = { "X-API-Key" = "SUA_CHAVE_API_SOFTFORGE" }`;
+  }
+
+  if (client === "opencode") {
+    if (catalog.is_public) {
+      return `opencode mcp add --global --url ${endpoint} ${serverKey}`;
+    }
+    return `opencode mcp add --global --url ${endpoint} --header "X-API-Key=SUA_CHAVE_API_SOFTFORGE" ${serverKey}`;
   }
 
   const serverEntry: Record<string, unknown> = {
@@ -226,6 +233,7 @@ export const CatalogPostPage: React.FC<CatalogPostPageProps> = ({
                   ["claude", "Claude Code"],
                   ["antigravity", "Antigravity"],
                   ["codex", "OpenAI Codex"],
+                  ["opencode", "OpenCode"],
                 ] as const
               ).map(([id, title]) => (
                 <button

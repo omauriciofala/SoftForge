@@ -7,7 +7,8 @@ export type AgentSidebarFeatureId =
   | "terminal_hermes"
   | "terminal_agy"
   | "terminal_claude"
-  | "terminal_codex";
+  | "terminal_codex"
+  | "terminal_opencode";
 
 export interface RunningAgentTaskSummary {
   id: string;
@@ -44,6 +45,9 @@ export function resolveAgentFeatureIdFromAssignedAgent(
   }
   if (normalized.includes("codex") || normalized.includes("openai")) {
     return "terminal_codex";
+  }
+  if (normalized.includes("opencode") || normalized === "oc" || normalized.includes("open-code")) {
+    return "terminal_opencode";
   }
   return null;
 }

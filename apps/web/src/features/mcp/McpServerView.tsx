@@ -323,6 +323,16 @@ codex mcp add softforge \\
 # 2. Ou usando as credenciais locais (~/.config/softforge-mcp/credentials.json)
 codex mcp add softforge -- /usr/bin/python3 /home/mol/Dev/CoreDebian/scripts/softforge-mcp.py`;
 
+  const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (~/.config/opencode/opencode.json)
+opencode mcp add --global \\
+  --url "${endpointUrl}" \\
+  --header "X-API-Key=${displayApiKey}" \\
+  --header "X-Workspace-Id=${workspaceIdStr}" \\
+  softforge
+
+# 2. Ou via Bridge stdio local no servidor agy1 (mcp.servers.softforge em ~/.config/opencode/opencode.json)
+# "command": ["/usr/bin/python3", "/home/mol/Dev/CoreDebian/scripts/softforge-mcp.py"]`;
+
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${displayApiKey}" \\
@@ -1080,7 +1090,41 @@ codex mcp add softforge -- /usr/bin/python3 /home/mol/Dev/CoreDebian/scripts/sof
                 <div className="flex items-center justify-between">
                   <div>
                     <CardTitle className="text-base">
-                      5. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
+                      5. OpenCode CLI (opencode mcp add / ~/.config/opencode/opencode.json)
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Registra globalmente o barramento SoftForge no{" "}
+                      <code className="font-mono">~/.config/opencode/opencode.json</code> (schema v2 <code className="font-mono">mcp.servers</code>).
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy("opencode-snippet", openCodeCliSnippet)}
+                    className="gap-1.5 text-xs"
+                  >
+                    {copiedId === "opencode-snippet" ? (
+                      <IconCheck className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <IconCopy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar Comando
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-4">
+                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs text-foreground">
+                  {openCodeCliSnippet}
+                </pre>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">
+                      6. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
                     </CardTitle>
                     <CardDescription className="text-xs">
                       Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> via HTTPS.

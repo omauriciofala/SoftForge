@@ -3,6 +3,7 @@ import {
   IconCodeAsterisk,
   IconRobot,
   IconServer,
+  IconSourceCode,
   IconSparkles,
   IconTerminal2,
 } from "@tabler/icons-react";
@@ -13,6 +14,7 @@ export type TerminalProfileType =
   | "agy"
   | "claude"
   | "codex"
+  | "opencode"
   | "host_bash"
   | "container_shell";
 export type TerminalActivityState = "idle" | "working" | "waiting_input";
@@ -29,6 +31,7 @@ export type TerminalAppSlice =
   | "agy"
   | "claude"
   | "codex"
+  | "opencode"
   | "comandos"
   | "perfis";
 
@@ -256,6 +259,9 @@ export function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice
   if (["codex", "openai-codex", "openai", "codex-cli"].includes(raw)) {
     return "codex";
   }
+  if (["opencode", "open-code", "opencode-cli", "oc"].includes(raw)) {
+    return "opencode";
+  }
   if (["cmd", "comandos", "snippets", "quick-commands", "atalhos"].includes(raw)) {
     return "comandos";
   }
@@ -270,6 +276,7 @@ export function getSliceRouteForProfile(profile: TerminalProfileType): string {
   if (profile === "agy") return "/ia/agy";
   if (profile === "claude") return "/ia/claude";
   if (profile === "codex") return "/ia/codex";
+  if (profile === "opencode") return "/ia/opencode";
   return "/ia/console";
 }
 
@@ -278,6 +285,7 @@ export function getDefaultProfileForSlice(slice: TerminalAppSlice): TerminalProf
   if (slice === "agy") return "agy";
   if (slice === "claude") return "claude";
   if (slice === "codex") return "codex";
+  if (slice === "opencode") return "opencode";
   return "host_bash";
 }
 
@@ -286,6 +294,7 @@ export function getSliceSettingsKeyForProfile(profile: TerminalProfileType): str
   if (profile === "agy") return "terminal_agy";
   if (profile === "claude") return "terminal_claude";
   if (profile === "codex") return "terminal_codex";
+  if (profile === "opencode") return "terminal_opencode";
   return "terminal";
 }
 
@@ -316,7 +325,8 @@ export function isAgentSessionProfile(profile: TerminalProfileType): boolean {
     profile === "hermes" ||
     profile === "agy" ||
     profile === "claude" ||
-    profile === "codex"
+    profile === "codex" ||
+    profile === "opencode"
   );
 }
 
@@ -417,7 +427,13 @@ export function formatDisplayTabLabel(
 }
 
 export function isAgentTerminalSlice(slice: TerminalAppSlice): boolean {
-  return slice === "hermes" || slice === "agy" || slice === "claude" || slice === "codex";
+  return (
+    slice === "hermes" ||
+    slice === "agy" ||
+    slice === "claude" ||
+    slice === "codex" ||
+    slice === "opencode"
+  );
 }
 
 export function getTerminalSpawnButtonLabel(slice: TerminalAppSlice): string {
@@ -502,7 +518,13 @@ export function detectWaitingForInteraction(
   if (WAITING_FOR_INTERACTION_RE.test(tail)) {
     return true;
   }
-  if (profile === "agy" || profile === "hermes" || profile === "claude" || profile === "codex") {
+  if (
+    profile === "agy" ||
+    profile === "hermes" ||
+    profile === "claude" ||
+    profile === "codex" ||
+    profile === "opencode"
+  ) {
     const meaningfulLines: string[] = [];
     for (const rawLine of tail.split(/\r?\n/)) {
       const line = rawLine.trim();
@@ -594,6 +616,8 @@ export function getProfileIcon(profile: TerminalProfileType) {
       return IconCodeAsterisk;
     case "codex":
       return IconBrandOpenai;
+    case "opencode":
+      return IconSourceCode;
     case "host_bash":
       return IconServer;
     default:
@@ -611,6 +635,8 @@ export function getProfileLabel(profile: TerminalProfileType): string {
       return "Claude (Claude Code)";
     case "codex":
       return "Codex (OpenAI)";
+    case "opencode":
+      return "OpenCode";
     case "host_bash":
       return "Console — Bash Host (agy1)";
     default:
@@ -630,7 +656,8 @@ export function isAgentExecutorProfile(
     profile === "hermes" ||
     profile === "agy" ||
     profile === "claude" ||
-    profile === "codex"
+    profile === "codex" ||
+    profile === "opencode"
   );
 }
 
@@ -644,6 +671,7 @@ export function getExecutorBadgeLabel(
     if (profile === "agy") return "Agente: Gemini (Agy)";
     if (profile === "claude") return "Agente: Claude";
     if (profile === "codex") return "Agente: Codex";
+    if (profile === "opencode") return "Agente: OpenCode";
     return `Agente: ${found?.label || profile}`;
   }
   if (profile === "host_bash") return "Console: Bash Host";
