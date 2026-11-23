@@ -105,6 +105,12 @@ jobs:
           cp .env.prod.example .env.prod
           docker compose --env-file .env.prod -f docker-compose.yml -f docker-compose.prod.yml config --quiet
 
+      - name: Validate agy1 topology templates
+        run: |
+          if [ -f deploy/agy1/verify-topology.sh ]; then
+            bash deploy/agy1/verify-topology.sh
+          fi
+
       - name: Build API image (prod stage)
         run: docker build -f apps/api/Dockerfile --target prod -t softforge-api:ci .
 

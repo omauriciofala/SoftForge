@@ -202,6 +202,34 @@ def main() -> None:
         ):
             success = False
 
+    # 0.75 Validação da Topologia Sanitizada & Templates Compose (verify-topology.sh)
+    topology_script = root_dir / "deploy" / "agy1" / "verify-topology.sh"
+    if topology_script.exists():
+        has_compose = False
+        if shutil.which("docker"):
+            try:
+                compose_probe = subprocess.run(
+                    ["docker", "compose", "version"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5,
+                )
+                has_compose = compose_probe.returncode == 0
+            except Exception:
+                has_compose = False
+        if has_compose:
+            if not run_step(
+                "Topology & Compose Guard (verify-topology.sh)",
+                ["bash", str(topology_script)],
+                cwd=root_dir,
+            ):
+                success = False
+        else:
+            print(
+                "\n[*] [Topology & Compose Guard] [AVISO] docker compose indisponível neste ambiente; verificação pulada."
+            )
+
     # 1. Exportação e Validação Estática do OpenAPI 3.1
     export_script = root_dir / "tools" / "scripts" / "export_openapi.py"
     if not run_step("OpenAPI Spec Export", [py_exec, str(export_script)], cwd=root_dir):
