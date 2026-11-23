@@ -9,7 +9,7 @@
 
 ## 0. Fluxo Obrigatório no Servidor `agy1` (`Dev-First` + `dev_tasks.py` + Obsidian)
 
-1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/atualizar-produção`.
+1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/sf-atualiza-prod` (`scripts/sf-atualiza-prod.sh`).
 2. **Pipeline de 5 Estágios, Controlador Único em Produção e Trava em 3 Camadas (`dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra `softforge-prod-api` (`--env dev` apenas em testes automatizados) e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian.
    - **Momento 1 (até `2. Plano`):** `create` (`interview`) → `plan` (`planned`, com `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`). **Não edite código no Momento 1.**
@@ -19,7 +19,7 @@
      # ... implementar (subagentes usam create --parent <CODIGO>), validar sf audit-design + verify.py, commitar com "(<CODIGO>)" ...
      python3 tools/scripts/dev_tasks.py submit <CODIGO> --commit HEAD --summary "<resumo da entrega>"
      ```
-     *(Tarefas-raiz transitam para `4. Homologação` (`review`); `/atualizar-produção` promove para `5. Concluída`).*
+     *(Tarefas-raiz transitam para `4. Homologação` (`review`); `/sf-atualiza-prod` promove para `5. Concluída`).*
 3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/`):**
    - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
    - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.

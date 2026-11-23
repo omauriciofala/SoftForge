@@ -6,10 +6,10 @@
 
 ## 1. Princípios Inegociáveis e Governança `agy1`
 
-1. **Fluxo `Dev-First + Git Clean + /atualizar-produção`:**
+1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod`:**
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
-   - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/atualizar-produção`** (`/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh <dominio>`).
+   - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-softforge.redepronta.com/scripts/sf-atualiza-prod.sh`). Script nativo do projeto (self-contained), sem dependência da lógica multi-domínio do CoreDebian.
 2. **Pipeline de 6 Estágios (`1. Nova` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
    - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
@@ -31,7 +31,7 @@
      ```
 
 ### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Globais (`~/.agents/skills/`)
-- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `observa-softforge.redepronta.com`.
+- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `observa-softforge.redepronta.com`, `sf-atualiza-prod`.
 - **Globais do servidor `agy1`:** `softforge-ops`, `diagnosing-bugs`, `code-review`, `codebase-design`, `domain-modeling`, `tdd`, `writing-for-agents`, `atualizar-producao`, `obsidian-second-brain`.
 
 ---
