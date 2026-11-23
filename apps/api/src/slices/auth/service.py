@@ -24,6 +24,7 @@ from src.slices.auth.schemas import (
     UserPasswordChangeRequest,
     UserProfileUpdateRequest,
     UserRegisterRequest,
+    UserSecuritySummaryResponse,
     UserTableColumnSingleUpdateRequest,
 )
 
@@ -321,5 +322,90 @@ async def change_user_password(
     await session.commit()
     await session.refresh(user)
     return user
+
+
+def _is_refresh_token_active(record: RefreshToken, now_utc: datetime) -> bool:
+    if record.revoked:
+        return False
+    exp_at = record.expires_at
+    if exp_at.tzinfo is None:
+        exp_at = exp_at.replace(tzinfo=UTC)
+    return exp_at > now_utc
+
+
+async def get_user_security_summary(
+    session: AsyncSession,
+    user: User,
+) -> UserSecuritySummaryResponse:
+    """Retorna provedores OAuth vinculados, existência de senha local e contagem de sessões ativas."""
+    oauth_rows = (
+        await session.scalars(
+            select(OAuthAccount.provider).where(OAuthAccount.user_id == user.id)
+        )
+    ).all()
+    oauth_providers = sorted({str(p).strip().lower() for p in oauth_rows if p})
+
+    token_rows = (
+        await session.scalars(
+            select(RefreshToken).where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked.is_(False),
+            )
+        )
+    ).all()
+    now_utc = datetime.now(UTC)
+    active_count = sum(1 for rec in token_rows if _is_refresh_token_active(rec, now_utc))
+
+    return UserSecuritySummaryResponse(
+        email=user.email,
+        has_password=bool(user.hashed_password),
+        oauth_providers=oauth_providers,
+        active_sessions_count=active_count,
+    )
+
+
+async def revoke_other_user_sessions(
+    session: AsyncSession,
+    user: User,
+    current_refresh_token: str | None,
+) -> tuple[int, int, TokenResponse | None]:
+    """Revoga todas as sessões ativas do usuário exceto a sessão atual."""
+    token_rows = (
+        await session.scalars(
+            select(RefreshToken).where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked.is_(False),
+            )
+        )
+    ).all()
+    now_utc = datetime.now(UTC)
+    active_rows = [rec for rec in token_rows if _is_refresh_token_active(rec, now_utc)]
+
+    current_hash = (
+        _hash_token(current_refresh_token.strip())
+        if current_refresh_token and current_refresh_token.strip()
+        else None
+    )
+    matched_record = (
+        next((rec for rec in active_rows if rec.token_hash == current_hash), None)
+        if current_hash
+        else None
+    )
+
+    revoked_count = 0
+    revoke_exp = now_utc - timedelta(seconds=1)
+    for rec in active_rows:
+        if matched_record is not None and rec.id == matched_record.id:
+            continue
+        rec.revoked = True
+        rec.expires_at = revoke_exp
+        revoked_count += 1
+
+    new_tokens: TokenResponse | None = None
+    if matched_record is None:
+        new_tokens = await create_tokens_for_user(session, user)
+
+    await session.commit()
+    return revoked_count, 1, new_tokens
 
 

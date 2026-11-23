@@ -34,6 +34,7 @@ def normalize_task_code(raw: str | None) -> str | None:
 
 
 class DevTaskStatus(enum.StrEnum):
+    DRAFT = "draft"
     INTERVIEW = "interview"
     PLANNED = "planned"
     IN_PROGRESS = "in_progress"
@@ -45,6 +46,7 @@ class DevTaskStatus(enum.StrEnum):
 
 
 _STATUS_ALIASES: dict[str, str] = {
+    "rascunho": DevTaskStatus.DRAFT.value,
     "todo": DevTaskStatus.PLANNED.value,
     "homologation": DevTaskStatus.REVIEW.value,
     "homologacao": DevTaskStatus.REVIEW.value,
@@ -164,6 +166,21 @@ class DevTask(Base):
     @property
     def formatted_number(self) -> str:
         return self.code or f"#{self.task_number:03d}"
+
+    @property
+    def project_name(self) -> str | None:
+        val = getattr(self, "_project_name", None)
+        return str(val) if val else None
+
+    @property
+    def project_slug(self) -> str | None:
+        val = getattr(self, "_project_slug", None)
+        return str(val) if val else None
+
+    @property
+    def project_dev_path(self) -> str | None:
+        val = getattr(self, "_project_dev_path", None)
+        return str(val) if val else None
 
     @property
     def subtasks_total(self) -> int:

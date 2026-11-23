@@ -63,6 +63,22 @@ export function isDevWorkspaceCwd(path: string): boolean {
   return /^\/var\/www\/dev-[^/]+$/.test(path.trim());
 }
 
+export function isSafeProjectDevPath(path?: string | null): boolean {
+  const trimmed = (path || "").trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.includes("..")) return false;
+  if (trimmed.startsWith("/var/www/")) {
+    return isDevWorkspaceCwd(trimmed);
+  }
+  return true;
+}
+
+export function resolvePreferredDevCwd(task?: DevTask | null): string {
+  if (isSafeProjectDevPath(task?.project_dev_path)) {
+    return task!.project_dev_path!.trim();
+  }
+  return deriveDevCwdFromDomain(task?.domain_target);
+}
+
 function normalizeTaskStatus(status: string): string {
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
@@ -86,13 +102,10 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   onClose,
   onExecuted,
 }) => {
-  const derivedCwd = useMemo(
-    () => deriveDevCwdFromDomain(task?.domain_target),
-    [task?.domain_target]
-  );
+  const preferredCwd = useMemo(() => resolvePreferredDevCwd(task), [task]);
 
   const [agentProfile, setAgentProfile] = useState<AgentExecutorProfile>("agy");
-  const [cwd, setCwd] = useState<string>(derivedCwd);
+  const [cwd, setCwd] = useState<string>(preferredCwd);
   const [catalogCwds, setCatalogCwds] = useState<CatalogCwdOption[]>([]);
   const [extraInstruction, setExtraInstruction] = useState<string>("");
   const [autoOpen, setAutoOpen] = useState<boolean>(true);
@@ -102,7 +115,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   useEffect(() => {
     if (!open || !task) return;
     setAgentProfile(resolveDefaultAgentProfile(task.assigned_agent));
-    setCwd(deriveDevCwdFromDomain(task.domain_target));
+    setCwd(resolvePreferredDevCwd(task));
     setExtraInstruction("");
     setAutoOpen(true);
     setErrorMsg(null);
@@ -118,7 +131,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
         );
         if (cancelled) return;
         const devOptions = (res.data?.allowed_cwds || []).filter((item) =>
-          isDevWorkspaceCwd(item.path)
+          isSafeProjectDevPath(item.path)
         );
         setCatalogCwds(devOptions);
       } catch {
@@ -134,9 +147,14 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
 
   const cwdOptions = useMemo(() => {
     const map = new Map<string, CatalogCwdOption>();
-    map.set(derivedCwd, {
-      path: derivedCwd,
-      label: `DEV do domínio (${derivedCwd})`,
+    const hasProjDev = Boolean(
+      task?.project_dev_path && task.project_dev_path.trim() === preferredCwd
+    );
+    map.set(preferredCwd, {
+      path: preferredCwd,
+      label: hasProjDev
+        ? `DEV do projeto (${preferredCwd})`
+        : `DEV do domínio (${preferredCwd})`,
     });
     for (const item of catalogCwds) {
       if (!map.has(item.path)) {
@@ -144,7 +162,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
       }
     }
     return Array.from(map.values());
-  }, [catalogCwds, derivedCwd]);
+  }, [catalogCwds, preferredCwd, task?.project_dev_path]);
 
   const concurrentTasks = useMemo(() => {
     if (!task) return [];

@@ -40,6 +40,8 @@ from src.slices.pessoas.schemas import (
     PessoasInviteRead,
     PessoasMoveRequest,
     PessoasMoveResponse,
+    PessoasMyAddressRead,
+    PessoasMyAddressUpdate,
     PessoasOverviewKPIs,
     PessoasPersonCreate,
     PessoasPersonRead,
@@ -55,7 +57,10 @@ from src.slices.workspaces.models import (
     WorkspaceRole,
     WorkspaceRoleDefinition,
 )
-from src.slices.workspaces.service import sync_workspace_members_with_persons
+from src.slices.workspaces.service import (
+    get_workspace_slice_settings,
+    sync_workspace_members_with_persons,
+)
 
 EDUCATION_LEVELS: list[str] = [
     "Ensino Fundamental Incompleto",
@@ -1547,6 +1552,125 @@ class PessoasService:
             name=created.name,
             person_type=created.person_type,
             doc_num=created.doc_num or doc_digits,
+        )
+
+    async def _can_member_open_pessoas(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        membership: WorkspaceMember,
+    ) -> bool:
+        slice_settings = await get_workspace_slice_settings(db, workspace_id, "pessoas_todas")
+        if not slice_settings.is_enabled:
+            return False
+        if membership.role == WorkspaceRole.OWNER:
+            return True
+
+        target_key = (membership.custom_role_key or membership.role.value).strip().lower()
+        entry = next(
+            (item for item in slice_settings.role_permissions if item.role_key.lower() == target_key),
+            None,
+        )
+        if entry is None:
+            entry = next(
+                (
+                    item
+                    for item in slice_settings.role_permissions
+                    if item.role_key.lower() == membership.role.value.lower()
+                ),
+                None,
+            )
+        return bool(entry.permissions.view) if entry is not None else False
+
+    async def _ensure_my_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> PessoasPerson:
+        changed = await sync_workspace_members_with_persons(db, workspace_id)
+        if changed:
+            await db.commit()
+
+        person = await db.scalar(
+            select(PessoasPerson)
+            .where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.user_id == user_id,
+            )
+            .order_by(PessoasPerson.is_trashed.asc(), PessoasPerson.created_at.asc())
+        )
+        if not person:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pessoa vinculada ao usuário não encontrada neste workspace.",
+            )
+        return person
+
+    async def get_my_person_address(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID,
+        membership: WorkspaceMember,
+    ) -> PessoasMyAddressRead:
+        person = await self._ensure_my_person(db, workspace_id, user_id)
+        can_open = await self._can_member_open_pessoas(db, workspace_id, membership)
+        return PessoasMyAddressRead(
+            person_id=person.id,
+            person_code=person.code,
+            person_name=person.name,
+            workspace_id=workspace_id,
+            can_open_in_pessoas=can_open,
+            addr_postcode=person.addr_postcode,
+            addr_street=person.addr_street,
+            addr_number=person.addr_number,
+            addr_complement=person.addr_complement,
+            addr_neighborhood=person.addr_neighborhood,
+            addr_city=person.addr_city,
+            addr_state=person.addr_state,
+            addr_ibge_code=person.addr_ibge_code,
+        )
+
+    async def update_my_person_address(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID,
+        membership: WorkspaceMember,
+        payload: PessoasMyAddressUpdate,
+    ) -> PessoasMyAddressRead:
+        person = await self._ensure_my_person(db, workspace_id, user_id)
+        data = payload.model_dump(exclude_unset=True)
+        for field_name, raw_val in data.items():
+            if not field_name.startswith("addr_"):
+                continue
+            cleaned = raw_val.strip() if isinstance(raw_val, str) else raw_val
+            if cleaned == "":
+                cleaned = None
+            elif field_name == "addr_state" and isinstance(cleaned, str):
+                cleaned = cleaned.upper()[:2]
+            setattr(person, field_name, cleaned)
+
+        await self._sync_person_integrations(db, workspace_id, person)
+        await db.commit()
+        await db.refresh(person)
+
+        can_open = await self._can_member_open_pessoas(db, workspace_id, membership)
+        return PessoasMyAddressRead(
+            person_id=person.id,
+            person_code=person.code,
+            person_name=person.name,
+            workspace_id=workspace_id,
+            can_open_in_pessoas=can_open,
+            addr_postcode=person.addr_postcode,
+            addr_street=person.addr_street,
+            addr_number=person.addr_number,
+            addr_complement=person.addr_complement,
+            addr_neighborhood=person.addr_neighborhood,
+            addr_city=person.addr_city,
+            addr_state=person.addr_state,
+            addr_ibge_code=person.addr_ibge_code,
         )
 
 

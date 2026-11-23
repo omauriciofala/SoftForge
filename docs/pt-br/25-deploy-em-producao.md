@@ -91,10 +91,20 @@ Internet
   → `softforge-prod-api:8000` / `softforge-dev-api:8000` (FastAPI + SPA estática)
 ```
 
-- **SPA servida pela API (`src/core/spa.py`):** quando `SERVE_SPA=true` e `WEB_DIST_DIR` existe, a API monta `/assets` com cache longo (`public, max-age=31536000, immutable`), serve `index.html` com `Cache-Control: no-cache` em `/` e nas rotas profundas da SPA (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com `404` JSON quando inexistentes.
+- **Fronteira Traefik × Nginx (`agy1`):** o Traefik é a borda única para SoftForge e Skills (`softforge.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com` e equivalentes `dev-*`). O serviço Nginx do host existe exclusivamente para outros sites **não-SoftForge** e nunca é atravessado pelo tráfego do SoftForge.
+- **SPA servida pela API (`src/core/spa.py`):** quando `SERVE_SPA=true` e `WEB_DIST_DIR` existe, a API monta `/assets` com cache longo (`public, max-age=31536000, immutable`), serve `index.html` com `Cache-Control: no-cache` em `/` e nas rotas profundas da SPA (`/ia/projetos`, `/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com `404` JSON quando inexistentes.
 - **Target `prod-spa`:** `apps/api/Dockerfile` usa contexto na raiz do repositório (`.`) com `apps/api/Dockerfile.dockerignore` em BuildKit e gera o estágio `prod-spa` (imagem da API não-root com `/app/web_dist` embarcado). Em `dev`, a API usa `target: dev` montando `./apps/web/dist:/app/web_dist:ro`.
-- **Rede e Loopback:** o serviço `api` conecta-se às redes `[default, traefik]` (`traefik` declarada como `external: true`) e mantém apenas `127.0.0.1:3010:8000` (prod) e `127.0.0.1:3011:8000` (dev) para diagnóstico local. Os arquivos `docker-compose.agy1.yml` permanecem ignorados pelo Git; o exemplo sanitizado do Traefik está em [`deploy/agy1/softforge-site.example.yml`](file:///var/www/dev-softforge.redepronta.com/deploy/agy1/softforge-site.example.yml).
-- **Promoção em produção:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` calcula a versão SemVer alvo da release e persiste `APP_VERSION` no `.env.prod` de produção antes de subir `softforge-prod-api`, atualiza `docker-compose.agy1.yml` de forma idempotente, executa pré-build de `api` e `worker`, desativa o container legado `web`, sobe `softforge-prod-api` na rede `traefik`, alterna os roteadores do Traefik e valida SPA + versão em `/health` com `EXPECTED_VERSION=<versão> deploy/agy1/verify-spa.sh prod`.
+- **Rede, Loopback e Templates Sanitizados:** o serviço `api` conecta-se às redes `[default, traefik, softforge-data]` (`traefik` e `softforge-data` declaradas como `external: true`) e mantém apenas `127.0.0.1:3010:8000` (prod) e `127.0.0.1:3011:8000` (dev) para diagnóstico local. Os arquivos reais com segredos e mounts locais (`.env`, `.env.prod` e `docker-compose.agy1.yml`) permanecem no `.gitignore`, enquanto os equivalentes sanitizados e o validador ficam versionados em `deploy/agy1/`:
+  - `deploy/agy1/docker-compose.agy1.prod.example.yml` — override sanitizado de produção (`softforge-prod-*`, `prod-spa`, loopback `3010`, rede interna `softforge-data`);
+  - `deploy/agy1/docker-compose.agy1.dev.example.yml` — override sanitizado de desenvolvimento (`3` containers padrão em `dev`: `api`, `worker`, `whatsapp-gateway`; `postgres`/`redis` sob `profiles: ["local-data"]`; rede `softforge-data`);
+  - `deploy/agy1/softforge-site.example.yml` — routers/services dinâmicos sanitizados do Traefik apontando para `softforge-{prod,dev}-api:8000`;
+  - `deploy/agy1/verify-topology.sh` — valida `docker compose ... config --quiet` (prod/dev/`--profile local-data`), `.gitignore` e ausência de credenciais;
+  - `deploy/agy1/verify-data-isolation.sh` — valida isolamento de rede (`softforge-data`), isolamento de role/banco PostgreSQL (`softforge_dev` × `softforge_db`), Redis DB `1` × DB `0` e cobertura de `pg_dumpall`.
+- **Camada de Dados Unificada com Isolamento Lógico (`ADR-0017`):**
+  - Produção permanece no banco `softforge_db` e Redis DB `0`, enquanto desenvolvimento opera no banco dedicado `softforge_dev` (com role não-superuser `softforge_dev` proprietária de `public` e `whatsmeow` e bloqueada em `softforge_db`) e Redis DB `1`, conectados exclusivamente pela rede Docker interna `softforge-data` (`--internal`).
+  - Backups diários (`pg_dumpall` + Redis `SAVE`) capturam automaticamente `softforge_db`, `softforge_dev` e DBs `0`/`1`.
+- **Recriação em outro host:** consulte o passo a passo completo em `deploy/agy1/README.md` (rede overlay `traefik`, rede interna `softforge-data`, criação de `/var/repo/<dominio>/...`, cópia de `.env.prod.example` e `docker-compose.agy1.prod.example.yml` + validação com `verify-topology.sh`).
+- **Promoção em produção:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` calcula a versão SemVer alvo da release e persiste `APP_VERSION` no `.env.prod` de produção antes de subir `softforge-prod-api`, atualiza `docker-compose.agy1.yml` de forma idempotente (incluindo `softforge-data` em `postgres` e `redis`), executa pré-build de `api` e `worker`, desativa o container legado `web`, sobe `softforge-prod-api` na rede `traefik`, alterna os roteadores do Traefik e valida SPA + versão em `/health` com `EXPECTED_VERSION=<versão> deploy/agy1/verify-spa.sh prod`.
 
 ---
 
@@ -110,11 +120,17 @@ Para implantações em VPS externas sem Traefik (topologia da Seção 1), o cami
 
 ## 8. Ambiente Dev Sob Demanda (`agy1`)
 
-Para preservar memória RAM no servidor, a stack `softforge-dev-*` permanece **parada por padrão** fora das janelas de desenvolvimento e testes:
+Para preservar memória RAM no servidor, a stack `softforge-dev-*` (apenas 3 containers: `api`, `worker`, `whatsapp-gateway`) permanece **parada por padrão** fora das janelas de desenvolvimento e testes e utiliza os bancos isolados em `softforge-prod-postgres`/`softforge-prod-redis`:
 
 ```bash
-# Compilar apps/web/dist (se ausente), subir dev na rede traefik e aguardar /health 200
+# Validar templates sanitizados do compose, .gitignore e ausência de segredos
+bash deploy/agy1/verify-topology.sh
+
+# Compilar apps/web/dist (se ausente), garantir softforge-data, subir dev e aguardar /health 200
 bash deploy/agy1/dev-env.sh up
+
+# Validar isolamento lógico e de rede Postgres/Redis entre dev e prod
+bash deploy/agy1/verify-data-isolation.sh
 
 # Validar SPA servida pela API + rotas reservadas + ausência do container web
 bash deploy/agy1/verify-spa.sh dev
@@ -122,7 +138,7 @@ bash deploy/agy1/verify-spa.sh dev
 # Executar guardrails completos (obrigatório dev ligado antes de verify.py)
 python3 tools/scripts/verify.py
 
-# Parar containers dev preservando volumes e dados (`docker compose stop`)
+# Parar apenas containers dev (nunca afeta Postgres/Redis de produção)
 bash deploy/agy1/dev-env.sh down
 
 # Validar borda Traefik e higiene de disco com dev parado

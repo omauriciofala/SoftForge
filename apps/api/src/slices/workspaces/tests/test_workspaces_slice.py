@@ -325,8 +325,8 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
     projects_cfg = next(s for s in slices_list if s["slice_id"] == "projects")
     whatsapp_cfg = next(s for s in slices_list if s["slice_id"] == "whatsapp")
     members_cfg = next(s for s in slices_list if s["slice_id"] == "members")
-    assert projects_cfg["app_id"] == "core"
-    assert projects_cfg["app_label"] == "SoftForge"
+    assert projects_cfg["app_id"] == "agentico"
+    assert projects_cfg["app_label"] == "Agêntico"
     assert whatsapp_cfg["app_id"] == "conversa"
     assert whatsapp_cfg["app_label"] == "Conversa"
     assert members_cfg["app_id"] == "pessoas"
@@ -339,7 +339,7 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
     assert slice_get_res.status_code == 200
     slice_settings = slice_get_res.json()
     assert slice_settings["slice_id"] == "projects"
-    assert slice_settings["app_id"] == "core"
+    assert slice_settings["app_id"] == "agentico"
     assert slice_settings["is_enabled"] is True
 
     # 5. Não-Owner não pode alterar configurações do Drawer do Slice (403 Forbidden)

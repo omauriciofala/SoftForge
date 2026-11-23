@@ -71,7 +71,7 @@ class DevTaskCreate(BaseModel):
     domain_target: str = Field(default="softforge.redepronta.com", max_length=120, description="Domínio alvo no servidor")
     initial_status: str | None = Field(
         default=None,
-        description="Estágio inicial ('interview' por padrão, ou 'planned' com contrato completo / subtarefa)",
+        description="Estágio inicial ('interview' por padrão, 'draft' para rascunho no Editor de Prompt, ou 'planned' com contrato completo / subtarefa)",
     )
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
@@ -135,6 +135,7 @@ class DevTaskPlan(BaseModel):
     verification_command: str = Field(min_length=2, max_length=500, description="Comando de verificação determinística")
     interview_summary: str | None = Field(default=None, description="Resumo da entrevista alinhada com o operador")
     instruction: str | None = Field(default=None, description="Instrução técnica consolidada")
+    project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
     domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
 
@@ -206,6 +207,9 @@ class DevTaskResponse(BaseModel):
     slice_name: str = "core"
     workspace_id: uuid.UUID
     project_id: uuid.UUID | None
+    project_name: str | None = None
+    project_slug: str | None = None
+    project_dev_path: str | None = None
     title: str
     instruction: str | None = None
     description: str | None = None
@@ -239,6 +243,7 @@ class DevTaskListResponse(BaseModel):
 
 
 class DevTaskStageCountsResponse(BaseModel):
+    draft: int = 0
     interview: int = 0
     planned: int = 0
     in_progress: int = 0

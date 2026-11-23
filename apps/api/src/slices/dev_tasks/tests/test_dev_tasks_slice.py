@@ -1040,6 +1040,7 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     )
     assert counts_root_res.status_code == 200, counts_root_res.text
     assert counts_root_res.json() == {
+        "draft": 0,
         "interview": 1,
         "planned": 2,
         "in_progress": 1,
@@ -1056,6 +1057,7 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     )
     assert counts_all_res.status_code == 200
     assert counts_all_res.json() == {
+        "draft": 0,
         "interview": 1,
         "planned": 3,
         "in_progress": 1,
@@ -1072,6 +1074,7 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     )
     assert counts_b_res.status_code == 200
     assert counts_b_res.json() == {
+        "draft": 0,
         "interview": 0,
         "planned": 1,
         "in_progress": 0,
@@ -1081,3 +1084,314 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
         "attention_total": 1,
         "total": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_bidirectional_project_integration_and_dev_cwd(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers, workspace_id = await _setup_workspace(
+        client, "dev_proj_link@softforge.com", "DevTasks Projects Integration"
+    )
+
+    proj_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/projects",
+        json={
+            "name": "Produto Integrado",
+            "slug": "produto-integrado",
+            "kind": "product",
+            "domain": "integrado.redepronta.com",
+            "dev_path": "/var/www/dev-integrado.redepronta.com",
+            "prod_path": "/var/www/integrado.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert proj_res.status_code == 201, proj_res.text
+    proj = proj_res.json()
+
+    # 1. Criar DevTask com project_id -> preenche domain_target + project_name/slug/dev_path
+    by_pid = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Executar com dev_path do projeto",
+            "project_id": proj["id"],
+            "plan_markdown": "## Plano",
+            "target_files": ["main.py"],
+            "acceptance_criteria": ["Passa verify"],
+            "verification_command": "echo OK",
+        },
+        headers=headers,
+    )
+    assert by_pid.status_code == 201, by_pid.text
+    t1 = by_pid.json()
+    assert t1["project_id"] == proj["id"]
+    assert t1["domain_target"] == "integrado.redepronta.com"
+    assert t1["project_name"] == "Produto Integrado"
+    assert t1["project_slug"] == "produto-integrado"
+    assert t1["project_dev_path"] == "/var/www/dev-integrado.redepronta.com"
+
+    # 2. Criar DevTask apenas com domain_target -> vincula project_id automaticamente
+    by_domain = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Vinculada via domain_target",
+            "domain_target": "integrado.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert by_domain.status_code == 201, by_domain.text
+    t2 = by_domain.json()
+    assert t2["project_id"] == proj["id"]
+    assert t2["project_name"] == "Produto Integrado"
+
+    # 3. Filtro por ?project_id= e ?project=<slug>
+    by_slug_list = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks?project=produto-integrado",
+        headers=headers,
+    )
+    assert by_slug_list.status_code == 200
+    assert by_slug_list.json()["total"] == 2
+
+    # 4. Disparo /execute prioriza project.dev_path e bloqueia prod_path
+    captured_cwds: list[str] = []
+
+    async def fake_bridge(payload: dict[str, object], timeout: float = 3.0) -> dict[str, object]:
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "create":
+            captured_cwds.append(str(payload.get("cwd") or ""))
+            return {
+                "ok": True,
+                "session": {
+                    "id": "pty-proj-cwd-1",
+                    "workspace_id": workspace_id,
+                    "user_id": "u1",
+                    "user_email": "dev_proj_link@softforge.com",
+                    "profile": str(payload.get("profile") or "agy"),
+                    "title": str(payload.get("title") or ""),
+                    "cwd": str(payload.get("cwd") or ""),
+                    "cols": 120,
+                    "rows": 34,
+                    "pid": 2222,
+                    "is_alive": True,
+                    "created_at": 1700000000.0,
+                    "last_activity_at": 1700000000.0,
+                    "attached_clients": 0,
+                },
+            }
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge)
+
+    blocked_prod = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t1['id']}/execute",
+        json={"agent_profile": "agy", "cwd": "/var/www/integrado.redepronta.com"},
+        headers=headers,
+    )
+    assert blocked_prod.status_code == 400
+
+    exec_ok = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t1['id']}/execute",
+        json={"agent_profile": "claude"},
+        headers=headers,
+    )
+    assert exec_ok.status_code == 200, exec_ok.text
+    assert exec_ok.json()["cwd"] == "/var/www/dev-integrado.redepronta.com"
+    assert captured_cwds == ["/var/www/dev-integrado.redepronta.com"]
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_headers, workspace_id = await _setup_workspace(
+        client, "draft_owner@softforge.com", "DevTasks Draft Workspace"
+    )
+
+    # Mock PTY ativo para comprovar que draft NÃO herda nem cria vínculo automático de sessão PTY
+    async def fake_list_sessions(ws_id: str, **kwargs: object) -> list[dict[str, object]]:
+        _ = (ws_id, kwargs)
+        return [
+            {
+                "id": "pty-active-other-1",
+                "profile": "claude",
+                "is_alive": True,
+                "task_code": "K7M-9P2",
+            }
+        ]
+
+    monkeypatch.setattr(terminal_service, "list_terminal_sessions", fake_list_sessions)
+
+    # 1. Criar tarefa em 0. Rascunho ('draft') via API
+    draft_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Ideia inicial no Editor de Prompt",
+            "instruction": "Objetivo: Validar novo fluxo de criação em Rascunho.",
+            "slice_name": "core",
+            "task_type": "feature",
+            "priority": "medium",
+            "initial_status": "draft",
+            "domain_target": "softforge.redepronta.com",
+        },
+        headers=owner_headers,
+    )
+    assert draft_res.status_code == 201, draft_res.text
+    draft_task = draft_res.json()
+    assert draft_task["status"] == "draft"
+    assert draft_task["terminal_session_id"] is None
+    assert draft_task["code"] != "K7M-9P2"
+
+    # 2. Contagens: draft contabilizado em 'draft' e 'total', fora de 'attention_total'
+    counts_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/counts",
+        headers=owner_headers,
+    )
+    assert counts_res.status_code == 200
+    assert counts_res.json() == {
+        "draft": 1,
+        "interview": 0,
+        "planned": 0,
+        "in_progress": 0,
+        "review": 0,
+        "completed": 0,
+        "blocked": 0,
+        "attention_total": 0,
+        "total": 1,
+    }
+
+    # 3. Bloqueios em 0. Rascunho: claim, submit e execute devem falhar com HTTP 400
+    claim_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/claim",
+        json={"agent_name": "antigravity"},
+        headers=owner_headers,
+    )
+    assert claim_draft.status_code == 400
+    assert "rascunho" in claim_draft.json()["message"].lower()
+
+    submit_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/submit",
+        json={"summary": "Tentativa", "dev_commit_sha": "abc1234", "execute_verification": False},
+        headers=owner_headers,
+    )
+    assert submit_draft.status_code == 400
+    assert "rascunho" in submit_draft.json()["message"].lower()
+
+    exec_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/execute",
+        json={"agent_profile": "agy"},
+        headers=owner_headers,
+    )
+    assert exec_draft.status_code == 400
+
+    # 4. Transição explícita draft -> interview via POST /interview e MCP start_interview_dev_task
+    interview_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/interview",
+        headers=owner_headers,
+    )
+    assert interview_res.status_code == 200, interview_res.text
+    assert interview_res.json()["status"] == "interview"
+
+    # Re-aplicar /interview em tarefa já em interview retorna HTTP 400
+    interview_again = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/interview",
+        headers=owner_headers,
+    )
+    assert interview_again.status_code == 400
+
+    # 5. Segunda tarefa em draft fechando plano direto (draft -> planned) e via MCP tool
+    draft2_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={"title": "Rascunho para plano direto", "initial_status": "draft"},
+        headers=owner_headers,
+    )
+    assert draft2_res.status_code == 201
+    draft2_id = draft2_res.json()["id"]
+
+    plan_from_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft2_id}/plan",
+        json={
+            "plan_markdown": "## Plano direto",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["Critério ok"],
+            "verification_command": "echo OK",
+        },
+        headers=owner_headers,
+    )
+    assert plan_from_draft.status_code == 200, plan_from_draft.text
+    assert plan_from_draft.json()["status"] == "planned"
+
+    draft3_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={"title": "Rascunho via MCP interview", "initial_status": "draft"},
+        headers=owner_headers,
+    )
+    assert draft3_res.status_code == 201
+    draft3_code = draft3_res.json()["code"]
+    mcp_res = await handle_tool_call(
+        "start_interview_dev_task",
+        {"task_id": draft3_code, "workspace_id": workspace_id, "author": "codex"},
+    )
+    assert not mcp_res.get("isError")
+    assert json.loads(mcp_res["content"][0]["text"])["status"] == "interview"
+
+    # 6. RBAC DELETE: MEMBER pode excluir tarefa em 'draft', mas recebe 403 fora de 'draft'
+    member_reg = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "draft_member@softforge.com",
+            "password": "Password123!",
+            "full_name": "Member Tester",
+        },
+    )
+    assert member_reg.status_code == 201
+    member_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "draft_member@softforge.com", "password": "Password123!"},
+    )
+    assert member_login.status_code == 200
+    member_headers = {"Authorization": f"Bearer {member_login.json()['access_token']}"}
+
+    member_user = (
+        await db_session.execute(select(User).where(User.email == "draft_member@softforge.com"))
+    ).scalar_one()
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=uuid.UUID(workspace_id),
+            user_id=member_user.id,
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.commit()
+
+    member_draft_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={"title": "Rascunho do Membro", "initial_status": "draft"},
+        headers=member_headers,
+    )
+    assert member_draft_res.status_code == 201
+    member_draft_id = member_draft_res.json()["id"]
+
+    # Member tenta excluir tarefa em 'planned' -> 403
+    forbidden_del = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft2_id}",
+        headers=member_headers,
+    )
+    assert forbidden_del.status_code == 403
+
+    # Member exclui tarefa em 'draft' -> 204
+    ok_del_draft = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{member_draft_id}",
+        headers=member_headers,
+    )
+    assert ok_del_draft.status_code == 204
+
+    # Owner exclui tarefa em 'planned' -> 204
+    owner_del_planned = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft2_id}",
+        headers=owner_headers,
+    )
+    assert owner_del_planned.status_code == 204

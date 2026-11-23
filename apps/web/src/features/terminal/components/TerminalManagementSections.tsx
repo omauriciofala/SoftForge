@@ -71,8 +71,6 @@ interface TerminalManagementSectionsProps {
   openCreateSnippetModal: () => void;
   openEditSnippetModal: (snip: TerminalSnippetItem) => void;
   openDuplicateSnippetModal: (snip: TerminalSnippetItem) => void;
-  onOpenPromptEditor: () => void;
-  onOpenSnippetInPromptEditor: (snip: TerminalSnippetItem) => void;
   onDeleteSnippet: (id: string) => void;
   onTriggerSnippet: (snip: TerminalSnippetItem, executeImmediately: boolean) => void;
   onRefreshCatalog: () => void;
@@ -117,8 +115,6 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
   openCreateSnippetModal,
   openEditSnippetModal,
   openDuplicateSnippetModal,
-  onOpenPromptEditor,
-  onOpenSnippetInPromptEditor,
   onDeleteSnippet,
   onTriggerSnippet,
   onRefreshCatalog,
@@ -151,17 +147,6 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
             onPrimaryAction={openCreateSnippetModal}
             actions={
               <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onOpenPromptEditor}
-                  className="h-8 gap-1.5 text-xs"
-                  title="Abrir o Editor de Prompt para redigir, estruturar e economizar tokens"
-                >
-                  <IconEdit className="h-3.5 w-3.5 text-primary" />
-                  <span>Editor de Prompt</span>
-                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -310,12 +295,6 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
 
                         <ActionMenu>
                           <ActionMenuItem
-                            icon={<IconSparkles className="h-4 w-4" />}
-                            onClick={() => onOpenSnippetInPromptEditor(snip)}
-                          >
-                            Curar no Editor de Prompt
-                          </ActionMenuItem>
-                          <ActionMenuItem
                             icon={<IconEdit className="h-4 w-4" />}
                             onClick={() => openEditSnippetModal(snip)}
                           >
@@ -373,17 +352,6 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onOpenSnippetInPromptEditor(snip)}
-                          className="h-7 px-2 text-xs text-primary hover:text-primary"
-                          title="Abre este comando no Editor de Prompt para curar e enxugar tokens antes de enviar"
-                        >
-                          <IconEdit className="mr-1 h-3.5 w-3.5" />
-                          Curar no Editor
-                        </Button>
                         <Button
                           type="button"
                           size="sm"

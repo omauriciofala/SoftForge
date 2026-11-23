@@ -31,6 +31,16 @@ describe("registry.tsx — Code-Splitting (React.lazy) & Metadados Síncronos (m
     expect(design).toBeDefined();
     expect(design?.subNav?.length).toBe(4);
 
+    const profile = resolveFeatureBySlug("perfil", features);
+    expect(profile).toBeDefined();
+    expect(profile?.subNav?.length).toBe(1);
+    expect(profile?.subNav?.[0]?.label).toBe("Minha Conta");
+    expect(profile?.subNav?.[0]?.items.map((i) => i.id)).toEqual([
+      "dados",
+      "endereco",
+      "seguranca",
+    ]);
+
     expect(apps.length).toBeGreaterThanOrEqual(3);
   });
 

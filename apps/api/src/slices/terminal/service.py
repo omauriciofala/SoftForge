@@ -7,6 +7,7 @@ import fcntl
 import json
 import logging
 import os
+import posixpath
 import pty
 import re
 import secrets
@@ -1000,7 +1001,27 @@ class LocalPtyManager:
 local_pty_manager = LocalPtyManager()
 
 
-async def get_terminal_catalog() -> TerminalCatalogResponse:
+def _is_safe_project_dev_cwd(raw: str | None, blocked_prod_paths: set[str]) -> str | None:
+    cleaned = (raw or "").strip()
+    if not cleaned or any(ch in cleaned for ch in ("\x00", "\n", "\r")):
+        return None
+    raw_path = Path(cleaned)
+    if not raw_path.is_absolute() or ".." in raw_path.parts:
+        return None
+    norm = posixpath.normpath(cleaned)
+    if norm in blocked_prod_paths:
+        return None
+    parts = Path(norm).parts
+    if len(parts) >= 3 and parts[1] == "var" and parts[2] == "www":
+        if len(parts) != 4 or not parts[3].startswith(("dev-", "dev.")) or len(parts[3]) <= 4:
+            return None
+    return norm
+
+
+async def get_terminal_catalog(
+    db: AsyncSession | None = None,
+    workspace_id: uuid.UUID | None = None,
+) -> TerminalCatalogResponse:
     bridge_res = await _bridge_rpc({"cmd": "profiles"}, timeout=1.5)
     host_connected = bool(bridge_res and bridge_res.get("ok"))
 
@@ -1072,6 +1093,47 @@ async def get_terminal_catalog() -> TerminalCatalogResponse:
         cwds.append(TerminalAllowedCwd(path="/app", label="Container API (/app)"))
     else:
         cwds = [TerminalAllowedCwd(path=p, label=lbl) for p, lbl in DEFAULT_HOST_CWDS]
+
+    if db is not None and workspace_id is not None:
+        try:
+            from sqlalchemy import select
+
+            from src.slices.projects.models import Project
+
+            proj_rows = (
+                await db.execute(
+                    select(
+                        Project.name,
+                        Project.status,
+                        Project.is_archived,
+                        Project.dev_path,
+                        Project.prod_path,
+                    )
+                    .where(Project.workspace_id == workspace_id)
+                    .order_by(Project.created_at.asc())
+                )
+            ).all()
+
+            blocked_prod_paths: set[str] = set()
+            for _, _, _, _, prod_path in proj_rows:
+                if prod_path and str(prod_path).strip():
+                    blocked_prod_paths.add(posixpath.normpath(str(prod_path).strip()))
+
+            seen_paths = {posixpath.normpath(c.path) for c in cwds}
+            for name, status_val, is_archived, dev_path, _ in proj_rows:
+                if is_archived or status_val == "archived":
+                    continue
+                safe_dev = _is_safe_project_dev_cwd(dev_path, blocked_prod_paths)
+                if safe_dev and safe_dev not in seen_paths:
+                    seen_paths.add(safe_dev)
+                    cwds.append(
+                        TerminalAllowedCwd(
+                            path=safe_dev,
+                            label=f"{name} — DEV ({safe_dev})",
+                        )
+                    )
+        except ImportError:
+            pass
 
     return TerminalCatalogResponse(
         host_bridge_connected=host_connected,

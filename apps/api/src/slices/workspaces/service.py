@@ -89,6 +89,7 @@ SLICE_APP_MAP: dict[str, str] = {
     "whatsapp": "conversa",
     "members": "pessoas",
     "storage": "arquivos",
+    "projects": "agentico",
     "dev_tasks": "agentico",
     "ai_providers": "agentico",
     "ai_assistants": "agentico",

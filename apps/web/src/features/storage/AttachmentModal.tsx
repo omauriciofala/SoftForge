@@ -92,7 +92,7 @@ const OMNICHANNEL_MODULE_PRESETS: Array<{
     label: "Projeto",
     moduleKey: "projects",
     contextGroup: "entity",
-    defaultRoutePrefix: "/proj",
+    defaultRoutePrefix: "/ia/projetos",
   },
   {
     value: "whatsapp:instances",

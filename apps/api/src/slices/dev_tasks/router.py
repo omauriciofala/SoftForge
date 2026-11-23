@@ -5,9 +5,11 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.core.errors import AppException
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.dev_tasks.models import DevTaskStatus, normalize_dev_task_status
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
     DevTaskClaim,
@@ -42,7 +44,9 @@ from src.slices.dev_tasks.service import (
     plan_dev_task,
     promote_release_tasks,
     resolve_dev_task_by_ref,
+    resolve_project_ref_for_dev_task,
     return_dev_task,
+    start_interview_dev_task,
     submit_dev_task,
     update_dev_task,
 )
@@ -103,12 +107,18 @@ async def list_all(
     slice_name: str | None = Query(default=None, description="Filtrar por fatia vertical (slice)"),
     task_type: str | None = Query(default=None, description="Filtrar por tipo de tarefa"),
     project_id: uuid.UUID | None = Query(default=None, description="Filtrar por ID do projeto"),
+    project: str | None = Query(default=None, description="Filtrar por UUID, slug ou domínio do projeto"),
     parent_task_id: uuid.UUID | None = Query(default=None, description="Filtrar subtarefas de uma Tarefa-Mãe"),
     root_only: bool = Query(default=True, description="Oculta subtarefas na listagem raiz quando true"),
     limit: int = Query(default=50, ge=1, le=100, description="Quantidade por página"),
     offset: int = Query(default=0, ge=0, description="Deslocamento para paginação"),
 ) -> DevTaskListResponse:
     _ = membership
+    resolved_project_id = project_id
+    if resolved_project_id is None and project and project.strip():
+        resolved_project_id = await resolve_project_ref_for_dev_task(session, workspace_id, project)
+        if resolved_project_id is None:
+            return DevTaskListResponse(items=[], total=0)
     items, total = await list_dev_tasks(
         session=session,
         workspace_id=workspace_id,
@@ -116,7 +126,7 @@ async def list_all(
         priority=priority,
         slice_name=slice_name,
         task_type=task_type,
-        project_id=project_id,
+        project_id=resolved_project_id,
         parent_task_id=parent_task_id,
         root_only=root_only,
         limit=limit,
@@ -189,11 +199,37 @@ async def update(
 async def delete_item(
     workspace_id: uuid.UUID,
     task_id: str,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    if (
+        membership.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN)
+        and normalize_dev_task_status(task.status) != DevTaskStatus.DRAFT.value
+    ):
+        raise AppException(
+            message="Apenas administradores ou proprietários podem excluir tarefas fora de '0. Rascunho'.",
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+    await delete_dev_task(session, workspace_id, task.id)
+
+
+@router.post("/{task_id}/interview", response_model=DevTaskResponse)
+async def start_interview(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskResponse:
     _ = membership
-    await delete_dev_task(session, workspace_id, task_id)
+    task = await start_interview_dev_task(
+        session,
+        workspace_id,
+        task_id,
+        author=current_user.email or "agent",
+    )
+    return DevTaskResponse.model_validate(task)
 
 
 @router.post("/{task_id}/plan", response_model=DevTaskResponse)

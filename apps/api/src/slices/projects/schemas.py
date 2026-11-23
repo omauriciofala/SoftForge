@@ -1,42 +1,127 @@
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-TaskStatus = Literal["todo", "in_progress", "done"]
-TaskPriority = Literal["low", "medium", "high"]
+ProjectKindLiteral = Literal["product", "project", "infra", "library"]
+ProjectStatusLiteral = Literal["active", "paused", "maintenance", "archived"]
+
+
+def _clean_optional_str(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _validate_fs_path(value: str | None) -> str | None:
+    cleaned = _clean_optional_str(value)
+    if cleaned is None:
+        return None
+    if any(ch in cleaned for ch in ("\x00", "\n", "\r")):
+        raise ValueError("Caminho de diretório inválido.")
+    if not cleaned.startswith("/"):
+        raise ValueError("Informe um caminho absoluto começando com '/'.")
+    parts = Path(cleaned).parts
+    if ".." in parts:
+        raise ValueError("Path traversal ('..') não é permitido.")
+    return cleaned
 
 
 class ProjectCreate(BaseModel):
-    """Schema para criação de um novo projeto."""
+    """Schema para criação de um projeto como Hub de Contexto de Código & Produto."""
 
     name: str = Field(min_length=2, max_length=100, description="Nome do projeto")
-    description: str | None = Field(
-        default=None, max_length=1000, description="Descrição detalhada"
+    slug: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Identificador amigável único no workspace (auto-gerado se omitido)",
     )
+    kind: ProjectKindLiteral = Field(default="project", description="Classificação do projeto")
+    status: ProjectStatusLiteral = Field(default="active", description="Ciclo de vida do projeto")
+    description: str | None = Field(
+        default=None, max_length=2000, description="Descrição e escopo técnico do projeto"
+    )
+    domain: str | None = Field(
+        default=None, max_length=160, description="Domínio canônico (casa com domain_target em DevTasks)"
+    )
+    dev_path: str | None = Field(
+        default=None, max_length=255, description="Diretório de trabalho DEV onde agentes PTY atuam"
+    )
+    prod_path: str | None = Field(
+        default=None, max_length=255, description="Diretório de produção (referência somente leitura)"
+    )
+    git_repo_url: str | None = Field(default=None, max_length=255, description="URL do repositório Git")
+    stack: str | None = Field(default=None, max_length=160, description="Stack tecnológica principal")
+    obsidian_path: str | None = Field(
+        default=None, max_length=255, description="Caminho da pasta de conhecimento no Obsidian"
+    )
+
+    @field_validator("slug", "description", "domain", "git_repo_url", "stack", "obsidian_path")
+    @classmethod
+    def clean_optional_fields(cls, value: str | None) -> str | None:
+        return _clean_optional_str(value)
+
+    @field_validator("dev_path", "prod_path")
+    @classmethod
+    def validate_paths(cls, value: str | None) -> str | None:
+        return _validate_fs_path(value)
 
 
 class ProjectUpdate(BaseModel):
     """Schema para atualização parcial do projeto."""
 
     name: str | None = Field(default=None, min_length=2, max_length=100)
-    description: str | None = None
+    slug: str | None = Field(default=None, max_length=100)
+    kind: ProjectKindLiteral | None = None
+    status: ProjectStatusLiteral | None = None
+    description: str | None = Field(default=None, max_length=2000)
+    domain: str | None = Field(default=None, max_length=160)
+    dev_path: str | None = Field(default=None, max_length=255)
+    prod_path: str | None = Field(default=None, max_length=255)
+    git_repo_url: str | None = Field(default=None, max_length=255)
+    stack: str | None = Field(default=None, max_length=160)
+    obsidian_path: str | None = Field(default=None, max_length=255)
     is_archived: bool | None = None
+
+    @field_validator("slug", "description", "domain", "git_repo_url", "stack", "obsidian_path")
+    @classmethod
+    def clean_optional_fields(cls, value: str | None) -> str | None:
+        return _clean_optional_str(value)
+
+    @field_validator("dev_path", "prod_path")
+    @classmethod
+    def validate_paths(cls, value: str | None) -> str | None:
+        return _validate_fs_path(value)
 
 
 class ProjectResponse(BaseModel):
-    """Schema com informações do projeto e contagem de tarefas."""
+    """Schema com contexto de engenharia e métricas de DevTasks do projeto."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     workspace_id: uuid.UUID
     name: str
+    slug: str
+    kind: str = "project"
+    status: str = "active"
     description: str | None
+    domain: str | None = None
+    dev_path: str | None = None
+    prod_path: str | None = None
+    git_repo_url: str | None = None
+    stack: str | None = None
+    obsidian_path: str | None = None
     is_archived: bool
     created_at: datetime
+    updated_at: datetime
     tasks_count: int = 0
+    dev_tasks_count: int = 0
+    dev_tasks_open_count: int = 0
+    dev_tasks_by_stage: dict[str, int] = Field(default_factory=dict)
 
 
 class PaginatedProjectsResponse(BaseModel):
@@ -46,38 +131,3 @@ class PaginatedProjectsResponse(BaseModel):
     total: int
     limit: int
     offset: int
-
-
-class TaskCreate(BaseModel):
-    """Schema para criação de uma tarefa dentro de um projeto."""
-
-    title: str = Field(min_length=2, max_length=200, description="Título da tarefa")
-    status: TaskStatus = Field(default="todo")
-    priority: TaskPriority = Field(default="medium")
-    due_date: datetime | None = None
-    assigned_to_id: uuid.UUID | None = None
-
-
-class TaskUpdate(BaseModel):
-    """Schema para atualização de dados ou status de uma tarefa."""
-
-    title: str | None = Field(default=None, min_length=2, max_length=200)
-    status: TaskStatus | None = None
-    priority: TaskPriority | None = None
-    due_date: datetime | None = None
-    assigned_to_id: uuid.UUID | None = None
-
-
-class TaskResponse(BaseModel):
-    """Schema de resposta com dados completos da tarefa."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    project_id: uuid.UUID
-    title: str
-    status: str
-    priority: str
-    due_date: datetime | None
-    assigned_to_id: uuid.UUID | None
-    created_at: datetime

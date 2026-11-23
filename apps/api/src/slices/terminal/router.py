@@ -60,9 +60,9 @@ async def get_catalog(
     workspace_id: uuid.UUID,
     _current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> TerminalCatalogResponse:
-    _ = workspace_id
-    return await get_terminal_catalog()
+    return await get_terminal_catalog(db=session, workspace_id=workspace_id)
 
 
 @router.get(

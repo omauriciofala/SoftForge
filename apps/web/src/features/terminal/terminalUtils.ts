@@ -114,136 +114,6 @@ export const SNIPPET_CATEGORY_LABELS: Record<TerminalSnippetCategory, string> = 
   custom: "Customizado",
 };
 
-export interface PromptHistoryEntry {
-  id: string;
-  prompt: string;
-  target_profile: TerminalProfileType;
-  estimated_tokens: number;
-  char_count: number;
-  sent_at: number;
-  executed_immediately: boolean;
-}
-
-export const PROMPT_SLASH_SHORTCUTS: {
-  command: string;
-  label: string;
-  description: string;
-}[] = [
-  {
-    command: "/grill-me",
-    label: "/grill-me",
-    description: "Alinhar decisões em árvore (1 pergunta por vez) antes de codificar",
-  },
-  {
-    command: "/plan",
-    label: "/plan",
-    description: "Gerar plano estruturado passo a passo antes da execução",
-  },
-  {
-    command: "/boost",
-    label: "/boost",
-    description: "Análise profunda, múltiplas perspectivas e verificação rigorosa",
-  },
-  {
-    command: "/code-review",
-    label: "/code-review",
-    description: "Revisar código (Code Smells + Conformidade com o Plano e Blast Radius)",
-  },
-  {
-    command: "/tdd",
-    label: "/tdd",
-    description: "Ciclo Red -> Green -> Refactor focado nas fronteiras públicas",
-  },
-  {
-    command: "/compact",
-    label: "/compact",
-    description: "Compactar contexto da conversa para economizar janela de tokens",
-  },
-  {
-    command: "/goal",
-    label: "/goal",
-    description: "Executar tarefa longa de ponta a ponta até atingir 100% da meta",
-  },
-];
-
-export const PROMPT_STRUCTURE_BLOCKS: {
-  id: string;
-  label: string;
-  template: string;
-  tooltip: string;
-}[] = [
-  {
-    id: "objetivo",
-    label: "+ Objetivo",
-    template: "Objetivo: ",
-    tooltip: "Define de forma direta o resultado esperado (economiza idas e vindas)",
-  },
-  {
-    id: "contexto",
-    label: "+ Arquivos / Rota",
-    template: "Contexto/Arquivos: ",
-    tooltip: "Aponta a rota ou arquivos exatos para evitar buscas desnecessárias",
-  },
-  {
-    id: "restricoes",
-    label: "+ Restrições",
-    template: "Restrições: ",
-    tooltip: "Delimita o que NÃO alterar para mudanças cirúrgicas",
-  },
-  {
-    id: "aceite",
-    label: "+ Validação",
-    template: "Validação: ",
-    tooltip: "Especifica como comprovar que a entrega funcionou",
-  },
-];
-
-export function estimatePromptTokens(raw: string): number {
-  const trimmed = (raw || "").trim();
-  if (!trimmed) return 0;
-  const words = trimmed.split(/\s+/).filter(Boolean).length;
-  const charBased = Math.ceil(trimmed.length / 3.6);
-  const wordBased = Math.ceil(words * 1.35);
-  return Math.max(1, Math.round((charBased + wordBased) / 2));
-}
-
-export function compactPromptForTokenEconomy(raw: string): {
-  text: string;
-  savedTokens: number;
-  savedChars: number;
-} {
-  const beforeTokens = estimatePromptTokens(raw);
-  const beforeChars = (raw || "").length;
-
-  const cleanedLines = (raw || "")
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((line) => {
-      const trimmedRight = line.replace(/[ \t]+$/g, "");
-      if (/^(Objetivo|Contexto\/Arquivos|Restrições|Validação):\s*$/i.test(trimmedRight.trim())) {
-        return "";
-      }
-      if (/^\s*[-*•]\s*$/.test(trimmedRight)) {
-        return "";
-      }
-      return trimmedRight.replace(/([^\s])[ \t]{2,}/g, "$1 ");
-    });
-
-  const compacted = cleanedLines
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-
-  const afterTokens = estimatePromptTokens(compacted);
-  const afterChars = compacted.length;
-
-  return {
-    text: compacted,
-    savedTokens: Math.max(0, beforeTokens - afterTokens),
-    savedChars: Math.max(0, beforeChars - afterChars),
-  };
-}
-
 export function resolveActiveTerminalSlice(segments: string[]): TerminalAppSlice {
   const raw = parseAppRouteSegments(segments).sliceSegment?.toLowerCase() || "console";
 
@@ -308,6 +178,7 @@ export function isSameProfileGroup(a: TerminalProfileType, b: TerminalProfileTyp
 export const AGENT_TASK_CODE_RE = /^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$/;
 
 const TASK_STATUS_LABELS: Record<string, string> = {
+  draft: "Rascunho",
   interview: "Entrevista",
   planned: "Plano",
   todo: "Plano",

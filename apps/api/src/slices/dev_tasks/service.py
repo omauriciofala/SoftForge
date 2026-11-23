@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -204,6 +204,116 @@ async def hydrate_dev_tasks_subtasks(
         else:
             set_committed_value(t, "subtasks", [])
 
+    project_info_by_id: dict[uuid.UUID, tuple[str, str, str | None]] = {}
+    project_ids = list({t.project_id for t in tasks if t.project_id is not None})
+    if project_ids:
+        try:
+            from src.slices.projects.models import Project
+
+            proj_rows = (
+                await session.execute(
+                    select(Project.id, Project.name, Project.slug, Project.dev_path).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id.in_(project_ids),
+                    )
+                )
+            ).all()
+            for pid, pname, pslug, pdev in proj_rows:
+                project_info_by_id[pid] = (str(pname), str(pslug), str(pdev) if pdev else None)
+        except ImportError:
+            pass
+
+    for t in tasks:
+        info = project_info_by_id.get(t.project_id) if t.project_id is not None else None
+        t.__dict__["_project_name"] = info[0] if info else None
+        t.__dict__["_project_slug"] = info[1] if info else None
+        t.__dict__["_project_dev_path"] = info[2] if info else None
+
+
+async def resolve_project_ref_for_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_ref: str | uuid.UUID | None,
+) -> uuid.UUID | None:
+    """Resolve UUID de projeto a partir de UUID, slug ou domínio (seguro ao Deletion Test)."""
+    if project_ref is None:
+        return None
+    if isinstance(project_ref, uuid.UUID):
+        try:
+            from src.slices.projects.models import Project
+
+            found_id = (
+                await session.execute(
+                    select(Project.id).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id == project_ref,
+                    )
+                )
+            ).scalar_one_or_none()
+            return found_id
+        except ImportError:
+            return None
+
+    cleaned = str(project_ref).strip()
+    if not cleaned:
+        return None
+    try:
+        from src.slices.projects.service import resolve_project_by_ref
+
+        proj = await resolve_project_by_ref(session, workspace_id, cleaned)
+        return proj.id if proj else None
+    except ImportError:
+        return None
+
+
+async def _resolve_project_and_domain(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    project_id: uuid.UUID | None,
+    domain_target: str | None,
+    *,
+    domain_explicit: bool = False,
+) -> tuple[uuid.UUID | None, str]:
+    """Sincroniza project_id <-> domain_target bidirecionalmente entre DevTasks e Projects."""
+    clean_domain = (domain_target or "").strip()
+    try:
+        from src.slices.projects.models import Project
+    except ImportError:
+        return project_id, clean_domain or "softforge.redepronta.com"
+
+    resolved_pid = project_id
+    resolved_domain = clean_domain
+
+    if resolved_pid is not None:
+        proj = (
+            await session.execute(
+                select(Project).where(
+                    Project.id == resolved_pid,
+                    Project.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if proj is None:
+            raise NotFoundException(message="Projeto informado não encontrado neste workspace.")
+        if proj.domain and (not domain_explicit or not resolved_domain):
+            resolved_domain = proj.domain.strip()
+    elif resolved_domain:
+        proj = (
+            await session.execute(
+                select(Project)
+                .where(
+                    Project.workspace_id == workspace_id,
+                    Project.domain.is_not(None),
+                    func.lower(Project.domain) == resolved_domain.lower(),
+                )
+                .order_by(Project.is_archived.asc(), Project.created_at.asc())
+            )
+        ).scalars().first()
+        if proj is not None:
+            resolved_pid = proj.id
+
+    return resolved_pid, resolved_domain or "softforge.redepronta.com"
+
 
 async def create_dev_task(
     session: AsyncSession,
@@ -236,22 +346,33 @@ async def create_dev_task(
     next_number = int(max_num_res.scalar_one() or 0) + 1
 
     instruction_text = req.instruction if req.instruction is not None else req.description
+    domain_explicit = "domain_target" in req.model_fields_set and bool((req.domain_target or "").strip())
     if parent_task is not None:
         slice_clean = (
             req.slice_name.strip().lower()
             if req.slice_name and req.slice_name != "core"
             else parent_task.slice_name
         )
-        domain_target = (req.domain_target or "").strip() or parent_task.domain_target
+        raw_domain = (req.domain_target or "").strip() or parent_task.domain_target
         verification_cmd = (
             req.verification_command.strip()
             if req.verification_command and req.verification_command.strip()
             else parent_task.verification_command
         )
+        initial_project_id = req.project_id or parent_task.project_id
     else:
         slice_clean = (req.slice_name or "core").strip().lower()
-        domain_target = (req.domain_target or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+        raw_domain = (req.domain_target or "").strip() if domain_explicit else ""
         verification_cmd = req.verification_command.strip() if req.verification_command else None
+        initial_project_id = req.project_id
+
+    resolved_project_id, domain_target = await _resolve_project_and_domain(
+        session=session,
+        workspace_id=workspace_id,
+        project_id=initial_project_id,
+        domain_target=raw_domain,
+        domain_explicit=domain_explicit,
+    )
 
     target_files_clean = _clean_str_list(req.target_files)
     criteria_clean = _clean_str_list(req.acceptance_criteria)
@@ -276,11 +397,12 @@ async def create_dev_task(
                 status_code=400,
             )
         if req.initial_status not in (
+            DevTaskStatus.DRAFT.value,
             DevTaskStatus.INTERVIEW.value,
             DevTaskStatus.PLANNED.value,
         ):
             raise AppException(
-                message="Estágio inicial inválido. Tarefas-raiz iniciam em 'interview' ou 'planned'.",
+                message="Estágio inicial inválido. Tarefas-raiz iniciam em 'draft', 'interview' ou 'planned'.",
                 status_code=400,
             )
         resolved_status = req.initial_status
@@ -292,7 +414,7 @@ async def create_dev_task(
     resolved_session_id = (req.terminal_session_id or "").strip() or None
     provisional_code = normalize_task_code(req.code)
 
-    if parent_task is None:
+    if parent_task is None and resolved_status != DevTaskStatus.DRAFT.value:
         if resolved_session_id is None or provisional_code is None:
             caller_sid, caller_code = await resolve_caller_pty_context(workspace_id)
             if resolved_session_id is None:
@@ -338,7 +460,7 @@ async def create_dev_task(
 
     task = DevTask(
         workspace_id=workspace_id,
-        project_id=req.project_id or (parent_task.project_id if parent_task else None),
+        project_id=resolved_project_id,
         parent_task_id=parent_task.id if parent_task else None,
         task_number=next_number,
         code=resolved_code,
@@ -418,8 +540,32 @@ async def list_dev_tasks(
         base_stmt = base_stmt.where(DevTask.task_type == task_type.strip().lower())
         count_stmt = count_stmt.where(DevTask.task_type == task_type.strip().lower())
     if project_id:
-        base_stmt = base_stmt.where(DevTask.project_id == project_id)
-        count_stmt = count_stmt.where(DevTask.project_id == project_id)
+        proj_domain: str | None = None
+        try:
+            from src.slices.projects.models import Project
+
+            proj_domain = (
+                await session.execute(
+                    select(Project.domain).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id == project_id,
+                    )
+                )
+            ).scalar_one_or_none()
+        except ImportError:
+            proj_domain = None
+
+        if proj_domain and proj_domain.strip():
+            proj_cond = or_(
+                DevTask.project_id == project_id,
+                (DevTask.project_id.is_(None))
+                & (func.lower(DevTask.domain_target) == proj_domain.strip().lower()),
+            )
+            base_stmt = base_stmt.where(proj_cond)
+            count_stmt = count_stmt.where(proj_cond)
+        else:
+            base_stmt = base_stmt.where(DevTask.project_id == project_id)
+            count_stmt = count_stmt.where(DevTask.project_id == project_id)
 
     total_result = await session.execute(count_stmt)
     total = total_result.scalar_one()
@@ -450,6 +596,7 @@ async def get_dev_task_stage_counts(
 
     result = await session.execute(stmt)
     counts: dict[str, int] = {
+        "draft": 0,
         "interview": 0,
         "planned": 0,
         "in_progress": 0,
@@ -572,8 +719,25 @@ async def update_dev_task(
         task.description = req.description
     if req.slice_name is not None:
         task.slice_name = req.slice_name.strip().lower()
-    if req.project_id is not None:
-        task.project_id = req.project_id
+    if "project_id" in req.model_fields_set and req.project_id is None:
+        task.project_id = None
+    elif req.project_id is not None or (req.domain_target is not None and req.domain_target.strip()):
+        domain_explicit_upd = "domain_target" in req.model_fields_set and bool((req.domain_target or "").strip())
+        target_pid_upd = req.project_id if req.project_id is not None else (
+            None if domain_explicit_upd else task.project_id
+        )
+        target_domain_upd = (req.domain_target or "").strip() if domain_explicit_upd else (
+            "" if req.project_id is not None else task.domain_target
+        )
+        synced_pid, synced_domain = await _resolve_project_and_domain(
+            session=session,
+            workspace_id=workspace_id,
+            project_id=target_pid_upd,
+            domain_target=target_domain_upd,
+            domain_explicit=domain_explicit_upd,
+        )
+        task.project_id = synced_pid
+        task.domain_target = synced_domain
     if req.task_type is not None:
         task.task_type = req.task_type.value
     if req.priority is not None:
@@ -596,8 +760,6 @@ async def update_dev_task(
         task.dev_commit_sha = req.dev_commit_sha
     if req.prod_version is not None:
         task.prod_version = req.prod_version
-    if req.domain_target is not None:
-        task.domain_target = req.domain_target.strip() or task.domain_target
     if req.git_branch is not None:
         task.git_branch = req.git_branch
     if req.assigned_agent is not None:
@@ -630,6 +792,7 @@ async def plan_dev_task(
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
     allowed_from = {
+        DevTaskStatus.DRAFT.value,
         DevTaskStatus.INTERVIEW.value,
         DevTaskStatus.PLANNED.value,
         DevTaskStatus.REVIEW.value,
@@ -640,7 +803,7 @@ async def plan_dev_task(
         raise AppException(
             message=(
                 f"Não é possível fechar '2. Plano' a partir do status '{task.status}'. "
-                "A tarefa deve estar em Entrevista, Plano, Homologação ou Bloqueada."
+                "A tarefa deve estar em Rascunho, Entrevista, Plano, Homologação ou Bloqueada."
             ),
             status_code=400,
         )
@@ -667,8 +830,23 @@ async def plan_dev_task(
         task.interview_summary = req.interview_summary.strip() or None
     if req.instruction is not None:
         task.description = req.instruction.strip() or task.description
-    if req.domain_target:
-        task.domain_target = req.domain_target.strip()
+    if req.project_id is not None or (req.domain_target and req.domain_target.strip()):
+        domain_explicit_plan = bool(req.domain_target and req.domain_target.strip())
+        plan_pid = req.project_id if req.project_id is not None else (
+            None if domain_explicit_plan else task.project_id
+        )
+        plan_domain = (req.domain_target or "").strip() if domain_explicit_plan else (
+            "" if req.project_id is not None else task.domain_target
+        )
+        synced_pid, synced_domain = await _resolve_project_and_domain(
+            session=session,
+            workspace_id=workspace_id,
+            project_id=plan_pid,
+            domain_target=plan_domain,
+            domain_explicit=domain_explicit_plan,
+        )
+        task.project_id = synced_pid
+        task.domain_target = synced_domain
     task.status = DevTaskStatus.PLANNED.value
     task.updated_at = datetime.now(UTC)
 
@@ -689,6 +867,38 @@ async def plan_dev_task(
     return task
 
 
+async def start_interview_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    author: str = "agent",
+) -> DevTask:
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    current_status = normalize_dev_task_status(task.status)
+    if current_status != DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} está em '{task.status}'. "
+                "Apenas tarefas em '0. Rascunho' (draft) podem iniciar '1. Entrevista' por esta transição."
+            ),
+            status_code=400,
+        )
+
+    task.status = DevTaskStatus.INTERVIEW.value
+    task.updated_at = datetime.now(UTC)
+    note = DevTaskNote(
+        task_id=task.id,
+        author=author or "agent",
+        note_type=DevTaskNoteType.DECISION.value,
+        content=f"Rascunho {task.formatted_number} movido para '1. Entrevista' ({DevTaskStatus.INTERVIEW.value}).",
+    )
+    session.add(note)
+    await session.flush()
+    await session.refresh(task)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    return task
+
+
 async def claim_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -698,6 +908,14 @@ async def claim_dev_task(
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
+    if task.status == DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} ainda está em '0. Rascunho' (draft). "
+                "Avance para '1. Entrevista' e feche o contrato em '2. Plano' antes de assumir a execução."
+            ),
+            status_code=400,
+        )
     if task.status == DevTaskStatus.INTERVIEW.value:
         raise AppException(
             message=(
@@ -851,6 +1069,11 @@ async def submit_dev_task(
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
+    if task.status == DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message="Não é possível entregar uma tarefa ainda em '0. Rascunho'.",
+            status_code=400,
+        )
     if task.status == DevTaskStatus.INTERVIEW.value:
         raise AppException(
             message="Não é possível entregar uma tarefa ainda em '1. Entrevista'.",
@@ -1183,15 +1406,63 @@ _AGENT_PROFILE_TO_ASSIGNED_AGENT: dict[str, str] = {
 }
 
 
-def resolve_dev_cwd_for_task(domain_target: str, requested_cwd: str | None = None) -> str:
-    """Resolve e valida o diretório DEV (/var/www/dev-<dominio>) bloqueando caminhos de produção."""
+def _is_safe_dev_directory(
+    raw: str,
+    *,
+    blocked_prod_path: str | None = None,
+    allowed_project_dev_path: str | None = None,
+) -> str | None:
+    cleaned = (raw or "").strip()
+    if not cleaned or any(ch in cleaned for ch in ("\x00", "\n", "\r")):
+        return None
+    raw_path = Path(cleaned)
+    if not raw_path.is_absolute() or ".." in raw_path.parts:
+        return None
+
+    norm = posixpath.normpath(cleaned)
+    if blocked_prod_path and norm == posixpath.normpath(blocked_prod_path):
+        return None
+
+    parts = Path(norm).parts
+    if len(parts) >= 3 and parts[1] == "var" and parts[2] == "www":
+        if len(parts) != 4:
+            return None
+        dir_name = Path(norm).name
+        if not (dir_name.startswith("dev-") or dir_name.startswith("dev.")) or len(dir_name) <= 4:
+            return None
+        return norm
+
+    if allowed_project_dev_path and norm == posixpath.normpath(allowed_project_dev_path):
+        return norm
+
+    return None
+
+
+def resolve_dev_cwd_for_task(
+    domain_target: str,
+    requested_cwd: str | None = None,
+    *,
+    project_dev_path: str | None = None,
+    project_prod_path: str | None = None,
+) -> str:
+    """Resolve e valida o diretório DEV bloqueando caminhos de produção."""
     clean_domain = (domain_target or "softforge.redepronta.com").strip().strip("/")
     clean_domain = clean_domain.removeprefix("dev-") or "softforge.redepronta.com"
     derived_cwd = f"/var/www/dev-{clean_domain}"
 
+    safe_proj_dev = (
+        _is_safe_dev_directory(
+            project_dev_path,
+            blocked_prod_path=project_prod_path,
+            allowed_project_dev_path=project_dev_path,
+        )
+        if project_dev_path and project_dev_path.strip()
+        else None
+    )
+
     raw = (requested_cwd or "").strip()
     if not raw:
-        return derived_cwd
+        return safe_proj_dev or derived_cwd
 
     raw_path = Path(raw)
     if not raw_path.is_absolute() or ".." in raw_path.parts:
@@ -1200,24 +1471,20 @@ def resolve_dev_cwd_for_task(domain_target: str, requested_cwd: str | None = Non
             status_code=400,
         )
 
-    norm = posixpath.normpath(raw)
-    parts = Path(norm).parts
-    is_dev_www = (
-        len(parts) == 4
-        and parts[1] == "var"
-        and parts[2] == "www"
-        and Path(norm).name.startswith("dev-")
-        and len(Path(norm).name) > 4
+    validated = _is_safe_dev_directory(
+        raw,
+        blocked_prod_path=project_prod_path,
+        allowed_project_dev_path=safe_proj_dev,
     )
-    if not is_dev_www:
+    if not validated:
         raise AppException(
             message=(
-                f"Execução permitida apenas em diretórios DEV (/var/www/dev-*). "
-                f"Caminho rejeitado: '{norm}'."
+                f"Execução permitida apenas em diretórios DEV (/var/www/dev-* ou dev_path do projeto). "
+                f"Caminho rejeitado: '{posixpath.normpath(raw)}'."
             ),
             status_code=400,
         )
-    return norm
+    return validated
 
 
 def build_execution_bootstrap_prompt(
@@ -1317,7 +1584,31 @@ async def execute_dev_task(
             status_code=400,
         )
 
-    resolved_cwd = resolve_dev_cwd_for_task(task.domain_target, req.cwd)
+    project_dev_path: str | None = None
+    project_prod_path: str | None = None
+    if task.project_id is not None:
+        try:
+            from src.slices.projects.models import Project
+
+            proj_row = (
+                await session.execute(
+                    select(Project.dev_path, Project.prod_path).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id == task.project_id,
+                    )
+                )
+            ).first()
+            if proj_row:
+                project_dev_path, project_prod_path = proj_row[0], proj_row[1]
+        except ImportError:
+            pass
+
+    resolved_cwd = resolve_dev_cwd_for_task(
+        task.domain_target,
+        req.cwd,
+        project_dev_path=project_dev_path,
+        project_prod_path=project_prod_path,
+    )
     assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[req.agent_profile]
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
 
