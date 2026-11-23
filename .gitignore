@@ -25,6 +25,7 @@ MANIFEST
 .env.*
 !.env.example
 !.env.prod.example
+!.env.sandbox.example
 .venv
 env/
 venv/

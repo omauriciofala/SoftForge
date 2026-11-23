@@ -59,9 +59,10 @@ def _detect_dev_api_container(repo_root: Path) -> str | None:
             break
     slug = repo_name.split(".")[0].strip()
     if slug:
-        candidates.append(f"{slug}-dev-api")
-    if "softforge-dev-api" not in candidates:
-        candidates.append("softforge-dev-api")
+        candidates.extend([f"{slug}-sandbox-api", f"{slug}-dev-api"])
+    for default_cname in ("softforge-sandbox-api", "softforge-dev-api"):
+        if default_cname not in candidates:
+            candidates.append(default_cname)
 
     for name in candidates:
         try:
@@ -79,8 +80,27 @@ def _detect_dev_api_container(repo_root: Path) -> str | None:
     return None
 
 
+def _detect_dev_api_image() -> str | None:
+    env_override = os.environ.get("SOFTFORGE_DEV_API_IMAGE", "").strip()
+    candidates = [c for c in (env_override, "softforge-api:sandbox-dev", "softforge-sandbox-api") if c]
+    for img in candidates:
+        try:
+            res = subprocess.run(
+                ["docker", "image", "inspect", img],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
+            )
+            if res.returncode == 0:
+                return img
+        except Exception:
+            continue
+    return None
+
+
 def run_alembic_command(args: list[str], quiet_sql: bool = False) -> int:
-    """Executa o comando alembic localmente (se houver `.venv`) ou via container `*-dev-api`."""
+    """Executa o comando alembic localmente (se houver `.venv`), via container ativo ou imagem sandbox-dev (sql)."""
     repo_root, api_dir, alembic_ini, python_bin = get_paths()
 
     if not alembic_ini.exists():
@@ -91,29 +111,66 @@ def run_alembic_command(args: list[str], quiet_sql: bool = False) -> int:
         cmd = [str(python_bin), "-m", "alembic", "-c", str(alembic_ini), *args]
         cwd = str(repo_root)
     else:
-        container = _detect_dev_api_container(repo_root)
-        if not container:
-            print(
-                "[ERRO] Alembic nao instalado no Python local e nenhum container *-dev-api ativo.",
-                file=sys.stderr,
-            )
-            return 1
         container_args = [
             a.replace(str(api_dir) + "/", "") if a.startswith(str(api_dir)) else a for a in args
         ]
-        cmd = [
-            "docker",
-            "exec",
-            "-w",
-            "/app",
-            container,
-            "python",
-            "-m",
-            "alembic",
-            "-c",
-            "alembic.ini",
-            *container_args,
-        ]
+        container = _detect_dev_api_container(repo_root)
+        is_offline_sql = "--sql" in args
+        image = None if (container and not is_offline_sql) else (
+            None
+            if (
+                container
+                and subprocess.run(
+                    ["docker", "exec", container, "python", "-c", "import pytest"],
+                    capture_output=True,
+                    check=False,
+                    timeout=3,
+                ).returncode
+                == 0
+            )
+            else _detect_dev_api_image()
+        )
+        if image and is_offline_sql:
+            user_args = ["-u", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+            cmd = [
+                "docker",
+                "run",
+                "--rm",
+                *user_args,
+                "-w",
+                "/app",
+                "-v",
+                f"{api_dir}:/app:ro",
+                "-e",
+                "PYTHONDONTWRITEBYTECODE=1",
+                image,
+                "python",
+                "-m",
+                "alembic",
+                "-c",
+                "alembic.ini",
+                *container_args,
+            ]
+        elif container:
+            cmd = [
+                "docker",
+                "exec",
+                "-w",
+                "/app",
+                container,
+                "python",
+                "-m",
+                "alembic",
+                "-c",
+                "alembic.ini",
+                *container_args,
+            ]
+        else:
+            print(
+                "[ERRO] Alembic nao instalado no Python local e nenhum container/imagem sandbox-dev ativo.",
+                file=sys.stderr,
+            )
+            return 1
         cwd = str(repo_root)
 
     print(f"[*] Executando Alembic: {' '.join(args)}")

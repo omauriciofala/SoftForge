@@ -82,9 +82,10 @@ def _detect_dev_api_container(root_dir: Path) -> str | None:
             break
     slug = repo_name.split(".")[0].strip()
     if slug:
-        candidates.append(f"{slug}-dev-api")
-    if "softforge-dev-api" not in candidates:
-        candidates.append("softforge-dev-api")
+        candidates.extend([f"{slug}-sandbox-api", f"{slug}-dev-api"])
+    for default_cname in ("softforge-sandbox-api", "softforge-dev-api"):
+        if default_cname not in candidates:
+            candidates.append(default_cname)
 
     for name in candidates:
         try:
@@ -96,10 +97,72 @@ def _detect_dev_api_container(root_dir: Path) -> str | None:
                 timeout=3,
             )
             if res.returncode == 0 and res.stdout.strip() == "true":
-                return name
+                deps_ok = subprocess.run(
+                    ["docker", "exec", name, "python", "-c", "import fastapi, pytest, alembic, ruff, mypy"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5,
+                )
+                if deps_ok.returncode == 0:
+                    return name
         except Exception:
             continue
     return None
+
+
+def _detect_dev_api_image() -> str | None:
+    env_override = os.environ.get("SOFTFORGE_DEV_API_IMAGE", "").strip()
+    candidates = [c for c in (env_override, "softforge-api:sandbox-dev", "softforge-sandbox-api") if c]
+    for img in candidates:
+        try:
+            res = subprocess.run(
+                ["docker", "image", "inspect", img],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
+            )
+            if res.returncode == 0:
+                return img
+        except Exception:
+            continue
+    return None
+
+
+def _docker_user_args() -> list[str]:
+    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+        return ["-u", f"{os.getuid()}:{os.getgid()}"]
+    return []
+
+
+def _run_ephemeral_tooling_tests(root_dir: Path, image: str) -> bool:
+    return run_step(
+        "Tooling Tests (tools/tests)",
+        [
+            "docker",
+            "run",
+            "--rm",
+            *_docker_user_args(),
+            "-w",
+            "/workspace",
+            "-v",
+            f"{root_dir}:/workspace:ro",
+            "-e",
+            "PYTHONPATH=/workspace/apps/api",
+            "-e",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "-e",
+            "HOME=/tmp",
+            image,
+            "pytest",
+            "tools/tests",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=root_dir,
+    )
 
 
 def _run_container_tooling_tests(root_dir: Path, container: str) -> bool:
@@ -169,6 +232,7 @@ def main() -> None:
 
     local_backend = _has_local_backend_deps(py_exec)
     api_container = None if local_backend else _detect_dev_api_container(root_dir)
+    api_image = None if (local_backend or api_container) else _detect_dev_api_image()
 
     print("=" * 65)
     print("SoftForge - Pipeline Unificado de Guardrails para IA")
@@ -176,8 +240,10 @@ def main() -> None:
         print(f"Modo Backend : Python local ({py_exec})")
     elif api_container:
         print(f"Modo Backend : Delegado ao container Docker ({api_container})")
+    elif api_image:
+        print(f"Modo Backend : Container efêmero via imagem dev ({api_image})")
     else:
-        print("Modo Backend : [AVISO] Sem .venv local nem container *-dev-api ativo")
+        print("Modo Backend : [AVISO] Sem .venv local nem container/imagem dev do Sandbox ativo")
     print("=" * 65)
 
     success = True
@@ -268,8 +334,37 @@ def main() -> None:
             success = False
         if not _run_container_tooling_tests(root_dir, api_container):
             success = False
+    elif api_image:
+        if not run_step(
+            "Backend Integration Tests",
+            [
+                "docker",
+                "run",
+                "--rm",
+                *_docker_user_args(),
+                "-w",
+                "/workspace/apps/api",
+                "-v",
+                f"{root_dir}:/workspace:ro",
+                "-e",
+                "PYTHONPATH=/workspace/apps/api",
+                "-e",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "-e",
+                "HOME=/tmp",
+                api_image,
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+            ],
+            cwd=root_dir,
+        ):
+            success = False
+        if not _run_ephemeral_tooling_tests(root_dir, api_image):
+            success = False
     else:
-        print("[FAIL] [Backend Integration Tests] Ambiente Python de backend indisponível.")
+        print("[FAIL] [Backend Integration Tests] Ambiente Python de backend indisponível (inicie o sandbox com deploy/local/sandbox.sh up).")
         success = False
 
     # 3. Validação de Migrações do Banco de Dados (Alembic SQL DDL Check)
@@ -301,6 +396,54 @@ def main() -> None:
         if not run_step(
             "Backend Typecheck (Mypy)",
             ["docker", "exec", "-w", "/app", api_container, "mypy", "src", "--exclude", "/tests/"],
+            cwd=root_dir,
+        ):
+            success = False
+    elif api_image:
+        if not run_step(
+            "Backend Linter (Ruff)",
+            [
+                "docker",
+                "run",
+                "--rm",
+                *_docker_user_args(),
+                "-w",
+                "/app",
+                "-v",
+                f"{api_dir}:/app:ro",
+                "-e",
+                "RUFF_CACHE_DIR=/tmp/.ruff_cache",
+                "-e",
+                "HOME=/tmp",
+                api_image,
+                "ruff",
+                "check",
+                "src",
+            ],
+            cwd=root_dir,
+        ):
+            success = False
+        if not run_step(
+            "Backend Typecheck (Mypy)",
+            [
+                "docker",
+                "run",
+                "--rm",
+                *_docker_user_args(),
+                "-w",
+                "/app",
+                "-v",
+                f"{api_dir}:/app:ro",
+                "-e",
+                "HOME=/tmp",
+                api_image,
+                "mypy",
+                "src",
+                "--exclude",
+                "/tests/",
+                "--cache-dir",
+                "/tmp/.mypy_cache",
+            ],
             cwd=root_dir,
         ):
             success = False

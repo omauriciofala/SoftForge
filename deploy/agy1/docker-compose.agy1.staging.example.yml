@@ -1,16 +1,17 @@
-# Override sanitizado de DESENVOLVIMENTO do SoftForge para o servidor agy1 (template versionado).
-# Uso no workspace dev (/var/www/dev-softforge.redepronta.com):
-#   cp deploy/agy1/docker-compose.agy1.dev.example.yml docker-compose.agy1.yml
-#   cp .env.prod.example .env.prod && chmod 600 .env.prod  # preencher POSTGRES_HOST=softforge-prod-postgres, POSTGRES_DB=softforge_dev (Redis dedicado local em DB 0)
-#   bash deploy/agy1/dev-env.sh up
+# Override sanitizado de STAGING / HOMOLOGAÇÃO do SoftForge para o servidor agy1 (template versionado).
+# Uso no workspace staging (/var/www/dev-softforge.redepronta.com):
+#   cp deploy/agy1/docker-compose.agy1.staging.example.yml docker-compose.agy1.yml
+#   cp .env.prod.example .env.prod && chmod 600 .env.prod  # preencher POSTGRES_HOST=softforge-prod-postgres, POSTGRES_DB=softforge_dev
+#   bash deploy/agy1/staging-env.sh up
 #
-# Topologia (ADR-0016 / ADR-0017 / N2B-B5Q — Minimalismo Nível 2 Endurecido):
-#   - Operação sob demanda com 4 containers (`api`, `worker`, `whatsapp-gateway`, `redis`) via `dev-env.sh up|down|status`
-#   - Apenas Postgres local fica em `profiles: ["local-data"]` (rollback imediato preservando volume `softforge-dev_pgdata`)
-#   - `softforge-dev-redis` dedicado sobe sob demanda em `softforge-dev_default` (volume `softforge-dev_redisdata`, 0 MiB quando parado) — isolamento físico contra produção
-#   - Conecta em `softforge-prod-postgres` (banco `softforge_dev`, role `softforge_dev` com guardrails) exclusivamente pela rede interna `softforge-data`
-#   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-dev-api:8000
-#   - API usa target `dev` com hot-reload e monta `./apps/web/dist:/app/web_dist:ro`
+# Topologia (ADR-0016 / ADR-0017 / N2B-B5Q / HT8-Q3E — Modo B1):
+#   - Operação sob demanda com 4 containers (`api`, `worker`, `whatsapp-gateway`, `redis`) via `staging-env.sh up|down|status`
+#   - Apenas Postgres local fica em `profiles: ["local-data"]` (rollback imediato preservando `softforge-dev_pgdata`)
+#   - `softforge-dev-redis` dedicado sobe sob demanda em `softforge-dev_default` (volume `softforge-dev_redisdata`, 0 MiB parado)
+#   - Conecta em `softforge-prod-postgres` (banco `softforge_dev`, role `softforge_dev` com guardrails) pela rede interna `softforge-data`
+#   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-dev-api:8000 (`dev-softforge.redepronta.com`)
+#   - Artefato real de homologação: API usa `target: prod-spa` (SPA embutida em `/app/web_dist`, sem bind mount `./apps/api`) e Worker usa `target: prod`
+#   - `/var/repo` escopado exclusivamente para `/var/repo/dev-softforge.redepronta.com` (`REPO_ROOT=/var/repo/dev-softforge.redepronta.com`)
 #   - Container Caddy (`web`) desativado por padrão via `profiles: ["web"]`
 #   - Este template NÃO contém senhas, tokens ou segredos (.env.prod e docker-compose.agy1.yml ficam fora do Git)
 
@@ -48,22 +49,20 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-      target: dev
+      target: prod-spa
     env_file:
       - path: ${ENV_FILE:-.env.prod}
         required: false
     environment:
       SERVE_SPA: "true"
       WEB_DIST_DIR: "/app/web_dist"
+      REPO_ROOT: "/var/repo/dev-softforge.redepronta.com"
     ports: !override
       - "127.0.0.1:3011:8000"
     volumes: !override
-      - ./apps/api:/app
       - ./themes:/app/themes:ro
-      - ./staging:/app/staging:ro
-      - ./apps/web/dist:/app/web_dist:ro
       - /var/repo/dev-softforge.redepronta.com/uploads:/app/uploads
-      - /var/repo:/var/repo
+      - /var/repo/dev-softforge.redepronta.com:/var/repo/dev-softforge.redepronta.com
     networks:
       - default
       - traefik
@@ -77,15 +76,16 @@ services:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-      target: dev
+      target: prod
     env_file:
       - path: ${ENV_FILE:-.env.prod}
         required: false
+    environment:
+      REPO_ROOT: "/var/repo/dev-softforge.redepronta.com"
     volumes: !override
-      - ./apps/api:/app
       - ./themes:/app/themes:ro
       - /var/repo/dev-softforge.redepronta.com/uploads:/app/uploads
-      - /var/repo:/var/repo
+      - /var/repo/dev-softforge.redepronta.com:/var/repo/dev-softforge.redepronta.com
     networks:
       - default
       - softforge-data
@@ -101,16 +101,16 @@ services:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      target: dev
     container_name: softforge-dev-web
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3011:5173"
+      - "127.0.0.1:3011:80"
     environment:
-      VITE_API_BASE_URL: http://api:8000
+      DOMAIN: ":80"
     volumes:
-      - ./apps/web:/repo/apps/web
-      - /repo/apps/web/node_modules
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
       - api
     networks:
