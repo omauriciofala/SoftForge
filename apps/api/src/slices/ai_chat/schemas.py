@@ -131,6 +131,7 @@ class AiConversationSummaryResponse(BaseModel):
     workspace_id: uuid.UUID
     user_id: uuid.UUID
     title: str
+    dev_task_id: uuid.UUID | None = None
     assistant_id: uuid.UUID | None = None
     provider_connection_id: uuid.UUID | None = None
     provider: str | None = None
@@ -149,6 +150,7 @@ class AiConversationCreateRequest(BaseModel):
         min_length=1,
         max_length=255,
     )
+    dev_task_id: uuid.UUID | None = None
     assistant_id: uuid.UUID | None = None
     provider_connection_id: uuid.UUID | None = None
     model: str | None = Field(default=None, max_length=160)

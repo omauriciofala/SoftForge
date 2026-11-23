@@ -188,6 +188,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0056_add_webmail_user_smtp_config": "webmail",
     "0057_add_ai_architecture_catalog_assistants_transcription": "ai_providers",
     "0058_evolve_projects_agentic_hub_drop_legacy_tasks": "projects",
+    "0059_add_dev_task_interview_assistant": "dev_tasks",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

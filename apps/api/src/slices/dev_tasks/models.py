@@ -2,6 +2,7 @@ import enum
 import re
 import secrets
 import uuid
+from typing import Any
 
 from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -146,6 +147,8 @@ class DevTask(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     interview_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     plan_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    self_evaluation: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     delivery_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     dev_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     prod_version: Mapped[str | None] = mapped_column(String(32), nullable=True)

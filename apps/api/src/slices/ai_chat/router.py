@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -174,11 +174,15 @@ async def get_conversations(
     current_user: Annotated[User, Depends(get_current_user)],
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
+    dev_task_id: uuid.UUID | None = Query(default=None, description="Filtrar conversas vinculadas a uma DevTask"),
+    include_task_conversations: bool = Query(default=False, description="Incluir conversas de entrevistas de tarefas na listagem geral"),
 ) -> list[AiConversationSummaryResponse]:
     items = await list_conversations(
         session=session,
         workspace_id=workspace_id,
         user_id=current_user.id,
+        dev_task_id=dev_task_id,
+        include_task_conversations=include_task_conversations,
     )
     return [AiConversationSummaryResponse.model_validate(i) for i in items]
 
@@ -201,6 +205,7 @@ async def create_new_conversation(
         workspace_id=workspace_id,
         user_id=current_user.id,
         title=req.title,
+        dev_task_id=req.dev_task_id,
         assistant_id=req.assistant_id,
         provider_connection_id=req.provider_connection_id,
         model=req.model,
@@ -210,6 +215,7 @@ async def create_new_conversation(
         workspace_id=conv.workspace_id,
         user_id=conv.user_id,
         title=conv.title,
+        dev_task_id=conv.dev_task_id,
         assistant_id=conv.assistant_id,
         provider_connection_id=conv.provider_connection_id,
         provider=conv.provider,

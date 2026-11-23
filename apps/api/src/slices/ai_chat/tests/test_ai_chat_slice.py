@@ -232,3 +232,114 @@ async def test_ai_chat_with_catalog_assistant_and_sse_stream(
     )
     assert usage_res.status_code == 200
     assert usage_res.json()["total_calls"] >= 2
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_dev_task_linked_conversation_and_context_curation(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    db_session,
+) -> None:
+    import uuid as _uuid
+
+    from src.slices.ai_chat.service import _build_optional_dev_task_interview_context
+    from src.slices.dev_tasks.models import DevTask
+
+    ws_id = test_workspace["id"]
+
+    # Configurar chave demo no workspace
+    cfg_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/settings/workspace",
+        headers=auth_headers,
+        json={
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key": "sk-demo-interview-chat-5555",
+            "is_active": True,
+        },
+    )
+    assert cfg_res.status_code == 200
+
+    # Criar tarefa diretamente em interview no banco de testes
+    task_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+        json={
+            "title": "Validar entrevista contextualizada",
+            "instruction": "Restringir perguntas ao escopo da fatia dev_tasks.",
+            "slice_name": "dev_tasks",
+            "initial_status": "new",
+        },
+    )
+    assert task_res.status_code == 201
+    task_id = task_res.json()["id"]
+    task_code = task_res.json()["code"]
+
+    iv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview",
+        headers=auth_headers,
+    )
+    assert iv_res.status_code == 200
+
+    patch_res = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}",
+        headers=auth_headers,
+        json={"interview_summary": "## Objetivo\n- Confirmar isolamento de contexto."},
+    )
+    assert patch_res.status_code == 200
+
+    # Validar contexto curado montado no serviço
+    task_row = await db_session.get(DevTask, _uuid.UUID(task_id))
+    assert task_row is not None
+    ctx_block, has_comp = await _build_optional_dev_task_interview_context(
+        db_session, _uuid.UUID(ws_id), _uuid.UUID(task_id)
+    )
+    assert has_comp is True
+    assert task_code in ctx_block
+    assert "Confirmar isolamento de contexto" in ctx_block
+
+    # Criar conversa vinculada à DevTask e outra geral
+    linked_conv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations",
+        headers=auth_headers,
+        json={"title": "Nova Conversa", "dev_task_id": task_id},
+    )
+    assert linked_conv_res.status_code == 201, linked_conv_res.text
+    linked_conv = linked_conv_res.json()
+    assert linked_conv["dev_task_id"] == task_id
+    assert task_code in linked_conv["title"]
+
+    general_conv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations",
+        headers=auth_headers,
+        json={"title": "Conversa Geral"},
+    )
+    assert general_conv_res.status_code == 201
+
+    # Listagem padrão oculta conversas de tarefas para não poluir /inicio
+    general_list = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/ai-chat/conversations", headers=auth_headers)
+    ).json()
+    assert [c["id"] for c in general_list] == [general_conv_res.json()["id"]]
+
+    # Filtro explícito por dev_task_id retorna apenas a conversa da tarefa
+    task_list = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/ai-chat/conversations?dev_task_id={task_id}",
+            headers=auth_headers,
+        )
+    ).json()
+    assert [c["id"] for c in task_list] == [linked_conv["id"]]
+
+    # Envio de mensagem no chat vinculado funciona normalmente
+    msg_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations/{linked_conv['id']}/messages",
+        headers=auth_headers,
+        json={
+            "content": "Quais arquivos devemos editar?",
+            "use_knowledge_rag": False,
+        },
+    )
+    assert msg_res.status_code == 200
+    assert msg_res.json()["conversation"]["dev_task_id"] == task_id
