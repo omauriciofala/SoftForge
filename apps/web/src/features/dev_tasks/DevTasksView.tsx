@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  IconAlertTriangle,
   IconCheck,
   IconCopy,
   IconEye,
   IconFileCode,
+  IconFileDescription,
   IconFolders,
   IconGitCommit,
   IconHistory,
   IconListDetails,
+  IconMessages,
   IconPencil,
   IconPlayerPlay,
   IconRefresh,
@@ -34,12 +37,19 @@ import {
   ExecuteTaskModal,
   resolveDefaultAgentProfile,
 } from "./ExecuteTaskModal";
+import {
+  type InterviewTabKey,
+  InterviewWorkspaceModal,
+} from "./InterviewWorkspaceModal";
 import { TaskPromptModal } from "./TaskPromptModal";
+import type { DevTaskSelfEvaluation } from "./interviewUtils";
+import { estimatePromptTokens } from "./promptEditorUtils";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
 
 type StatusFilterKey =
   | "all"
+  | "new"
   | "draft"
   | "interview"
   | "planned"
@@ -51,6 +61,8 @@ type StatusFilterKey =
 const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
   todas: "all",
   all: "all",
+  nova: "new",
+  new: "new",
   rascunho: "draft",
   draft: "draft",
   entrevista: "interview",
@@ -117,6 +129,8 @@ export interface DevTask {
   description: string | null;
   interview_summary?: string | null;
   plan_markdown?: string | null;
+  execution_prompt?: string | null;
+  self_evaluation?: DevTaskSelfEvaluation | null;
   delivery_summary?: string | null;
   dev_commit_sha?: string | null;
   prod_version?: string | null;
@@ -124,6 +138,7 @@ export interface DevTask {
   task_type: "feature" | "bugfix" | "refactor" | "test" | "doc" | "chore";
   priority: "low" | "medium" | "high" | "urgent";
   status:
+    | "new"
     | "draft"
     | "interview"
     | "planned"
@@ -166,38 +181,43 @@ const PRIORITY_META: Record<string, { label: string; className: string }> = {
 };
 
 const STATUS_META: Record<string, { label: string; dotClass: string; textClass: string }> = {
+  new: {
+    label: "1. Nova",
+    dotClass: "bg-indigo-500",
+    textClass: "font-medium text-indigo-600 dark:text-indigo-400",
+  },
   draft: {
-    label: "0. Rascunho",
+    label: "1. Nova · Rascunho",
     dotClass: "bg-slate-400",
     textClass: "text-muted-foreground",
   },
   interview: {
-    label: "1. Entrevista",
+    label: "2. Entrevista",
     dotClass: "bg-sky-500",
     textClass: "font-medium text-sky-600 dark:text-sky-400",
   },
   planned: {
-    label: "2. Plano",
+    label: "3. Plano",
     dotClass: "bg-zinc-400",
     textClass: "text-muted-foreground",
   },
   todo: {
-    label: "2. Plano",
+    label: "3. Plano",
     dotClass: "bg-zinc-400",
     textClass: "text-muted-foreground",
   },
   in_progress: {
-    label: "3. Em Execução",
+    label: "4. Em Execução",
     dotClass: "bg-blue-500 animate-pulse",
     textClass: "font-semibold text-blue-600 dark:text-blue-400",
   },
   review: {
-    label: "4. Homologação",
+    label: "5. Homologação",
     dotClass: "bg-amber-500",
     textClass: "font-semibold text-amber-600 dark:text-amber-400",
   },
   completed: {
-    label: "5. Concluída",
+    label: "6. Concluída",
     dotClass: "bg-emerald-500",
     textClass: "font-semibold text-emerald-600 dark:text-emerald-400",
   },
@@ -219,12 +239,12 @@ const STATUS_META: Record<string, { label: string; dotClass: string; textClass: 
 };
 
 const PIPELINE_STAGES: { key: string; label: string }[] = [
-  { key: "draft", label: "0. Rascunho" },
-  { key: "interview", label: "1. Entrevista" },
-  { key: "planned", label: "2. Plano" },
-  { key: "in_progress", label: "3. Em Execução" },
-  { key: "review", label: "4. Homologação" },
-  { key: "completed", label: "5. Concluída" },
+  { key: "new", label: "1. Nova" },
+  { key: "interview", label: "2. Entrevista" },
+  { key: "planned", label: "3. Plano" },
+  { key: "in_progress", label: "4. Em Execução" },
+  { key: "review", label: "5. Homologação" },
+  { key: "completed", label: "6. Concluída" },
 ];
 
 function formatTaskNumber(task: { code?: string; formatted_number?: string; task_number?: number }): string {
@@ -239,6 +259,7 @@ function getTaskInstruction(task: DevTask): string {
 }
 
 function normalizeStatusKey(status: string): string {
+  if (status === "nova") return "new";
   if (status === "rascunho") return "draft";
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
@@ -288,7 +309,14 @@ export const DevTasksView: React.FC = () => {
   const [editingDraftTask, setEditingDraftTask] = useState<DevTask | null>(null);
   const [deletingDraftTask, setDeletingDraftTask] = useState<DevTask | null>(null);
   const [isDeletingDraft, setIsDeletingDraft] = useState(false);
+  const [isTransitioningTask, setIsTransitioningTask] = useState(false);
   const [copiedPromptRef, setCopiedPromptRef] = useState<string | null>(null);
+  const [copiedExecPromptRef, setCopiedExecPromptRef] = useState<string | null>(null);
+  const [interviewModalTask, setInterviewModalTask] = useState<DevTask | null>(null);
+  const [interviewInitialTab, setInterviewInitialTab] = useState<InterviewTabKey>("chat");
+  const [showReopenForm, setShowReopenForm] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+  const [isReopening, setIsReopening] = useState(false);
   const [executionBanner, setExecutionBanner] = useState<{
     taskCode: string;
     agentRoute: string;
@@ -357,6 +385,8 @@ export const DevTasksView: React.FC = () => {
       setSelectedTaskDetail(null);
       setShowReturnForm(false);
       setReturnReason("");
+      setShowReopenForm(false);
+      setReopenReason("");
       setActionError(null);
       return;
     }
@@ -463,6 +493,7 @@ export const DevTasksView: React.FC = () => {
       : undefined;
     return tasks.filter((t) => {
       const normalized = normalizeStatusKey(t.status);
+      if (statusTab === "new" && normalized !== "new" && normalized !== "draft") return false;
       if (statusTab === "draft" && normalized !== "draft") return false;
       if (statusTab === "interview" && normalized !== "interview") return false;
       if (statusTab === "planned" && normalized !== "planned") return false;
@@ -516,6 +547,11 @@ export const DevTasksView: React.FC = () => {
     return filteredTasks.slice(start, start + pageSize);
   }, [filteredTasks, page, pageSize]);
 
+  const draftCount = useMemo(
+    () => tasks.filter((t) => normalizeStatusKey(t.status) === "draft").length,
+    [tasks]
+  );
+
   useEffect(() => {
     setPage(1);
   }, [statusTab, projectFilter, sliceFilter, typeFilter, searchQuery]);
@@ -529,7 +565,14 @@ export const DevTasksView: React.FC = () => {
   }, [tasks, selectedTaskId, selectedTaskDetail]);
 
   useEffect(() => {
-    if (!selectedTaskId || isPromptModalOpen || Boolean(deletingDraftTask)) return;
+    if (
+      !selectedTaskId ||
+      isPromptModalOpen ||
+      Boolean(deletingDraftTask) ||
+      Boolean(interviewModalTask)
+    ) {
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSelectedTaskId(null);
@@ -537,7 +580,7 @@ export const DevTasksView: React.FC = () => {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask]);
+  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, interviewModalTask]);
 
   const handleCopyCliRef = (task: DevTask) => {
     const taskRef = formatTaskNumber(task) || task.id;
@@ -582,6 +625,60 @@ export const DevTasksView: React.FC = () => {
     void fetchTasks();
   };
 
+  const openInterviewModal = (task: DevTask, tab: InterviewTabKey = "chat") => {
+    setInterviewInitialTab(tab);
+    setInterviewModalTask(task);
+  };
+
+  const handleInterviewTaskUpdated = (updatedTask: DevTask) => {
+    if (selectedTaskId === updatedTask.id) {
+      setSelectedTaskDetail(updatedTask);
+    }
+    setInterviewModalTask((prev) => {
+      if (!prev || prev.id !== updatedTask.id) return prev;
+      return normalizeStatusKey(updatedTask.status) === "interview" ? updatedTask : null;
+    });
+    void fetchTasks();
+  };
+
+  const handleCopyExecPrompt = (task: DevTask) => {
+    const content = (task.execution_prompt || "").trim();
+    if (!content) return;
+    void navigator.clipboard.writeText(content);
+    setCopiedExecPromptRef(task.id);
+    setTimeout(() => setCopiedExecPromptRef(null), 2000);
+  };
+
+  const handleReopenInterview = async (task: DevTask) => {
+    if (!activeWorkspace || isReopening) return;
+    const cleanReason = reopenReason.trim();
+    if (cleanReason.length < 2) {
+      setActionError("Informe o motivo para reabrir a entrevista.");
+      return;
+    }
+    setIsReopening(true);
+    setActionError(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<DevTask>(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${task.id}/reopen-interview`,
+        { reason: cleanReason }
+      );
+      setSelectedTaskDetail(res.data);
+      setShowReopenForm(false);
+      setReopenReason("");
+      await fetchTasks();
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível reabrir 2. Entrevista.";
+      setActionError(detail);
+    } finally {
+      setIsReopening(false);
+    }
+  };
+
   const handleConfirmDeleteDraft = async () => {
     if (!activeWorkspace || !deletingDraftTask || isDeletingDraft) return;
     setIsDeletingDraft(true);
@@ -607,6 +704,60 @@ export const DevTasksView: React.FC = () => {
       setDeletingDraftTask(null);
     } finally {
       setIsDeletingDraft(false);
+    }
+  };
+
+  const handleConfirmNewTask = async (task: DevTask) => {
+    if (!activeWorkspace || isTransitioningTask) return;
+    setIsTransitioningTask(true);
+    setActionError(null);
+    setErrorMsg(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<DevTask>(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${task.id}/confirm-new`,
+        {}
+      );
+      if (selectedTaskId === task.id) {
+        setSelectedTaskDetail(res.data);
+      }
+      await fetchTasks();
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível confirmar a tarefa em 1. Nova.";
+      setActionError(detail);
+      setErrorMsg(detail);
+    } finally {
+      setIsTransitioningTask(false);
+    }
+  };
+
+  const handleStartInterviewTask = async (task: DevTask) => {
+    if (!activeWorkspace || isTransitioningTask) return;
+    setIsTransitioningTask(true);
+    setActionError(null);
+    setErrorMsg(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<DevTask>(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${task.id}/interview`,
+        {}
+      );
+      if (selectedTaskId === task.id) {
+        setSelectedTaskDetail(res.data);
+      }
+      await fetchTasks();
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível iniciar a entrevista da tarefa.";
+      setActionError(detail);
+      setErrorMsg(detail);
+    } finally {
+      setIsTransitioningTask(false);
     }
   };
 
@@ -737,7 +888,7 @@ export const DevTasksView: React.FC = () => {
             <span>
               Sessão <strong className="font-mono">{executionBanner.agentProfile}</strong> iniciada
               para a tarefa <strong className="font-mono">{executionBanner.taskCode}</strong> em{" "}
-              <strong>3. Em Execução</strong>.
+              <strong>4. Em Execução</strong>.
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -813,6 +964,34 @@ export const DevTasksView: React.FC = () => {
         }
       />
 
+      {(statusTab === "new" || statusTab === "draft") && draftCount > 0 && (
+        <div
+          data-testid="dev-tasks-drafts-pending-hint"
+          className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs flex items-center justify-between gap-2 flex-wrap"
+        >
+          <span className="text-amber-800 dark:text-amber-300 font-medium">
+            {draftCount} {draftCount === 1 ? "pendente de revisão" : "pendentes de revisão"} (Rascunho)
+          </span>
+          {statusTab === "new" ? (
+            <button
+              type="button"
+              onClick={() => navigate("/ia/tarefas/rascunho")}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              Ver Rascunhos
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate("/ia/tarefas/nova")}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              Ver todas em 1. Nova
+            </button>
+          )}
+        </div>
+      )}
+
       <DataTableCard
         pagination={{
           page,
@@ -867,9 +1046,22 @@ export const DevTasksView: React.FC = () => {
                         label={isSelected ? "Fechar" : "Visualizar"}
                         onClick={() => setSelectedTaskId(isSelected ? null : task.id)}
                       />
-                      {normalizedStatus === "draft" && (
+                      {(normalizedStatus === "draft" || normalizedStatus === "new") && (
                         <>
                           <ActionMenuSeparator />
+                          {normalizedStatus === "draft" ? (
+                            <ActionMenuItem
+                              icon={<IconCheck size={14} />}
+                              label="Confirmar"
+                              onClick={() => void handleConfirmNewTask(task)}
+                            />
+                          ) : (
+                            <ActionMenuItem
+                              icon={<IconMessages size={14} />}
+                              label="Iniciar entrevista"
+                              onClick={() => void handleStartInterviewTask(task)}
+                            />
+                          )}
                           <ActionMenuItem
                             icon={<IconPencil size={14} />}
                             label="Editar"
@@ -892,6 +1084,16 @@ export const DevTasksView: React.FC = () => {
                             icon={<IconTrash size={14} />}
                             label="Excluir"
                             onClick={() => setDeletingDraftTask(task)}
+                          />
+                        </>
+                      )}
+                      {normalizedStatus === "interview" && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconMessages size={14} />}
+                            label="Entrevista"
+                            onClick={() => openInterviewModal(task, "chat")}
                           />
                         </>
                       )}
@@ -957,8 +1159,18 @@ export const DevTasksView: React.FC = () => {
                   </td>
 
                   <td className="px-3 py-2.5 align-top min-w-[280px]">
-                    <div className="font-semibold text-foreground leading-snug break-words">
-                      {task.title}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-foreground leading-snug break-words">
+                        {task.title}
+                      </span>
+                      {normalizedStatus === "draft" && (
+                        <span
+                          data-testid={`draft-badge-${task.id}`}
+                          className="inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                        >
+                          Rascunho
+                        </span>
+                      )}
                     </div>
                     {task.project_name && (
                       <div className="mt-0.5 font-mono text-[10px] text-primary/90 flex items-center gap-1 truncate">
@@ -996,13 +1208,14 @@ export const DevTasksView: React.FC = () => {
             projectFilter || sliceFilter || typeFilter || searchQuery
           );
           const canCreateDraftHere =
-            !hasFilters && (statusTab === "all" || statusTab === "draft");
+            !hasFilters &&
+            (statusTab === "all" || statusTab === "new" || statusTab === "draft");
           return (
             <EmptyState
               title="Nenhuma tarefa encontrada"
               description={
-                statusTab === "draft" && !hasFilters
-                  ? "Nenhum rascunho cadastrado. Clique em Nova Tarefa para redigir o prompt."
+                (statusTab === "draft" || statusTab === "new") && !hasFilters
+                  ? "Nenhuma tarefa nesta etapa de entrada. Clique em Nova Tarefa para redigir o prompt."
                   : "Crie uma tarefa via Nova Tarefa ou avance tarefas pelos agentes."
               }
               actionLabel={
@@ -1081,15 +1294,43 @@ export const DevTasksView: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {normalizeStatusKey(selectedTask.status) === "draft" && (
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  {(normalizeStatusKey(selectedTask.status) === "draft" ||
+                    normalizeStatusKey(selectedTask.status) === "new") && (
                     <>
+                      {normalizeStatusKey(selectedTask.status) === "draft" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          disabled={isTransitioningTask}
+                          onClick={() => void handleConfirmNewTask(selectedTask)}
+                          title="Confirmar rascunho em 1. Nova"
+                          className="h-7 px-2.5 text-[11px] gap-1"
+                        >
+                          <IconCheck size={13} />
+                          <span>Confirmar</span>
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          disabled={isTransitioningTask}
+                          onClick={() => void handleStartInterviewTask(selectedTask)}
+                          title="Mover para 2. Entrevista"
+                          className="h-7 px-2.5 text-[11px] gap-1"
+                        >
+                          <IconMessages size={13} />
+                          <span>Iniciar entrevista</span>
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
                         onClick={() => openEditDraftModal(selectedTask)}
-                        title="Editar título e prompt do rascunho"
+                        title="Editar título e prompt da tarefa"
                         className="h-7 px-2.5 text-[11px] gap-1"
                       >
                         <IconPencil size={13} />
@@ -1120,13 +1361,26 @@ export const DevTasksView: React.FC = () => {
                         size="sm"
                         variant="outline"
                         onClick={() => setDeletingDraftTask(selectedTask)}
-                        title="Excluir rascunho"
+                        title="Excluir tarefa"
                         className="h-7 px-2.5 text-[11px] gap-1 text-destructive hover:text-destructive"
                       >
                         <IconTrash size={13} />
                         <span>Excluir</span>
                       </Button>
                     </>
+                  )}
+                  {normalizeStatusKey(selectedTask.status) === "interview" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      onClick={() => openInterviewModal(selectedTask, "chat")}
+                      title="Abrir assistente de entrevista (Chat + Compilação)"
+                      className="h-7 px-2.5 text-[11px] gap-1"
+                    >
+                      <IconMessages size={13} />
+                      <span>Entrevista</span>
+                    </Button>
                   )}
                   {(normalizeStatusKey(selectedTask.status) === "planned" ||
                     normalizeStatusKey(selectedTask.status) === "blocked" ||
@@ -1146,6 +1400,19 @@ export const DevTasksView: React.FC = () => {
                             : "Reexecutar"}
                         </span>
                       </Button>
+                      {normalizeStatusKey(selectedTask.status) === "planned" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setShowReopenForm((prev) => !prev)}
+                          title="Reabrir 2. Entrevista preservando o plano"
+                          className="h-7 px-2.5 text-[11px] gap-1"
+                        >
+                          <IconRotate2 size={13} />
+                          <span>Reabrir</span>
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="outline"
@@ -1208,10 +1475,11 @@ export const DevTasksView: React.FC = () => {
                 {selectedTask.title}
               </h2>
 
-              {/* Stepper horizontal dos 5 estágios */}
+              {/* Stepper horizontal dos 6 estágios */}
               <div className="flex items-center gap-1.5 flex-wrap pt-1 text-[11px]">
                 {PIPELINE_STAGES.map((stage, sIdx) => {
-                  const currentNorm = normalizeStatusKey(selectedTask.status);
+                  const rawNorm = normalizeStatusKey(selectedTask.status);
+                  const currentNorm = rawNorm === "draft" ? "new" : rawNorm;
                   const currentIdx = PIPELINE_STAGES.findIndex((s) => s.key === currentNorm);
                   const isActive = stage.key === currentNorm;
                   const isDone = currentIdx > sIdx;
@@ -1255,7 +1523,7 @@ export const DevTasksView: React.FC = () => {
                 </div>
               )}
 
-              {/* Ações Exclusivas de Homologação (4. Homologação) */}
+              {/* Ações Exclusivas de Homologação (5. Homologação) */}
               {normalizeStatusKey(selectedTask.status) === "review" && (
                 <div className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3.5 space-y-3">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1301,7 +1569,7 @@ export const DevTasksView: React.FC = () => {
                         rows={3}
                         value={returnReason}
                         onChange={(e) => setReturnReason(e.target.value)}
-                        placeholder="Descreva o ajuste necessário para retornar a 2. Plano..."
+                        placeholder="Descreva o ajuste necessário para retornar a 3. Plano..."
                         className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
                       />
                       <div className="flex items-center justify-end gap-2">
@@ -1333,6 +1601,103 @@ export const DevTasksView: React.FC = () => {
                 </div>
               )}
 
+              {normalizeStatusKey(selectedTask.status) === "planned" && showReopenForm && (
+                <div className="rounded-md border border-border bg-muted/20 p-3.5 space-y-2.5">
+                  <label
+                    htmlFor="dev-task-reopen-reason"
+                    className="block text-xs font-normal text-muted-foreground"
+                  >
+                    Motivo para reabrir 2. Entrevista (plano preservado)
+                  </label>
+                  <textarea
+                    id="dev-task-reopen-reason"
+                    rows={2}
+                    value={reopenReason}
+                    onChange={(e) => setReopenReason(e.target.value)}
+                    placeholder="Descreva o ajuste ou nova dúvida para retornar a 2. Entrevista..."
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setShowReopenForm(false);
+                        setReopenReason("");
+                      }}
+                      className="h-7 text-xs"
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      disabled={isReopening || reopenReason.trim().length < 2}
+                      onClick={() => void handleReopenInterview(selectedTask)}
+                      className="h-7 text-xs"
+                    >
+                      {isReopening ? "Salvando..." : "Confirmar"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {normalizeStatusKey(selectedTask.status) === "interview" &&
+                !selectedTask.interview_summary && (
+                  <div
+                    data-testid="drawer-interview-cta"
+                    className="rounded-md border border-sky-500/30 bg-sky-500/5 p-3.5 flex items-center justify-between gap-3 flex-wrap"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-semibold text-foreground">
+                        Entrevista em aberto (Modo Rascunho)
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Converse com o assistente, compile as decisões e gere o plano revisável
+                        antes de assumir a execução.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="default"
+                      onClick={() => openInterviewModal(selectedTask, "chat")}
+                      className="h-7 text-xs gap-1"
+                    >
+                      <IconMessages size={13} />
+                      <span>Entrevista</span>
+                    </Button>
+                  </div>
+                )}
+
+              {selectedTask.interview_summary && (
+                <div className="space-y-1.5" data-testid="drawer-interview-summary">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground flex items-center gap-1.5">
+                      <IconFileDescription size={14} className="text-primary" />
+                      <span>Compilação da Entrevista</span>
+                    </div>
+                    {normalizeStatusKey(selectedTask.status) === "interview" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openInterviewModal(selectedTask, "compilation")}
+                        className="h-6 px-2 text-[11px] gap-1"
+                      >
+                        <IconPencil size={12} />
+                        <span>Editar</span>
+                      </Button>
+                    )}
+                  </div>
+                  <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground whitespace-pre-wrap break-words">
+                    <MarkdownRenderer size="sm" content={selectedTask.interview_summary} />
+                  </div>
+                </div>
+              )}
+
               {selectedTask.plan_markdown && (
                 <div className="space-y-1.5">
                   <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
@@ -1341,6 +1706,83 @@ export const DevTasksView: React.FC = () => {
                   <div className="rounded-md border border-border bg-muted/30 p-3.5 text-xs text-foreground">
                     <MarkdownRenderer size="sm" content={selectedTask.plan_markdown} />
                   </div>
+                </div>
+              )}
+
+              {selectedTask.execution_prompt && (
+                <div className="space-y-1.5" data-testid="drawer-execution-prompt">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground">
+                      Prompt de Execução Curado (~{estimatePromptTokens(selectedTask.execution_prompt)}{" "}
+                      tokens)
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleCopyExecPrompt(selectedTask)}
+                      className="h-6 px-2 text-[11px] gap-1"
+                    >
+                      {copiedExecPromptRef === selectedTask.id ? (
+                        <>
+                          <IconCheck size={12} className="text-emerald-500" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <IconCopy size={12} />
+                          <span>Copiar</span>
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                  <div className="rounded-md border border-border bg-card p-3.5 text-xs text-foreground whitespace-pre-wrap break-words">
+                    <MarkdownRenderer size="sm" content={selectedTask.execution_prompt} />
+                  </div>
+                </div>
+              )}
+
+              {selectedTask.self_evaluation && (
+                <div
+                  className="rounded-md border border-border bg-card p-3.5 space-y-2.5"
+                  data-testid="drawer-self-evaluation"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-muted-foreground">
+                      Autoavaliação de Prontidão
+                    </span>
+                    <span className="font-mono text-xs font-bold text-primary tabular-nums">
+                      {selectedTask.self_evaluation.score}/100
+                    </span>
+                  </div>
+                  {selectedTask.self_evaluation.checks &&
+                    selectedTask.self_evaluation.checks.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {selectedTask.self_evaluation.checks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            className="rounded border border-border bg-muted/20 px-2 py-1.5 flex items-start gap-1.5"
+                          >
+                            {chk.status === "pass" ? (
+                              <IconCheck size={13} className="text-emerald-500 shrink-0 mt-0.5" />
+                            ) : chk.status === "warn" ? (
+                              <IconAlertTriangle
+                                size={13}
+                                className="text-amber-500 shrink-0 mt-0.5"
+                              />
+                            ) : (
+                              <IconX size={13} className="text-destructive shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-medium text-foreground">{chk.label}</div>
+                              <div className="text-[10px] text-muted-foreground break-words">
+                                {chk.detail}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -1554,6 +1996,14 @@ export const DevTasksView: React.FC = () => {
             }}
             onSaved={handleDraftSaved}
           />
+          <InterviewWorkspaceModal
+            open={Boolean(interviewModalTask)}
+            workspaceId={activeWorkspace.id}
+            task={interviewModalTask}
+            initialTab={interviewInitialTab}
+            onClose={() => setInterviewModalTask(null)}
+            onTaskUpdated={handleInterviewTaskUpdated}
+          />
           <Modal
             open={Boolean(deletingDraftTask)}
             onClose={() => {
@@ -1561,7 +2011,11 @@ export const DevTasksView: React.FC = () => {
             }}
             size="sm"
             icon={<IconTrash size={17} />}
-            title="Excluir Rascunho"
+            title={
+              deletingDraftTask && normalizeStatusKey(deletingDraftTask.status) === "draft"
+                ? "Excluir Rascunho"
+                : "Excluir Tarefa"
+            }
             subtitle={
               deletingDraftTask
                 ? `${formatTaskNumber(deletingDraftTask)} — ${deletingDraftTask.title}`

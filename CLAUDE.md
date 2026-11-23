@@ -9,7 +9,7 @@
 
 ## 0. Fluxo Obrigatório no Servidor `agy1` (`Dev-First` + `dev_tasks.py` + Obsidian)
 
-1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/atualizar-produção`.
+1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/sf-atualiza-prod` (`scripts/sf-atualiza-prod.sh`).
 2. **Pipeline de 5 Estágios, Controlador Único em Produção e Trava em 3 Camadas (`dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra `softforge-prod-api` (`--env dev` apenas em testes automatizados) e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian.
    - **Momento 1 (até `2. Plano`):** `create` (`interview`) → `plan` (`planned`, com `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`). **Não edite código no Momento 1.**
@@ -19,7 +19,7 @@
      # ... implementar (subagentes usam create --parent <CODIGO>), validar sf audit-design + verify.py, commitar com "(<CODIGO>)" ...
      python3 tools/scripts/dev_tasks.py submit <CODIGO> --commit HEAD --summary "<resumo da entrega>"
      ```
-     *(Tarefas-raiz transitam para `4. Homologação` (`review`); `/atualizar-produção` promove para `5. Concluída`).*
+     *(Tarefas-raiz transitam para `4. Homologação` (`review`); `/sf-atualiza-prod` promove para `5. Concluída`).*
 3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/`):**
    - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
    - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.
@@ -101,6 +101,6 @@ Every change in SoftForge must adhere to these 4 principles:
 - **OpenAPI 3.1 Contracts:** Pydantic schemas in `schemas.py` dictate the contract. The web frontend strictly consumes these contracts.
 - **ORM / DTO Separation:** SQLAlchemy models (`models.py`) inherit from `src.core.database.Base`. Pydantic models (`schemas.py`) handle serialization. Never expose raw ORM models directly without validation.
 - **Multi-Tenancy & RBAC:** Every workspace-scoped query and endpoint must be secured by `workspace_id` and `require_workspace_role(...)`.
-- **Documentation-First:** Always update documentation in `docs/pt-br/` and `docs/en/` when introducing features, schemas, or architectural patterns.
+- **Documentation-First (estado permanente):** Update `docs/pt-br/` and `docs/en/` **only when the permanent state changes** — new vertical slice, altered contract/OpenAPI, architecture/deploy/topology, or user-visible UX. Internal refactors, CSS, bugfixes, and performance work require no chapter; change history belongs in the Obsidian `Change-log.md`, not the manual. Manual chapters are reviewed per release **after** promotion by the `/sf-docs-release` subagent (manifest from `scripts/sf-docs-release.py prepare`).
 - **File Locking Protocol (Multi-Agents):** Always check and acquire lock in `.locks/<normalized>.lock` before editing any file. Never hold more than 1 lock simultaneously. Release immediately upon finishing or aborting. Stale timeout is 10 minutes (600s). See `.agents/rules/file-locking.md`.
 - **Upstream Template × Downstream Product:** Routers/models are auto-discovered (`src/core/discovery.py`); never register routers in `main.py`. In SoftForge itself use `src/slices/` + `alembic/versions/`; in a product repo use `src/app_slices/` (`slice_scaffold.py --app`) + `alembic/versions_app/` (`migrate.py makemigrations ... --app`) and never edit framework paths. Always `alembic upgrade heads`. See `docs/en/26-upstream-template-and-product.md`.

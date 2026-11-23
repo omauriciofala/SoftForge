@@ -6,7 +6,7 @@ import {
   ensureFreshAccessTokenOnActivity,
   getAccessTokenRemainingSeconds,
 } from "../api-client";
-import { isDevelopmentEnvironment } from "../utils";
+import { isDevelopmentEnvironment, resolveDevelopmentEnvironmentUrl } from "../utils";
 
 function makeFakeJwtWithExp(expUnixSeconds: number): string {
   const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
@@ -135,6 +135,31 @@ describe("api-client interceptors & customInstance", () => {
     expect(isDevelopmentEnvironment("127.0.0.1")).toBe(true);
     expect(isDevelopmentEnvironment("softforge.redepronta.com")).toBe(false);
     expect(isDevelopmentEnvironment("softforge.agy1.redepronta.com")).toBe(false);
+  });
+
+  it("resolveDevelopmentEnvironmentUrl gera https://dev-<host> em produção, aceita override e retorna null em dev/localhost", () => {
+    expect(resolveDevelopmentEnvironmentUrl("softforge.redepronta.com", "https:")).toBe(
+      "https://dev-softforge.redepronta.com"
+    );
+    expect(resolveDevelopmentEnvironmentUrl("www.exemplo.com", "https:")).toBe(
+      "https://dev-exemplo.com"
+    );
+    expect(resolveDevelopmentEnvironmentUrl("softforge.redepronta.com", "http:")).toBe(
+      "http://dev-softforge.redepronta.com"
+    );
+    expect(
+      resolveDevelopmentEnvironmentUrl(
+        "softforge.redepronta.com",
+        "https:",
+        "https://staging.exemplo.com/"
+      )
+    ).toBe("https://staging.exemplo.com");
+    expect(
+      resolveDevelopmentEnvironmentUrl("dev-softforge.redepronta.com", "https:")
+    ).toBeNull();
+    expect(resolveDevelopmentEnvironmentUrl("dev.redepronta.com", "https:")).toBeNull();
+    expect(resolveDevelopmentEnvironmentUrl("localhost", "http:")).toBeNull();
+    expect(resolveDevelopmentEnvironmentUrl("127.0.0.1", "http:")).toBeNull();
   });
 
   it("renova silenciosamente o access_token em HTTP 401 mesmo quando config.adapter é o array padrão do Axios 1.x e reenvia o PUT original", async () => {

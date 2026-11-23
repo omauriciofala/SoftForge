@@ -30,3 +30,49 @@ export function isDevelopmentEnvironment(hostname?: string): boolean {
     host.includes("-dev.")
   );
 }
+
+/**
+ * Resolve a URL da versão de desenvolvimento (`https://dev-<host>`) quando rodando em produção.
+ * Retorna `null` quando já estiver em ambiente de desenvolvimento (`dev-*`, `dev.*`, `localhost`, etc.).
+ * Aceita override opcional via `overrideUrl` ou variável de build `VITE_DEV_URL`.
+ */
+export function resolveDevelopmentEnvironmentUrl(
+  hostname?: string,
+  protocol?: string,
+  overrideUrl?: string
+): string | null {
+  if (isDevelopmentEnvironment(hostname)) {
+    return null;
+  }
+
+  const rawOverride =
+    overrideUrl !== undefined
+      ? overrideUrl
+      : typeof import.meta !== "undefined"
+        ? (import.meta.env?.VITE_DEV_URL as string | undefined) || ""
+        : "";
+  const trimmedOverride = rawOverride.trim();
+  if (/^https?:\/\//i.test(trimmedOverride)) {
+    return trimmedOverride.replace(/\/+$/, "");
+  }
+
+  const rawHost =
+    hostname !== undefined
+      ? hostname
+      : typeof window !== "undefined" && window.location
+        ? window.location.hostname
+        : "";
+  const host = (rawHost || "").trim().toLowerCase().replace(/^www\./, "");
+  if (!host) {
+    return null;
+  }
+
+  const rawProtocol =
+    protocol !== undefined
+      ? protocol
+      : typeof window !== "undefined" && window.location && window.location.protocol
+        ? window.location.protocol
+        : "https:";
+  const safeProtocol = rawProtocol === "http:" ? "http:" : "https:";
+  return `${safeProtocol}//dev-${host}`;
+}

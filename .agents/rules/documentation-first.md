@@ -21,7 +21,17 @@ O SoftForge é um framework **AI-Native** operado por humanos e agentes autônom
 
 2. **No Repositório de Código (`/var/www/dev-<dominio>/`):**
    - **`apps/api/openapi.json`**: Exportado automaticamente via `python3 tools/scripts/export_openapi.py` (com `Field(description="...")` claros nos schemas Pydantic).
-   - **`docs/pt-br/*.md` e Portal `/docs/*` (`apps/web/src/features/docs/docsData.ts`)**: Guias técnicos do projeto em **Português (PT-BR)** como idioma padrão (e `docs/en/*.md` quando aplicável). Sempre que criar ou evoluir uma fatia, atualize `docs/pt-br/` e execute `python3 tools/scripts/sync_docs_portal.py` (também executado automaticamente pelo `python3 tools/scripts/verify.py`) para sincronizar a rota `/docs/inicio-rapido` na SPA React.
+   - **`docs/pt-br/*.md` e Portal `/docs/*` (`apps/web/src/features/docs/docsData.ts`)**: Guias técnicos do projeto em **Português (PT-BR)** como idioma padrão (e `docs/en/*.md` quando aplicável). O portal é um **manual de estado permanente** (*como o sistema funciona hoje*), não um changelog. Atualize um capítulo **apenas** quando mudar o estado permanente:
+
+     | Tipo de mudança | Capítulo `/docs` (PT + EN)? |
+     |---|---|
+     | Nova fatia vertical | **Sim** |
+     | Contrato/OpenAPI alterado | **Sim** |
+     | Arquitetura, deploy ou topologia | **Sim** |
+     | UX visível ao usuário final | **Sim** |
+     | Refactor interno, CSS, bugfix, performance | **Não** |
+
+     Ao alterar um capítulo, execute `python3 tools/scripts/sync_docs_portal.py` (também executado automaticamente pelo `python3 tools/scripts/verify.py`) para sincronizar a rota `/docs/inicio-rapido` na SPA React.
    - **Build estático da documentação (Linux/Debian):**
      ```bash
      python3 tools/scripts/sync_docs_portal.py

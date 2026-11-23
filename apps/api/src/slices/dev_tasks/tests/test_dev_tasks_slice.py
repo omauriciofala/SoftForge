@@ -42,13 +42,69 @@ async def _setup_workspace(client: AsyncClient, email: str, ws_name: str) -> tup
     return headers, ws_res.json()["id"]
 
 
+async def _create_planned_root_task(
+    client: AsyncClient,
+    workspace_id: str,
+    headers: dict[str, str],
+    *,
+    title: str,
+    plan_payload: dict[str, object] | None = None,
+    **extra_fields: object,
+) -> dict:
+    """Helper de teste para percorrer o ciclo canônico draft/new -> interview -> planned."""
+    create_payload: dict[str, object] = {"title": title, "initial_status": "new", **extra_fields}
+    res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json=create_payload,
+        headers=headers,
+    )
+    assert res.status_code == 201, res.text
+    task = res.json()
+
+    iv = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task['id']}/interview",
+        headers=headers,
+    )
+    assert iv.status_code == 200, iv.text
+
+    effective_plan = plan_payload or {
+        "plan_markdown": "## Plano completo",
+        "target_files": ["a.py"],
+        "acceptance_criteria": ["Critério OK"],
+        "verification_command": "echo OK",
+    }
+    pl = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task['id']}/plan",
+        json=effective_plan,
+        headers=headers,
+    )
+    assert pl.status_code == 200, pl.text
+    return pl.json()
+
+
 @pytest.mark.asyncio
-async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
+async def test_dev_tasks_api_6stage_lifecycle(client: AsyncClient) -> None:
     headers, workspace_id = await _setup_workspace(
         client, "agent_tester@softforge.com", "DevTasks AI Workspace"
     )
 
-    # 1. Criar tarefa sem contrato completo -> nasce em 'interview' (1. Entrevista)
+    # 1. Tarefa-raiz com initial_status inválido ('interview', 'planned', 'todo') deve falhar com HTTP 400
+    for forbidden_initial in ("interview", "planned", "todo"):
+        bad_create = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+            json={
+                "title": f"Tentativa direto em {forbidden_initial}",
+                "initial_status": forbidden_initial,
+                "plan_markdown": "## Plano",
+                "target_files": ["a.py"],
+                "acceptance_criteria": ["OK"],
+                "verification_command": "echo OK",
+            },
+            headers=headers,
+        )
+        assert bad_create.status_code == 400
+
+    # 2. Criar tarefa sem initial_status (mesmo enviando contrato completo) -> nasce em 'draft' (1. Nova · Rascunho)
     task_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
@@ -58,18 +114,103 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
             "task_type": "feature",
             "priority": "high",
             "git_branch": "feature/dev-tasks",
+            "plan_markdown": "## Rascunho prévio ignorado para auto-promoção",
+            "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
         },
         headers=headers,
     )
     assert task_res.status_code == 201, task_res.text
     task_data = task_res.json()
-    assert task_data["status"] == "interview"
+    assert task_data["status"] == "draft"
     assert task_data["task_number"] == 1
     assert TASK_CODE_RE.match(task_data["code"])
     task_id = task_data["id"]
     task_code = task_data["code"]
 
-    # 2. Tentar claim diretamente em 'interview' -> deve falhar com HTTP 400
+    # Em draft: start_interview rejeita orientando confirmar primeiro; plan e claim também falham
+    iv_before_confirm = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/interview",
+        headers=headers,
+    )
+    assert iv_before_confirm.status_code == 400
+    assert "confirme a nova primeiro" in iv_before_confirm.json()["message"].lower()
+
+    plan_from_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/plan",
+        json={
+            "plan_markdown": "## Plano direto proibido",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
+        },
+        headers=headers,
+    )
+    assert plan_from_draft.status_code == 400
+
+    claim_from_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/claim",
+        json={"agent_name": "antigravity"},
+        headers=headers,
+    )
+    assert claim_from_draft.status_code == 400
+
+    # 3. Confirmar proposta: draft -> new ('1. Nova')
+    confirm_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/confirm-new",
+        json={"author": "Operador"},
+        headers=headers,
+    )
+    assert confirm_res.status_code == 200, confirm_res.text
+    assert confirm_res.json()["status"] == "new"
+    assert any("confirmado em '1. nova'" in n["content"].lower() for n in confirm_res.json()["notes"])
+
+    # Reconfirmar em 'new' falha; plan direto em 'new' falha; PATCH status livre falha (422)
+    reconfirm_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/confirm-new",
+        headers=headers,
+    )
+    assert reconfirm_res.status_code == 400
+
+    plan_from_new = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/plan",
+        json={
+            "plan_markdown": "## Plano pulando entrevista",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
+        },
+        headers=headers,
+    )
+    assert plan_from_new.status_code == 400
+
+    patch_status_res = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}",
+        json={"status": "planned"},
+        headers=headers,
+    )
+    assert patch_status_res.status_code == 422
+    assert (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}", headers=headers)
+    ).json()["status"] == "new"
+
+    patch_title_res = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}",
+        json={"title": "Criar slice de testes e MCP"},
+        headers=headers,
+    )
+    assert patch_title_res.status_code == 200
+
+    # 4. Iniciar entrevista: new -> interview ('2. Entrevista')
+    iv_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/interview",
+        headers=headers,
+    )
+    assert iv_res.status_code == 200, iv_res.text
+    assert iv_res.json()["status"] == "interview"
+
+    # Tentar claim diretamente em 'interview' -> deve falhar com HTTP 400
     bad_claim = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/claim",
         json={"agent_name": "antigravity"},
@@ -78,7 +219,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert bad_claim.status_code == 400
     assert "entrevista" in bad_claim.json()["message"].lower()
 
-    # 3. Tentar fechar '2. Plano' com contrato incompleto -> HTTP 422/400
+    # Tentar fechar '3. Plano' com contrato incompleto -> HTTP 422/400
     bad_plan = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/plan",
         json={
@@ -91,7 +232,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     )
     assert bad_plan.status_code in (400, 422)
 
-    # 4. Fechar contrato completo em '2. Plano' (planned)
+    # 5. Fechar contrato completo em '3. Plano' (planned)
     plan_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/plan",
         json={
@@ -107,7 +248,36 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert plan_res.status_code == 200, plan_res.text
     assert plan_res.json()["status"] == "planned"
 
-    # 5. Listar por status 'planned' e alias legado 'todo'
+    # 5b. Reabrir entrevista (planned -> interview) preservando plano e contrato, depois refechar plano
+    reopen_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/reopen-interview",
+        json={"reason": "Ajustar critério adicional da entrevista", "author": "Operador"},
+        headers=headers,
+    )
+    assert reopen_res.status_code == 200, reopen_res.text
+    reopened = reopen_res.json()
+    assert reopened["status"] == "interview"
+    assert reopened["plan_markdown"] == "## Plano\n1. Implementar\n2. Testar"
+    assert reopened["target_files"] == ["apps/api/src/slices/dev_tasks/router.py"]
+    assert reopened["verification_command"] == "echo Success"
+    assert any("plano preservado" in n["content"].lower() for n in reopened["notes"])
+
+    plan_again = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/plan",
+        json={
+            "interview_summary": "Alinhado em entrevista + revisão.",
+            "plan_markdown": "## Plano\n1. Implementar\n2. Testar",
+            "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
+            "acceptance_criteria": ["Rotas respondem 200/201", "Verificação estrita aprovada"],
+            "verification_command": "echo Success",
+            "author": "antigravity",
+        },
+        headers=headers,
+    )
+    assert plan_again.status_code == 200
+    assert plan_again.json()["status"] == "planned"
+
+    # 6. Listar por status 'planned' e alias legado 'todo'
     list_planned = await client.get(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks?status=planned&priority=high&slice_name=dev_tasks",
         headers=headers,
@@ -122,7 +292,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert list_legacy_todo.status_code == 200
     assert list_legacy_todo.json()["total"] >= 1
 
-    # 6. Consultar por UUID, código, código compacto e número legado
+    # 7. Consultar por UUID, código, código compacto e número legado
     for ref in (task_id, task_code, task_code.replace("-", "").lower(), "1"):
         get_res = await client.get(
             f"/api/v1/workspaces/{workspace_id}/dev-tasks/{ref}",
@@ -131,7 +301,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
         assert get_res.status_code == 200
         assert get_res.json()["id"] == task_id
 
-    # 7. Assumir tarefa em '2. Plano' -> '3. Em Execução' (in_progress)
+    # 8. Assumir tarefa em '3. Plano' -> '4. Em Execução' (in_progress)
     claim_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/claim",
         json={"agent_name": "antigravity"},
@@ -141,7 +311,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert claim_res.json()["status"] == "in_progress"
     assert claim_res.json()["assigned_agent"] == "antigravity"
 
-    # 8. Registrar nota de progresso
+    # 9. Registrar nota de progresso
     note_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/notes",
         json={
@@ -153,7 +323,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     )
     assert note_res.status_code == 201
 
-    # 9. Tentar entregar Tarefa-Mãe sem dev_commit_sha -> HTTP 400
+    # 10. Tentar entregar Tarefa-Mãe sem dev_commit_sha -> HTTP 400
     no_sha_submit = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/submit",
         json={"summary": "Entrega sem commit", "execute_verification": True},
@@ -161,7 +331,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     )
     assert no_sha_submit.status_code == 400
 
-    # 10. Entregar Tarefa-Mãe com guardrail e SHA -> vai para '4. Homologação' (review)
+    # 11. Entregar Tarefa-Mãe com guardrail e SHA -> vai para '5. Homologação' (review)
     submit_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/submit",
         json={
@@ -176,7 +346,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert submit_res.json()["dev_commit_sha"] == "abc1234"
     assert submit_res.json()["delivery_summary"] == "Funcionalidade entregue em dev"
 
-    # 11. Devolver de '4. Homologação' -> retorna para '2. Plano' (planned)
+    # 12. Devolver de '5. Homologação' -> retorna para '3. Plano' (planned)
     ret_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/return",
         json={"reason": "Ajustar detalhe de UI"},
@@ -185,7 +355,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert ret_res.status_code == 200
     assert ret_res.json()["status"] == "planned"
 
-    # 12. Reassumir, reentregar para 'review' e aprovar manualmente ('Concluir')
+    # 13. Reassumir, reentregar para 'review' e aprovar manualmente ('Concluir')
     assert (
         await client.post(
             f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/claim",
@@ -210,7 +380,7 @@ async def test_dev_tasks_api_5stage_lifecycle(client: AsyncClient) -> None:
     assert approve_res.json()["status"] == "completed"
     assert approve_res.json()["prod_version"] == "v1.1.18"
 
-    # 13. Excluir e validar 404
+    # 14. Excluir e validar 404
     del_res = await client.delete(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}",
         headers=headers,
@@ -230,22 +400,21 @@ async def test_dev_tasks_subtasks_and_promote_release(client: AsyncClient) -> No
         client, "subtasks_tester@softforge.com", "Subtasks Workspace"
     )
 
-    # Criar Tarefa-Mãe diretamente com contrato completo -> nasce em 'planned'
-    parent_res = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={
-            "title": "Orquestrar entrega multi-agente",
-            "slice_name": "dev_tasks",
+    # Criar Tarefa-Mãe seguindo fluxo new -> interview -> plan
+    parent = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Orquestrar entrega multi-agente",
+        slice_name="dev_tasks",
+        domain_target="softforge.redepronta.com",
+        plan_payload={
             "plan_markdown": "Plano completo",
             "target_files": ["a.py", "b.tsx"],
             "acceptance_criteria": ["Backend ok", "Frontend ok"],
             "verification_command": "echo OK",
-            "domain_target": "softforge.redepronta.com",
         },
-        headers=headers,
     )
-    assert parent_res.status_code == 201
-    parent = parent_res.json()
     assert parent["status"] == "planned"
     parent_code = parent["code"]
 
@@ -319,7 +488,7 @@ async def test_dev_tasks_subtasks_and_promote_release(client: AsyncClient) -> No
         assert sub_submit.status_code == 200
         assert sub_submit.json()["status"] == "completed"
 
-    # Agora Tarefa-Mãe mostra 2/2 concluídas e pode avançar para 'review' (4. Homologação)
+    # Agora Tarefa-Mãe mostra 2/2 concluídas e pode avançar para 'review' (5. Homologação)
     parent_check = await client.get(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{parent_code}",
         headers=headers,
@@ -355,19 +524,19 @@ async def test_dev_tasks_strict_verification_guardrail(client: AsyncClient) -> N
     )
 
     cmd_fail = "cmd.exe /c exit 1" if sys.platform == "win32" else "exit 1"
-    task_res = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={
-            "title": "Tarefa com guardrail com falha",
+    planned_task = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Tarefa com guardrail com falha",
+        plan_payload={
             "plan_markdown": "Plano com comando falho",
             "target_files": ["x.py"],
             "acceptance_criteria": ["Passar"],
             "verification_command": cmd_fail,
         },
-        headers=headers,
     )
-    assert task_res.status_code == 201
-    task_id = task_res.json()["id"]
+    task_id = planned_task["id"]
 
     await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/claim",
@@ -417,8 +586,31 @@ async def test_dev_tasks_mcp_tools(client: AsyncClient) -> None:
     )
     assert not create_call.get("isError")
     task_created = json.loads(create_call["content"][0]["text"])
-    assert task_created["status"] == "interview"
+    assert task_created["status"] == "draft"
     mcp_code = task_created["code"]
+
+    # start_interview em draft via MCP -> isError True orientando confirmar primeiro
+    bad_iv_call = await handle_tool_call(
+        "start_interview_dev_task",
+        {"workspace_id": workspace_id, "task_id": mcp_code, "author": "antigravity"},
+    )
+    assert bad_iv_call.get("isError") is True
+    assert "confirme a nova primeiro" in bad_iv_call["content"][0]["text"].lower()
+
+    # confirm_dev_task (draft -> new) e start_interview_dev_task (new -> interview)
+    confirm_call = await handle_tool_call(
+        "confirm_dev_task",
+        {"workspace_id": workspace_id, "task_id": mcp_code, "author": "Operador"},
+    )
+    assert not confirm_call.get("isError")
+    assert json.loads(confirm_call["content"][0]["text"])["status"] == "new"
+
+    iv_call = await handle_tool_call(
+        "start_interview_dev_task",
+        {"workspace_id": workspace_id, "task_id": mcp_code, "author": "antigravity"},
+    )
+    assert not iv_call.get("isError")
+    assert json.loads(iv_call["content"][0]["text"])["status"] == "interview"
 
     # Tentar claim em interview via MCP -> isError True
     bad_claim_call = await handle_tool_call(
@@ -441,6 +633,34 @@ async def test_dev_tasks_mcp_tools(client: AsyncClient) -> None:
     )
     assert not plan_call.get("isError")
     assert json.loads(plan_call["content"][0]["text"])["status"] == "planned"
+
+    # reabrir entrevista via MCP (planned -> interview preservando plano) e refechar plano
+    reopen_call = await handle_tool_call(
+        "reopen_interview_dev_task",
+        {
+            "workspace_id": workspace_id,
+            "task_id": mcp_code,
+            "reason": "Revisar critério via MCP",
+            "author": "Operador",
+        },
+    )
+    assert not reopen_call.get("isError")
+    reopened_mcp = json.loads(reopen_call["content"][0]["text"])
+    assert reopened_mcp["status"] == "interview"
+    assert reopened_mcp["plan_markdown"] == "## Plano MCP\n1. Refatorar"
+
+    replan_call = await handle_tool_call(
+        "plan_dev_task",
+        {
+            "workspace_id": workspace_id,
+            "task_id": mcp_code,
+            "plan_markdown": "## Plano MCP\n1. Refatorar",
+            "target_files": ["apps/api/src/slices/storage/service.py"],
+            "acceptance_criteria": ["Guardrail ok"],
+            "verification_command": "echo MCP_OK",
+        },
+    )
+    assert not replan_call.get("isError")
 
     claim_call = await handle_tool_call(
         "claim_dev_task",
@@ -500,6 +720,7 @@ async def test_dev_tasks_pty_session_linking_and_second_task(
     )
     assert t1_res.status_code == 201
     t1 = t1_res.json()
+    assert t1["status"] == "draft"
     assert t1["code"] == "K7M-9P2"
     assert t1["terminal_session_id"] == "sess-pty-001"
 
@@ -516,19 +737,18 @@ async def test_dev_tasks_pty_session_linking_and_second_task(
 
     monkeypatch.delenv("SOFTFORGE_TERMINAL_SESSION_ID", raising=False)
     monkeypatch.delenv("SOFTFORGE_PROVISIONAL_TASK_CODE", raising=False)
-    t3_res = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={
-            "title": "Tarefa planejada sem sessão",
+    t3 = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Tarefa planejada sem sessão",
+        plan_payload={
             "plan_markdown": "Plano pronto",
             "target_files": ["a.py"],
             "acceptance_criteria": ["OK"],
             "verification_command": "echo OK",
         },
-        headers=headers,
     )
-    assert t3_res.status_code == 201
-    t3 = t3_res.json()
     assert t3["terminal_session_id"] is None
     assert t3["status"] == "planned"
 
@@ -648,31 +868,37 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge_rpc)
 
     # 1. Tarefa planned com contrato completo
-    planned_res = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={
-            "title": "Executar diretamente da UI",
-            "slice_name": "dev_tasks",
+    planned_task = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Executar diretamente da UI",
+        slice_name="dev_tasks",
+        domain_target="softforge.redepronta.com",
+        plan_payload={
             "plan_markdown": "## Plano completo\n- Criar endpoint",
             "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
             "acceptance_criteria": ["Disparar PTY"],
             "verification_command": "pytest apps/api/src/slices/dev_tasks/tests/test_dev_tasks_slice.py",
-            "domain_target": "softforge.redepronta.com",
         },
-        headers=headers,
     )
-    assert planned_res.status_code == 201
-    planned_task = planned_res.json()
     task_id = planned_task["id"]
     task_code = planned_task["code"]
 
-    # RBAC: MEMBER não pode executar (HTTP 403)
+    # RBAC: MEMBER não pode executar (HTTP 403) nem reabrir entrevista (HTTP 403)
     forbidden_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
         json={"agent_profile": "agy"},
         headers=member_headers,
     )
     assert forbidden_res.status_code == 403
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/reopen-interview",
+            json={"reason": "Tentativa sem admin"},
+            headers=member_headers,
+        )
+    ).status_code == 403
 
     # Reject production cwd -> HTTP 400
     prod_cwd_res = await client.post(
@@ -817,10 +1043,16 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     interview_task = (
         await client.post(
             f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-            json={"title": "Ainda em entrevista"},
+            json={"title": "Ainda em entrevista", "initial_status": "new"},
             headers=headers,
         )
     ).json()
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{interview_task['id']}/interview",
+            headers=headers,
+        )
+    ).status_code == 200
     assert (
         await client.post(
             f"/api/v1/workspaces/{workspace_id}/dev-tasks/{interview_task['id']}/execute",
@@ -830,19 +1062,18 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     ).status_code == 400
 
     # Falha no banco após spawn dispara rollback da sessão PTY e limpeza do marcador
-    planned_2 = (
-        await client.post(
-            f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-            json={
-                "title": "Teste rollback de banco",
-                "plan_markdown": "Plano ok",
-                "target_files": ["a.py"],
-                "acceptance_criteria": ["OK"],
-                "verification_command": "echo OK",
-            },
-            headers=headers,
-        )
-    ).json()
+    planned_2 = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Teste rollback de banco",
+        plan_payload={
+            "plan_markdown": "Plano ok",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
+        },
+    )
     bridge_calls.clear()
     import src.slices.dev_tasks.service as dev_tasks_service
 
@@ -878,59 +1109,85 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
         "verification_command": "echo OK",
     }
 
+    # 0) 1 tarefa em draft e 1 tarefa em new (fora de attention_total)
+    res_draft = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Rascunho", "slice_name": "dev_tasks"},
+        headers=headers_a,
+    )
+    assert res_draft.status_code == 201
+    assert res_draft.json()["status"] == "draft"
+
+    res_new = await client.post(
+        f"/api/v1/workspaces/{ws_a}/dev-tasks",
+        json={"title": "Tarefa Nova Confirmada", "slice_name": "dev_tasks", "initial_status": "new"},
+        headers=headers_a,
+    )
+    assert res_new.status_code == 201
+    assert res_new.json()["status"] == "new"
+
     # 1) 1 tarefa em interview
     res_interview = await client.post(
         f"/api/v1/workspaces/{ws_a}/dev-tasks",
-        json={"title": "Tarefa Entrevista", "slice_name": "dev_tasks"},
+        json={"title": "Tarefa Entrevista", "slice_name": "dev_tasks", "initial_status": "new"},
         headers=headers_a,
     )
     assert res_interview.status_code == 201
-
-    # 2) 2 tarefas em planned (incluindo alias legado 'todo')
-    res_planned = await client.post(
-        f"/api/v1/workspaces/{ws_a}/dev-tasks",
-        json={"title": "Tarefa Plano 1", "slice_name": "dev_tasks", **plan_payload},
-        headers=headers_a,
-    )
-    assert res_planned.status_code == 201
-    planned_id = res_planned.json()["id"]
-
-    res_todo = await client.post(
-        f"/api/v1/workspaces/{ws_a}/dev-tasks",
-        json={
-            "title": "Tarefa Plano Todo",
-            "slice_name": "dev_tasks",
-            "initial_status": "todo",
-            **plan_payload,
-        },
-        headers=headers_a,
-    )
-    assert res_todo.status_code == 201
-    assert res_todo.json()["status"] == "planned"
-
-    # 3) 1 tarefa em in_progress
-    res_exec = await client.post(
-        f"/api/v1/workspaces/{ws_a}/dev-tasks",
-        json={"title": "Tarefa Execução", "slice_name": "dev_tasks", **plan_payload},
-        headers=headers_a,
-    )
-    assert res_exec.status_code == 201
     assert (
         await client.post(
-            f"/api/v1/workspaces/{ws_a}/dev-tasks/{res_exec.json()['id']}/claim",
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{res_interview.json()['id']}/interview",
+            headers=headers_a,
+        )
+    ).status_code == 200
+
+    # 2) 2 tarefas em planned
+    planned_1 = await _create_planned_root_task(
+        client,
+        ws_a,
+        headers_a,
+        title="Tarefa Plano 1",
+        slice_name="dev_tasks",
+        plan_payload=plan_payload,
+    )
+    planned_id = planned_1["id"]
+
+    planned_2 = await _create_planned_root_task(
+        client,
+        ws_a,
+        headers_a,
+        title="Tarefa Plano 2",
+        slice_name="dev_tasks",
+        plan_payload=plan_payload,
+    )
+    assert planned_2["status"] == "planned"
+
+    # 3) 1 tarefa em in_progress
+    res_exec = await _create_planned_root_task(
+        client,
+        ws_a,
+        headers_a,
+        title="Tarefa Execução",
+        slice_name="dev_tasks",
+        plan_payload=plan_payload,
+    )
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_a}/dev-tasks/{res_exec['id']}/claim",
             json={"agent_name": "antigravity"},
             headers=headers_a,
         )
     ).status_code == 200
 
     # 4) 1 tarefa em review
-    res_review = await client.post(
-        f"/api/v1/workspaces/{ws_a}/dev-tasks",
-        json={"title": "Tarefa Homologação", "slice_name": "dev_tasks", **plan_payload},
-        headers=headers_a,
+    res_review = await _create_planned_root_task(
+        client,
+        ws_a,
+        headers_a,
+        title="Tarefa Homologação",
+        slice_name="dev_tasks",
+        plan_payload=plan_payload,
     )
-    assert res_review.status_code == 201
-    rev_id = res_review.json()["id"]
+    rev_id = res_review["id"]
     assert (
         await client.post(
             f"/api/v1/workspaces/{ws_a}/dev-tasks/{rev_id}/claim",
@@ -951,13 +1208,15 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     ).status_code == 200
 
     # 5) 1 tarefa em completed
-    res_done = await client.post(
-        f"/api/v1/workspaces/{ws_a}/dev-tasks",
-        json={"title": "Tarefa Concluída", "slice_name": "dev_tasks", **plan_payload},
-        headers=headers_a,
+    res_done = await _create_planned_root_task(
+        client,
+        ws_a,
+        headers_a,
+        title="Tarefa Concluída",
+        slice_name="dev_tasks",
+        plan_payload=plan_payload,
     )
-    assert res_done.status_code == 201
-    done_id = res_done.json()["id"]
+    done_id = res_done["id"]
     assert (
         await client.post(
             f"/api/v1/workspaces/{ws_a}/dev-tasks/{done_id}/claim",
@@ -1027,12 +1286,14 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     assert res_sub.status_code == 201
 
     # 8) Workspace B com 1 tarefa em planned (isolamento multi-tenant)
-    res_ws_b = await client.post(
-        f"/api/v1/workspaces/{ws_b}/dev-tasks",
-        json={"title": "Tarefa Workspace B", "slice_name": "dev_tasks", **plan_payload},
-        headers=headers_b,
+    await _create_planned_root_task(
+        client,
+        ws_b,
+        headers_b,
+        title="Tarefa Workspace B",
+        slice_name="dev_tasks",
+        plan_payload=plan_payload,
     )
-    assert res_ws_b.status_code == 201
 
     counts_root_res = await client.get(
         f"/api/v1/workspaces/{ws_a}/dev-tasks/counts",
@@ -1040,7 +1301,8 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     )
     assert counts_root_res.status_code == 200, counts_root_res.text
     assert counts_root_res.json() == {
-        "draft": 0,
+        "new": 1,
+        "draft": 1,
         "interview": 1,
         "planned": 2,
         "in_progress": 1,
@@ -1048,7 +1310,7 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
         "completed": 1,
         "blocked": 2,
         "attention_total": 4,
-        "total": 8,
+        "total": 10,
     }
 
     counts_all_res = await client.get(
@@ -1057,7 +1319,8 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     )
     assert counts_all_res.status_code == 200
     assert counts_all_res.json() == {
-        "draft": 0,
+        "new": 1,
+        "draft": 1,
         "interview": 1,
         "planned": 3,
         "in_progress": 1,
@@ -1065,7 +1328,7 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
         "completed": 1,
         "blocked": 2,
         "attention_total": 5,
-        "total": 9,
+        "total": 11,
     }
 
     counts_b_res = await client.get(
@@ -1074,6 +1337,7 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
     )
     assert counts_b_res.status_code == 200
     assert counts_b_res.json() == {
+        "new": 0,
         "draft": 0,
         "interview": 0,
         "planned": 1,
@@ -1111,20 +1375,19 @@ async def test_dev_tasks_bidirectional_project_integration_and_dev_cwd(
     proj = proj_res.json()
 
     # 1. Criar DevTask com project_id -> preenche domain_target + project_name/slug/dev_path
-    by_pid = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={
-            "title": "Executar com dev_path do projeto",
-            "project_id": proj["id"],
+    t1 = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Executar com dev_path do projeto",
+        project_id=proj["id"],
+        plan_payload={
             "plan_markdown": "## Plano",
             "target_files": ["main.py"],
             "acceptance_criteria": ["Passa verify"],
             "verification_command": "echo OK",
         },
-        headers=headers,
     )
-    assert by_pid.status_code == 201, by_pid.text
-    t1 = by_pid.json()
     assert t1["project_id"] == proj["id"]
     assert t1["domain_target"] == "integrado.redepronta.com"
     assert t1["project_name"] == "Produto Integrado"
@@ -1205,32 +1468,17 @@ async def test_dev_tasks_bidirectional_project_integration_and_dev_cwd(
 async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     client: AsyncClient,
     db_session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner_headers, workspace_id = await _setup_workspace(
         client, "draft_owner@softforge.com", "DevTasks Draft Workspace"
     )
 
-    # Mock PTY ativo para comprovar que draft NÃO herda nem cria vínculo automático de sessão PTY
-    async def fake_list_sessions(ws_id: str, **kwargs: object) -> list[dict[str, object]]:
-        _ = (ws_id, kwargs)
-        return [
-            {
-                "id": "pty-active-other-1",
-                "profile": "claude",
-                "is_alive": True,
-                "task_code": "K7M-9P2",
-            }
-        ]
-
-    monkeypatch.setattr(terminal_service, "list_terminal_sessions", fake_list_sessions)
-
-    # 1. Criar tarefa em 0. Rascunho ('draft') via API
+    # 1. Criar tarefa em 1. Nova · Rascunho ('draft') e 1. Nova ('new') via API
     draft_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
             "title": "Ideia inicial no Editor de Prompt",
-            "instruction": "Objetivo: Validar novo fluxo de criação em Rascunho.",
+            "instruction": "Objetivo: Validar novo fluxo de criação em 1. Nova · Rascunho.",
             "slice_name": "core",
             "task_type": "feature",
             "priority": "medium",
@@ -1243,15 +1491,27 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     draft_task = draft_res.json()
     assert draft_task["status"] == "draft"
     assert draft_task["terminal_session_id"] is None
-    assert draft_task["code"] != "K7M-9P2"
 
-    # 2. Contagens: draft contabilizado em 'draft' e 'total', fora de 'attention_total'
+    new_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Tarefa humana confirmada em 1. Nova",
+            "instruction": "Objetivo: Validar criação direta em 'new'.",
+            "initial_status": "new",
+        },
+        headers=owner_headers,
+    )
+    assert new_res.status_code == 201, new_res.text
+    assert new_res.json()["status"] == "new"
+
+    # 2. Contagens: draft e new contabilizados fora de 'attention_total'
     counts_res = await client.get(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/counts",
         headers=owner_headers,
     )
     assert counts_res.status_code == 200
     assert counts_res.json() == {
+        "new": 1,
         "draft": 1,
         "interview": 0,
         "planned": 0,
@@ -1260,10 +1520,17 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
         "completed": 0,
         "blocked": 0,
         "attention_total": 0,
-        "total": 1,
+        "total": 2,
     }
 
-    # 3. Bloqueios em 0. Rascunho: claim, submit e execute devem falhar com HTTP 400
+    # 3. Bloqueios em draft: interview direto, plan direto, claim, submit e execute devem falhar com HTTP 400
+    iv_draft = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/interview",
+        headers=owner_headers,
+    )
+    assert iv_draft.status_code == 400
+    assert "confirme a nova primeiro" in iv_draft.json()["message"].lower()
+
     claim_draft = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/claim",
         json={"agent_name": "antigravity"},
@@ -1287,7 +1554,14 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     )
     assert exec_draft.status_code == 400
 
-    # 4. Transição explícita draft -> interview via POST /interview e MCP start_interview_dev_task
+    # 4. Transição draft -> new (/confirm-new) -> interview (/interview) -> planned (/plan)
+    confirm_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/confirm-new",
+        headers=owner_headers,
+    )
+    assert confirm_res.status_code == 200, confirm_res.text
+    assert confirm_res.json()["status"] == "new"
+
     interview_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/interview",
         headers=owner_headers,
@@ -1302,28 +1576,7 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     )
     assert interview_again.status_code == 400
 
-    # 5. Segunda tarefa em draft fechando plano direto (draft -> planned) e via MCP tool
-    draft2_res = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={"title": "Rascunho para plano direto", "initial_status": "draft"},
-        headers=owner_headers,
-    )
-    assert draft2_res.status_code == 201
-    draft2_id = draft2_res.json()["id"]
-
-    plan_from_draft = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft2_id}/plan",
-        json={
-            "plan_markdown": "## Plano direto",
-            "target_files": ["a.py"],
-            "acceptance_criteria": ["Critério ok"],
-            "verification_command": "echo OK",
-        },
-        headers=owner_headers,
-    )
-    assert plan_from_draft.status_code == 200, plan_from_draft.text
-    assert plan_from_draft.json()["status"] == "planned"
-
+    # 5. Tarefa confirmada via MCP (confirm_dev_task -> start_interview_dev_task)
     draft3_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={"title": "Rascunho via MCP interview", "initial_status": "draft"},
@@ -1331,6 +1584,12 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     )
     assert draft3_res.status_code == 201
     draft3_code = draft3_res.json()["code"]
+    assert (
+        await handle_tool_call(
+            "confirm_dev_task",
+            {"task_id": draft3_code, "workspace_id": workspace_id, "author": "Operador"},
+        )
+    ).get("isError") is not True
     mcp_res = await handle_tool_call(
         "start_interview_dev_task",
         {"task_id": draft3_code, "workspace_id": workspace_id, "author": "codex"},
@@ -1338,7 +1597,7 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     assert not mcp_res.get("isError")
     assert json.loads(mcp_res["content"][0]["text"])["status"] == "interview"
 
-    # 6. RBAC DELETE: MEMBER pode excluir tarefa em 'draft', mas recebe 403 fora de 'draft'
+    # 6. RBAC DELETE: MEMBER pode excluir 'draft' e 'new', mas recebe 403 em 'interview' e 'planned'
     member_reg = await client.post(
         "/api/v1/auth/register",
         json={
@@ -1375,23 +1634,249 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     assert member_draft_res.status_code == 201
     member_draft_id = member_draft_res.json()["id"]
 
-    # Member tenta excluir tarefa em 'planned' -> 403
+    member_new_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={"title": "Nova do Membro", "initial_status": "new"},
+        headers=member_headers,
+    )
+    assert member_new_res.status_code == 201
+    member_new_id = member_new_res.json()["id"]
+
+    # Member tenta excluir tarefa em 'interview' -> 403
     forbidden_del = await client.delete(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft2_id}",
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}",
         headers=member_headers,
     )
     assert forbidden_del.status_code == 403
 
-    # Member exclui tarefa em 'draft' -> 204
+    # Member exclui tarefa em 'draft' -> 204 e em 'new' -> 204
     ok_del_draft = await client.delete(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{member_draft_id}",
         headers=member_headers,
     )
     assert ok_del_draft.status_code == 204
 
-    # Owner exclui tarefa em 'planned' -> 204
-    owner_del_planned = await client.delete(
-        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft2_id}",
+    ok_del_new = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{member_new_id}",
+        headers=member_headers,
+    )
+    assert ok_del_new.status_code == 204
+
+    # Owner exclui tarefa em 'interview' -> 204
+    owner_del_iv = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}",
         headers=owner_headers,
     )
-    assert owner_del_planned.status_code == 204
+    assert owner_del_iv.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_interview_assistant_compile_draft_self_eval_and_guardrails(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    from src.slices.dev_tasks.models import DevTask
+    from src.slices.dev_tasks.service import build_execution_bootstrap_prompt
+
+    headers, workspace_id = await _setup_workspace(
+        client, "interview_assistant@softforge.com", "Interview Assistant Workspace"
+    )
+
+    # 1. Criar em 'new' e validar bloqueio antes de 'interview'
+    new_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Exportar auditoria CSV com filtro de período",
+            "instruction": "Permitir exportar logs filtrados em /auditoria sem alterar core/database.py.",
+            "slice_name": "audit",
+            "initial_status": "new",
+        },
+        headers=headers,
+    )
+    assert new_res.status_code == 201
+    task_id = new_res.json()["id"]
+    task_code = new_res.json()["code"]
+
+    compile_before_iv = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/compile",
+        json={},
+        headers=headers,
+    )
+    assert compile_before_iv.status_code == 400
+
+    # 2. Avançar para 2. Entrevista ('interview')
+    iv_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview",
+        headers=headers,
+    )
+    assert iv_res.status_code == 200
+    assert iv_res.json()["status"] == "interview"
+
+    # Sem interview_summary, draft-plan é bloqueado com HTTP 400
+    draft_empty = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/draft-plan",
+        json={},
+        headers=headers,
+    )
+    assert draft_empty.status_code == 400
+
+    # 3. Criar conversa vinculada no ai_chat com ruído + decisões reais para compilar
+    conv_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/ai-chat/conversations",
+        json={"title": "Nova Conversa", "dev_task_id": task_id},
+        headers=headers,
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    # Inserir mensagens direto na sessão de chat simulando turno longo de entrevista
+    from src.slices.ai_chat.models import AiMessage
+
+    db_session.add_all(
+        [
+            AiMessage(
+                conversation_id=uuid.UUID(conv_id),
+                workspace_id=uuid.UUID(workspace_id),
+                role="user",
+                content=(
+                    "oi ok perfeito\n"
+                    "Decisão: usar streaming CSV diretamente do endpoint de auditoria.\n"
+                    "Fora de escopo: não incluir exportação XLSX agora.\n"
+                    "Arquivo impactado: `apps/api/src/slices/audit/router.py`\n"
+                    "Critério de aceite: garantir cabeçalho Content-Disposition CSV.\n"
+                    "Verificação: `pytest src/slices/audit/tests/ -q`"
+                ),
+            ),
+            AiMessage(
+                conversation_id=uuid.UUID(conv_id),
+                workspace_id=uuid.UUID(workspace_id),
+                role="assistant",
+                content=(
+                    "Risco: consultas grandes devem respeitar limite de 5000 linhas.\n"
+                    "Parking lot: exportação agendada fica para v2."
+                ),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    # 4. Compilar entrevista (deterministic fallback, sem LLM externo)
+    compile_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/compile",
+        json={"conversation_id": conv_id, "use_ai": False, "save": True},
+        headers=headers,
+    )
+    assert compile_res.status_code == 200, compile_res.text
+    comp_data = compile_res.json()
+    assert comp_data["conversation_id"] == conv_id
+    assert comp_data["messages_used"] == 2
+    assert comp_data["used_llm"] is False
+    assert "## Objetivo" in comp_data["compiled_markdown"]
+    assert "## Fora de Escopo (Não inclui)" in comp_data["compiled_markdown"]
+    assert "apps/api/src/slices/audit/router.py" in comp_data["compiled_markdown"]
+    assert comp_data["task"]["interview_summary"] == comp_data["compiled_markdown"]
+    assert comp_data["task"]["status"] == "interview"
+    assert comp_data["self_evaluation"]["score"] > 0
+
+    # 5. Gerar rascunho de plano ESTRITAMENTE da Compilação editada pelo usuário (ignora chat bruto!)
+    edited_compilation = (
+        "## Objetivo\n- Exportar auditoria CSV com filtros de período.\n\n"
+        "## Contexto\n- Endpoints de auditoria em `/auditoria`.\n\n"
+        "## Escopo (Inclui)\n- Endpoint CSV em `apps/api/src/slices/audit/router.py`.\n\n"
+        "## Fora de Escopo (Não inclui)\n- Planilha XLSX.\n\n"
+        "## Decisões\n- Limitar consulta exportada a 5000 registros.\n\n"
+        "## Premissas\n- Tabela `audit_logs` já indexada.\n\n"
+        "## Perguntas em Aberto\n- Qual separador usar para clientes Excel PT-BR?\n\n"
+        "## Riscos\n- Timeout se período for ilimitado.\n\n"
+        "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/audit/router.py`\n- `apps/web/src/features/audit/AuditView.tsx`\n\n"
+        "## Critérios de Aceite\n- Endpoint retorna Content-Type text/csv com ponto-e-vírgula.\n\n"
+        "## Verificação\n- `pytest src/slices/audit/tests/ -q`\n\n"
+        "## Parking Lot\n- Agendamento por email na v2."
+    )
+    draft_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/draft-plan",
+        json={"interview_summary": edited_compilation, "use_ai": False},
+        headers=headers,
+    )
+    assert draft_res.status_code == 200, draft_res.text
+    draft_data = draft_res.json()
+    assert draft_data["target_files"] == [
+        "apps/api/src/slices/audit/router.py",
+        "apps/web/src/features/audit/AuditView.tsx",
+    ]
+    assert draft_data["acceptance_criteria"] == [
+        "Endpoint retorna Content-Type text/csv com ponto-e-vírgula."
+    ]
+    assert draft_data["verification_command"] == "pytest src/slices/audit/tests/ -q"
+    assert task_code in draft_data["execution_prompt"]
+    assert "AuditView.tsx" in draft_data["plan_markdown"]
+    # Autoavaliação deve detectar pergunta em aberto -> needs_attention
+    assert draft_data["self_evaluation"]["can_promote_to_plan"] is True
+    assert draft_data["self_evaluation"]["readiness"] == "needs_attention"
+    assert len(draft_data["self_evaluation"]["open_questions"]) == 1
+
+    # Status continua obrigatoriamente em 'interview' e claim/execute seguem bloqueados
+    curr_task = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}", headers=headers)
+    ).json()
+    assert curr_task["status"] == "interview"
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/claim",
+            json={"agent_name": "antigravity"},
+            headers=headers,
+        )
+    ).status_code == 400
+
+    # 6. Remover pergunta em aberto e testar /self-evaluate -> ready (>= 80)
+    resolved_compilation = edited_compilation.replace(
+        "- Qual separador usar para clientes Excel PT-BR?",
+        "- Nenhuma pendência bloqueante registrada.",
+    )
+    eval_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/self-evaluate",
+        json={
+            "interview_summary": resolved_compilation,
+            "plan_markdown": draft_data["plan_markdown"],
+            "target_files": draft_data["target_files"],
+            "acceptance_criteria": draft_data["acceptance_criteria"],
+            "verification_command": draft_data["verification_command"],
+            "execution_prompt": draft_data["execution_prompt"],
+            "persist": True,
+        },
+        headers=headers,
+    )
+    assert eval_res.status_code == 200
+    eval_data = eval_res.json()
+    assert eval_data["readiness"] == "ready"
+    assert eval_data["score"] == 100
+    assert eval_data["open_questions"] == []
+
+    # 7. Promoção explícita para 3. Plano via /plan com execution_prompt
+    plan_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/plan",
+        json={
+            "plan_markdown": draft_data["plan_markdown"],
+            "target_files": draft_data["target_files"],
+            "acceptance_criteria": draft_data["acceptance_criteria"],
+            "verification_command": draft_data["verification_command"],
+            "interview_summary": resolved_compilation,
+            "execution_prompt": draft_data["execution_prompt"],
+            "author": "Operador",
+        },
+        headers=headers,
+    )
+    assert plan_res.status_code == 200, plan_res.text
+    planned = plan_res.json()
+    assert planned["status"] == "planned"
+    assert planned["execution_prompt"] == draft_data["execution_prompt"]
+    assert planned["self_evaluation"]["score"] == 100
+
+    # Validar que build_execution_bootstrap_prompt injeta o Prompt de Execução Curado
+    db_task = await db_session.get(DevTask, uuid.UUID(task_id))
+    assert db_task is not None
+    bootstrap_prompt = build_execution_bootstrap_prompt(
+        db_task, agent_profile="claude", cwd="/var/www/dev-softforge.redepronta.com"
+    )
+    assert "Prompt de Execução Curado:" in bootstrap_prompt
+    assert task_code in bootstrap_prompt

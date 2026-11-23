@@ -5,12 +5,13 @@
 #   docker network inspect softforge-data >/dev/null 2>&1 || docker network create --driver bridge --internal softforge-data
 #   docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml up -d --build
 #
-# Topologia (ADR-0016 / ADR-0017 — Minimalismo Nível 2):
+# Topologia (ADR-0016 / ADR-0017 / N2B-B5Q — Minimalismo Nível 2 Endurecido):
 #   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-prod-api:8000
 #   - API compila/embarca a SPA (`target: prod-spa`, SERVE_SPA=true)
 #   - Sem Nginx no caminho do SoftForge/Skills (Nginx do host atende somente sites não-SoftForge)
 #   - Container Caddy (`web`) desativado por padrão via `profiles: ["web"]` (apenas fallback)
-#   - Cluster de dados compartilhado via rede bridge interna `softforge-data` (prod: banco softforge_db / Redis DB 0)
+#   - Produção (`api`, `worker`, `whatsapp-gateway`) conecta em `softforge-prod-postgres` (`softforge_db`) e `softforge-prod-redis` (DB 0) via rede `softforge-prod_default`
+#   - A rede interna `softforge-data` conecta exclusivamente `softforge-prod-postgres` para consumo isolado do ambiente `dev` (Redis é separado fisicamente por stack)
 #   - Este template NÃO contém senhas, tokens ou segredos (.env.prod e docker-compose.agy1.yml ficam fora do Git)
 
 services:
@@ -26,7 +27,6 @@ services:
     ports: !reset []
     networks:
       - default
-      - softforge-data
 
   whatsapp-gateway:
     container_name: softforge-prod-whatsapp-gateway

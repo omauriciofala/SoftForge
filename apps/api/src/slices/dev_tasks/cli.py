@@ -26,6 +26,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskNoteCreate,
     DevTaskPlan,
     DevTaskPromoteRelease,
+    DevTaskReopenInterview,
     DevTaskResponse,
     DevTaskReturn,
     DevTaskSubmit,
@@ -35,11 +36,13 @@ from src.slices.dev_tasks.service import (
     approve_dev_task,
     claim_dev_task,
     complete_dev_task,
+    confirm_new_dev_task,
     create_dev_task,
     fail_dev_task,
     list_dev_tasks,
     plan_dev_task,
     promote_release_tasks,
+    reopen_interview_dev_task,
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
     return_dev_task,
@@ -174,8 +177,12 @@ async def cmd_get(args: argparse.Namespace) -> None:
                 print(f"Versão Prod:  {data['prod_version']}")
             print(f"Branch:       {data['git_branch'] or 'N/A'}")
             print(f"Instrução:    {data['instruction'] or data['description'] or 'Sem instrução'}")
+            if data.get("interview_summary"):
+                print("\nCompilação da Entrevista:\n" + data["interview_summary"])
             if data.get("plan_markdown"):
                 print("\nPlano de Execução:\n" + data["plan_markdown"])
+            if data.get("execution_prompt"):
+                print("\nPrompt de Execução Curado:\n" + data["execution_prompt"])
             if data["target_files"]:
                 print(f"Arquivos:     {', '.join(data['target_files'])}")
             if data["acceptance_criteria"]:
@@ -244,21 +251,66 @@ async def cmd_create(args: argparse.Namespace) -> None:
             print(f"Título: {task.title}")
 
 
+async def cmd_confirm(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        try:
+            task = await confirm_new_dev_task(
+                session,
+                ws_id,
+                args.task_id,
+                author=args.author or "Operador",
+            )
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"✅ Tarefa {task.code} confirmada em '1. Nova' ({task.status}).")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao confirmar tarefa: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
 async def cmd_interview(args: argparse.Namespace) -> None:
     await init_db()
     async with AsyncSessionLocal() as session:
         ws_id = await resolve_target_workspace_id(session, args.workspace_id)
-        task = await start_interview_dev_task(
-            session,
-            ws_id,
-            args.task_id,
-            author=args.author or "antigravity",
-        )
-        await session.commit()
-        if args.json:
-            print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
-        else:
-            print(f"🎙️ Tarefa {task.code} movida para '1. Entrevista' ({task.status}).")
+        try:
+            task = await start_interview_dev_task(
+                session,
+                ws_id,
+                args.task_id,
+                author=args.author or "antigravity",
+            )
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"🎙️ Tarefa {task.code} movida para '2. Entrevista' ({task.status}).")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao iniciar entrevista: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
+async def cmd_reopen_interview(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        req = DevTaskReopenInterview(reason=args.reason, author=args.author)
+        try:
+            task = await reopen_interview_dev_task(session, ws_id, args.task_id, req)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"↩️ Tarefa {task.formatted_number} retornada para '2. Entrevista' ({task.status}).")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao reabrir entrevista: {exc}", file=sys.stderr)
+            sys.exit(1)
 
 
 async def cmd_plan(args: argparse.Namespace) -> None:
@@ -292,7 +344,7 @@ async def cmd_plan(args: argparse.Namespace) -> None:
             if args.json:
                 print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
             else:
-                print(f"🗂️ Tarefa {task.code} movida para '2. Plano' ({task.status}). Aguardando: executar {task.code}")
+                print(f"🗂️ Tarefa {task.code} movida para '3. Plano' ({task.status}). Aguardando: executar {task.code}")
         except Exception as exc:
             await session.rollback()
             print(f"❌ Falha ao registrar plano: {exc}", file=sys.stderr)
@@ -387,7 +439,7 @@ async def cmd_return(args: argparse.Namespace) -> None:
             if args.json:
                 print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
             else:
-                print(f"↩️ Tarefa {task.formatted_number} devolvida para '2. Plano' ({task.status}).")
+                print(f"↩️ Tarefa {task.formatted_number} devolvida para '3. Plano' ({task.status}).")
         except Exception as exc:
             await session.rollback()
             print(f"❌ Falha ao devolver tarefa: {exc}", file=sys.stderr)
@@ -470,7 +522,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_list = subparsers.add_parser("list", help="Listar tarefas autônomas do agente")
     p_list.add_argument(
         "--status",
-        choices=["draft", "interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
+        choices=[
+            "new",
+            "nova",
+            "draft",
+            "rascunho",
+            "interview",
+            "planned",
+            "todo",
+            "in_progress",
+            "review",
+            "homologation",
+            "completed",
+            "failed",
+            "blocked",
+            "cancelled",
+        ],
     )
     p_list.add_argument("--priority", choices=["low", "medium", "high", "urgent"])
     p_list.add_argument("--slice", help="Filtrar por fatia vertical (ex: storage, auth, design_system)")
@@ -488,7 +555,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_get.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # create
-    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz (Rascunho/Entrevista/Plano) ou subtarefa")
+    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz ('draft' ou 'new' em 1. Nova) ou subtarefa ('planned')")
     p_create.add_argument("--title", required=True, help="Título conciso da tarefa")
     p_create.add_argument("--instruction", help="Instrução detalhada para o agente executar a tarefa")
     p_create.add_argument("--description", help="Alias para --instruction")
@@ -504,22 +571,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--plan-file", help="Caminho de arquivo Markdown para preencher plan_markdown")
     p_create.add_argument("--project", help="UUID, slug ou domínio do projeto vinculado")
     p_create.add_argument("--domain", default=None, help="Domínio alvo no servidor")
-    p_create.add_argument("--initial-status", choices=["draft", "interview", "planned", "todo"])
+    p_create.add_argument("--initial-status", choices=["draft", "new"])
     p_create.add_argument("--branch", help="Nome da branch git")
     p_create.add_argument("--agent", default="antigravity", help="Nome do agente alocado")
     p_create.add_argument("--code", help="Código XXX-XXX opcional")
     p_create.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_create.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
+    # confirm
+    p_confirm = subparsers.add_parser("confirm", help="Confirmar proposta em '1. Nova · Rascunho' (draft) para '1. Nova' (new)")
+    p_confirm.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
+    p_confirm.add_argument("--author", default="Operador", help="Autor da confirmação")
+    p_confirm.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_confirm.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
     # interview
-    p_interview = subparsers.add_parser("interview", help="Mover tarefa de '0. Rascunho' (draft) para '1. Entrevista'")
+    p_interview = subparsers.add_parser("interview", help="Mover tarefa confirmada de '1. Nova' (new) para '2. Entrevista'")
     p_interview.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_interview.add_argument("--author", default="antigravity", help="Autor da transição")
     p_interview.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_interview.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
+    # reopen-interview
+    p_reopen = subparsers.add_parser("reopen-interview", help="Reabrir '2. Entrevista' a partir de '3. Plano' preservando o plano")
+    p_reopen.add_argument("task_id", help="Código da tarefa")
+    p_reopen.add_argument("--reason", required=True, help="Motivo obrigatório para reabrir a entrevista")
+    p_reopen.add_argument("--author", default="Operador")
+    p_reopen.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_reopen.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
     # plan
-    p_plan = subparsers.add_parser("plan", help="Fechar contrato completo e mover tarefa para '2. Plano'")
+    p_plan = subparsers.add_parser("plan", help="Fechar contrato completo em '2. Entrevista' e mover tarefa para '3. Plano'")
     p_plan.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_plan.add_argument("--plan-markdown", help="Plano técnico em Markdown")
     p_plan.add_argument("--plan-file", help="Arquivo Markdown contendo o plano")
@@ -535,7 +617,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # claim
-    p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa em '2. Plano' (inicia '3. Em Execução')")
+    p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa em '3. Plano' (inicia '4. Em Execução')")
     p_claim.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_claim.add_argument("--agent", default="antigravity", help="Nome do agente")
     p_claim.add_argument("--workspace-id", help="UUID do workspace (opcional)")
@@ -550,7 +632,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_note.add_argument("--workspace-id", help="UUID do workspace (opcional)")
 
     # submit
-    p_submit = subparsers.add_parser("submit", help="Entregar tarefa após guardrail (subtarefa -> completed; mãe -> review)")
+    p_submit = subparsers.add_parser("submit", help="Entregar tarefa após guardrail (subtarefa -> completed; mãe -> 5. Homologação)")
     p_submit.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_submit.add_argument("--summary", "--note", dest="summary", required=True, help="Resumo técnico da entrega")
     p_submit.add_argument("--commit", dest="commit", help="SHA do commit na branch dev")
@@ -559,7 +641,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_submit.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # approve
-    p_approve = subparsers.add_parser("approve", help="Aprovar tarefa em '4. Homologação' para '5. Concluída'")
+    p_approve = subparsers.add_parser("approve", help="Aprovar tarefa em '5. Homologação' para '6. Concluída'")
     p_approve.add_argument("task_id", help="Código da tarefa")
     p_approve.add_argument("--version", help="Versão SemVer de produção opcional")
     p_approve.add_argument("--note", help="Nota de homologação")
@@ -568,7 +650,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_approve.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # return
-    p_return = subparsers.add_parser("return", help="Devolver tarefa de '4. Homologação' para '2. Plano'")
+    p_return = subparsers.add_parser("return", help="Devolver tarefa de '5. Homologação' para '3. Plano'")
     p_return.add_argument("task_id", help="Código da tarefa")
     p_return.add_argument("--reason", required=True, help="Motivo da devolução")
     p_return.add_argument("--author", default="Operador")
@@ -576,7 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_return.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # promote-release
-    p_promote = subparsers.add_parser("promote-release", help="Promover tarefas homologadas para '5. Concluída' em produção")
+    p_promote = subparsers.add_parser("promote-release", help="Promover tarefas homologadas para '6. Concluída' em produção")
     p_promote.add_argument("--domain", default="softforge.redepronta.com")
     p_promote.add_argument("--version", required=True, help="Versão SemVer publicada (ex: v1.1.18)")
     p_promote.add_argument("--commits", help="Lista de SHAs separados por vírgula (opcional)")
@@ -621,8 +703,12 @@ def main() -> None:
         asyncio.run(cmd_get(args))
     elif args.command == "create":
         asyncio.run(cmd_create(args))
+    elif args.command == "confirm":
+        asyncio.run(cmd_confirm(args))
     elif args.command == "interview":
         asyncio.run(cmd_interview(args))
+    elif args.command == "reopen-interview":
+        asyncio.run(cmd_reopen_interview(args))
     elif args.command == "plan":
         asyncio.run(cmd_plan(args))
     elif args.command == "claim":

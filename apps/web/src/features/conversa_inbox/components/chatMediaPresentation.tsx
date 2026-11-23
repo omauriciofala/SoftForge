@@ -421,7 +421,11 @@ export async function downloadChatMediaFile(
     link.click();
     document.body.removeChild(link);
     if (revokeAfter && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
-      window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+      window.setTimeout(() => {
+        if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(href);
+        }
+      }, 1000);
     }
   };
 

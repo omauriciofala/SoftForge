@@ -1,0 +1,116 @@
+# Overlay do SANDBOX DE CÓDIGO LOCAL (sobre `docker-compose.yml`).
+# Uso oficial:
+#   bash deploy/local/sandbox.sh up|down|reset|seed|status
+#   (ou manualmente: docker compose -p softforge-sandbox --env-file .env.sandbox -f docker-compose.yml -f docker-compose.sandbox.yml up -d --build)
+#
+# Características (HT8-Q3E):
+#   - Postgres e Redis locais e descartáveis (`softforge-sandbox-*`, bind 127.0.0.1)
+#   - API e Worker usam `target: dev` com hot-reload (`./apps/api:/app`)
+#   - API publica apenas `127.0.0.1:${SANDBOX_API_PORT:-3012}:8000` e constrói imagem determinística `softforge-api:sandbox-dev`
+#   - Frontend React + Vite HMR (`web`) em `127.0.0.1:${SANDBOX_WEB_PORT:-5173}:5173`
+#   - `whatsapp-gateway` opcional sob `profiles: ["whatsapp"]`
+#   - ZERO rede `traefik`, ZERO rede `softforge-data`, ZERO mount `/var/repo`, ZERO `.env.prod`
+
+services:
+  postgres:
+    container_name: softforge-sandbox-postgres
+    ports: !override
+      - "127.0.0.1:${SANDBOX_POSTGRES_PORT:-5432}:5432"
+    networks:
+      - default
+
+  redis:
+    container_name: softforge-sandbox-redis
+    ports: !override
+      - "127.0.0.1:${SANDBOX_REDIS_PORT:-6379}:6379"
+    networks:
+      - default
+
+  whatsapp-gateway:
+    profiles: ["whatsapp"]
+    container_name: softforge-sandbox-whatsapp-gateway
+    ports: !reset []
+    networks:
+      - default
+
+  api:
+    image: softforge-api:sandbox-dev
+    container_name: softforge-sandbox-api
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    env_file:
+      - path: ${SANDBOX_ENV_FILE:-.env.sandbox}
+        required: false
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-true}
+      SERVE_SPA: "false"
+      REPO_ROOT: ${REPO_ROOT:-/app/.sandbox/repo}
+      STORAGE_LOCAL_DIR: ${STORAGE_LOCAL_DIR:-/app/.sandbox/uploads}
+      FRONTEND_URL: ${FRONTEND_URL:-http://127.0.0.1:5173}
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173","http://localhost:3012","http://127.0.0.1:3012"]}
+    ports: !override
+      - "127.0.0.1:${SANDBOX_API_PORT:-3012}:8000"
+    volumes: !override
+      - ./apps/api:/app
+      - ./themes:/app/themes:ro
+      - ./staging:/app/staging:ro
+      - sandbox_data:/app/.sandbox
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 12
+    networks:
+      - default
+
+  worker:
+    image: softforge-api:sandbox-dev
+    container_name: softforge-sandbox-worker
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    env_file:
+      - path: ${SANDBOX_ENV_FILE:-.env.sandbox}
+        required: false
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-true}
+      REPO_ROOT: ${REPO_ROOT:-/app/.sandbox/repo}
+      STORAGE_LOCAL_DIR: ${STORAGE_LOCAL_DIR:-/app/.sandbox/uploads}
+    volumes: !override
+      - ./apps/api:/app
+      - ./themes:/app/themes:ro
+      - sandbox_data:/app/.sandbox
+    networks:
+      - default
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: dev
+    container_name: softforge-sandbox-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SANDBOX_WEB_PORT:-5173}:5173"
+    environment:
+      VITE_API_BASE_URL: http://api:8000
+    volumes:
+      - ./apps/web:/repo/apps/web
+      - sandbox_web_node_modules:/repo/apps/web/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - default
+
+volumes:
+  sandbox_data:
+    driver: local
+  sandbox_web_node_modules:
+    driver: local

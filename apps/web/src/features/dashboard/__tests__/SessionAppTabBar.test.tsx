@@ -4,6 +4,7 @@ import type { SessionAppTab } from "@/core/router";
 import {
   CONVERSA_UNREAD_CHANGED_EVENT,
   SessionAppTabBar,
+  WEBMAIL_UNREAD_CHANGED_EVENT,
 } from "@/features/dashboard/SessionAppTabBar";
 import { DEV_TASKS_CHANGED_EVENT } from "@/features/dashboard/agentWorkingTasks";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -41,6 +42,7 @@ describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contad
 
     const tablist = screen.getByRole("tablist");
     expect(tablist.className).toContain("h-[38px]");
+    expect(tablist.className).toContain("px-2");
     expect(tablist.className).not.toContain("h-12");
 
     const tabs = screen.getAllByRole("tab");
@@ -50,14 +52,25 @@ describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contad
     const conversaTab = tabs[1];
     const financasTab = tabs[2];
 
-    // Itens em altura total (h-full) sem bordas de caixa encaixotadas
+    // Itens em altura total (h-full), compactos, alinhados à esquerda com divisores verticais sutis
     expect(homeTab.className).toContain("h-full");
     expect(homeTab.className).toContain("bg-transparent");
     expect(homeTab.className).toContain("text-muted-foreground");
+    expect(homeTab.className).toContain("px-2.5");
+    expect(homeTab.className).toContain("gap-1.5");
+    expect(homeTab.className).toContain("justify-start");
+    expect(homeTab.className).toContain("text-left");
+    expect(homeTab.className).toContain("border-r");
     expect(homeTab.className).not.toContain("rounded-md border");
 
     expect(conversaTab.className).toContain("h-full");
     expect(conversaTab.className).toContain("bg-transparent");
+    expect(conversaTab.className).toContain("pl-2.5");
+    expect(conversaTab.className).toContain("pr-1.5");
+    expect(conversaTab.className).toContain("gap-1.5");
+    expect(conversaTab.className).toContain("justify-start");
+    expect(conversaTab.className).toContain("text-left");
+    expect(conversaTab.className).toContain("border-r");
     expect(conversaTab.getAttribute("aria-selected")).toBe("false");
 
     // Aba ativa: fundo bg-card, texto escuro negrito, borda inferior 2px bg-primary e ícone text-primary
@@ -70,14 +83,14 @@ describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contad
     const activeSvg = financasTab.querySelector("svg");
     expect(activeSvg?.getAttribute("class")).toContain("text-primary");
 
-    // Home não possui botão fechar; Conversa e Finanças têm posição fixa (h-5 w-5) com opacity-0 -> group-hover:opacity-100
+    // Home não possui botão fechar; Conversa e Finanças têm posição fixa micro (h-4 w-4) com opacity-0 -> group-hover:opacity-100
     expect(homeTab.querySelector("button")).toBeNull();
     const closeConversaBtn = screen.getByRole("button", { name: "Fechar aba Conversa" });
     const closeFinancasBtn = screen.getByRole("button", { name: "Fechar aba Finanças" });
 
     expect(closeConversaBtn.className).toContain("opacity-0");
     expect(closeConversaBtn.className).toContain("group-hover:opacity-100");
-    expect(closeConversaBtn.className).toContain("h-5 w-5");
+    expect(closeConversaBtn.className).toContain("h-4 w-4");
     expect(closeFinancasBtn.className).toContain("opacity-0");
     expect(closeFinancasBtn.className).toContain("group-hover:opacity-100");
 
@@ -253,5 +266,105 @@ describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contad
     await waitFor(() => {
       expect(screen.queryByTestId("session-tab-agentico-attention")).toBeNull();
     });
+  });
+
+  it("exibe contador discreto na aba E-mail (Entrada + Compartilhado), atualiza via evento e oculta quando zerado ou desabilitado", async () => {
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/webmail/state")) {
+        return {
+          data: {
+            total_unread: 5,
+            personal_unread: 3,
+            shared_unread: 2,
+          },
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const tabsWithEmail: SessionAppTab[] = [
+      { app_id: "email", last_path: "/mail/inbox" },
+      { app_id: "financas", last_path: "/fin/fluxo" },
+    ];
+
+    const { rerender } = render(
+      <SessionAppTabBar
+        sessionTabs={tabsWithEmail}
+        activeAppId="financas"
+        workspaceId="ws-tab-email"
+        hasWebmailFeature
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+      />
+    );
+
+    const counter = await screen.findByTestId(
+      "session-tab-email-unread",
+      {},
+      { timeout: 4000 }
+    );
+    expect(counter.textContent).toBe("5");
+    expect(counter.className).toContain("bg-muted");
+    expect(counter.className).toContain("text-muted-foreground");
+    expect(counter.getAttribute("title")).toBe(
+      "5 e-mails não lidos: 3 em Entrada, 2 em Compartilhado"
+    );
+
+    // Atualiza imediatamente ao disparar WEBMAIL_UNREAD_CHANGED_EVENT
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(WEBMAIL_UNREAD_CHANGED_EVENT, {
+          detail: {
+            workspaceId: "ws-tab-email",
+            personalUnread: 1,
+            sharedUnread: 0,
+            totalUnread: 1,
+          },
+        })
+      );
+    });
+
+    expect(screen.getByTestId("session-tab-email-unread").textContent).toBe("1");
+    expect(
+      screen.getByTestId("session-tab-email-unread").getAttribute("title")
+    ).toBe("1 e-mail não lido: 1 em Entrada");
+
+    // Oculta completamente quando zerado
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(WEBMAIL_UNREAD_CHANGED_EVENT, {
+          detail: {
+            workspaceId: "ws-tab-email",
+            personalUnread: 0,
+            sharedUnread: 0,
+            totalUnread: 0,
+          },
+        })
+      );
+    });
+
+    expect(screen.queryByTestId("session-tab-email-unread")).toBeNull();
+
+    // Não consulta /webmail/state quando hasWebmailFeature está desativado
+    const callsBeforeDisabled = getSpy.mock.calls.filter(([u]) =>
+      String(u).includes("/webmail/state")
+    ).length;
+
+    rerender(
+      <SessionAppTabBar
+        sessionTabs={tabsWithEmail}
+        activeAppId="financas"
+        workspaceId="ws-tab-email"
+        hasWebmailFeature={false}
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId("session-tab-email-unread")).toBeNull();
+    const callsAfterDisabled = getSpy.mock.calls.filter(([u]) =>
+      String(u).includes("/webmail/state")
+    ).length;
+    expect(callsAfterDisabled).toBe(callsBeforeDisabled);
   });
 });

@@ -404,4 +404,220 @@ describe("Tarefas #159, #160 e #161 — Menções @, Renomear Grupo no Drawer Fi
       expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
     });
   });
+
+  it("prioriza Nome de Perfil / Fantasia na busca por Nome Completo, nas bolhas inbound, na Ficha e desempata homônimos com @ no composer e legenda de anexo", async () => {
+    const user = userEvent.setup();
+
+    const groupsState = [
+      {
+        id: "grp-friendly-1",
+        workspace_id: mockWs.id,
+        group_jid: "120363999555444@g.us",
+        instance_name: "mol",
+        subject: "Diretoria & Obras",
+        description: null,
+        participant_count: 3,
+        is_monitored: true,
+        unread_count: 0,
+        last_message_at: "2026-11-23T12:00:00Z",
+        last_message_preview: "Valber Push: Bom dia",
+      },
+    ];
+
+    const participantsFixture = [
+      {
+        jid: "113624114811014@lid",
+        mention_token: "113624114811014",
+        lid_token: "113624114811014",
+        phone: "5531988887777",
+        display_name: "Valber",
+        person_name: "Valber Aparecido da Silva",
+        person_profile_name: "Valber",
+        is_admin: true,
+        is_super_admin: false,
+        is_me: false,
+        can_mention: true,
+      },
+      {
+        jid: "5531911110001@s.whatsapp.net",
+        mention_token: "5531911110001",
+        lid_token: null,
+        phone: "5531911110001",
+        display_name: "João",
+        person_name: "João Carlos Silva",
+        person_profile_name: "João",
+        is_admin: false,
+        is_super_admin: false,
+        is_me: false,
+        can_mention: true,
+      },
+      {
+        jid: "5531922220002@s.whatsapp.net",
+        mention_token: "5531922220002",
+        lid_token: null,
+        phone: "5531922220002",
+        display_name: "João",
+        person_name: "João Pedro Souza",
+        person_profile_name: "João",
+        is_admin: false,
+        is_super_admin: false,
+        is_me: false,
+        can_mention: true,
+      },
+    ];
+
+    const groupMessagesState = [
+      {
+        id: "gfmsg-1",
+        group_id: "grp-friendly-1",
+        sender_jid: "113624114811014@lid",
+        sender_name: "Valber Push",
+        sender_phone: "5531988887777",
+        direction: "inbound",
+        message_type: "text",
+        body: "@113624114811014 confirmado",
+        external_id: "3EB0FR1",
+        created_at: "2026-11-23T12:00:00Z",
+      },
+    ];
+
+    const sentPayloads: Record<string, unknown>[] = [];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/groups/grp-friendly-1/participants")) {
+        return { data: participantsFixture } as never;
+      }
+      if (url.includes("/conversa/groups/grp-friendly-1/messages")) {
+        return { data: groupMessagesState } as never;
+      }
+      if (url.endsWith("/conversa/groups")) {
+        return { data: groupsState } as never;
+      }
+      if (url.includes("/whatsapp/instances")) {
+        return { data: [{ id: "inst-1", name: "mol", status: "connected" }] } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(
+      async (url: string, body?: unknown) => {
+        if (url.includes("/conversa/groups/grp-friendly-1/messages")) {
+          const payload = (body || {}) as Record<string, unknown>;
+          sentPayloads.push(payload);
+          const created = {
+            id: `gfmsg-${groupMessagesState.length + 1}`,
+            group_id: "grp-friendly-1",
+            sender_jid: "operator@softforge",
+            sender_name: "Maurício Operador",
+            sender_phone: null,
+            direction: "outbound",
+            message_type: String(payload.message_type || "text"),
+            body: String(payload.body || ""),
+            external_id: `3EB0FROUT${groupMessagesState.length + 1}`,
+            created_at: "2026-11-23T12:01:00Z",
+          };
+          groupMessagesState.push(created as never);
+          return { data: created } as never;
+        }
+        return { data: {} } as never;
+      }
+    );
+
+    render(<ConversaGroupsView />);
+
+    // 1. Bolha inbound exibe "Valber" (em vez de "Valber Push") e chip traz tooltip com Nome Completo
+    const chip = await screen.findByTestId("group-mention-chip");
+    expect(chip.textContent).toBe("@Valber");
+    expect(chip).toHaveAttribute(
+      "title",
+      "Valber · Valber Aparecido da Silva · 5531988887777"
+    );
+    expect(screen.getByText("Valber")).toBeInTheDocument();
+    expect(screen.queryByText("Valber Push")).not.toBeInTheDocument();
+
+    // 2. Busca por Nome Completo ("Valber Aparecido") encontra "Valber" e insere @Valber limpo
+    const composer = screen.getByLabelText("Mensagem") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "@Valber Aparecido" } });
+    fireEvent.click(composer);
+
+    const popover = await screen.findByTestId("group-mention-popover");
+    expect(within(popover).getByText("Valber")).toBeInTheDocument();
+    expect(
+      within(popover).getByText("Valber Aparecido da Silva · 5531988887777")
+    ).toBeInTheDocument();
+    await user.click(within(popover).getByRole("option", { name: /Valber/i }));
+    expect(composer.value).toBe("@Valber ");
+
+    // 3. Desempate de homônimos: limpa campo, seleciona 2º "João" (João Pedro) e depois 1º "João" (João Carlos)
+    fireEvent.change(composer, { target: { value: "@Jo" } });
+    fireEvent.click(composer);
+    let homonymPopover = await screen.findByTestId("group-mention-popover");
+    await user.click(
+      within(homonymPopover).getByRole("option", { name: /João Pedro Souza/i })
+    );
+    expect(composer.value).toBe("@João ");
+
+    const stepWithSecond = "@João e @Jo";
+    fireEvent.change(composer, { target: { value: stepWithSecond } });
+    composer.setSelectionRange(stepWithSecond.length, stepWithSecond.length);
+    fireEvent.click(composer);
+    homonymPopover = await screen.findByTestId("group-mention-popover");
+    await user.click(
+      within(homonymPopover).getByRole("option", { name: /João Carlos Silva/i })
+    );
+    expect(composer.value).toBe("@João e @João ");
+
+    await user.click(screen.getByRole("button", { name: /^Enviar$/i }));
+
+    await waitFor(() => {
+      expect(sentPayloads.length).toBe(1);
+    });
+    expect(sentPayloads[0]).toMatchObject({
+      body: "@5531922220002 e @5531911110001",
+      mentioned_jids: [
+        "5531922220002@s.whatsapp.net",
+        "5531911110001@s.whatsapp.net",
+      ],
+    });
+
+    // 4. Legenda de anexo também desempata o homônimo selecionado mantendo @João limpo
+    const fileInput = screen.getByLabelText("Selecionar arquivo para envio") as HTMLInputElement;
+    const sampleFile = new File(["hello"], "obra.png", { type: "image/png" });
+    const OrigFileReader = window.FileReader;
+    class MockFileReader {
+      result: string | ArrayBuffer | null = "data:image/png;base64,aGVsbG8=";
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        this.onload?.();
+      }
+    }
+    vi.stubGlobal("FileReader", MockFileReader);
+    try {
+      fireEvent.change(fileInput, { target: { files: [sampleFile] } });
+      const captionInput = (await screen.findByLabelText("Legenda do anexo")) as HTMLTextAreaElement;
+      fireEvent.change(captionInput, { target: { value: "@Jo" } });
+      captionInput.setSelectionRange(3, 3);
+      fireEvent.click(captionInput);
+
+      const captionPopover = await screen.findByTestId("group-mention-popover");
+      await user.click(
+        within(captionPopover).getByRole("option", { name: /João Pedro Souza/i })
+      );
+      expect(captionInput.value).toBe("@João ");
+      fireEvent.change(captionInput, { target: { value: "@João ciente" } });
+
+      await user.click(screen.getByRole("button", { name: /^Enviar$/i }));
+      await waitFor(() => {
+        expect(sentPayloads.length).toBe(2);
+      });
+      expect(sentPayloads[1]).toMatchObject({
+        message_type: "image",
+        body: "@5531922220002 ciente",
+        mentioned_jids: ["5531922220002@s.whatsapp.net"],
+      });
+    } finally {
+      vi.stubGlobal("FileReader", OrigFileReader);
+    }
+  });
 });

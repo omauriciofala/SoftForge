@@ -58,11 +58,21 @@ python3 tools/scripts/migrate.py makemigrations "add work_orders"
 ```
 Gera automaticamente a fatia Python (`apps/api/src/slices/work_orders/`) e a feature React lazy (`apps/web/src/features/work_orders/{meta.ts,workOrderApi.ts,WorkOrdersView.tsx}`) pronta para o `sf audit-design`.
 
-### 3. Executar Pipeline Completo de Guardrails
+### 3. Executar Guardrails e Suíte de Testes (`Postgres` × `Loop Rápido`)
+
+O pipeline completo (`verify.py`) suporta `--test-db {auto,postgres,sqlite}` e usa **PostgreSQL 16 + pgvector** (`softforge_sandbox_test`) por padrão sempre que o sandbox local está ativo:
+
 ```bash
-./tools/sf-cli/target/release/sf audit-design
-python3 tools/scripts/verify.py
+# Guardrail completo em PostgreSQL 16 + pgvector (recomendado antes de entregar)
+bash deploy/local/sandbox.sh up \
+  && python3 tools/scripts/verify.py --test-db postgres \
+  && bash deploy/local/sandbox.sh down
+
+# Loop rápido em SQLite in-memory (fallback explícito — não cobre Postgres/pgvector)
+python3 tools/scripts/verify.py --test-db sqlite
 ```
+
+Consulte detalhes de operação em [`deploy/local/README.md`](deploy/local/README.md).
 
 ### 4. Podar Fatias para um Novo Projeto Derivado
 ```bash

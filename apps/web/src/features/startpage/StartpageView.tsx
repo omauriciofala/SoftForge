@@ -215,6 +215,13 @@ export const StartpageView: React.FC = () => {
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
+        if (
+          f.allowedRoles &&
+          activeWorkspace?.role &&
+          !f.allowedRoles.includes(activeWorkspace.role)
+        ) {
+          return false;
+        }
         if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
           return false;
         }
@@ -230,7 +237,7 @@ export const StartpageView: React.FC = () => {
 
   const appTiles = useMemo<StartpageAppTile[]>(() => {
     const tiles: StartpageAppTile[] = registeredApps
-      .filter((app) => app.id !== "home")
+      .filter((app) => app.id !== "home" && app.showInLauncher !== false)
       .map((app) => {
         const featureKeywords = app.features.flatMap((f) => [
           f.label,
@@ -465,7 +472,7 @@ export const StartpageView: React.FC = () => {
   const hasAnyVisibleElement = hasAnyHeaderElement || showSearchBar || showAppsGrid;
 
   return (
-    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,56px))] px-6 py-12 bg-background overflow-y-auto">
+    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,48px))] px-6 py-12 bg-background overflow-y-auto">
       {/* Botão de Engrenagem no canto superior direito para abrir o Menu Drawer da Home */}
       <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
         <button

@@ -447,11 +447,18 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
             "title": "Executar diagnóstico via Hermes",
             "code": prov_code,
             "terminal_session_id": hermes_sess["id"],
+            "initial_status": "new",
         },
     )
     assert res_create_t1.status_code == 201
     t1 = res_create_t1.json()
     assert t1["code"] == prov_code
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks/{t1['id']}/interview",
+            headers=auth_headers,
+        )
+    ).status_code == 200
 
     res_list_after_create = await client.get(
         f"/api/v1/workspaces/{ws_id}/terminal/sessions",
@@ -473,14 +480,29 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
         headers=auth_headers,
         json={
             "title": "Tarefa pré-existente para assumir",
-            "plan_markdown": "## Plano",
-            "target_files": ["apps/api/src/slices/terminal/service.py"],
-            "acceptance_criteria": ["Teste aprovado"],
-            "verification_command": "echo OK",
+            "initial_status": "new",
         },
     )
     assert res_existing.status_code == 201
     existing_task = res_existing.json()
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks/{existing_task['code']}/interview",
+            headers=auth_headers,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks/{existing_task['code']}/plan",
+            headers=auth_headers,
+            json={
+                "plan_markdown": "## Plano",
+                "target_files": ["apps/api/src/slices/terminal/service.py"],
+                "acceptance_criteria": ["Teste aprovado"],
+                "verification_command": "echo OK",
+            },
+        )
+    ).status_code == 200
 
     res_claim = await client.post(
         f"/api/v1/workspaces/{ws_id}/dev-tasks/{existing_task['code']}/claim",

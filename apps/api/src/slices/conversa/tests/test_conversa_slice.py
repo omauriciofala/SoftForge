@@ -2397,6 +2397,258 @@ async def test_grupo_participantes_e_mencoes_protocolares_arroba(
 
 
 @pytest.mark.asyncio
+async def test_conversa_group_participants_prioritize_person_profile_name_and_direct_phone_match(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida L96-ZA6:
+    1. Precedência: profile_name (Pessoas) -> contact.name (Conversa) -> person.name (Pessoas) -> pushName -> phone.
+    2. Match direto por telefone em PessoasPerson mesmo sem ConversaContact vinculado.
+    """
+    import httpx
+
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if request.method == "GET" and "/groups/" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "jid": "120363999888777@g.us",
+                    "subject": "Grupo Precedência Pessoas",
+                    "participant_count": 4,
+                    "participants": [
+                        {
+                            "jid": "113624114811099@lid",
+                            "lid": "113624114811099@lid",
+                            "phone": "5531988881111",
+                            "name": "Valber PushName",
+                            "is_admin": False,
+                            "is_super_admin": False,
+                            "is_me": False,
+                        },
+                        {
+                            "jid": "5531977772222@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "5531977772222",
+                            "name": "Carlos PushName",
+                            "is_admin": False,
+                            "is_super_admin": False,
+                            "is_me": False,
+                        },
+                        {
+                            "jid": "5531966663333@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "5531966663333",
+                            "name": "Maria PushName",
+                            "is_admin": False,
+                            "is_super_admin": False,
+                            "is_me": False,
+                        },
+                        {
+                            "jid": "5531955554444@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "5531955554444",
+                            "name": "Padaria PushName",
+                            "is_admin": False,
+                            "is_super_admin": False,
+                            "is_me": False,
+                        },
+                    ],
+                },
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "mentions-profile-name")
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "mol", "phone_number": "5531900000001"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5531900000001",
+                "jid": "5531900000001:2@s.whatsapp.net",
+            },
+        },
+    )
+
+    # Caso 1: Pessoa com profile_name ("Valber") e contato com nome diferente -> profile_name vence
+    c1 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531988881111@s.whatsapp.net",
+            "phone": "5531988881111",
+            "name": "Valber CRM Interno",
+            "name_source": "manual",
+        },
+        headers=headers,
+    )
+    assert c1.status_code == 201
+    c1_id = c1.json()["id"]
+
+    p1 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "VALBER APARECIDO DA SILVA LTDA",
+            "profile_name": "Valber",
+            "person_type": "PJ",
+            "ct_whatsapp_phone": "5531988881111",
+            "whatsapp_contact_id": c1_id,
+            "is_contact": True,
+        },
+    )
+    assert p1.status_code == 200
+    assert (
+        await client.patch(
+            f"/api/v1/workspaces/{ws_id}/conversa/contacts/{c1_id}",
+            headers=headers,
+            json={"person_id": p1.json()["id"]},
+        )
+    ).status_code == 200
+    # Reajusta profile_name distinto do contact.name para testar explicitamente a prioridade
+    assert (
+        await client.put(
+            f"/api/v1/workspaces/{ws_id}/pessoas/items/{p1.json()['id']}",
+            headers=headers,
+            json={"name": "VALBER APARECIDO DA SILVA LTDA", "profile_name": "Valber"},
+        )
+    ).status_code == 200
+    # Contato fica com nome longo para garantir que profile_name ("Valber") preceda contact.name
+    await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{c1_id}",
+        headers=headers,
+        json={"name": "Valber Contato Longo CRM"},
+    )
+    assert (
+        await client.put(
+            f"/api/v1/workspaces/{ws_id}/pessoas/items/{p1.json()['id']}",
+            headers=headers,
+            json={"name": "VALBER APARECIDO DA SILVA LTDA", "profile_name": "Valber"},
+        )
+    ).status_code == 200
+
+    # Caso 2: Contato manual e Pessoa sem profile_name (mesmo telefone) -> contact.name vence person.name
+    c2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531977772222@s.whatsapp.net",
+            "phone": "5531977772222",
+            "name": "Carlos Operação",
+            "name_source": "manual",
+        },
+        headers=headers,
+    )
+    assert c2.status_code == 201
+    p2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "CARLOS EDUARDO MENDES",
+            "person_type": "PF",
+            "ct_whatsapp_phone": "5531977772222",
+            "is_contact": False,
+        },
+    )
+    assert p2.status_code == 200
+
+    # Caso 3: Contato com nome numérico e Pessoa sem profile_name -> person.name vence pushName
+    c3 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5531966663333@s.whatsapp.net",
+            "phone": "5531966663333",
+            "name": "5531966663333",
+            "name_source": "perfil",
+        },
+        headers=headers,
+    )
+    assert c3.status_code == 201
+    p3 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "MARIA CLARA SOUZA",
+            "person_type": "PF",
+            "ct_whatsapp_phone": "5531966663333",
+            "is_contact": False,
+        },
+    )
+    assert p3.status_code == 200
+
+    # Caso 4: Sem ConversaContact, apenas PessoasPerson com telefone mascarado sem DDI -> match direto por telefone!
+    p4 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "PADARIA CENTRAL DE BH LTDA",
+            "profile_name": "Padaria Central",
+            "person_type": "PJ",
+            "ct_whatsapp_phone": "(31) 95555-4444",
+            "is_customer": True,
+        },
+    )
+    assert p4.status_code == 200
+
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "120363999888777@g.us",
+            "instance_name": "mol",
+            "subject": "Grupo Precedência Pessoas",
+            "participant_count": 4,
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201
+    group_id = grp_resp.json()["id"]
+
+    parts_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        headers=headers,
+    )
+    assert parts_resp.status_code == 200
+    by_tok = {p["mention_token"]: p for p in parts_resp.json()}
+
+    assert by_tok["113624114811099"]["display_name"] == "Valber"
+    assert by_tok["113624114811099"]["person_name"] == "VALBER APARECIDO DA SILVA LTDA"
+    assert by_tok["113624114811099"]["person_profile_name"] == "Valber"
+
+    assert by_tok["5531977772222"]["display_name"] == "Carlos Operação"
+    assert by_tok["5531977772222"]["person_name"] == "CARLOS EDUARDO MENDES"
+    assert by_tok["5531977772222"]["person_profile_name"] is None
+
+    assert by_tok["5531966663333"]["display_name"] == "MARIA CLARA SOUZA"
+    assert by_tok["5531966663333"]["person_name"] == "MARIA CLARA SOUZA"
+
+    assert by_tok["5531955554444"]["display_name"] == "Padaria Central"
+    assert by_tok["5531955554444"]["person_name"] == "PADARIA CENTRAL DE BH LTDA"
+    assert by_tok["5531955554444"]["person_profile_name"] == "Padaria Central"
+
+
+@pytest.mark.asyncio
 async def test_renomear_grupo_sincroniza_whatsapp_gateway_e_propaga_403(
     client: AsyncClient,
     monkeypatch: Any,
@@ -3349,6 +3601,218 @@ async def test_envio_documentos_preserva_extensao_e_mimetype_real_sem_bin(
     assert fwd_dispatches[0] is not None
     assert fwd_dispatches[0]["filename"] == "orcamento.pdf"
     assert fwd_dispatches[0]["mimetype"] == "application/pdf"
+
+
+@pytest.mark.asyncio
+async def test_criar_grupo_whatsapp_adicionar_participantes_e_verificacao_silenciosa(
+    client: AsyncClient,
+    monkeypatch: Any,
+) -> None:
+    """
+    Valida TB7-TG3:
+    1. POST /conversa/whatsapp/check-numbers consulta /check-whatsapp no Gateway com cache TTL.
+    2. POST /conversa/groups/create-whatsapp bloqueia contato sem WhatsApp (400) antes de criar grupo
+       e cria grupo real com JID canônico (@g.us) quando todos os contatos têm WhatsApp ativo.
+    3. POST /conversa/groups/{id}/participants bloqueia contato sem WhatsApp (400),
+       adiciona participante válido + devolve falha parcial de privacidade (403 no item failed),
+       e propaga HTTP 403 quando a instância não é admin do grupo.
+    """
+    import httpx
+
+    from src.slices.conversa.service import clear_whatsapp_check_cache
+
+    clear_whatsapp_check_cache()
+
+    gw_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+    deny_add_admin = False
+    registered_map: dict[str, tuple[bool, str]] = {
+        "+5531999110001": (True, "5531999110001@s.whatsapp.net"),
+        "+5531999110002": (True, "5531999110002@s.whatsapp.net"),
+        "+5531988880000": (False, ""),
+    }
+    privacy_blocked_jid = "5531999110002@s.whatsapp.net"
+    live_participants = [
+        {"jid": "5531900000099@s.whatsapp.net", "phone": "5531900000099", "name": "Instancia", "is_me": True, "is_admin": True, "is_super_admin": True},
+        {"jid": "5531999110001@s.whatsapp.net", "phone": "5531999110001", "name": "Joao Valido", "is_me": False, "is_admin": False},
+    ]
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        body_json = json.loads(request.content.decode("utf-8")) if request.content else None
+        gw_calls.append((request.method, url_str, body_json))
+
+        if request.method == "POST" and url_str.endswith("/check-whatsapp"):
+            phones = (body_json or {}).get("phones") or []
+            out = []
+            for p in phones:
+                is_in, jid = registered_map.get(p, (False, ""))
+                out.append({
+                    "query": p,
+                    "phone": p.lstrip("+"),
+                    "is_in": is_in,
+                    "jid": jid,
+                })
+            return httpx.Response(200, json={"results": out})
+
+        if request.method == "POST" and url_str.endswith("/groups"):
+            parts = (body_json or {}).get("participants") or []
+            return httpx.Response(
+                201,
+                json={
+                    "jid": "120363999888777666@g.us",
+                    "subject": (body_json or {}).get("subject"),
+                    "description": "",
+                    "participant_count": len(parts) + 1,
+                    "participants": [],
+                    "failed": [],
+                },
+            )
+
+        if request.method == "POST" and url_str.endswith("/participants"):
+            if deny_add_admin:
+                return httpx.Response(403, json={"error": "not-authorized"})
+            parts = (body_json or {}).get("participants") or []
+            added = []
+            failed = []
+            for p_jid in parts:
+                if p_jid == privacy_blocked_jid:
+                    failed.append({
+                        "jid": p_jid,
+                        "phone": "5531999110002",
+                        "code": 403,
+                        "reason": "Configuração de privacidade do contato exige convite para entrar em grupos.",
+                    })
+                else:
+                    added.append(p_jid)
+            return httpx.Response(200, json={"ok": True, "added": added, "failed": failed})
+
+        if request.method == "GET" and "/groups/" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "jid": "120363999888777666@g.us",
+                    "subject": "Grupo Obra Nova",
+                    "participant_count": len(live_participants),
+                    "participants": live_participants,
+                },
+            )
+
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "create-grp-wa")
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "mol-grp", "phone_number": "5531900000099"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "5531900000099",
+                "jid": "5531900000099:1@s.whatsapp.net",
+            },
+        },
+    )
+
+    # 1. check-numbers silencioso + hit de cache
+    chk1 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/whatsapp/check-numbers",
+        json={"phones": ["31999110001", "31988880000"]},
+        headers=headers,
+    )
+    assert chk1.status_code == 200
+    chk_data = chk1.json()
+    assert chk_data["instance_name"] == "mol-grp"
+    assert chk_data["results"][0]["is_registered"] is True
+    assert chk_data["results"][0]["jid"] == "5531999110001@s.whatsapp.net"
+    assert chk_data["results"][1]["is_registered"] is False
+    assert chk_data["results"][1]["jid"] is None
+    assert sum(1 for _, u, _ in gw_calls if u.endswith("/check-whatsapp")) == 1
+
+    # 2ª consulta aos mesmos números deve sair do cache sem nova chamada ao gateway
+    chk2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/whatsapp/check-numbers",
+        json={"phones": ["5531999110001"]},
+        headers=headers,
+    )
+    assert chk2.status_code == 200
+    assert chk2.json()["results"][0]["is_registered"] is True
+    assert sum(1 for _, u, _ in gw_calls if u.endswith("/check-whatsapp")) == 1
+
+    # 2. Tentativa de criar grupo com contato sem WhatsApp -> HTTP 400 sem acionar /groups
+    create_invalid = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/create-whatsapp",
+        json={
+            "subject": "Grupo Bloqueado",
+            "participants": [{"phone": "31988880000", "name": "Contato Sem Zap"}],
+        },
+        headers=headers,
+    )
+    assert create_invalid.status_code == 400
+    assert "WhatsApp" in create_invalid.json().get("message", "")
+    assert sum(1 for m, u, _ in gw_calls if m == "POST" and u.endswith("/groups")) == 0
+
+    # 3. Criação real com contato válido -> 201 + @g.us oficial
+    create_ok = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/create-whatsapp",
+        json={
+            "subject": "Grupo Obra Nova",
+            "participants": [{"phone": "31999110001", "name": "Joao Valido"}],
+        },
+        headers=headers,
+    )
+    assert create_ok.status_code == 201
+    grp_json = create_ok.json()
+    assert grp_json["group_jid"] == "120363999888777666@g.us"
+    assert grp_json["subject"] == "Grupo Obra Nova"
+    assert grp_json["instance_name"] == "mol-grp"
+    group_id = grp_json["id"]
+
+    # 4. Adicionar participante sem WhatsApp -> HTTP 400
+    add_invalid = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        json={"participants": [{"phone": "31988880000", "name": "Sem Zap"}]},
+        headers=headers,
+    )
+    assert add_invalid.status_code == 400
+
+    # 5. Adicionar participante com restrição de privacidade -> retorna em failed com motivo
+    add_privacy = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        json={"participants": [{"phone": "31999110002", "name": "Privado Silva"}]},
+        headers=headers,
+    )
+    assert add_privacy.status_code == 200
+    add_body = add_privacy.json()
+    assert add_body["added_jids"] == []
+    assert len(add_body["failed"]) == 1
+    assert add_body["failed"][0]["name"] == "Privado Silva"
+    assert add_body["failed"][0]["code"] == 403
+    assert "privacidade" in add_body["failed"][0]["reason"]
+
+    # 6. Propaga HTTP 403 quando instância não é admin do grupo
+    deny_add_admin = True
+    add_forbidden = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        json={"participants": [{"phone": "31999110001", "name": "Joao Valido"}]},
+        headers=headers,
+    )
+    assert add_forbidden.status_code == 403
 
 
 

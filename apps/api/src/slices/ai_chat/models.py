@@ -86,6 +86,11 @@ class AiConversation(Base):
         default="Nova Conversa",
         nullable=False,
     )
+    dev_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
     assistant_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         index=True,

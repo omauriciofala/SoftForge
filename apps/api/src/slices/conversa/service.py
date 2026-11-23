@@ -51,10 +51,15 @@ from src.slices.conversa.schemas import (
     ConversaForwardMessagesResponse,
     ConversaForwardTargetInput,
     ConversaForwardTargetResult,
+    ConversaGroupAddParticipantsRequest,
+    ConversaGroupAddParticipantsResponse,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
+    ConversaGroupParticipantFailure,
+    ConversaGroupParticipantInput,
     ConversaGroupParticipantResponse,
     ConversaGroupUpdate,
+    ConversaGroupWhatsAppCreate,
     ConversaInboundMessageIngest,
     ConversaLabSimulationRequest,
     ConversaLeadCreate,
@@ -76,6 +81,9 @@ from src.slices.conversa.schemas import (
     ConversaThreadResponse,
     ConversaThreadUpdate,
     ConversaTranscribeAudioRequest,
+    WhatsAppNumberCheckItem,
+    WhatsAppNumberCheckRequest,
+    WhatsAppNumberCheckResponse,
 )
 from src.slices.whatsapp.media_storage_bridge import (
     decode_base64_media_payload,
@@ -91,6 +99,13 @@ META_24H_WINDOW_CHANNELS = {"whatsapp_cloud"}
 INACTIVITY_AUTO_RESOLVE_HOURS = 72
 _INACTIVITY_SWEEP_INTERVAL_SECONDS = 60.0
 _LAST_INACTIVITY_SWEEP_BY_WS: dict[uuid.UUID, float] = {}
+_WHATSAPP_CHECK_CACHE_TTL_SECONDS = 600.0
+_WHATSAPP_CHECK_CACHE: dict[tuple[str, str], tuple[float, bool, str | None]] = {}
+
+
+def clear_whatsapp_check_cache() -> None:
+    """Limpa o cache em memória da verificação silenciosa de números no WhatsApp."""
+    _WHATSAPP_CHECK_CACHE.clear()
 
 
 def clear_inactivity_sweep_cache(workspace_id: uuid.UUID | None = None) -> None:
@@ -635,6 +650,7 @@ async def _attach_person_metadata_to_contacts(
 
     for c in contacts:
         c.person_name = None
+        c.person_profile_name = None
         c.person_code = None
         c.person_doc_num = None
 
@@ -671,12 +687,14 @@ async def _attach_person_metadata_to_contacts(
             if c.person_id != matched_p.id:
                 c.person_id = matched_p.id
             c.person_name = matched_p.name
+            c.person_profile_name = (matched_p.profile_name or "").strip() or None
             c.person_code = matched_p.code
             c.person_doc_num = matched_p.doc_num
         elif c.person_id is not None:
             # Pessoa foi movida para a lixeira ou removida -> limpa referência obsoleta
             c.person_id = None
             c.person_name = None
+            c.person_profile_name = None
 
 
 async def list_contacts(
@@ -2516,6 +2534,435 @@ async def create_group(
     return item
 
 
+def _normalize_br_whatsapp_digits(raw: str | None) -> str:
+    trimmed = (raw or "").strip()
+    digits = re.sub(r"\D+", "", trimmed)
+    if len(digits) < 8 or len(digits) > 15:
+        return ""
+    if not trimmed.startswith("+") and len(digits) in (10, 11):
+        digits = f"55{digits}"
+    return digits
+
+
+async def check_whatsapp_numbers(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: WhatsAppNumberCheckRequest,
+) -> WhatsAppNumberCheckResponse:
+    """Verifica silenciosamente via Gateway Go quais telefones possuem WhatsApp ativo (com cache TTL)."""
+    chosen = await _resolve_connected_whatsapp_instance(
+        session,
+        workspace_id,
+        preferred_instance_name=req.instance_name,
+    )
+    if chosen is None:
+        raise AppException(
+            message="Nenhuma instância WhatsApp conectada no workspace para verificar contatos.",
+            status_code=503,
+            code="WHATSAPP_INSTANCE_DISCONNECTED",
+        )
+
+    now_mono = time.monotonic()
+    inst_key = str(chosen.id)
+
+    parsed_inputs: list[tuple[str, str]] = []
+    missing_queries: list[str] = []
+    seen_missing: set[str] = set()
+
+    for raw_phone in req.phones:
+        norm = _normalize_br_whatsapp_digits(raw_phone)
+        parsed_inputs.append((raw_phone, norm))
+        if not norm:
+            continue
+        cached = _WHATSAPP_CHECK_CACHE.get((inst_key, norm))
+        if cached and (now_mono - cached[0]) < _WHATSAPP_CHECK_CACHE_TTL_SECONDS:
+            continue
+        if norm not in seen_missing:
+            seen_missing.add(norm)
+            missing_queries.append(f"+{norm}")
+
+    if missing_queries:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as gw_client:
+                gw_resp = await gw_client.post(
+                    f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/check-whatsapp",
+                    json={"phones": missing_queries},
+                )
+        except Exception as exc:
+            logger.warning(f"[Conversa->WhatsApp] Erro ao verificar números no gateway: {exc}")
+            raise AppException(
+                message="Não foi possível verificar os contatos no WhatsApp no momento.",
+                status_code=502,
+                code="WHATSAPP_CHECK_GATEWAY_ERROR",
+            ) from exc
+
+        if gw_resp.status_code == 503:
+            raise AppException(
+                message="Sessão do WhatsApp não está conectada para verificar contatos.",
+                status_code=503,
+                code="WHATSAPP_INSTANCE_DISCONNECTED",
+            )
+        if gw_resp.status_code >= 400:
+            logger.warning(
+                f"[Conversa->WhatsApp] HTTP {gw_resp.status_code} ao verificar números: {gw_resp.text}"
+            )
+            raise AppException(
+                message="Não foi possível verificar os contatos no WhatsApp no momento.",
+                status_code=502,
+                code="WHATSAPP_CHECK_GATEWAY_ERROR",
+            )
+
+        gw_payload = gw_resp.json()
+        raw_results = gw_payload.get("results") if isinstance(gw_payload, dict) else []
+        by_norm: dict[str, tuple[bool, str | None]] = {}
+        if isinstance(raw_results, list):
+            for entry in raw_results:
+                if not isinstance(entry, dict):
+                    continue
+                q_digits = re.sub(r"\D+", "", str(entry.get("query") or entry.get("phone") or ""))
+                p_digits = re.sub(r"\D+", "", str(entry.get("phone") or ""))
+                is_in = bool(entry.get("is_in", False))
+                jid_val = str(entry.get("jid") or "").strip() or None
+                if not is_in or not jid_val:
+                    is_in = False
+                    jid_val = None
+                if q_digits:
+                    by_norm[q_digits] = (is_in, jid_val)
+                if p_digits and p_digits not in by_norm:
+                    by_norm[p_digits] = (is_in, jid_val)
+
+        for q_plus in missing_queries:
+            norm = q_plus.lstrip("+")
+            is_in, jid_val = by_norm.get(norm, (False, None))
+            _WHATSAPP_CHECK_CACHE[(inst_key, norm)] = (now_mono, is_in, jid_val)
+
+    items: list[WhatsAppNumberCheckItem] = []
+    for raw_phone, norm in parsed_inputs:
+        if not norm:
+            items.append(
+                WhatsAppNumberCheckItem(
+                    input=raw_phone,
+                    phone="",
+                    is_registered=False,
+                    jid=None,
+                )
+            )
+            continue
+        cached = _WHATSAPP_CHECK_CACHE.get((inst_key, norm))
+        is_reg = bool(cached[1]) if cached else False
+        jid_out = cached[2] if cached and cached[1] else None
+        items.append(
+            WhatsAppNumberCheckItem(
+                input=raw_phone,
+                phone=norm,
+                is_registered=is_reg,
+                jid=jid_out,
+            )
+        )
+
+    return WhatsAppNumberCheckResponse(instance_name=chosen.name, results=items)
+
+
+async def _verify_participants_have_whatsapp(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    participants: Sequence[ConversaGroupParticipantInput],
+    instance_name: str | None = None,
+) -> tuple[str, dict[str, str], dict[str, str], list[str]]:
+    """Valida silenciosamente via Gateway que 100% dos participantes possuem WhatsApp ativo."""
+    check_resp = await check_whatsapp_numbers(
+        session,
+        workspace_id,
+        WhatsAppNumberCheckRequest(
+            phones=[p.phone for p in participants],
+            instance_name=instance_name,
+        ),
+    )
+
+    rejected_labels: list[str] = []
+    verified_jids: list[str] = []
+    jid_to_label: dict[str, str] = {}
+    phone_to_label: dict[str, str] = {}
+    seen_jids: set[str] = set()
+
+    for p_input, check_item in zip(participants, check_resp.results, strict=True):
+        label = (p_input.name or p_input.phone).strip()
+        if not check_item.is_registered or not check_item.jid:
+            rejected_labels.append(f"{label} ({p_input.phone})")
+            continue
+        if check_item.jid not in seen_jids:
+            seen_jids.add(check_item.jid)
+            verified_jids.append(check_item.jid)
+            jid_to_label[check_item.jid] = label
+            jid_user_digits = re.sub(r"\D+", "", check_item.jid.split("@", 1)[0])
+            if jid_user_digits:
+                phone_to_label[jid_user_digits] = label
+            if check_item.phone:
+                phone_to_label[check_item.phone] = label
+
+    if rejected_labels:
+        joined = ", ".join(rejected_labels[:5])
+        suffix = f" (+{len(rejected_labels) - 5})" if len(rejected_labels) > 5 else ""
+        raise AppException(
+            message=(
+                "Somente contatos com WhatsApp ativo podem participar do grupo. "
+                f"Não possuem WhatsApp: {joined}{suffix}."
+            ),
+            status_code=400,
+            code="WHATSAPP_NUMBERS_NOT_REGISTERED",
+        )
+
+    return check_resp.instance_name, jid_to_label, phone_to_label, verified_jids
+
+
+async def create_whatsapp_group(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaGroupWhatsAppCreate,
+) -> ConversaWhatsAppGroup:
+    """Cria um grupo real no WhatsApp após validar participantes via IsOnWhatsApp e persiste no workspace."""
+    clean_subject = req.subject.strip()
+    if not clean_subject:
+        raise AppException(
+            message="Informe o nome do grupo.",
+            status_code=400,
+            code="GROUP_SUBJECT_REQUIRED",
+        )
+
+    chosen = await _resolve_connected_whatsapp_instance(
+        session,
+        workspace_id,
+        preferred_instance_name=req.instance_name,
+    )
+    if chosen is None:
+        raise AppException(
+            message="Nenhuma instância WhatsApp conectada no workspace para criar o grupo.",
+            status_code=503,
+            code="WHATSAPP_INSTANCE_DISCONNECTED",
+        )
+
+    _, _, _, verified_jids = await _verify_participants_have_whatsapp(
+        session,
+        workspace_id,
+        req.participants,
+        instance_name=chosen.name,
+    )
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as gw_client:
+            gw_resp = await gw_client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/groups",
+                json={"subject": clean_subject, "participants": verified_jids},
+            )
+    except Exception as exc:
+        logger.warning(f"[Conversa->WhatsApp] Erro ao criar grupo no gateway: {exc}")
+        raise AppException(
+            message="Não foi possível criar o grupo no WhatsApp no momento.",
+            status_code=502,
+            code="GROUP_CREATE_GATEWAY_ERROR",
+        ) from exc
+
+    if gw_resp.status_code == 503:
+        raise AppException(
+            message="Sessão do WhatsApp não está conectada para criar o grupo.",
+            status_code=503,
+            code="WHATSAPP_INSTANCE_DISCONNECTED",
+        )
+    if gw_resp.status_code == 400:
+        raise AppException(
+            message="Dados inválidos para criação do grupo no WhatsApp.",
+            status_code=400,
+            code="GROUP_CREATE_INVALID_REQUEST",
+        )
+    if gw_resp.status_code >= 400:
+        logger.warning(
+            f"[Conversa->WhatsApp] HTTP {gw_resp.status_code} ao criar grupo: {gw_resp.text}"
+        )
+        raise AppException(
+            message="Não foi possível criar o grupo no WhatsApp no momento.",
+            status_code=502,
+            code="GROUP_CREATE_GATEWAY_ERROR",
+        )
+
+    gw_data = gw_resp.json() if gw_resp.content else {}
+    group_jid = str((gw_data or {}).get("jid") or "").strip()
+    if "@g.us" not in group_jid.lower():
+        raise AppException(
+            message="O gateway não retornou o identificador oficial do grupo (@g.us).",
+            status_code=502,
+            code="GROUP_CREATE_INVALID_JID",
+        )
+
+    final_subject = str((gw_data or {}).get("subject") or "").strip() or clean_subject
+    description_raw = (gw_data or {}).get("description")
+    description = (
+        str(description_raw).strip()
+        if isinstance(description_raw, str) and description_raw.strip()
+        else None
+    )
+    raw_count = (gw_data or {}).get("participant_count")
+    participant_count = (
+        int(raw_count)
+        if isinstance(raw_count, int) and raw_count >= 1
+        else max(1, len(verified_jids) + 1)
+    )
+
+    existing_stmt = select(ConversaWhatsAppGroup).where(
+        ConversaWhatsAppGroup.workspace_id == workspace_id,
+        ConversaWhatsAppGroup.group_jid == group_jid,
+    )
+    existing = (await session.execute(existing_stmt)).scalar_one_or_none()
+    if existing:
+        existing.instance_name = chosen.name
+        existing.subject = final_subject
+        existing.description = description
+        existing.participant_count = participant_count
+        existing.is_monitored = True
+        existing.last_message_at = datetime.now(UTC)
+        item = existing
+    else:
+        item = ConversaWhatsAppGroup(
+            workspace_id=workspace_id,
+            group_jid=group_jid,
+            instance_name=chosen.name,
+            subject=final_subject,
+            description=description,
+            participant_count=participant_count,
+            is_monitored=True,
+            unread_count=0,
+            last_message_at=datetime.now(UTC),
+        )
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+async def add_group_participants(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: ConversaGroupAddParticipantsRequest,
+) -> ConversaGroupAddParticipantsResponse:
+    """Valida WhatsApp ativo de cada contato e adiciona participantes ao grupo via Gateway."""
+    g_stmt = select(ConversaWhatsAppGroup).where(
+        ConversaWhatsAppGroup.workspace_id == workspace_id,
+        ConversaWhatsAppGroup.id == group_id,
+    )
+    group = (await session.execute(g_stmt)).scalar_one_or_none()
+    if not group:
+        raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    chosen = await _resolve_connected_whatsapp_instance(
+        session,
+        workspace_id,
+        preferred_instance_name=group.instance_name,
+    )
+    if chosen is None:
+        raise AppException(
+            message="Nenhuma instância WhatsApp conectada no workspace para adicionar participantes.",
+            status_code=503,
+            code="WHATSAPP_INSTANCE_DISCONNECTED",
+        )
+
+    _, jid_to_label, phone_to_label, verified_jids = await _verify_participants_have_whatsapp(
+        session,
+        workspace_id,
+        req.participants,
+        instance_name=chosen.name,
+    )
+
+    encoded_gjid = urllib.parse.quote(group.group_jid.strip(), safe="")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as gw_client:
+            gw_resp = await gw_client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/groups/{encoded_gjid}/participants",
+                json={"participants": verified_jids},
+            )
+    except Exception as exc:
+        logger.warning(
+            f"[Conversa->WhatsApp] Erro ao adicionar participantes ao grupo {group.group_jid}: {exc}"
+        )
+        raise AppException(
+            message="Não foi possível adicionar participantes ao grupo no momento.",
+            status_code=502,
+            code="GROUP_ADD_PARTICIPANTS_GATEWAY_ERROR",
+        ) from exc
+
+    if gw_resp.status_code == 403:
+        raise AppException(
+            message="Você precisa ser administrador deste grupo no WhatsApp para adicionar participantes.",
+            status_code=403,
+            code="GROUP_ADD_PARTICIPANTS_FORBIDDEN",
+        )
+    if gw_resp.status_code == 503:
+        raise AppException(
+            message="Sessão do WhatsApp não está conectada para adicionar participantes.",
+            status_code=503,
+            code="WHATSAPP_INSTANCE_DISCONNECTED",
+        )
+    if gw_resp.status_code >= 400:
+        logger.warning(
+            f"[Conversa->WhatsApp] HTTP {gw_resp.status_code} ao adicionar participantes em {group.group_jid}: {gw_resp.text}"
+        )
+        raise AppException(
+            message="Não foi possível adicionar participantes ao grupo no momento.",
+            status_code=400 if gw_resp.status_code == 400 else 502,
+            code="GROUP_ADD_PARTICIPANTS_GATEWAY_ERROR",
+        )
+
+    gw_data = gw_resp.json() if gw_resp.content else {}
+    raw_added = (gw_data or {}).get("added")
+    added_jids = (
+        [str(j).strip() for j in raw_added if str(j or "").strip()]
+        if isinstance(raw_added, list)
+        else []
+    )
+
+    raw_failed = (gw_data or {}).get("failed")
+    failed_items: list[ConversaGroupParticipantFailure] = []
+    if isinstance(raw_failed, list):
+        for entry in raw_failed:
+            if not isinstance(entry, dict):
+                continue
+            f_jid = str(entry.get("jid") or "").strip() or None
+            f_phone = re.sub(r"\D+", "", str(entry.get("phone") or "")) or None
+            f_code_raw = entry.get("code")
+            f_code = int(f_code_raw) if isinstance(f_code_raw, int) else None
+            f_reason = (
+                str(entry.get("reason") or "").strip()
+                or "Não foi possível adicionar este contato ao grupo."
+            )
+            f_name = (
+                (jid_to_label.get(f_jid) if f_jid else None)
+                or (phone_to_label.get(f_phone) if f_phone else None)
+            )
+            failed_items.append(
+                ConversaGroupParticipantFailure(
+                    phone=f_phone,
+                    jid=f_jid,
+                    name=f_name,
+                    code=f_code,
+                    reason=f_reason,
+                )
+            )
+
+    if added_jids:
+        group.participant_count = max(
+            group.participant_count,
+            group.participant_count + len(added_jids),
+        )
+        session.add(group)
+        await session.commit()
+
+    refreshed_participants = await list_group_participants(session, workspace_id, group_id)
+    return ConversaGroupAddParticipantsResponse(
+        added_jids=added_jids,
+        failed=failed_items,
+        participants=refreshed_participants,
+    )
+
+
 async def update_group(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2618,7 +3065,121 @@ def _is_generic_group_sender_name(raw_name: str | None, fallback_digits: str = "
     if clean.lower() in ("participante", "operador", "você", "voce", "system"):
         return True
     digits = re.sub(r"\D+", "", clean)
-    return bool(digits and (digits == clean or digits == fallback_digits))
+    if digits and (digits == clean or digits == fallback_digits):
+        return True
+    return bool(len(digits) >= 7 and not re.search(r"[A-Za-zÀ-ÿ]", clean))
+
+
+def _clean_friendly_name(raw: str | None, fallback_digits: str = "") -> str | None:
+    clean = str(raw or "").strip()
+    if not clean or _is_generic_group_sender_name(clean, fallback_digits):
+        return None
+    return clean
+
+
+def _br_phone_lookup_keys(raw_digits: str | None) -> tuple[list[str], list[str]]:
+    """Gera chaves exatas (com variações BR de DDI 55 e 9º dígito) e sufixos (>=8 dígitos)."""
+    digits = re.sub(r"\D+", "", str(raw_digits or ""))
+    if len(digits) < 8:
+        return [], []
+
+    exact: list[str] = [digits]
+
+    def _add_br_9th_variants(num_digits: str, with_ddi: bool) -> None:
+        prefix = "55" if with_ddi else ""
+        if len(num_digits) == 10:
+            exact.append(f"{prefix}{num_digits}")
+            exact.append(f"{prefix}{num_digits[:2]}9{num_digits[2:]}")
+        elif len(num_digits) == 11 and num_digits[2] == "9":
+            exact.append(f"{prefix}{num_digits}")
+            exact.append(f"{prefix}{num_digits[:2]}{num_digits[3:]}")
+        else:
+            exact.append(f"{prefix}{num_digits}")
+
+    if len(digits) in (10, 11):
+        _add_br_9th_variants(digits, with_ddi=False)
+        _add_br_9th_variants(digits, with_ddi=True)
+    elif digits.startswith("55") and len(digits) in (12, 13):
+        local = digits[2:]
+        _add_br_9th_variants(local, with_ddi=True)
+        _add_br_9th_variants(local, with_ddi=False)
+
+    exact_unique = list(dict.fromkeys(exact))
+    suffix_unique = list(dict.fromkeys([digits[-10:], digits[-8:]]))
+    return exact_unique, suffix_unique
+
+
+def _register_unique_person_phone_key(
+    target: dict[str, Any | None],
+    key: str,
+    person: Any,
+) -> None:
+    if not key:
+        return
+    if key not in target:
+        target[key] = person
+        return
+    existing = target[key]
+    if existing is not None and getattr(existing, "id", None) != getattr(person, "id", None):
+        # Chave ambígua entre duas pessoas distintas -> anula para evitar associação incorreta
+        target[key] = None
+
+
+def _resolve_group_participant_names(
+    *,
+    matched_contact: ConversaContact | None,
+    direct_person: Any | None,
+    gw_name: str | None,
+    hist_name: str | None,
+    raw_phone: str | None,
+    mention_token: str,
+) -> tuple[str, str | None, str | None]:
+    """
+    Resolve o nome amigável do participante seguindo a precedência:
+    Nome de Perfil/Fantasia (Pessoas) -> Nome salvo no Contato -> Nome Completo/Razão Social (Pessoas)
+    -> pushName (WhatsApp) -> Nome histórico -> Telefone / mention_token.
+    """
+    raw_person_name = (
+        (matched_contact.person_name if matched_contact else None)
+        or (getattr(direct_person, "name", None) if direct_person is not None else None)
+    )
+    person_name = str(raw_person_name).strip() if raw_person_name else None
+    person_name = person_name or None
+
+    raw_profile_name = (
+        (matched_contact.person_profile_name if matched_contact else None)
+        or (getattr(direct_person, "profile_name", None) if direct_person is not None else None)
+    )
+    raw_profile_clean = _clean_friendly_name(raw_profile_name, mention_token)
+    contact_name = _clean_friendly_name(
+        matched_contact.name if matched_contact else None,
+        mention_token,
+    )
+    clean_person_name = _clean_friendly_name(person_name, mention_token)
+    # Em Pessoas, `profile_name` recebe cópia automática de `name` quando não preenchido;
+    # só tratamos como Nome de Perfil / Fantasia distinto quando difere do Nome Completo / Razão Social.
+    if (
+        raw_profile_clean
+        and clean_person_name
+        and raw_profile_clean.casefold() == clean_person_name.casefold()
+    ):
+        person_profile_name = None
+    else:
+        person_profile_name = raw_profile_clean
+
+    clean_gw_name = _clean_friendly_name(gw_name, mention_token)
+    clean_hist_name = _clean_friendly_name(hist_name, mention_token)
+
+    display_name = (
+        person_profile_name
+        or contact_name
+        or clean_person_name
+        or clean_gw_name
+        or clean_hist_name
+        or raw_phone
+        or mention_token
+    )
+    return display_name, person_name, person_profile_name
 
 
 async def list_group_participants(
@@ -2640,6 +3201,33 @@ async def list_group_participants(
     )
     contacts = list(contacts_res.scalars().all())
     await _attach_person_metadata_to_contacts(session, workspace_id, contacts)
+
+    # Indexa Pessoas ativas do workspace para match direto por telefone (preserva Deletion Test — ADR-0007)
+    person_by_id: dict[uuid.UUID, Any] = {}
+    person_by_exact_phone: dict[str, Any | None] = {}
+    person_by_suffix_phone: dict[str, Any | None] = {}
+    try:
+        from src.slices.pessoas.models import PessoasPerson
+    except ModuleNotFoundError:  # pragma: no cover
+        PessoasPerson = None  # type: ignore[assignment,misc]
+
+    if PessoasPerson is not None:
+        p_rows = (
+            await session.scalars(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+        ).all()
+        for p in p_rows:
+            person_by_id[p.id] = p
+            for raw_p_phone in (p.ct_whatsapp_phone, p.ct_mobile_phone):
+                exact_keys, suffix_keys = _br_phone_lookup_keys(raw_p_phone)
+                for ek in exact_keys:
+                    _register_unique_person_phone_key(person_by_exact_phone, ek, p)
+                for sk in suffix_keys:
+                    _register_unique_person_phone_key(person_by_suffix_phone, sk, p)
 
     contact_by_identity: dict[str, ConversaContact] = {}
     contact_by_user: dict[str, ConversaContact] = {}
@@ -2680,6 +3268,35 @@ async def list_group_participants(
                 or contact_by_phone.get(p_digits[-10:])
                 or contact_by_phone.get(p_digits[-8:])
             )
+        return None
+
+    def _match_direct_person(
+        matched_contact: ConversaContact | None,
+        raw_phone: str | None,
+        mention_token: str,
+        is_lid: bool,
+    ) -> Any | None:
+        if matched_contact is not None and matched_contact.person_id is not None:
+            linked = person_by_id.get(matched_contact.person_id)
+            if linked is not None:
+                return linked
+        candidates: list[str] = []
+        if raw_phone:
+            candidates.append(raw_phone)
+        if matched_contact and matched_contact.phone:
+            candidates.append(matched_contact.phone)
+        if not is_lid and mention_token:
+            candidates.append(mention_token)
+        for cand in candidates:
+            exact_keys, suffix_keys = _br_phone_lookup_keys(cand)
+            for ek in exact_keys:
+                found = person_by_exact_phone.get(ek)
+                if found is not None:
+                    return found
+            for sk in suffix_keys:
+                found = person_by_suffix_phone.get(sk)
+                if found is not None:
+                    return found
         return None
 
     hist_rows = (
@@ -2761,20 +3378,29 @@ async def list_group_participants(
             )
 
             matched_contact = _match_contact(jid, lid, raw_phone)
-            person_name = (
-                str(matched_contact.person_name).strip()
-                if matched_contact and getattr(matched_contact, "person_name", None)
-                else None
-            )
-            contact_name = (
-                matched_contact.name.strip()
-                if matched_contact
-                and matched_contact.name
-                and not _is_generic_group_sender_name(matched_contact.name, mention_token)
-                else None
-            )
             if not raw_phone and matched_contact and matched_contact.phone:
                 raw_phone = re.sub(r"\D+", "", matched_contact.phone) or None
+            direct_person = _match_direct_person(
+                matched_contact,
+                raw_phone,
+                mention_token,
+                is_lid=bool(jid.lower().endswith("@lid")),
+            )
+            if not raw_phone and direct_person is not None:
+                dp_phone = (
+                    re.sub(
+                        r"\D+",
+                        "",
+                        str(
+                            getattr(direct_person, "ct_whatsapp_phone", None)
+                            or getattr(direct_person, "ct_mobile_phone", None)
+                            or ""
+                        ),
+                    )
+                    or None
+                )
+                if dp_phone:
+                    raw_phone = dp_phone
 
             hist_entry = (
                 hist_by_token.get(mention_token)
@@ -2782,10 +3408,15 @@ async def list_group_participants(
                 or (hist_by_token.get(raw_phone) if raw_phone else None)
             )
             hist_name = hist_entry[2] if hist_entry else None
-            if gw_name and _is_generic_group_sender_name(gw_name, mention_token):
-                gw_name = ""
 
-            display_name = person_name or contact_name or gw_name or hist_name or raw_phone or mention_token
+            display_name, person_name, person_profile_name = _resolve_group_participant_names(
+                matched_contact=matched_contact,
+                direct_person=direct_person,
+                gw_name=gw_name,
+                hist_name=hist_name,
+                raw_phone=raw_phone,
+                mention_token=mention_token,
+            )
             results.append(
                 ConversaGroupParticipantResponse(
                     jid=jid or f"{mention_token}@s.whatsapp.net",
@@ -2794,6 +3425,7 @@ async def list_group_participants(
                     phone=raw_phone,
                     display_name=display_name,
                     person_name=person_name,
+                    person_profile_name=person_profile_name,
                     is_admin=bool(gp.get("is_admin", False)),
                     is_super_admin=bool(gp.get("is_super_admin", False)),
                     is_me=is_me,
@@ -2815,24 +3447,41 @@ async def list_group_participants(
             continue
         lid_tok = s_tok if s_jid.lower().endswith("@lid") else None
         matched_contact = _match_contact(s_jid, s_jid if lid_tok else "", s_phone)
-        person_name = (
-            str(matched_contact.person_name).strip()
-            if matched_contact and getattr(matched_contact, "person_name", None)
-            else None
-        )
-        contact_name = (
-            matched_contact.name.strip()
-            if matched_contact
-            and matched_contact.name
-            and not _is_generic_group_sender_name(matched_contact.name, s_tok)
-            else None
-        )
         eff_phone = s_phone or (
             re.sub(r"\D+", "", matched_contact.phone)
             if matched_contact and matched_contact.phone
             else None
         )
-        display_name = person_name or contact_name or hist_name or eff_phone or s_tok
+        direct_person = _match_direct_person(
+            matched_contact,
+            eff_phone,
+            s_tok,
+            is_lid=bool(s_jid.lower().endswith("@lid")),
+        )
+        if not eff_phone and direct_person is not None:
+            dp_phone = (
+                re.sub(
+                    r"\D+",
+                    "",
+                    str(
+                        getattr(direct_person, "ct_whatsapp_phone", None)
+                        or getattr(direct_person, "ct_mobile_phone", None)
+                        or ""
+                    ),
+                )
+                or None
+            )
+            if dp_phone:
+                eff_phone = dp_phone
+
+        display_name, person_name, person_profile_name = _resolve_group_participant_names(
+            matched_contact=matched_contact,
+            direct_person=direct_person,
+            gw_name=None,
+            hist_name=hist_name,
+            raw_phone=eff_phone,
+            mention_token=s_tok,
+        )
         results.append(
             ConversaGroupParticipantResponse(
                 jid=s_jid,
@@ -2841,6 +3490,7 @@ async def list_group_participants(
                 phone=eff_phone,
                 display_name=display_name,
                 person_name=person_name,
+                person_profile_name=person_profile_name,
                 is_admin=False,
                 is_super_admin=False,
                 is_me=False,

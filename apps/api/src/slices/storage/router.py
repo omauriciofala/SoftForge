@@ -1278,7 +1278,7 @@ async def upload_avatar(
 
 
 # =============================================================================
-# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE /var/repo/ (ADMIN / OWNER)
+# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE REPO_ROOT (ADMIN / OWNER)
 # =============================================================================
 
 
@@ -1288,7 +1288,7 @@ async def _authorize_repo_admin(
     current_user: User | None,
 ) -> None:
     if not current_user:
-        raise ForbiddenException(message="Autenticação obrigatória para acessar /var/repo/.")
+        raise ForbiddenException(message="Autenticação obrigatória para acessar o diretório de servidor (REPO_ROOT).")
     if current_user.is_superuser:
         return
     stmt = select(WorkspaceMember).where(
@@ -1299,16 +1299,17 @@ async def _authorize_repo_admin(
     member = res.scalar_one_or_none()
     if not member or member.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN):
         raise ForbiddenException(
-            message="Acesso a Servidor (/var/repo/) é restrito a Administradores e Proprietários do Workspace."
+            message="Acesso ao diretório de servidor (REPO_ROOT) é restrito a Administradores e Proprietários do Workspace."
         )
 
 
 @router.get(
     "/workspaces/{workspace_id}/storage/repo/explorer",
     response_model=StorageRepoExplorerResponse,
-    summary="Navegador de Diretórios e Arquivos de /var/repo/ (Servidor)",
+    summary="Navegador de Diretórios e Arquivos de REPO_ROOT (Servidor)",
     description=(
-        "Lista a árvore de pastas de `/var/repo/`, breadcrumbs, subpastas e arquivos do diretório selecionado. "
+        "Lista a árvore de pastas do diretório raiz configurado (`REPO_ROOT`, padrão `/var/repo`), "
+        "breadcrumbs, subpastas e arquivos do diretório selecionado. "
         "Restrito a Administradores e Proprietários do Workspace."
     ),
 )
@@ -1316,7 +1317,7 @@ async def get_repo_explorer_endpoint(
     workspace_id: uuid.UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
-    path: str = Query(default="", description="Caminho relativo dentro de /var/repo/"),
+    path: str = Query(default="", description="Caminho relativo dentro de REPO_ROOT"),
     search: str | None = Query(default=None, description="Filtro de busca em pastas e arquivos"),
     media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
 ) -> StorageRepoExplorerResponse:
@@ -1331,13 +1332,13 @@ async def get_repo_explorer_endpoint(
 
 @router.get(
     "/workspaces/{workspace_id}/storage/repo/download",
-    summary="Baixar ou visualizar arquivo físico de /var/repo/",
-    description="Faz streaming do arquivo físico localizado em `/var/repo/{path}` para Administradores/Owners.",
+    summary="Baixar ou visualizar arquivo físico de REPO_ROOT",
+    description="Faz streaming do arquivo físico localizado em `{REPO_ROOT}/{path}` para Administradores/Owners.",
 )
 async def download_repo_file_endpoint(
     workspace_id: uuid.UUID,
     session: Annotated[AsyncSession, Depends(get_db)],
-    path: str = Query(..., description="Caminho relativo do arquivo dentro de /var/repo/"),
+    path: str = Query(..., description="Caminho relativo do arquivo dentro de REPO_ROOT"),
     current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
 ) -> Response:
     await _authorize_repo_admin(session, workspace_id, current_user)
@@ -1357,13 +1358,13 @@ async def download_repo_file_endpoint(
 @router.get(
     "/workspaces/{workspace_id}/storage/repo/text",
     response_model=StorageRepoTextResponse,
-    summary="Ler arquivo de texto ou código em /var/repo/",
+    summary="Ler arquivo de texto ou código em REPO_ROOT",
 )
 async def read_repo_text_endpoint(
     workspace_id: uuid.UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
-    path: str = Query(..., description="Caminho relativo do arquivo em /var/repo/"),
+    path: str = Query(..., description="Caminho relativo do arquivo em REPO_ROOT"),
 ) -> StorageRepoTextResponse:
     _ = workspace_id, current_user, membership
     return read_server_repo_text(path=path)
@@ -1372,7 +1373,7 @@ async def read_repo_text_endpoint(
 @router.put(
     "/workspaces/{workspace_id}/storage/repo/text",
     response_model=StorageRepoTextResponse,
-    summary="Criar ou atualizar arquivo de texto/código em /var/repo/",
+    summary="Criar ou atualizar arquivo de texto/código em REPO_ROOT",
 )
 async def save_repo_text_endpoint(
     workspace_id: uuid.UUID,
@@ -1398,13 +1399,13 @@ async def save_repo_text_endpoint(
 @router.get(
     "/workspaces/{workspace_id}/storage/repo/spreadsheet",
     response_model=StorageSpreadsheetPreviewResponse,
-    summary="Preview tabular de planilha (.xlsx, .xlsm, .ods, .xls) em /var/repo/",
+    summary="Preview tabular de planilha (.xlsx, .xlsm, .ods, .xls) em REPO_ROOT",
 )
 async def read_repo_spreadsheet_endpoint(
     workspace_id: uuid.UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
-    path: str = Query(..., description="Caminho relativo da planilha em /var/repo/"),
+    path: str = Query(..., description="Caminho relativo da planilha em REPO_ROOT"),
     max_rows: int = Query(default=500, ge=1, le=2000),
 ) -> StorageSpreadsheetPreviewResponse:
     _ = workspace_id, current_user, membership
@@ -1415,7 +1416,7 @@ async def read_repo_spreadsheet_endpoint(
     "/workspaces/{workspace_id}/storage/repo/folders",
     response_model=StorageRepoFolderItem,
     status_code=status.HTTP_201_CREATED,
-    summary="Criar nova pasta física em /var/repo/",
+    summary="Criar nova pasta física em REPO_ROOT",
 )
 async def create_repo_folder_endpoint(
     workspace_id: uuid.UUID,
@@ -1442,7 +1443,7 @@ async def create_repo_folder_endpoint(
     "/workspaces/{workspace_id}/storage/repo/upload",
     response_model=StorageRepoFileItem,
     status_code=status.HTTP_201_CREATED,
-    summary="Fazer upload de arquivo diretamente para /var/repo/",
+    summary="Fazer upload de arquivo diretamente para REPO_ROOT",
 )
 async def upload_repo_file_endpoint(
     workspace_id: uuid.UUID,
@@ -1477,7 +1478,7 @@ async def upload_repo_file_endpoint(
 @router.put(
     "/workspaces/{workspace_id}/storage/repo/content",
     response_model=StorageRepoFileItem,
-    summary="Substituir conteúdo binário de arquivo em /var/repo/",
+    summary="Substituir conteúdo binário de arquivo em REPO_ROOT",
 )
 async def replace_repo_file_content_endpoint(
     workspace_id: uuid.UUID,
@@ -1510,7 +1511,7 @@ async def replace_repo_file_content_endpoint(
 
 @router.patch(
     "/workspaces/{workspace_id}/storage/repo/item",
-    summary="Renomear arquivo ou pasta em /var/repo/",
+    summary="Renomear arquivo ou pasta em REPO_ROOT",
 )
 async def rename_repo_item_endpoint(
     workspace_id: uuid.UUID,
@@ -1535,14 +1536,14 @@ async def rename_repo_item_endpoint(
 
 @router.delete(
     "/workspaces/{workspace_id}/storage/repo/item",
-    summary="Excluir arquivo ou pasta física em /var/repo/",
+    summary="Excluir arquivo ou pasta física em REPO_ROOT",
 )
 async def delete_repo_item_endpoint(
     workspace_id: uuid.UUID,
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
-    path: str = Query(..., description="Caminho relativo em /var/repo/ a ser excluído"),
+    path: str = Query(..., description="Caminho relativo em REPO_ROOT a ser excluído"),
 ) -> dict[str, str]:
     _ = membership
     result = delete_server_repo_item(path=path)
@@ -1560,7 +1561,7 @@ async def delete_repo_item_endpoint(
 
 @router.post(
     "/workspaces/{workspace_id}/storage/repo/zip",
-    summary="Baixar arquivos e pastas de /var/repo/ compactados em .ZIP",
+    summary="Baixar arquivos e pastas de REPO_ROOT compactados em .ZIP",
 )
 async def download_repo_zip_endpoint(
     workspace_id: uuid.UUID,

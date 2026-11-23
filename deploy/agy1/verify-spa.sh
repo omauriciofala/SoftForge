@@ -2,12 +2,16 @@
 set -euo pipefail
 
 ENV_NAME="${1:-}"
-if [[ "${ENV_NAME}" != "dev" && "${ENV_NAME}" != "prod" ]]; then
-  echo "Uso: deploy/agy1/verify-spa.sh <dev|prod>" >&2
+if [[ "${ENV_NAME}" == "dev" ]]; then
+  echo "[DEPRECADO] Alvo 'dev' em verify-spa.sh agora é 'staging' (alias temporário)." >&2
+  ENV_NAME="staging"
+fi
+if [[ "${ENV_NAME}" != "staging" && "${ENV_NAME}" != "prod" ]]; then
+  echo "Uso: deploy/agy1/verify-spa.sh <staging|prod>" >&2
   exit 1
 fi
 
-if [[ "${ENV_NAME}" == "dev" ]]; then
+if [[ "${ENV_NAME}" == "staging" ]]; then
   BASE_URL="https://dev-softforge.redepronta.com"
   HOSTS=(
     "dev-softforge.redepronta.com"

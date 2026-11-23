@@ -25,7 +25,7 @@ vi.mock("@/features/storage/EntityAttachments", () => ({
   EntityAttachments: () => <div data-testid="mock-attachments" />,
 }));
 
-describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação", () => {
+describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -34,11 +34,11 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
     cleanup();
   });
 
-  it("declara os estágios na sub-sidebar com Rascunho e rótulos de uma palavra", () => {
+  it("declara os estágios na sub-sidebar com Nova e rótulos de uma palavra", () => {
     const items = DEV_TASKS_SUB_NAV[0].items.map((i) => ({ id: i.id, title: i.title }));
     expect(items).toEqual([
       { id: "todas", title: "Todas" },
-      { id: "rascunho", title: "Rascunho" },
+      { id: "nova", title: "Nova" },
       { id: "entrevista", title: "Entrevista" },
       { id: "plano", title: "Plano" },
       { id: "execucao", title: "Execução" },
@@ -415,7 +415,7 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
     });
   });
 
-  it("cria tarefa em 0. Rascunho via Nova Tarefa (TaskPromptModal) e oferece Editar, Copiar Prompt e Excluir com confirmação em Rascunho", async () => {
+  it("cria tarefa em 1. Nova via Nova Tarefa, agrupa new+draft com badge Rascunho, confirma via confirm-new e inicia entrevista", async () => {
     const clipboardSpy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: clipboardSpy },
@@ -453,11 +453,26 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
       notes: [],
     };
 
-    let currentItems = [draftTask];
+    const newTask = {
+      ...draftTask,
+      id: "task-new-2",
+      task_number: 226,
+      code: "NEW-456",
+      formatted_number: "NEW-456",
+      title: "Tarefa confirmada pronta para entrevista",
+      instruction: "Objetivo: Iniciar fluxo da 1. Nova",
+      description: "Objetivo: Iniciar fluxo da 1. Nova",
+      status: "new",
+    };
+
+    let currentItems = [draftTask, newTask];
 
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
       if (url.includes(`/dev-tasks/${draftTask.id}`)) {
-        return { data: currentItems[0] || draftTask } as never;
+        return { data: currentItems.find((t) => t.id === draftTask.id) || draftTask } as never;
+      }
+      if (url.includes(`/dev-tasks/${newTask.id}`)) {
+        return { data: currentItems.find((t) => t.id === newTask.id) || newTask } as never;
       }
       if (url.includes("/dev-tasks")) {
         return { data: { items: currentItems, total: currentItems.length } } as never;
@@ -467,7 +482,19 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
 
     const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async (url: string) => {
       if (url.endsWith("/dev-tasks")) {
-        return { data: draftTask } as never;
+        return { data: { ...newTask, title: "Criar filtro de auditoria" } } as never;
+      }
+      if (url.endsWith(`/${draftTask.id}/confirm-new`)) {
+        currentItems = currentItems.map((t) =>
+          t.id === draftTask.id ? { ...t, status: "new" } : t
+        );
+        return { data: { ...draftTask, status: "new" } } as never;
+      }
+      if (url.endsWith(`/${newTask.id}/interview`)) {
+        currentItems = currentItems.map((t) =>
+          t.id === newTask.id ? { ...t, status: "interview" } : t
+        );
+        return { data: { ...newTask, status: "interview" } } as never;
       }
       return { data: {} } as never;
     });
@@ -477,7 +504,7 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
     } as never);
 
     const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockImplementation(async () => {
-      currentItems = [];
+      currentItems = currentItems.filter((t) => t.id !== draftTask.id);
       return { data: null } as never;
     });
 
@@ -491,7 +518,7 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
 
     expect(await screen.findByText("ZXY-789")).toBeInTheDocument();
 
-    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva em 0. Rascunho sem disparar PTY
+    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva direto em 1. Nova (initial_status: "new")
     fireEvent.click(screen.getByRole("button", { name: "Nova Tarefa" }));
     const promptTextarea = await screen.findByLabelText("Prompt da Tarefa");
     expect((promptTextarea as HTMLTextAreaElement).value).toBe("");
@@ -505,7 +532,7 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
         "/api/v1/workspaces/ws-1/dev-tasks",
         expect.objectContaining({
           title: "Criar filtro de auditoria",
-          initial_status: "draft",
+          initial_status: "new",
         })
       );
     });
@@ -514,9 +541,9 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
       expect.anything()
     );
 
-    // 2. Na rota /ia/tarefas/rascunho: testar Editar, Copiar Prompt e Excluir com confirmação
+    // 2. Na aba /ia/tarefas/nova: agrupa new + draft, mostra badge Rascunho e "1 pendente de revisão"
     cleanup();
-    window.history.replaceState(null, "", "/ia/tarefas/rascunho");
+    window.history.replaceState(null, "", "/ia/tarefas/nova");
     render(
       <RouterProvider>
         <DevTasksView />
@@ -524,8 +551,56 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
     );
 
     expect(await screen.findByText("ZXY-789")).toBeInTheDocument();
+    expect(screen.getByText("NEW-456")).toBeInTheDocument();
+    expect(screen.getByTestId(`draft-badge-${draftTask.id}`).textContent).toBe("Rascunho");
+    expect(screen.getByTestId("dev-tasks-drafts-pending-hint").textContent).toContain(
+      "1 pendente de revisão"
+    );
 
-    // Copiar Prompt no ActionMenu
+    // Subfiltro /ia/tarefas/rascunho exibe apenas Rascunho e oculta NEW-456
+    fireEvent.click(screen.getByRole("button", { name: "Ver Rascunhos" }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/tarefas/rascunho");
+      expect(screen.getByText("ZXY-789")).toBeInTheDocument();
+      expect(screen.queryByText("NEW-456")).toBeNull();
+    });
+
+    // Abrir Drawer em Rascunho: testar Confirmar -> confirm-new
+    fireEvent.click(screen.getByText("Adicionar exportação CSV"));
+    const confirmBtn = await screen.findByRole("button", { name: "Confirmar" });
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/ws-1/dev-tasks/${draftTask.id}/confirm-new`,
+        {}
+      );
+    });
+
+    // Voltar para /ia/tarefas/nova e restaurar draftTask no estado para testar Editar, Copiar Prompt e Excluir
+    currentItems = [draftTask, newTask];
+    cleanup();
+    window.history.replaceState(null, "", "/ia/tarefas/nova");
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("NEW-456")).toBeInTheDocument();
+
+    // Em NEW-456 (status new): Abrir Drawer e clicar em Iniciar entrevista -> POST /interview
+    fireEvent.click(screen.getByText("Tarefa confirmada pronta para entrevista"));
+    const interviewBtn = await screen.findByRole("button", { name: "Iniciar entrevista" });
+    fireEvent.click(interviewBtn);
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/ws-1/dev-tasks/${newTask.id}/interview`,
+        {}
+      );
+    });
+    fireEvent.click(screen.getByLabelText("Fechar Drawer"));
+
+    // Copiar Prompt no ActionMenu do rascunho
     fireEvent.click(screen.getByTitle("Ações da tarefa ZXY-789"));
     fireEvent.click(
       within(screen.getByTestId("action-menu-content")).getByRole("button", {
@@ -571,5 +646,86 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
         `/api/v1/workspaces/ws-1/dev-tasks/${draftTask.id}`
       );
     });
+  });
+
+  it("renderiza interview_summary, execution_prompt, autoavaliação e ação Entrevista no Drawer", async () => {
+    const interviewTask = {
+      id: "task-iv-drawer",
+      task_number: 220,
+      code: "WT6-CEF",
+      formatted_number: "WT6-CEF",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Assistente de entrevista no Drawer",
+      instruction: "Renderizar compilação e prompt curado",
+      description: "Renderizar compilação e prompt curado",
+      interview_summary: "## Objetivo\n- Renderizar a compilação estruturada na UI.",
+      plan_markdown: "## Plano\n- Drawer completo",
+      execution_prompt: "[WT6-CEF] Prompt enxuto curado para o TUI.",
+      self_evaluation: {
+        score: 92,
+        readiness: "ready",
+        can_promote_to_plan: true,
+        estimated_tokens: 140,
+        checks: [
+          {
+            id: "objective_context",
+            label: "Objetivo e Contexto",
+            status: "pass",
+            detail: "Contexto estruturado.",
+          },
+        ],
+        open_questions: [],
+        warnings: [],
+        evaluated_at: "2026-11-23T12:00:00Z",
+      },
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status: "interview",
+      target_files: ["DevTasksView.tsx"],
+      acceptance_criteria: ["Renderizar interview_summary"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: null,
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-11-23T00:00:00Z",
+      updated_at: "2026-11-23T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes(`/dev-tasks/${interviewTask.id}`)) {
+        return { data: interviewTask } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [interviewTask], total: 1 } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/entrevista");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("WT6-CEF")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Assistente de entrevista no Drawer"));
+
+    expect(await screen.findByTestId("drawer-interview-summary")).toBeInTheDocument();
+    expect(screen.getByText("Renderizar a compilação estruturada na UI.")).toBeInTheDocument();
+    expect(screen.getByTestId("drawer-execution-prompt")).toBeInTheDocument();
+    expect(screen.getByText("[WT6-CEF] Prompt enxuto curado para o TUI.")).toBeInTheDocument();
+    expect(screen.getByTestId("drawer-self-evaluation")).toBeInTheDocument();
+    expect(screen.getByText("92/100")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Entrevista" })).toBeInTheDocument();
   });
 });

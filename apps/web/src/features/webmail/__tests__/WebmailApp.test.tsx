@@ -40,6 +40,7 @@ vi.mock("@/features/auth/AuthContext", () => ({
 describe("App E-mail (`email` / `/mail/*`)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
     window.history.replaceState(null, "", "/mail/inbox");
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string, config?: unknown) => {
       if (url.endsWith("/webmail/state")) {
@@ -302,6 +303,7 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
 
   afterEach(() => {
     cleanup();
+    window.localStorage.clear();
   });
 
   it("registra App email no registry com Compartilhado e Pasta e propaga as views virtuais", () => {
@@ -416,5 +418,252 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
       expect(screen.getByText("uai21.com")).toBeInTheDocument();
       expect(screen.getByText("E-mail Pega-Tudo (Catch-All)")).toBeInTheDocument();
     });
+  });
+
+  it("ocupa 100% da largura/altura útil, recolhe lista com localStorage, aplica acordeão e oculta anexos inline", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.endsWith("/webmail/state")) {
+        return {
+          data: {
+            configured: true,
+            total_unread: 1,
+            personal_unread: 1,
+            shared_unread: 0,
+            folder_unreads: { inbox: 1 },
+            personal_accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            shared_accounts: [],
+            accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            custom_mailboxes: [],
+            personal_smtp: {
+              is_configured: true,
+              is_enabled: true,
+              from_email: "mauricio@redepronta.com",
+              from_name: "Mauricio",
+            },
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads/")) {
+        return {
+          data: {
+            thread_id: "th-1",
+            account_id: "acc-pessoal",
+            account_email: "mauricio@redepronta.com",
+            subject: "Contrato com Assinatura Inline",
+            messages: [
+              {
+                id: "em-1",
+                thread_id: "th-1",
+                account_id: "acc-pessoal",
+                account_email: "mauricio@redepronta.com",
+                subject: "Contrato com Assinatura Inline",
+                from_addresses: [{ name: "Primeiro Remetente", email: "um@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-11-20T14:00:00Z",
+                sent_at: "2026-11-20T14:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-inbox"],
+                html_body: "<p>Primeira mensagem da thread</p>",
+                text_body: "Primeira mensagem da thread",
+                attachments: [],
+                message_id_header: ["<m1@cliente.com>"],
+                references: [],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+              {
+                id: "em-2",
+                thread_id: "th-1",
+                account_id: "acc-pessoal",
+                account_email: "mauricio@redepronta.com",
+                subject: "Re: Contrato com Assinatura Inline",
+                from_addresses: [{ name: "Segundo Remetente", email: "dois@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-11-20T15:00:00Z",
+                sent_at: "2026-11-20T15:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-inbox"],
+                html_body: '<p>Segunda mensagem <img src="data:image/png;base64,AAAA" /></p>',
+                text_body: "Segunda mensagem",
+                attachments: [
+                  {
+                    blob_id: "blob-inline-1",
+                    part_id: "2",
+                    name: "assinatura.png",
+                    content_type: "image/png",
+                    size: 120,
+                    cid: "sig@cliente.com",
+                    is_inline: true,
+                  },
+                  {
+                    blob_id: "blob-real-1",
+                    part_id: "3",
+                    name: "contrato-assinado.pdf",
+                    content_type: "application/pdf",
+                    size: 2048,
+                    cid: null,
+                    is_inline: false,
+                  },
+                ],
+                message_id_header: ["<m2@cliente.com>"],
+                references: ["<m1@cliente.com>"],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads")) {
+        return {
+          data: {
+            items: [
+              {
+                thread_id: "th-1",
+                latest_email_id: "em-2",
+                account_id: "acc-pessoal",
+                account_email: "mauricio@redepronta.com",
+                account_display_name: "Mauricio",
+                subject: "Contrato com Assinatura Inline",
+                preview: "Segunda mensagem",
+                from_addresses: [{ name: "Segundo Remetente", email: "dois@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+                received_at: "2026-11-20T15:00:00Z",
+                sent_at: "2026-11-20T15:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                has_attachment: true,
+                message_count: 2,
+                mailbox_ids: ["mb-inbox"],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+            total: 1,
+            has_more: false,
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Contrato com Assinatura Inline")).toBeInTheDocument();
+    });
+
+    // Container raiz 100% horizontal e lista compacta
+    const rootEl = screen.getByTestId("webmail-root");
+    expect(rootEl.className).toContain("flex-1");
+    expect(rootEl.className).toContain("w-full");
+    expect(rootEl.className).toContain("min-w-0");
+
+    const listEl = screen.getByTestId("webmail-thread-list");
+    expect(listEl.className).toContain("md:w-80");
+    expect(listEl.className).toContain("lg:w-[340px]");
+    // Nenhuma conversa selecionada ainda -> lista permanece visível
+    expect(listEl.className).toContain("flex");
+    expect(listEl.className).not.toContain("md:flex");
+
+    // Seleciona a conversa
+    fireEvent.click(screen.getByText("Contrato com Assinatura Inline"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Anexos (1)")).toBeInTheDocument();
+    });
+
+    // Imagem inline ocultada dos anexos; apenas anexo real aparece
+    expect(screen.getByText("contrato-assinado.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("assinatura.png")).toBeNull();
+
+    // Iframe usa flex-1 (sem altura fixa h-[360px])
+    const iframesInitial = container.querySelectorAll("iframe");
+    expect(iframesInitial).toHaveLength(1);
+    expect(iframesInitial[0].className).toContain("flex-1");
+    expect(iframesInitial[0].className).not.toContain("h-[360px]");
+    expect(iframesInitial[0].getAttribute("srcdoc")).toContain("data:image/png;base64,AAAA");
+
+    // Acordeão estrito: clicar na 1ª mensagem abre a 1ª e recolhe automaticamente a 2ª
+    fireEvent.click(screen.getByText("Primeiro Remetente"));
+    const iframesAfterAccordion = container.querySelectorAll("iframe");
+    expect(iframesAfterAccordion).toHaveLength(1);
+    expect(iframesAfterAccordion[0].getAttribute("srcdoc")).toContain(
+      "Primeira mensagem da thread"
+    );
+
+    // Recolher e reexibir lista com persistência em localStorage
+    const toggleBtn = screen.getByTestId("webmail-toggle-list-btn");
+    fireEvent.click(toggleBtn);
+    expect(window.localStorage.getItem("softforge_webmail_list_collapsed")).toBe("1");
+    expect(listEl.className).toContain("hidden");
+    expect(listEl.className).not.toContain("md:flex");
+
+    fireEvent.click(screen.getByTestId("webmail-toggle-list-btn"));
+    expect(window.localStorage.getItem("softforge_webmail_list_collapsed")).toBe("0");
+    expect(listEl.className).toContain("md:flex");
   });
 });

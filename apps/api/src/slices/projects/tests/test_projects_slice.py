@@ -100,26 +100,47 @@ async def test_projects_agentic_hub_crud_and_dev_tasks_metrics(client: AsyncClie
     # 5. Criar DevTasks vinculadas ao projeto e validar contagens em GET /projects e GET /projects/{id}
     t1 = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
-        json={"title": "Tarefa vinculada por project_id", "project_id": project_id},
+        json={"title": "Tarefa vinculada por project_id", "project_id": project_id, "initial_status": "new"},
         headers=headers,
     )
     assert t1.status_code == 201, t1.text
     assert t1.json()["domain_target"] == "alpha.redepronta.com"
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t1.json()['id']}/interview",
+            headers=headers,
+        )
+    ).status_code == 200
 
     t2 = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
             "title": "Tarefa vinculada por domain_target",
             "domain_target": "alpha.redepronta.com",
-            "plan_markdown": "## Plano",
-            "target_files": ["README.md"],
-            "acceptance_criteria": ["OK"],
-            "verification_command": "echo ok",
+            "initial_status": "new",
         },
         headers=headers,
     )
     assert t2.status_code == 201, t2.text
     assert t2.json()["project_id"] == project_id
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t2.json()['id']}/interview",
+            headers=headers,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t2.json()['id']}/plan",
+            json={
+                "plan_markdown": "## Plano",
+                "target_files": ["README.md"],
+                "acceptance_criteria": ["OK"],
+                "verification_command": "echo ok",
+            },
+            headers=headers,
+        )
+    ).status_code == 200
 
     list_res = await client.get(
         f"/api/v1/workspaces/{workspace_id}/projects?kind=product&search=alpha",

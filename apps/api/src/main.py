@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -7,7 +8,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.config import settings
-from src.core.database import engine
+from src.core.database import assert_runtime_database, engine
 from src.core.discovery import discover_extra_routers, discover_routers
 from src.core.errors import register_exception_handlers
 from src.core.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, get_translations_catalog, t
@@ -20,15 +21,13 @@ from src.core.ratelimit import check_rate_limit, get_client_ip
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, Any]:
     setup_logging()
+    assert_runtime_database(
+        settings.DATABASE_URL,
+        testing=os.getenv("TESTING") == "1",
+    )
     logger.info(
         f"Iniciando {settings.PROJECT_NAME} v{settings.VERSION} no ambiente '{settings.ENVIRONMENT}'"
     )
-    if "sqlite" in settings.DATABASE_URL:
-        from src.core.database import Base, discover_and_import_models
-        discover_and_import_models()
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        logger.info("[Database] Banco SQLite inicializado automaticamente com todas as tabelas.")
     await init_queue_pool()
     yield
     logger.info("Encerrando conexões com fila e banco de dados...")

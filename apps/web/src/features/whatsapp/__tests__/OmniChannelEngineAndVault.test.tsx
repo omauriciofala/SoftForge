@@ -84,7 +84,7 @@ describe("ADR-0010: Motor OmniChannel WhatsApp (/crm/wpp), 3 Objetivos e Acervo 
       false
     );
     expect(normalized).toEqual([
-      { app_id: "core", last_path: "/pix" },
+      { app_id: "core", last_path: "/hooks" },
       { app_id: "conversa", last_path: "/crm/wpp/whatsapp" },
     ]);
   });

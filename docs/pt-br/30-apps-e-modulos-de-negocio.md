@@ -16,6 +16,7 @@ Além do núcleo **`SoftForge`** (Dashboard, Projetos, Conhecimento, MCP, Aparê
 | **Atendimento & Chamados** | `/tkt/*` | `tickets` | Central de Chamados (Helpdesk), Tarefas de Atendimento, Acionamentos de Campo (RFO), Canais & SLA, Segmentos, Status e Templates |
 | **Conversa CRM** | `/crm/*` | `conversa`, `whatsapp` | Caixa de Entrada Omnichannel (`/crm/inbox` com pré-visualização de anexos estilo WhatsApp Web e códigos `CNV-XXXX`), Página Isolada de Auditoria (`/crm/conversas/CNV-XXXX`), Funil CRM, Contatos (com vínculo opcional 1:1 a Pessoas), Grupos, Canais, Agendamentos, Social, Agente IA e Resultados |
 | **Chat IA** | `/app/chat-ia/*` | `ai_chat` | Assistente conversacional multi-modelo integrado ao contexto e documentos do workspace |
+| **Minha Conta** *(Sistema / Rodapé)* | `/conta/*` | `profile`, `auth`, `pessoas` (`me/address`), `billing` | Central pessoal acessada pelo rodapé da sidebar (`showInLauncher: false`, fora da grade 9-pontos e da Home, buscável via `Ctrl+K`): **Perfil** (`/conta/perfil` — cargo, departamento, bio, avatar e fonte individual), **Meu Feed** (`/conta/feed` — publicações no workspace + `AuditLog` e base `?user_id=` para futura Intranet), **Endereço** (`/conta/endereco`), **Segurança** (`/conta/seguranca`) e **Pagamentos** (`/conta/pagamentos`, exclusivo `owner`/`admin`) |
 
 ---
 

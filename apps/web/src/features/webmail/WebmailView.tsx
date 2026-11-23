@@ -74,6 +74,9 @@ const SHARED_QUICK_FOLDERS = [
   { key: "trash", label: "Lixeira" },
 ] as const;
 
+const STORAGE_WEBMAIL_LIST_COLLAPSED_KEY = "softforge_webmail_list_collapsed";
+const WEBMAIL_UNREAD_CHANGED_EVENT = "softforge:webmail-unread-changed";
+
 function formatShortTime(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -146,6 +149,30 @@ export const WebmailView: React.FC = () => {
   const [checkedEmails, setCheckedEmails] = useState<Record<string, WebmailThreadSummary>>(
     {}
   );
+  const [isListCollapsed, setIsListCollapsed] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return window.localStorage.getItem(STORAGE_WEBMAIL_LIST_COLLAPSED_KEY) === "1";
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
+  const toggleListCollapsed = useCallback(() => {
+    setIsListCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(STORAGE_WEBMAIL_LIST_COLLAPSED_KEY, next ? "1" : "0");
+        } catch {
+          // Fallback silencioso caso localStorage esteja bloqueado
+        }
+      }
+      return next;
+    });
+  }, []);
 
   // Composer dock persistente & Settings Drawer
   const [composerOpen, setComposerOpen] = useState(false);
@@ -269,6 +296,13 @@ export const WebmailView: React.FC = () => {
 
   const invalidateAllWebmail = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: webmailKeys.all(workspaceId) });
+    if (workspaceId && typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(WEBMAIL_UNREAD_CHANGED_EVENT, {
+          detail: { workspaceId },
+        })
+      );
+    }
   }, [queryClient, workspaceId]);
 
   const handleDeleteFolderRef = useRef<(mb: WebmailMailboxItem) => Promise<void>>(async () => {});
@@ -571,13 +605,17 @@ export const WebmailView: React.FC = () => {
   };
 
   const selectedCount = Object.keys(checkedEmails).length;
+  const hideListOnDesktop = isListCollapsed && Boolean(selectedThreadRef);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-background relative">
+    <div
+      data-testid="webmail-root"
+      className="flex flex-col flex-1 w-full min-w-0 h-full min-h-0 bg-background relative"
+    >
       {toast && (
         <div
           className={cn(
-            "fixed top-14 right-5 z-50 rounded-md border px-3.5 py-2 text-xs font-medium shadow-lg",
+            "fixed top-12 right-5 z-50 rounded-md border px-3.5 py-2 text-xs font-medium shadow-lg",
             toast.type === "error"
               ? "border-destructive/40 bg-destructive/10 text-destructive bg-card"
               : "border-emerald-500/40 bg-card text-emerald-700"
@@ -602,9 +640,10 @@ export const WebmailView: React.FC = () => {
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* COLUNA 1 (Split-Pane): Lista de Conversas */}
           <section
+            data-testid="webmail-thread-list"
             className={cn(
-              "w-full md:w-[360px] xl:w-[390px] shrink-0 border-r border-border flex flex-col min-h-0 bg-background",
-              selectedThreadRef ? "hidden md:flex" : "flex"
+              "w-full md:w-80 lg:w-[340px] shrink-0 border-r border-border flex flex-col min-h-0 bg-background",
+              selectedThreadRef ? (hideListOnDesktop ? "hidden" : "hidden md:flex") : "flex"
             )}
           >
             {/* Cabeçalho da Lista: Título Contextual + Escrever + Sync + Engrenagem */}
@@ -922,6 +961,8 @@ export const WebmailView: React.FC = () => {
             <WebmailReadingPane
               thread={threadDetailQuery.data || null}
               loading={threadDetailQuery.isFetching}
+              isListCollapsed={isListCollapsed}
+              onToggleListCollapsed={toggleListCollapsed}
               onReplyAction={handleReplyAction}
               onMessageAction={(action, emailIds) => {
                 if (selectedThreadRef) {

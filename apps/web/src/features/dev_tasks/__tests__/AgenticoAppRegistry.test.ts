@@ -121,7 +121,7 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
 
     expect(normalized).toEqual([
       { app_id: "agentico", last_path: "/ia/agy" },
-      { app_id: "core", last_path: "/pix" },
+      { app_id: "core", last_path: "/hooks" },
       { app_id: "arquivos", last_path: "/arq/meus-arquivos" },
     ]);
 

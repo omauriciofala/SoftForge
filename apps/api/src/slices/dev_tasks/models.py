@@ -2,6 +2,7 @@ import enum
 import re
 import secrets
 import uuid
+from typing import Any
 
 from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -35,6 +36,7 @@ def normalize_task_code(raw: str | None) -> str | None:
 
 class DevTaskStatus(enum.StrEnum):
     DRAFT = "draft"
+    NEW = "new"
     INTERVIEW = "interview"
     PLANNED = "planned"
     IN_PROGRESS = "in_progress"
@@ -46,7 +48,10 @@ class DevTaskStatus(enum.StrEnum):
 
 
 _STATUS_ALIASES: dict[str, str] = {
+    "nova": DevTaskStatus.NEW.value,
+    "new": DevTaskStatus.NEW.value,
     "rascunho": DevTaskStatus.DRAFT.value,
+    "draft": DevTaskStatus.DRAFT.value,
     "todo": DevTaskStatus.PLANNED.value,
     "homologation": DevTaskStatus.REVIEW.value,
     "homologacao": DevTaskStatus.REVIEW.value,
@@ -54,7 +59,7 @@ _STATUS_ALIASES: dict[str, str] = {
 
 
 def normalize_dev_task_status(raw: str | None) -> str | None:
-    """Normaliza aliases retroativos ('todo' -> 'planned', 'homologation' -> 'review')."""
+    """Normaliza aliases retroativos ('nova' -> 'new', 'rascunho' -> 'draft', 'todo' -> 'planned', 'homologation' -> 'review')."""
     if raw is None:
         return None
     cleaned = raw.strip().lower()
@@ -142,6 +147,8 @@ class DevTask(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     interview_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     plan_markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    self_evaluation: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     delivery_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     dev_commit_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
     prod_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -153,7 +160,7 @@ class DevTask(Base):
     )
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)
     priority: Mapped[str] = mapped_column(String(50), default=DevTaskPriority.MEDIUM.value, nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.INTERVIEW.value, index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.DRAFT.value, index=True, nullable=False)
 
     @property
     def instruction(self) -> str | None:

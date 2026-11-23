@@ -14,6 +14,7 @@ from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.security import get_password_hash
 from src.slices.auth.models import User
+from src.slices.dev_tasks.interview import evaluate_dev_task_readiness
 from src.slices.dev_tasks.models import (
     TASK_CODE_ALPHABET,
     DevTask,
@@ -32,6 +33,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskNoteCreate,
     DevTaskPlan,
     DevTaskPromoteRelease,
+    DevTaskReopenInterview,
     DevTaskResponse,
     DevTaskReturn,
     DevTaskSubmit,
@@ -377,44 +379,35 @@ async def create_dev_task(
     target_files_clean = _clean_str_list(req.target_files)
     criteria_clean = _clean_str_list(req.acceptance_criteria)
     plan_md = req.plan_markdown.strip() if req.plan_markdown and req.plan_markdown.strip() else None
-
-    has_contract = _has_complete_plan_contract(
-        plan_md,
-        target_files_clean,
-        criteria_clean,
-        verification_cmd,
+    exec_prompt = (
+        req.execution_prompt.strip()
+        if req.execution_prompt and req.execution_prompt.strip()
+        else None
     )
 
     if parent_task is not None:
         resolved_status = DevTaskStatus.PLANNED.value
     elif req.initial_status:
-        if req.initial_status == DevTaskStatus.PLANNED.value and not has_contract:
-            raise AppException(
-                message=(
-                    "Não é possível iniciar em '2. Plano' (planned) sem contrato completo: "
-                    "preencha plan_markdown, target_files, acceptance_criteria e verification_command."
-                ),
-                status_code=400,
-            )
         if req.initial_status not in (
             DevTaskStatus.DRAFT.value,
-            DevTaskStatus.INTERVIEW.value,
-            DevTaskStatus.PLANNED.value,
+            DevTaskStatus.NEW.value,
         ):
             raise AppException(
-                message="Estágio inicial inválido. Tarefas-raiz iniciam em 'draft', 'interview' ou 'planned'.",
+                message=(
+                    f"Estágio inicial inválido para tarefa-raiz ('{req.initial_status}'). "
+                    "Tarefas-raiz iniciam apenas em 'draft' (1. Nova · Rascunho) ou 'new' (1. Nova). "
+                    "Use /confirm-new, /interview e /plan para avançar."
+                ),
                 status_code=400,
             )
         resolved_status = req.initial_status
     else:
-        resolved_status = (
-            DevTaskStatus.PLANNED.value if has_contract else DevTaskStatus.INTERVIEW.value
-        )
+        resolved_status = DevTaskStatus.DRAFT.value
 
     resolved_session_id = (req.terminal_session_id or "").strip() or None
     provisional_code = normalize_task_code(req.code)
 
-    if parent_task is None and resolved_status != DevTaskStatus.DRAFT.value:
+    if parent_task is None:
         if resolved_session_id is None or provisional_code is None:
             caller_sid, caller_code = await resolve_caller_pty_context(workspace_id)
             if resolved_session_id is None:
@@ -470,6 +463,7 @@ async def create_dev_task(
         description=instruction_text,
         interview_summary=req.interview_summary,
         plan_markdown=plan_md,
+        execution_prompt=exec_prompt,
         domain_target=domain_target,
         task_type=req.task_type.value,
         priority=req.priority.value,
@@ -596,6 +590,7 @@ async def get_dev_task_stage_counts(
 
     result = await session.execute(stmt)
     counts: dict[str, int] = {
+        "new": 0,
         "draft": 0,
         "interview": 0,
         "planned": 0,
@@ -742,8 +737,6 @@ async def update_dev_task(
         task.task_type = req.task_type.value
     if req.priority is not None:
         task.priority = req.priority.value
-    if req.status is not None:
-        task.status = req.status
     if req.target_files is not None:
         task.target_files = _clean_str_list(req.target_files)
     if req.acceptance_criteria is not None:
@@ -754,6 +747,10 @@ async def update_dev_task(
         task.interview_summary = req.interview_summary
     if req.plan_markdown is not None:
         task.plan_markdown = req.plan_markdown
+    if req.execution_prompt is not None:
+        task.execution_prompt = req.execution_prompt.strip() or None
+    if req.self_evaluation is not None:
+        task.self_evaluation = req.self_evaluation
     if req.delivery_summary is not None:
         task.delivery_summary = req.delivery_summary
     if req.dev_commit_sha is not None:
@@ -792,7 +789,6 @@ async def plan_dev_task(
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
     allowed_from = {
-        DevTaskStatus.DRAFT.value,
         DevTaskStatus.INTERVIEW.value,
         DevTaskStatus.PLANNED.value,
         DevTaskStatus.REVIEW.value,
@@ -802,8 +798,9 @@ async def plan_dev_task(
     if task.status not in allowed_from:
         raise AppException(
             message=(
-                f"Não é possível fechar '2. Plano' a partir do status '{task.status}'. "
-                "A tarefa deve estar em Rascunho, Entrevista, Plano, Homologação ou Bloqueada."
+                f"Não é possível fechar '3. Plano' a partir do status '{task.status}'. "
+                "A tarefa-raiz precisa passar por '2. Entrevista' (interview) antes de fechar o plano "
+                "(ou estar em Plano, Homologação ou Bloqueada para revisão)."
             ),
             status_code=400,
         )
@@ -816,7 +813,7 @@ async def plan_dev_task(
     if not _has_complete_plan_contract(plan_md, target_files_clean, criteria_clean, verify_cmd):
         raise AppException(
             message=(
-                "Contrato incompleto para entrar em '2. Plano': exija plan_markdown, "
+                "Contrato incompleto para entrar em '3. Plano': exija plan_markdown, "
                 "target_files (ao menos 1), acceptance_criteria (ao menos 1) e verification_command."
             ),
             status_code=400,
@@ -830,6 +827,8 @@ async def plan_dev_task(
         task.interview_summary = req.interview_summary.strip() or None
     if req.instruction is not None:
         task.description = req.instruction.strip() or task.description
+    if req.execution_prompt is not None:
+        task.execution_prompt = req.execution_prompt.strip() or None
     if req.project_id is not None or (req.domain_target and req.domain_target.strip()):
         domain_explicit_plan = bool(req.domain_target and req.domain_target.strip())
         plan_pid = req.project_id if req.project_id is not None else (
@@ -848,6 +847,16 @@ async def plan_dev_task(
         task.project_id = synced_pid
         task.domain_target = synced_domain
     task.status = DevTaskStatus.PLANNED.value
+    task.self_evaluation = evaluate_dev_task_readiness(
+        title=task.title,
+        instruction=task.description,
+        interview_summary=task.interview_summary,
+        plan_markdown=task.plan_markdown,
+        target_files=task.target_files,
+        acceptance_criteria=task.acceptance_criteria,
+        verification_command=task.verification_command,
+        execution_prompt=task.execution_prompt,
+    ).model_dump(mode="json")
     task.updated_at = datetime.now(UTC)
 
     note = DevTaskNote(
@@ -855,10 +864,43 @@ async def plan_dev_task(
         author=req.author or "agent",
         note_type=DevTaskNoteType.DECISION.value,
         content=(
-            f"Contrato '2. Plano' fechado para {task.formatted_number} "
+            f"Contrato '3. Plano' fechado para {task.formatted_number} "
             f"({len(target_files_clean)} arquivos-alvo, {len(criteria_clean)} critérios). "
             f"Aguardando comando 'executar {task.formatted_number}'."
         ),
+    )
+    session.add(note)
+    await session.flush()
+    await session.refresh(task)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    return task
+
+
+async def confirm_new_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    author: str = "Operador",
+) -> DevTask:
+    """Confirma uma proposta em '1. Nova · Rascunho' (draft) para '1. Nova' (new)."""
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    current_status = normalize_dev_task_status(task.status)
+    if current_status != DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} está em '{task.status}'. "
+                "Apenas tarefas em '1. Nova · Rascunho' (draft) podem ser confirmadas em '1. Nova' (new)."
+            ),
+            status_code=400,
+        )
+
+    task.status = DevTaskStatus.NEW.value
+    task.updated_at = datetime.now(UTC)
+    note = DevTaskNote(
+        task_id=task.id,
+        author=(author or "").strip() or "Operador",
+        note_type=DevTaskNoteType.DECISION.value,
+        content=f"Rascunho {task.formatted_number} confirmado em '1. Nova' ({DevTaskStatus.NEW.value}).",
     )
     session.add(note)
     await session.flush()
@@ -875,11 +917,19 @@ async def start_interview_dev_task(
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     current_status = normalize_dev_task_status(task.status)
-    if current_status != DevTaskStatus.DRAFT.value:
+    if current_status == DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} ainda está em '1. Nova · Rascunho' (draft). "
+                "Confirme a nova primeiro antes de iniciar '2. Entrevista'."
+            ),
+            status_code=400,
+        )
+    if current_status != DevTaskStatus.NEW.value:
         raise AppException(
             message=(
                 f"A tarefa {task.formatted_number} está em '{task.status}'. "
-                "Apenas tarefas em '0. Rascunho' (draft) podem iniciar '1. Entrevista' por esta transição."
+                "Apenas tarefas confirmadas em '1. Nova' (new) podem iniciar '2. Entrevista' por esta transição."
             ),
             status_code=400,
         )
@@ -890,7 +940,52 @@ async def start_interview_dev_task(
         task_id=task.id,
         author=author or "agent",
         note_type=DevTaskNoteType.DECISION.value,
-        content=f"Rascunho {task.formatted_number} movido para '1. Entrevista' ({DevTaskStatus.INTERVIEW.value}).",
+        content=f"Tarefa {task.formatted_number} movida de '1. Nova' para '2. Entrevista' ({DevTaskStatus.INTERVIEW.value}).",
+    )
+    session.add(note)
+    await session.flush()
+    await session.refresh(task)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    return task
+
+
+async def reopen_interview_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    req: DevTaskReopenInterview,
+) -> DevTask:
+    """Reabre '2. Entrevista' a partir de '3. Plano' preservando o plano existente."""
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    current_status = normalize_dev_task_status(task.status)
+    if current_status != DevTaskStatus.PLANNED.value:
+        raise AppException(
+            message=(
+                f"Apenas tarefas em '3. Plano' (planned) podem reabrir '2. Entrevista' "
+                f"(status atual: '{task.status}')."
+            ),
+            status_code=400,
+        )
+
+    reason_clean = req.reason.strip()
+    if len(reason_clean) < 2:
+        raise AppException(
+            message="Informe o motivo obrigatório para reabrir a entrevista.",
+            status_code=400,
+        )
+
+    task.status = DevTaskStatus.INTERVIEW.value
+    task.terminal_session_id = None
+    task.updated_at = datetime.now(UTC)
+
+    note = DevTaskNote(
+        task_id=task.id,
+        author=(req.author or "").strip() or "Operador",
+        note_type=DevTaskNoteType.DECISION.value,
+        content=(
+            f"Entrevista reaberta a partir de '3. Plano' para '2. Entrevista' "
+            f"(plano preservado): {reason_clean}"
+        ),
     )
     session.add(note)
     await session.flush()
@@ -911,16 +1006,24 @@ async def claim_dev_task(
     if task.status == DevTaskStatus.DRAFT.value:
         raise AppException(
             message=(
-                f"A tarefa {task.formatted_number} ainda está em '0. Rascunho' (draft). "
-                "Avance para '1. Entrevista' e feche o contrato em '2. Plano' antes de assumir a execução."
+                f"A tarefa {task.formatted_number} ainda está em '1. Nova · Rascunho' (draft). "
+                "Confirme em '1. Nova', conclua '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
+            ),
+            status_code=400,
+        )
+    if task.status == DevTaskStatus.NEW.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} ainda está em '1. Nova' (new). "
+                "Inicie '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
             ),
             status_code=400,
         )
     if task.status == DevTaskStatus.INTERVIEW.value:
         raise AppException(
             message=(
-                f"A tarefa {task.formatted_number} ainda está em '1. Entrevista' (interview). "
-                "Feche o contrato em '2. Plano' antes de assumir a execução."
+                f"A tarefa {task.formatted_number} ainda está em '2. Entrevista' (interview). "
+                "Feche o contrato em '3. Plano' antes de assumir a execução."
             ),
             status_code=400,
         )
@@ -938,7 +1041,7 @@ async def claim_dev_task(
         raise AppException(
             message=(
                 f"Não é possível assumir a tarefa {task.formatted_number} no status '{task.status}'. "
-                "Ela precisa estar em '2. Plano' (planned), 'blocked' ou 'failed'."
+                "Ela precisa estar em '3. Plano' (planned), 'blocked' ou 'failed'."
             ),
             status_code=400,
         )
@@ -958,7 +1061,7 @@ async def claim_dev_task(
         task_id=task.id,
         author=agent_name,
         note_type=DevTaskNoteType.PROGRESS.value,
-        content=f"Tarefa {task.formatted_number} assumida pelo agente '{agent_name}' (3. Em Execução).",
+        content=f"Tarefa {task.formatted_number} assumida pelo agente '{agent_name}' (4. Em Execução).",
     )
     session.add(note)
     await session.flush()
@@ -1071,12 +1174,17 @@ async def submit_dev_task(
 
     if task.status == DevTaskStatus.DRAFT.value:
         raise AppException(
-            message="Não é possível entregar uma tarefa ainda em '0. Rascunho'.",
+            message="Não é possível entregar uma tarefa ainda em '1. Nova · Rascunho'.",
+            status_code=400,
+        )
+    if task.status == DevTaskStatus.NEW.value:
+        raise AppException(
+            message="Não é possível entregar uma tarefa ainda em '1. Nova'.",
             status_code=400,
         )
     if task.status == DevTaskStatus.INTERVIEW.value:
         raise AppException(
-            message="Não é possível entregar uma tarefa ainda em '1. Entrevista'.",
+            message="Não é possível entregar uma tarefa ainda em '2. Entrevista'.",
             status_code=400,
         )
     if task.status in (DevTaskStatus.COMPLETED.value, DevTaskStatus.CANCELLED.value):
@@ -1133,7 +1241,7 @@ async def submit_dev_task(
             codes = ", ".join(s.formatted_number for s in pending_subtasks)
             raise AppException(
                 message=(
-                    f"Não é possível enviar {task.formatted_number} para '4. Homologação' "
+                    f"Não é possível enviar {task.formatted_number} para '5. Homologação' "
                     f"enquanto houver subtarefas não concluídas: {codes}."
                 ),
                 status_code=400,
@@ -1144,7 +1252,7 @@ async def submit_dev_task(
             raise AppException(
                 message=(
                     f"Informe o dev_commit_sha (--commit <sha>) ao enviar a Tarefa-Mãe "
-                    f"{task.formatted_number} para '4. Homologação'."
+                    f"{task.formatted_number} para '5. Homologação'."
                 ),
                 status_code=400,
             )
@@ -1159,7 +1267,7 @@ async def submit_dev_task(
             task_id=task.id,
             author=author,
             note_type=DevTaskNoteType.DECISION.value,
-            content=f"Entrega enviada para '4. Homologação'{commit_label}: {summary_text}",
+            content=f"Entrega enviada para '5. Homologação'{commit_label}: {summary_text}",
         )
         session.add(note_review)
 
@@ -1205,7 +1313,7 @@ async def approve_dev_task(
     if task.status != DevTaskStatus.REVIEW.value:
         raise AppException(
             message=(
-                f"Apenas tarefas em '4. Homologação' (review) podem ser concluídas pelo operador "
+                f"Apenas tarefas em '5. Homologação' (review) podem ser concluídas pelo operador "
                 f"(status atual: '{task.status}')."
             ),
             status_code=400,
@@ -1244,7 +1352,7 @@ async def return_dev_task(
     if task.status != DevTaskStatus.REVIEW.value:
         raise AppException(
             message=(
-                f"Apenas tarefas em '4. Homologação' (review) podem ser devolvidas para '2. Plano' "
+                f"Apenas tarefas em '5. Homologação' (review) podem ser devolvidas para '3. Plano' "
                 f"(status atual: '{task.status}')."
             ),
             status_code=400,
@@ -1265,7 +1373,7 @@ async def return_dev_task(
         task_id=task.id,
         author=req.author or "Operador",
         note_type=DevTaskNoteType.HOMOLOGATION.value,
-        content=f"Devolvida da homologação para '2. Plano': {reason_clean}",
+        content=f"Devolvida da homologação para '3. Plano': {reason_clean}",
     )
     session.add(note)
     await session.flush()
@@ -1511,7 +1619,7 @@ def build_execution_bootstrap_prompt(
         f"Execute a tarefa SoftForge {code} — {task.title}",
         f"Slice: {task.slice_name} | Agente: {agent_profile} | Diretório DEV: {cwd} | Domínio: {domain_clean}",
         (
-            f"Estado: tarefa já assumida em '3. Em Execução' (in_progress) com marcador ativo do safety-gate "
+            f"Estado: tarefa já assumida em '4. Em Execução' (in_progress) com marcador ativo do safety-gate "
             f"(/run/user/1001/softforge-active-tasks/{code}.json)."
         ),
         "",
@@ -1521,10 +1629,10 @@ def build_execution_bootstrap_prompt(
         "3. Execute verification_command + guardrails (./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py) até exit 0.",
         f"4. Faça commit na branch dev contendo ({code}) na mensagem (nunca edite produção nem incremente versão).",
         (
-            f"5. Ao concluir com 100% dos checks verdes, entregue para '4. Homologação' (review) via: "
+            f"5. Ao concluir com 100% dos checks verdes, entregue para '5. Homologação' (review) via: "
             f'python3 tools/scripts/dev_tasks.py submit {code} --commit HEAD --summary "<resumo>" '
             f'(ou, em caso de impedimento real, python3 tools/scripts/dev_tasks.py fail {code} --blocked --reason "<motivo>"). '
-            "Nunca pule direto para '5. Concluída'."
+            "Nunca pule direto para '6. Concluída'."
         ),
     ]
 
@@ -1535,6 +1643,10 @@ def build_execution_bootstrap_prompt(
                 f"ATENÇÃO — Nota recente de devolução da Homologação (priorize este ajuste): {homologation_note}",
             ]
         )
+
+    curated_exec = (getattr(task, "execution_prompt", None) or "").strip()
+    if curated_exec:
+        lines.extend(["", f"Prompt de Execução Curado:\n{curated_exec}"])
 
     extra = (extra_instruction or "").strip()
     if extra:
@@ -1552,7 +1664,7 @@ async def execute_dev_task(
     user_id: uuid.UUID,
     user_email: str,
 ) -> DevTaskExecuteResponse:
-    """Dispara sessão PTY limpa para a tarefa, gravando marcador safety-gate e assumindo '3. Em Execução'."""
+    """Dispara sessão PTY limpa para a tarefa, gravando marcador safety-gate e assumindo '4. Em Execução'."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     normalized_status = normalize_dev_task_status(task.status) or task.status
 
@@ -1565,7 +1677,7 @@ async def execute_dev_task(
         raise AppException(
             message=(
                 f"A tarefa {task.formatted_number} está no estágio '{task.status}' e não pode ser disparada. "
-                "Apenas tarefas em '2. Plano' (planned), 'blocked' ou 'failed' podem iniciar execução."
+                "Apenas tarefas em '3. Plano' (planned), 'blocked' ou 'failed' podem iniciar execução."
             ),
             status_code=400,
         )
@@ -1578,7 +1690,7 @@ async def execute_dev_task(
     ):
         raise AppException(
             message=(
-                f"A tarefa {task.formatted_number} está com o contrato de '2. Plano' incompleto "
+                f"A tarefa {task.formatted_number} está com o contrato de '3. Plano' incompleto "
                 "(plan_markdown, target_files, acceptance_criteria e verification_command são obrigatórios)."
             ),
             status_code=400,

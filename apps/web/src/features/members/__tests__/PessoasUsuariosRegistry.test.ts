@@ -61,7 +61,7 @@ describe("App Pessoas › Usuários — Migração de /equipe, Slugs e Compatibi
     expect(parsedCanonical.restSegments).toEqual(["convites"]);
   });
 
-  it("migra automaticamente abas de sessão legadas com /equipe para /pes/usuarios/* ou /pix", () => {
+  it("migra automaticamente abas de sessão legadas com /equipe para /pes/usuarios/* ou /hooks", () => {
     const normalized = writeSessionAppTabs(
       [
         { app_id: "pessoas", last_path: "/equipe/permissoes" },
@@ -72,7 +72,7 @@ describe("App Pessoas › Usuários — Migração de /equipe, Slugs e Compatibi
 
     expect(normalized).toEqual([
       { app_id: "pessoas", last_path: "/pes/usuarios/permissoes" },
-      { app_id: "core", last_path: "/pix" },
+      { app_id: "core", last_path: "/hooks" },
     ]);
 
     const normalizedRoot = writeSessionAppTabs(

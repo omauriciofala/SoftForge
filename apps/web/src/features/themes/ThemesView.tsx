@@ -634,10 +634,10 @@ export const ThemesView: React.FC = () => {
               Cada operador também pode definir uma escala individual na própria conta em{" "}
               <button
                 type="button"
-                onClick={() => navigate("/perfil")}
+                onClick={() => navigate("/conta/perfil")}
                 className="text-primary font-semibold underline hover:opacity-80"
               >
-                /perfil
+                /conta/perfil
               </button>
               {user?.preferred_font_scale ? (
                 <span> (sua conta usa {user.preferred_font_scale}).</span>

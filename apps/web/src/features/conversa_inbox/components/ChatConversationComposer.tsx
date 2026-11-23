@@ -24,6 +24,7 @@ import {
   ChatMessageComposer,
   type ChatMessageComposerHandle,
   consumeComposerDraft,
+  consumeComposerSelectedMentions,
   restoreComposerDraft,
 } from "@/features/conversa_inbox/components/ChatMessageComposer";
 import {
@@ -31,6 +32,7 @@ import {
   compileGroupMentionsForSend,
   type GroupMentionParticipant,
   type QuotedReplyDraft,
+  type SelectedGroupMention,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { ContactStampPickerModal } from "@/features/conversa_inbox/components/ContactStampPickerModal";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
@@ -200,17 +202,27 @@ export const ChatConversationComposer = forwardRef<
         if (!files.length) return;
         const targetKey = entityKeyRef.current;
         const wasEmpty = queuedAttachmentsRef.current.length === 0;
+        if (explicitInitialCaption !== undefined && wasEmpty && targetKey) {
+          consumeComposerDraft(targetKey);
+        }
         const migratedDraft =
           explicitInitialCaption !== undefined
             ? explicitInitialCaption
             : wasEmpty && targetKey
               ? consumeComposerDraft(targetKey)
               : "";
+        const migratedMentions =
+          migratedDraft && wasEmpty && targetKey
+            ? consumeComposerSelectedMentions(targetKey)
+            : [];
 
         const { items, rejected } = await readFilesToAttachments(files, migratedDraft);
+        if (items.length > 0 && migratedMentions.length > 0) {
+          items[0] = { ...items[0], captionMentions: migratedMentions };
+        }
         if (entityKeyRef.current !== targetKey) {
           if (migratedDraft && targetKey) {
-            restoreComposerDraft(targetKey, migratedDraft);
+            restoreComposerDraft(targetKey, migratedDraft, migratedMentions);
           }
           return;
         }
@@ -225,7 +237,7 @@ export const ChatConversationComposer = forwardRef<
 
         if (items.length === 0) {
           if (migratedDraft && targetKey) {
-            restoreComposerDraft(targetKey, migratedDraft);
+            restoreComposerDraft(targetKey, migratedDraft, migratedMentions);
           }
           return;
         }
@@ -271,11 +283,23 @@ export const ChatConversationComposer = forwardRef<
       [enqueueLocalFiles]
     );
 
-    const handleUpdateAttachmentCaption = useCallback((id: string, caption: string) => {
-      setQueuedAttachments((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, caption } : item))
-      );
-    }, []);
+    const handleUpdateAttachmentCaption = useCallback(
+      (id: string, caption: string, captionMentions?: SelectedGroupMention[]) => {
+        setQueuedAttachments((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  caption,
+                  captionMentions:
+                    captionMentions !== undefined ? captionMentions : item.captionMentions,
+                }
+              : item
+          )
+        );
+      },
+      []
+    );
 
     const handleRemoveQueuedAttachment = useCallback((id: string) => {
       const current = queuedAttachmentsRef.current;
@@ -283,7 +307,7 @@ export const ChatConversationComposer = forwardRef<
       const next = current.filter((item) => item.id !== id);
       const key = entityKeyRef.current;
       if (next.length === 0 && removed?.caption.trim() && key) {
-        restoreComposerDraft(key, removed.caption);
+        restoreComposerDraft(key, removed.caption, removed.captionMentions);
       }
       setQueuedAttachments(next);
       setActiveAttachmentIdx((currIdx) =>
@@ -292,10 +316,11 @@ export const ChatConversationComposer = forwardRef<
     }, []);
 
     const handleCancelAllAttachments = useCallback(() => {
-      const firstCaption = queuedAttachmentsRef.current[0]?.caption || "";
+      const firstItem = queuedAttachmentsRef.current[0];
+      const firstCaption = firstItem?.caption || "";
       const key = entityKeyRef.current;
       if (key && firstCaption.trim()) {
-        restoreComposerDraft(key, firstCaption);
+        restoreComposerDraft(key, firstCaption, firstItem?.captionMentions);
       }
       setQueuedAttachments([]);
       setActiveAttachmentIdx(0);
@@ -333,10 +358,19 @@ export const ChatConversationComposer = forwardRef<
     }, [stopRecordingCleanup]);
 
     const enrichPayloadWithReplyAndMentions = useCallback(
-      (payload: Record<string, unknown>, rawBody: string, attachReply: boolean) => {
+      (
+        payload: Record<string, unknown>,
+        rawBody: string,
+        attachReply: boolean,
+        selectedMentions?: SelectedGroupMention[]
+      ) => {
         const activeParticipants = mentionParticipantsRef.current;
-        if (activeParticipants?.length && rawBody) {
-          const compiled = compileGroupMentionsForSend(rawBody, activeParticipants);
+        if ((activeParticipants?.length || selectedMentions?.length) && rawBody) {
+          const compiled = compileGroupMentionsForSend(
+            rawBody,
+            activeParticipants || [],
+            selectedMentions
+          );
           payload.body = compiled.body;
           if (compiled.mentionedJids.length > 0) {
             payload.mentioned_jids = compiled.mentionedJids;
@@ -410,7 +444,10 @@ export const ChatConversationComposer = forwardRef<
     }, [stopRecordingCleanup, enrichPayloadWithReplyAndMentions]);
 
     const handleSendTextMessage = useCallback(
-      async (text: string): Promise<boolean> => {
+      async (
+        text: string,
+        selectedMentions?: SelectedGroupMention[]
+      ): Promise<boolean> => {
         const targetUrl = postMessagesUrlRef.current;
         const activeSender = senderNameRef.current?.trim();
         if (!targetUrl || !text.trim()) return false;
@@ -424,7 +461,12 @@ export const ChatConversationComposer = forwardRef<
           if (activeSender) {
             payload.sender_name = activeSender;
           }
-          enrichPayloadWithReplyAndMentions(payload, text.trim(), true);
+          enrichPayloadWithReplyAndMentions(
+            payload,
+            text.trim(),
+            true,
+            selectedMentions
+          );
           await AXIOS_INSTANCE.post(targetUrl, payload);
           onCancelReplyRef.current?.();
           await onMessageSentRef.current?.();
@@ -456,6 +498,7 @@ export const ChatConversationComposer = forwardRef<
         const imageQueue = remaining.filter((item) => item.mediaType === "image");
         let batchAlbumId: string | undefined;
         let sharedImageCaption = "";
+        let sharedImageMentions: SelectedGroupMention[] | undefined;
         if (imageQueue.length >= 2) {
           batchAlbumId = `alb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
           const nonEmptyCaptions = Array.from(
@@ -463,6 +506,9 @@ export const ChatConversationComposer = forwardRef<
           );
           if (nonEmptyCaptions.length === 1) {
             sharedImageCaption = nonEmptyCaptions[0];
+            sharedImageMentions = imageQueue.find(
+              (item) => item.caption.trim() === sharedImageCaption && item.captionMentions?.length
+            )?.captionMentions;
           }
         }
 
@@ -472,6 +518,11 @@ export const ChatConversationComposer = forwardRef<
           const isBatchImage = Boolean(batchAlbumId) && att.mediaType === "image";
           const effectiveBody =
             att.caption.trim() || (isBatchImage ? sharedImageCaption : "");
+          const effectiveMentions = att.caption.trim()
+            ? att.captionMentions
+            : isBatchImage
+              ? sharedImageMentions
+              : undefined;
           const payload: Record<string, unknown> = {
             body: effectiveBody,
             message_type: att.mediaType,
@@ -486,7 +537,12 @@ export const ChatConversationComposer = forwardRef<
           if (activeSender) {
             payload.sender_name = activeSender;
           }
-          enrichPayloadWithReplyAndMentions(payload, effectiveBody, isFirstAttachment);
+          enrichPayloadWithReplyAndMentions(
+            payload,
+            effectiveBody,
+            isFirstAttachment,
+            effectiveMentions
+          );
           await AXIOS_INSTANCE.post(targetUrl, payload);
           isFirstAttachment = false;
           remaining.shift();
@@ -673,7 +729,14 @@ export const ChatConversationComposer = forwardRef<
               currentLen === 0 && entityKeyRef.current
                 ? consumeComposerDraft(entityKeyRef.current)
                 : "";
+            const initialMentions =
+              initialCaption && currentLen === 0 && entityKeyRef.current
+                ? consumeComposerSelectedMentions(entityKeyRef.current)
+                : [];
             const att = storedFileToAttachment(f, initialCaption);
+            if (initialMentions.length > 0) {
+              att.captionMentions = initialMentions;
+            }
             setQueuedAttachments((prev) => [...prev, att]);
             setActiveAttachmentIdx(currentLen);
           }}

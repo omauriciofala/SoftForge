@@ -765,6 +765,9 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
 
     capture_needed = subcmd in (
         "create",
+        "confirm",
+        "interview",
+        "reopen-interview",
         "claim",
         "plan",
         "submit",

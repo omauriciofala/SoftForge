@@ -87,9 +87,11 @@ export const AppLauncher: React.FC<AppLauncherProps> = ({
     [apps, features]
   );
 
-  // Nível 1: Aplicativos Macro exibidos na grade padrão do botão de 9 pontos
+  // Nível 1: Aplicativos Macro exibidos na grade padrão do botão de 9 pontos (oculta apps showInLauncher === false)
   const macroAppItems = useMemo<LauncherItem[]>(() => {
-    const list: LauncherItem[] = resolvedApps.map((app) => {
+    const list: LauncherItem[] = resolvedApps
+      .filter((app) => app.showInLauncher !== false)
+      .map((app) => {
       const featureKeywords = app.features.flatMap((f) => [
         f.label,
         f.slug,

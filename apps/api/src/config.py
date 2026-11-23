@@ -110,6 +110,7 @@ class Settings(BaseSettings):
     STORAGE_BACKEND: Literal["local", "s3", "minio"] = "local"
     STORAGE_LOCAL_DIR: str = "uploads"
     STORAGE_HOST_PATH: str = ""
+    REPO_ROOT: str = "/var/repo"
     MAX_UPLOAD_SIZE_MB: int = 25
     S3_BUCKET_NAME: str = "softforge-uploads"
     S3_REGION: str = "us-east-1"

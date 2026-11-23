@@ -58,8 +58,9 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     cleanup();
   });
 
-  it("exibe contadores na Sidebar expandida (bg-primary), Sub-Sidebar (inclui Rascunho fora de attention_total) e Aba Agêntico (bg-muted), oculta ao recolher e reage a eventos", async () => {
+  it("exibe contadores na Sidebar expandida (bg-primary), Sub-Sidebar (agrupa Nova new+draft fora de attention_total) e Aba Agêntico (bg-muted), oculta ao recolher e reage a eventos", async () => {
     let countsPayload = {
+      new: 3,
       draft: 2,
       interview: 2,
       planned: 3,
@@ -68,7 +69,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       completed: 9,
       blocked: 1,
       attention_total: 6,
-      total: 20,
+      total: 23,
     };
 
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
@@ -107,14 +108,15 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       "6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
     );
 
-    // 2. Sub-Sidebar (/ia/tarefas/*): destrincha Rascunho + os estágios com cores semânticas suaves (/15)
+    // 2. Sub-Sidebar (/ia/tarefas/*): destrincha Nova (new + draft) + os estágios com cores semânticas suaves (/15)
     const subSidebar = screen.getByRole("complementary", {
       name: "Sub-navegação de Tarefas",
     });
 
-    const rascunhoEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-rascunho");
-    expect(rascunhoEl.textContent).toBe("2");
-    expect(rascunhoEl.className).toContain("bg-slate-500/15");
+    const novaEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-nova");
+    expect(novaEl.textContent).toBe("5");
+    expect(novaEl.className).toContain("bg-indigo-500/15");
+    expect(novaEl.getAttribute("title")).toBe("5 em Nova (2 pendentes de revisão)");
 
     const entrevistaEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-entrevista");
     expect(entrevistaEl.textContent).toBe("2");
@@ -148,9 +150,10 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     expect(tabCounter.className).toContain("bg-muted");
     expect(tabCounter.className).toContain("text-muted-foreground");
 
-    // 4. Zerar Rascunho, Entrevista e Bloqueadas oculta apenas esses estágios mantendo os demais
+    // 4. Zerar Nova (new+draft), Entrevista e Bloqueadas oculta apenas esses estágios mantendo os demais
     countsPayload = {
       ...countsPayload,
+      new: 0,
       draft: 0,
       interview: 0,
       blocked: 0,
@@ -165,7 +168,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     });
 
     await waitFor(() => {
-      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-rascunho")).toBeNull();
+      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-nova")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-entrevista")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-bloqueadas")).toBeNull();
     });
@@ -198,6 +201,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
 
     // 6. Zerar tudo remove contadores de aba, sidebar e sub-sidebar
     countsPayload = {
+      new: 0,
       draft: 0,
       interview: 0,
       planned: 0,
@@ -219,7 +223,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     await waitFor(() => {
       expect(screen.queryByTestId("sidebar-dev-tasks-attention")).toBeNull();
       expect(screen.queryByTestId("session-tab-agentico-attention")).toBeNull();
-      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-rascunho")).toBeNull();
+      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-nova")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-plano")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-execucao")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-homologacao")).toBeNull();

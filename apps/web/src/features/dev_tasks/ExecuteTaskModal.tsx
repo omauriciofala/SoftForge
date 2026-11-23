@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { DevTask } from "./DevTasksView";
+import { estimatePromptTokens } from "./promptEditorUtils";
 
 export type AgentExecutorProfile = "agy" | "claude" | "codex" | "opencode" | "hermes";
 
@@ -80,6 +81,8 @@ export function resolvePreferredDevCwd(task?: DevTask | null): string {
 }
 
 function normalizeTaskStatus(status: string): string {
+  if (status === "nova") return "new";
+  if (status === "rascunho") return "draft";
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
   return status;
@@ -218,8 +221,8 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
       title={isRetry ? `Reexecutar tarefa ${taskCode}` : `Executar tarefa ${taskCode}`}
       subtitle={
         isRetry
-          ? "Reexecução -> 3. Em Execução em nova sessão PTY limpa"
-          : "2. Plano -> 3. Em Execução em nova sessão PTY limpa"
+          ? "Reexecução -> 4. Em Execução em nova sessão PTY limpa"
+          : "3. Plano -> 4. Em Execução em nova sessão PTY limpa"
       }
       footer={
         <>
@@ -251,9 +254,47 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
           </div>
           <div className="font-semibold text-sm text-foreground">{task.title}</div>
           <div className="text-[11px] text-muted-foreground">
-            {isRetry ? "Reexecução -> 3. Em Execução" : "2. Plano -> 3. Em Execução"}
+            {isRetry ? "Reexecução -> 4. Em Execução" : "3. Plano -> 4. Em Execução"}
           </div>
+          {task.execution_prompt && (
+            <div
+              data-testid="execute-curated-prompt-info"
+              className="pt-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-300"
+            >
+              Prompt de execução curado (~{estimatePromptTokens(task.execution_prompt)} tokens) será
+              enviado ao agente.
+            </div>
+          )}
         </div>
+
+        {/* Alerta de autoavaliação antes da aprovação humana do disparo */}
+        {task.self_evaluation &&
+          (task.self_evaluation.readiness !== "ready" ||
+            task.self_evaluation.warnings.length > 0 ||
+            task.self_evaluation.open_questions.length > 0) && (
+            <div
+              role="note"
+              data-testid="execute-self-eval-warning"
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-amber-900 dark:text-amber-200"
+            >
+              <IconAlertTriangle
+                size={16}
+                className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+              />
+              <div className="space-y-1">
+                <div className="font-semibold">
+                  Autoavaliação: {task.self_evaluation.score}/100 ({task.self_evaluation.readiness})
+                </div>
+                {task.self_evaluation.warnings.length > 0 && (
+                  <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                    {task.self_evaluation.warnings.slice(0, 4).map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
 
         {/* Aviso visual de concorrência no mesmo repositório DEV */}
         {concurrentTasks.length > 0 && (

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { isDevelopmentEnvironment } from "@/lib/utils";
+import { isDevelopmentEnvironment, resolveDevelopmentEnvironmentUrl } from "@/lib/utils";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import {
   closeSessionAppTab,
+  openOrFocusAppTab,
   type SessionAppTab,
   updateDocumentFavicon,
   updateDocumentTitle,
@@ -63,6 +64,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCode,
+  IconExternalLink,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLoader2,
@@ -154,6 +156,13 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
+        if (
+          f.allowedRoles &&
+          activeWorkspace?.role &&
+          !f.allowedRoles.includes(activeWorkspace.role)
+        ) {
+          return false;
+        }
         if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
           return false;
         }
@@ -195,8 +204,15 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     const defaultRootAppId = registeredApps.some((a) => a.id === "home")
       ? "home"
       : "core";
+    const isContaBillingFallback =
+      !matchedFeature &&
+      (first === "pix" ||
+        first === "billing" ||
+        first === "faturamento" ||
+        first === "pagamentos");
     const resolvedAppId =
-      matchedFeature?.appId || (first ? "core" : defaultRootAppId);
+      matchedFeature?.appId ||
+      (isContaBillingFallback ? "conta" : first ? "core" : defaultRootAppId);
     return {
       appId: resolvedAppId,
       matchedFeature,
@@ -569,6 +585,12 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     (activeFeature?.appId === "email" && activeFeature?.id !== "webmail_config");
 
   const isDevEnv = isDevelopmentEnvironment();
+  const devEnvUrl = isDevEnv ? null : resolveDevelopmentEnvironmentUrl();
+  const showHomeDevEnvLink =
+    !isDevEnv &&
+    activeAppId === "home" &&
+    activeWorkspace?.role === "owner" &&
+    Boolean(devEnvUrl);
 
   const breadcrumbCrumbs = useMemo(() => {
     const items: Array<{ key: string; label: string; href?: string }> = [];
@@ -714,9 +736,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-30`}
       >
         <div className="flex flex-col min-h-0 flex-1">
-          {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
+          {/* Brand Header Contextual do App Ativo (h-12 / 48px — Ícone + Nome do Módulo, sem subtítulo) */}
           <div
-            className={`h-14 border-b flex items-center shrink-0 ${
+            className={`h-12 border-b flex items-center shrink-0 ${
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
             } ${
               isDevEnv
@@ -871,6 +893,19 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   </a>
                 );
               })}
+              {showHomeDevEnvLink && devEnvUrl && (
+                <a
+                  href={devEnvUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="sidebar-dev-environment-link"
+                  title="Abrir Versão de Desenvolvimento em nova aba"
+                  aria-label="Desenvolvimento"
+                  className="mx-auto flex h-8 w-8 items-center justify-center rounded-md border border-orange-300/80 bg-orange-50/80 text-orange-800 hover:bg-orange-100/90 dark:border-orange-500/35 dark:bg-orange-500/10 dark:text-orange-200 dark:hover:bg-orange-500/20 transition-all"
+                >
+                  <IconCode size={18} stroke={1.8} className="shrink-0" />
+                </a>
+              )}
             </nav>
           ) : (
             <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-3.5 [@media(max-height:860px)]:space-y-2.5">
@@ -1147,6 +1182,38 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   </div>
                 );
               })}
+              {showHomeDevEnvLink && devEnvUrl && (
+                <div className="space-y-0.5">
+                  <div
+                    data-testid="primary-sidebar-section-label"
+                    className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate select-none"
+                  >
+                    Ambiente
+                  </div>
+                  <a
+                    href={devEnvUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="sidebar-dev-environment-link"
+                    title="Abrir Versão de Desenvolvimento em nova aba"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md border border-orange-300/80 bg-orange-50/80 text-sm font-medium text-orange-900 hover:bg-orange-100/90 dark:border-orange-500/35 dark:bg-orange-500/10 dark:text-orange-200 dark:hover:bg-orange-500/20 transition-all text-left group"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <IconCode
+                        size={18}
+                        stroke={1.8}
+                        className="shrink-0 text-orange-700 dark:text-orange-300"
+                      />
+                      <span className="truncate leading-tight">Desenvolvimento</span>
+                    </span>
+                    <IconExternalLink
+                      size={14}
+                      stroke={1.7}
+                      className="shrink-0 text-orange-700/80 group-hover:text-orange-900 dark:text-orange-300/80 dark:group-hover:text-orange-100"
+                    />
+                  </a>
+                </div>
+              )}
             </nav>
           )}
         </div>
@@ -1162,14 +1229,17 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           {sidebarCollapsed ? (
             <>
               <a
-                href="/perfil"
+                href="/conta/perfil"
                 onClick={(e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();
-                    navigate("/perfil");
+                    openOrFocusAppTab("conta", "/conta/perfil", {
+                      currentAppId: activeAppId,
+                      onSameTabNavigate: (to) => navigate(to),
+                    });
                   }
                 }}
-                title={`Editar perfil: ${user?.full_name || "Usuário"}${user?.email ? ` (${user.email})` : ""}`}
+                title={`Abrir Minha Conta: ${user?.full_name || "Usuário"}${user?.email ? ` (${user.email})` : ""}`}
                 className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20 overflow-hidden hover:ring-2 hover:ring-primary/40 transition-all"
               >
                 {user?.avatar_url ? (
@@ -1190,8 +1260,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
               >
                 <ActionMenuItem
                   icon={<IconUserEdit size={14} />}
-                  label="Meu Perfil"
-                  onClick={() => navigate("/perfil")}
+                  label="Minha Conta"
+                  onClick={() =>
+                    openOrFocusAppTab("conta", "/conta/perfil", {
+                      currentAppId: activeAppId,
+                      navigateToSliceHref: "/conta/perfil",
+                      onSameTabNavigate: (to) => navigate(to),
+                    })
+                  }
                 />
                 {onOpenDocs && (
                   <ActionMenuItem
@@ -1212,14 +1288,17 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           ) : (
             <>
               <a
-                href="/perfil"
+                href="/conta/perfil"
                 onClick={(e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();
-                    navigate("/perfil");
+                    openOrFocusAppTab("conta", "/conta/perfil", {
+                      currentAppId: activeAppId,
+                      onSameTabNavigate: (to) => navigate(to),
+                    });
                   }
                 }}
-                title="Abrir Meu Perfil (/perfil)"
+                title="Abrir Minha Conta (/conta/perfil)"
                 className="flex items-center gap-2 min-w-0 flex-1 rounded-md p-1 -m-1 hover:bg-muted/70 transition-colors group"
               >
                 <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20 overflow-hidden group-hover:border-primary/50 transition-colors">
@@ -1251,8 +1330,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 >
                   <ActionMenuItem
                     icon={<IconUserEdit size={14} />}
-                    label="Meu Perfil"
-                    onClick={() => navigate("/perfil")}
+                    label="Minha Conta"
+                    onClick={() =>
+                      openOrFocusAppTab("conta", "/conta/perfil", {
+                        currentAppId: activeAppId,
+                        navigateToSliceHref: "/conta/perfil",
+                        onSameTabNavigate: (to) => navigate(to),
+                      })
+                    }
                   />
                   {onOpenDocs && (
                     <ActionMenuItem
@@ -1281,12 +1366,12 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           isFixedViewportApp ? "h-screen overflow-hidden" : ""
         }`}
         style={{
-          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "94px" : "56px",
+          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "86px" : "48px",
         }}
       >
-        {/* ZONA 2.1: Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
+        {/* ZONA 2.1: Topbar - Estilo Tabler (h-12 / 48px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
         <header
-          className={`h-14 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
+          className={`h-12 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
             isDevEnv
               ? "border-orange-300/80 bg-orange-100/95 text-slate-900"
               : "border-border bg-card/95"
@@ -1492,6 +1577,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           hasConversaInboxFeature={accessibleFeatures.some((f) => f.id === "conversa_inbox")}
           hasConversaGroupsFeature={accessibleFeatures.some((f) => f.id === "conversa_groups")}
           hasDevTasksFeature={hasDevTasksFeature}
+          hasWebmailFeature={accessibleFeatures.some((f) => f.appId === "email")}
           devTasksCounts={devTasksCounts}
           onNavigate={(to) => navigate(to)}
           onCloseTab={handleCloseAppTab}
@@ -1528,7 +1614,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   }
                   className={
                     sessionTabs.length > 0
-                      ? "top-[94px] h-[calc(100vh-94px)]"
+                      ? "top-[86px] h-[calc(100vh-86px)]"
                       : undefined
                   }
                 />

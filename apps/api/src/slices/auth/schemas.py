@@ -71,6 +71,9 @@ class UserResponse(BaseModel):
     email: EmailStr
     full_name: str
     avatar_url: str | None = None
+    bio: str | None = None
+    job_title: str | None = None
+    department: str | None = None
     preferred_font_scale: str | None = None
     table_columns_config: dict[str, TableColumnSavedState] = Field(
         default_factory=dict,
@@ -90,6 +93,15 @@ class UserProfileUpdateRequest(BaseModel):
     email: EmailStr | None = Field(default=None, description="Novo endereço de e-mail")
     avatar_url: str | None = Field(
         default=None, max_length=500, description="URL da foto/avatar do usuário (ou vazio para remover)"
+    )
+    bio: str | None = Field(
+        default=None, max_length=500, description="Mini biografia / apresentação do usuário"
+    )
+    job_title: str | None = Field(
+        default=None, max_length=120, description="Cargo ou função do usuário"
+    )
+    department: str | None = Field(
+        default=None, max_length=120, description="Departamento ou área de atuação"
     )
     preferred_font_scale: str | None = Field(
         default=None,
