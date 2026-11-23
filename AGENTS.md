@@ -76,9 +76,10 @@
 3. **Frontend Feature (`meta.ts` + `*View.tsx` + `settings.tsx` opcional):**
    - Crie `apps/web/src/features/<nome_da_fatia>/meta.ts` com `export const FEATURE_META` (`slug`, `label`, `icon`, `subNav` opcional) e `<Nome>View.tsx` reexportando `export { FEATURE_META } from "./meta";` (carregada via `React.lazy`). Se a fatia possuir cadastros auxiliares ou parâmetros na engrenagem do Owner, declare-os em `settings.tsx` (`SLICE_SETTINGS`). Siga estritamente `/DESIGN.md`: topo `<PageHeader />` ou `<ListingHeader />` (`border-b pb-4`), componentes de `@/components/ui/`, Tailwind CSS e ícones `@tabler/icons-react`.
 4. **Testes, Documentação (`/docs`), OpenAPI e Guardrails:**
-   - Atualize ou crie o capítulo correspondente em `docs/pt-br/` (sincronizado automaticamente para `apps/web/src/features/docs/docsData.ts` via `sync_docs_portal.py`).
+   - **Capítulo do `/docs` só quando muda o estado permanente.** O portal público `/docs` é um *manual de referência* (como o sistema funciona hoje), não um changelog. Atualize `docs/pt-br/` (+ `docs/en/`) **apenas** para: nova fatia vertical, contrato/OpenAPI alterado, arquitetura/deploy/topologia ou UX visível ao usuário final. Refactor interno, CSS, bugfix e performance **não** exigem capítulo; o histórico de mudanças pertence ao `Change-log.md` do Obsidian.
+   - Ao alterar um capítulo, sincronize-o para `apps/web/src/features/docs/docsData.ts` via `sync_docs_portal.py`.
    ```bash
-   python3 tools/scripts/sync_docs_portal.py
+   python3 tools/scripts/sync_docs_portal.py   # apenas se houver capítulo novo/alterado
    python3 tools/scripts/export_openapi.py
    python3 tools/scripts/verify.py
    ```
