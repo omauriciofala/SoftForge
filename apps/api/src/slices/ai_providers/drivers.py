@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -100,6 +102,23 @@ def _classify_model_capabilities(
     raw_item: dict[str, Any] | None = None,
 ) -> list[AiCapabilityLiteral]:
     lower = model_id.lower()
+    if raw_item and isinstance(raw_item.get("architecture"), dict):
+        arch = raw_item["architecture"]
+        raw_out = arch.get("output_modalities")
+        if isinstance(raw_out, list) and raw_out:
+            out_mods = {str(mod).strip().lower() for mod in raw_out if mod is not None}
+            if "transcription" in out_mods:
+                return ["audio_transcription"]
+            if "embeddings" in out_mods or "embedding" in out_mods:
+                return ["embeddings"]
+            if "text" not in out_mods:
+                return []
+        modality = str(arch.get("modality") or "").lower()
+        if "transcription" in modality:
+            return ["audio_transcription"]
+        if "embedding" in modality:
+            return ["embeddings"]
+
     if "whisper" in lower or "transcrib" in lower or "stt" in lower:
         return ["audio_transcription"]
     if "embed" in lower or "text-embedding" in lower or "bge-" in lower:
@@ -107,11 +126,58 @@ def _classify_model_capabilities(
     caps: list[AiCapabilityLiteral] = ["chat"]
     if any(tok in lower for tok in ("mini", "flash", "haiku", "instant", "8b", "nano", "gemma", "small")):
         caps.append("fast_task")
-    if raw_item and isinstance(raw_item.get("architecture"), dict):
-        modality = str(raw_item["architecture"].get("modality", "")).lower()
-        if "embedding" in modality:
-            return ["embeddings"]
     return caps
+
+
+def _resolve_audio_format_and_mime(filename: str, mime_type: str) -> tuple[str, str, str]:
+    """Normaliza formato OpenRouter `input_audio`, MIME multipart limpo e nome de arquivo."""
+    clean_mime = (mime_type or "").split(";", 1)[0].strip().lower()
+    path = Path(filename or "audio.ogg")
+    ext = path.suffix.lower().lstrip(".")
+    stem = path.stem or "audio"
+
+    format_map = {
+        "ogg": ("ogg", "audio/ogg", f"{stem}.ogg"),
+        "oga": ("ogg", "audio/ogg", f"{stem}.ogg"),
+        "opus": ("ogg", "audio/ogg", f"{stem}.ogg"),
+        "mp3": ("mp3", "audio/mpeg", f"{stem}.mp3"),
+        "mpeg": ("mp3", "audio/mpeg", f"{stem}.mp3"),
+        "wav": ("wav", "audio/wav", f"{stem}.wav"),
+        "wave": ("wav", "audio/wav", f"{stem}.wav"),
+        "m4a": ("m4a", "audio/mp4", f"{stem}.m4a"),
+        "mp4": ("m4a", "audio/mp4", f"{stem}.m4a"),
+        "flac": ("flac", "audio/flac", f"{stem}.flac"),
+        "webm": ("webm", "audio/webm", f"{stem}.webm"),
+        "aac": ("aac", "audio/aac", f"{stem}.aac"),
+    }
+    if ext in format_map:
+        return format_map[ext]
+
+    mime_map = {
+        "audio/ogg": format_map["ogg"],
+        "audio/opus": format_map["ogg"],
+        "application/ogg": format_map["ogg"],
+        "audio/mpeg": format_map["mp3"],
+        "audio/mp3": format_map["mp3"],
+        "audio/wav": format_map["wav"],
+        "audio/x-wav": format_map["wav"],
+        "audio/wave": format_map["wav"],
+        "audio/mp4": format_map["m4a"],
+        "audio/x-m4a": format_map["m4a"],
+        "audio/m4a": format_map["m4a"],
+        "audio/flac": format_map["flac"],
+        "audio/webm": format_map["webm"],
+        "audio/aac": format_map["aac"],
+    }
+    if clean_mime in mime_map:
+        return mime_map[clean_mime]
+
+    if "ogg" in (mime_type or "").lower() or "opus" in (mime_type or "").lower():
+        return format_map["ogg"]
+
+    subtype = clean_mime.split("/", 1)[1].removeprefix("x-") if "/" in clean_mime else "ogg"
+    resolved_ext = ext or subtype or "ogg"
+    return resolved_ext, (clean_mime or f"audio/{resolved_ext}"), f"{stem}.{resolved_ext}"
 
 
 class AiProviderDriver(Protocol):
@@ -211,6 +277,9 @@ class OpenAiCompatibleDriver:
             ),
         ]
 
+    def _list_models_params(self) -> dict[str, str] | None:
+        return None
+
     async def list_models(self, ctx: DriverContext) -> list[DiscoveredModel]:
         if is_simulated_failure_key(ctx.api_key):
             raise AppException(
@@ -224,7 +293,11 @@ class OpenAiCompatibleDriver:
         root = self._resolve_root(ctx)
         endpoint = root if root.endswith("/models") else f"{root}/models"
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(endpoint, headers=self._build_headers(ctx, json_content=False))
+            resp = await client.get(
+                endpoint,
+                headers=self._build_headers(ctx, json_content=False),
+                params=self._list_models_params(),
+            )
         if resp.status_code >= 400:
             raise AppException(
                 message=f"Erro ao listar modelos em {self.label} ({resp.status_code}): {resp.text[:250]}",
@@ -517,17 +590,25 @@ class OpenAiCompatibleDriver:
 class OpenRouterDriver(OpenAiCompatibleDriver):
     slug: ProviderSlugLiteral = "openrouter"
     label: str = "OpenRouter"
-    description: str = "Gateway multi-modelos unificado (OpenAI, Claude, Gemini, Llama, DeepSeek) com catálogo dinâmico."
+    description: str = "Gateway multi-modelos unificado (OpenAI, Claude, Gemini, Llama, DeepSeek, Whisper) com catálogo dinâmico."
     default_base_url: str | None = "https://openrouter.ai/api/v1"
     requires_base_url: bool = False
     supports_model_discovery: bool = True
-    supported_capabilities: tuple[AiCapabilityLiteral, ...] = ("chat", "fast_task", "embeddings")
+    supported_capabilities: tuple[AiCapabilityLiteral, ...] = (
+        "chat",
+        "audio_transcription",
+        "fast_task",
+        "embeddings",
+    )
 
     def _build_headers(self, ctx: DriverContext, *, json_content: bool = True) -> dict[str, str]:
         headers = super()._build_headers(ctx, json_content=json_content)
         headers.setdefault("HTTP-Referer", settings.FRONTEND_URL or "https://softforge.redepronta.com")
         headers.setdefault("X-Title", "SoftForge")
         return headers
+
+    def _list_models_params(self) -> dict[str, str] | None:
+        return {"output_modalities": "all"}
 
     def _demo_models(self) -> list[DiscoveredModel]:
         return [
@@ -552,24 +633,101 @@ class OpenRouterDriver(OpenAiCompatibleDriver):
                 context_window=1048576,
                 pricing={"prompt": "0.00000015", "completion": "0.0000006"},
             ),
+            DiscoveredModel(
+                model_id="openai/whisper-large-v3-turbo",
+                display_name="OpenAI: Whisper Large v3 Turbo",
+                capabilities=["audio_transcription"],
+                context_window=None,
+                pricing={"prompt": "0.000001"},
+            ),
         ]
 
     async def transcribe_audio(
         self,
-        _ctx: DriverContext,
-        _model: str,
-        _audio_bytes: bytes,
+        ctx: DriverContext,
+        model: str,
+        audio_bytes: bytes,
         *,
         filename: str,
         mime_type: str,
         language: str | None = None,
         prompt: str | None = None,
     ) -> TranscriptionResult:
-        _ = (filename, mime_type, language, prompt)
-        raise AppException(
-            message="OpenRouter não suporta transcrição multipart Whisper neste driver. Configure Groq ou OpenAI para `audio_transcription`.",
-            status_code=400,
-            code="AI_CAPABILITY_NOT_SUPPORTED",
+        if is_simulated_failure_key(ctx.api_key):
+            raise AppException(
+                message=f"Falha simulada na transcrição em {self.slug} ({model}).",
+                status_code=502,
+                code="AI_PROVIDER_ERROR",
+            )
+        if not audio_bytes:
+            raise AppException(message="Arquivo de áudio vazio para transcrição.", status_code=400)
+        if is_demo_key(ctx.api_key):
+            dur = max(1.0, round(len(audio_bytes) / 1600.0, 2))
+            lang = (language or "pt").strip()
+            return TranscriptionResult(
+                text=f"[Transcrição Demo · {self.slug}/{model}] Conteúdo de áudio ({len(audio_bytes)} bytes, idioma {lang}).",
+                audio_seconds=dur,
+                language=lang,
+                estimated_cost_usd=0.0,
+            )
+
+        root = self._resolve_root(ctx)
+        endpoint = root if root.endswith("/audio/transcriptions") else f"{root}/audio/transcriptions"
+        audio_format, clean_mime, clean_filename = _resolve_audio_format_and_mime(filename, mime_type)
+
+        json_payload: dict[str, Any] = {
+            "model": model,
+            "input_audio": {
+                "data": base64.b64encode(audio_bytes).decode("ascii"),
+                "format": audio_format,
+            },
+        }
+        if language and language.strip():
+            json_payload["language"] = language.strip()
+        if prompt and prompt.strip():
+            json_payload["prompt"] = prompt.strip()
+
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            resp = await client.post(
+                endpoint,
+                headers=self._build_headers(ctx, json_content=True),
+                json=json_payload,
+            )
+            if resp.status_code in (400, 415, 422):
+                form_data: dict[str, str] = {"model": model}
+                if language and language.strip():
+                    form_data["language"] = language.strip()
+                if prompt and prompt.strip():
+                    form_data["prompt"] = prompt.strip()
+                resp = await client.post(
+                    endpoint,
+                    headers=self._build_headers(ctx, json_content=False),
+                    data=form_data,
+                    files={"file": (clean_filename, audio_bytes, clean_mime)},
+                )
+
+        if resp.status_code >= 400:
+            raise AppException(
+                message=f"Erro ao transcrever áudio em {self.label} ({resp.status_code}): {resp.text[:300]}",
+                status_code=502,
+                code="AI_PROVIDER_ERROR",
+            )
+        data = resp.json()
+        text_out = str(data.get("text") or "").strip()
+        if not text_out:
+            raise AppException(
+                message=f"Transcrição vazia retornada por {self.label}.",
+                status_code=502,
+                code="AI_PROVIDER_EMPTY_RESPONSE",
+            )
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        raw_seconds = usage.get("seconds") if usage.get("seconds") is not None else data.get("duration")
+        raw_cost = usage.get("cost") if usage.get("cost") is not None else data.get("cost")
+        return TranscriptionResult(
+            text=text_out,
+            audio_seconds=_safe_float(raw_seconds),
+            language=str(data.get("language") or language or "").strip() or None,
+            estimated_cost_usd=_safe_float(raw_cost),
         )
 
 
