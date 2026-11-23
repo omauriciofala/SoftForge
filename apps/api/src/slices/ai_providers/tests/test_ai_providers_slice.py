@@ -305,3 +305,255 @@ async def test_legacy_ai_provider_config_auto_migrates_with_encv1(
     chat_route = next(r for r in routes_res.json() if r["capability"] == "chat")
     assert chat_route["is_configured"] is True
     assert chat_route["primary_model"] == "openai/gpt-4o-mini"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_classify_modalities_and_output_modalities_all_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from src.slices.ai_providers.drivers import (
+        DriverContext,
+        OpenRouterDriver,
+        _classify_model_capabilities,
+    )
+
+    assert _classify_model_capabilities(
+        "openai/whisper-large-v3-turbo",
+        {"architecture": {"output_modalities": ["transcription"]}},
+    ) == ["audio_transcription"]
+    assert _classify_model_capabilities(
+        "intfloat/multilingual-e5-large",
+        {"architecture": {"output_modalities": ["embeddings"]}},
+    ) == ["embeddings"]
+    assert _classify_model_capabilities(
+        "openai/gpt-image-1",
+        {"architecture": {"output_modalities": ["image"]}},
+    ) == []
+    assert _classify_model_capabilities(
+        "elevenlabs/eleven-tts",
+        {"architecture": {"output_modalities": ["speech"]}},
+    ) == []
+    assert _classify_model_capabilities(
+        "runway/gen-4",
+        {"architecture": {"output_modalities": ["video"]}},
+    ) == []
+    assert _classify_model_capabilities(
+        "google/gemini-2.5-flash",
+        {"architecture": {"output_modalities": ["text", "image"]}},
+    ) == ["chat", "fast_task"]
+
+    captured_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_urls.append(str(request.url))
+        assert request.headers.get("HTTP-Referer")
+        assert request.headers.get("X-Title") == "SoftForge"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "openai/whisper-large-v3-turbo",
+                        "name": "OpenAI: Whisper Large v3 Turbo",
+                        "architecture": {"output_modalities": ["transcription"]},
+                        "pricing": {"prompt": "0.000001"},
+                    },
+                    {
+                        "id": "openai/text-embedding-3-small",
+                        "name": "OpenAI: Text Embedding 3 Small",
+                        "context_length": 8191,
+                        "architecture": {"output_modalities": ["embeddings"]},
+                    },
+                    {
+                        "id": "openai/gpt-image-1",
+                        "name": "OpenAI: GPT Image 1",
+                        "architecture": {"output_modalities": ["image"]},
+                    },
+                    {
+                        "id": "openai/gpt-4o-mini",
+                        "name": "OpenAI: GPT-4o Mini",
+                        "context_length": 128000,
+                        "architecture": {"output_modalities": ["text"]},
+                    },
+                ]
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def mock_async_client(*_args: object, **kwargs: object) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_async_client(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("src.slices.ai_providers.drivers.httpx.AsyncClient", mock_async_client)
+
+    driver = OpenRouterDriver()
+    assert "audio_transcription" in driver.supported_capabilities
+    demo_ids = {m.model_id: m.capabilities for m in driver._demo_models()}
+    assert demo_ids["openai/whisper-large-v3-turbo"] == ["audio_transcription"]
+
+    models = await driver.list_models(DriverContext(api_key="sk-or-v1-live-test-key"))
+    assert captured_urls == ["https://openrouter.ai/api/v1/models?output_modalities=all"]
+    by_id = {m.model_id: m for m in models}
+    assert by_id["openai/whisper-large-v3-turbo"].capabilities == ["audio_transcription"]
+    assert by_id["openai/text-embedding-3-small"].capabilities == ["embeddings"]
+    assert by_id["openai/gpt-image-1"].capabilities == []
+    assert by_id["openai/gpt-4o-mini"].capabilities == ["chat", "fast_task"]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_native_json_audio_transcription_and_telemetry(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import json
+
+    import httpx
+    from sqlalchemy import select
+
+    from src.slices.ai_providers.models import AiUsageLog
+
+    captured_requests: list[tuple[str, str, bytes]] = []
+    sample_audio = b"OggS\x00\x02openrouter-whatsapp-voice-payload"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append((request.method, request.headers.get("Content-Type", ""), request.content))
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["model"] == "openai/whisper-large-v3-turbo"
+        assert body["language"] == "pt"
+        assert body["input_audio"]["format"] == "ogg"
+        assert base64.b64decode(body["input_audio"]["data"]) == sample_audio
+        assert "response_format" not in body
+        return httpx.Response(
+            200,
+            json={
+                "text": "Transcrição OpenRouter validada.",
+                "language": "pt",
+                "usage": {"seconds": 4.25, "cost": 0.00018},
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def mock_async_client(*_args: object, **kwargs: object) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_async_client(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("src.slices.ai_providers.drivers.httpx.AsyncClient", mock_async_client)
+
+    ws_id = test_workspace["id"]
+    ws_uuid = uuid.UUID(ws_id)
+    or_conn = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+            headers=auth_headers,
+            json={
+                "name": "OpenRouter Áudio",
+                "provider_slug": "openrouter",
+                "api_key": "sk-or-v1-live-test-key",
+                "is_active": True,
+            },
+        )
+    ).json()
+
+    r_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/routes/audio_transcription",
+        headers=auth_headers,
+        json={
+            "primary_connection_id": or_conn["id"],
+            "primary_model": "openai/whisper-large-v3-turbo",
+            "config_json": {"language": "pt"},
+        },
+    )
+    assert r_res.status_code == 200
+
+    tr_res = await transcribe_audio(
+        db_session,
+        workspace_id=ws_uuid,
+        user_id=None,
+        source_module="conversa_inbox",
+        audio_bytes=sample_audio,
+        filename="mensagem.oga",
+        mime_type="audio/ogg; codecs=opus",
+    )
+    await db_session.commit()
+
+    assert len(captured_requests) == 1
+    assert "application/json" in captured_requests[0][1]
+    assert tr_res.text == "Transcrição OpenRouter validada."
+    assert tr_res.audio_seconds == pytest.approx(4.25)
+    assert tr_res.estimated_cost_usd == pytest.approx(0.00018)
+
+    log_row = (
+        await db_session.execute(
+            select(AiUsageLog).where(
+                AiUsageLog.workspace_id == ws_uuid,
+                AiUsageLog.capability == "audio_transcription",
+            )
+        )
+    ).scalar_one()
+    assert log_row.provider_slug == "openrouter"
+    assert log_row.model_id == "openai/whisper-large-v3-turbo"
+    assert log_row.audio_seconds == pytest.approx(4.25)
+    assert log_row.estimated_cost_usd == pytest.approx(0.00018)
+
+
+@pytest.mark.asyncio
+async def test_openrouter_transcription_multipart_fallback_on_415(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from src.slices.ai_providers.drivers import DriverContext, OpenRouterDriver
+
+    calls: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ct = request.headers.get("Content-Type", "")
+        calls.append({"content_type": ct, "body": request.content.decode("latin-1", errors="ignore")})
+        if len(calls) == 1:
+            assert "application/json" in ct
+            return httpx.Response(415, text="Unsupported Media Type for JSON input_audio")
+        assert "multipart/form-data" in ct
+        body_str = calls[-1]["body"]
+        assert "Content-Type: audio/ogg\r\n" in body_str
+        assert "codecs=opus" not in body_str
+        assert "verbose_json" not in body_str
+        return httpx.Response(
+            200,
+            json={
+                "text": "Transcrição via fallback multipart.",
+                "duration": 2.5,
+                "cost": 0.0001,
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_async_client = httpx.AsyncClient
+
+    def mock_async_client(*_args: object, **kwargs: object) -> httpx.AsyncClient:
+        kwargs["transport"] = transport
+        return real_async_client(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("src.slices.ai_providers.drivers.httpx.AsyncClient", mock_async_client)
+
+    res = await OpenRouterDriver().transcribe_audio(
+        DriverContext(api_key="sk-or-v1-live-test-key"),
+        "openai/whisper-large-v3-turbo",
+        b"OggS\x00\x02fallback-bytes",
+        filename="voz.opus",
+        mime_type="audio/ogg; codecs=opus",
+        language="pt",
+    )
+    assert len(calls) == 2
+    assert res.text == "Transcrição via fallback multipart."
+    assert res.audio_seconds == pytest.approx(2.5)
+    assert res.estimated_cost_usd == pytest.approx(0.0001)
