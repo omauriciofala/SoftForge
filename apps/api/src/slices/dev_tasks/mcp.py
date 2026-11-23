@@ -41,6 +41,7 @@ from src.slices.dev_tasks.service import (
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
     return_dev_task,
+    start_interview_dev_task,
     submit_dev_task,
 )
 
@@ -91,8 +92,8 @@ TOOLS_DEFINITIONS = [
             "properties": {
                 "status": {
                     "type": "string",
-                    "enum": ["interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
-                    "description": "Filtrar por status",
+                    "enum": ["draft", "interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
+                    "description": "Filtrar por status (inclui pré-estágio 'draft')",
                 },
                 "priority": {
                     "type": "string",
@@ -151,7 +152,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "create_dev_task",
-        "description": "Cria nova tarefa (inicia em 'interview' por padrão, ou 'planned' se contrato completo / subtarefa com parent_task_id).",
+        "description": "Cria nova tarefa (inicia em 'interview' por padrão, 'draft' para pré-estágio 0. Rascunho, ou 'planned' se contrato completo / subtarefa com parent_task_id).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -171,7 +172,7 @@ TOOLS_DEFINITIONS = [
                 "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
                 "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
                 "domain_target": {"type": "string", "default": "softforge.redepronta.com"},
-                "initial_status": {"type": "string", "enum": ["interview", "planned"]},
+                "initial_status": {"type": "string", "enum": ["draft", "interview", "planned"]},
                 "git_branch": {"type": "string"},
                 "assigned_agent": {"type": "string"},
                 "code": {"type": "string"},
@@ -179,6 +180,20 @@ TOOLS_DEFINITIONS = [
                 "workspace_id": {"type": "string"},
             },
             "required": ["title"],
+        },
+    },
+    {
+        "name": "start_interview_dev_task",
+        "description": "Move tarefa de '0. Rascunho' (draft) para '1. Entrevista' (interview).",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "author": {"type": "string", "default": "agent"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id"],
         },
     },
     {
@@ -580,6 +595,21 @@ async def execute_slice_tool(
         await session.commit()
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "start_interview_dev_task":
+        task_ref = str(arguments["task_id"])
+        author = str(arguments.get("author") or "agent")
+        try:
+            task = await start_interview_dev_task(session, ws_id, task_ref, author=author)
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.rollback()
+            return {
+                "content": [{"type": "text", "text": f"Erro ao iniciar entrevista: {exc}"}],
+                "isError": True,
+            }
 
     else:
         return {

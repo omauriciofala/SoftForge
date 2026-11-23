@@ -71,7 +71,7 @@ class DevTaskCreate(BaseModel):
     domain_target: str = Field(default="softforge.redepronta.com", max_length=120, description="Domínio alvo no servidor")
     initial_status: str | None = Field(
         default=None,
-        description="Estágio inicial ('interview' por padrão, ou 'planned' com contrato completo / subtarefa)",
+        description="Estágio inicial ('interview' por padrão, 'draft' para rascunho no Editor de Prompt, ou 'planned' com contrato completo / subtarefa)",
     )
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
@@ -243,6 +243,7 @@ class DevTaskListResponse(BaseModel):
 
 
 class DevTaskStageCountsResponse(BaseModel):
+    draft: int = 0
     interview: int = 0
     planned: int = 0
     in_progress: int = 0

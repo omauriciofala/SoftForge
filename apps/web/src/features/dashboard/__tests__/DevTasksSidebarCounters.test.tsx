@@ -58,8 +58,9 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     cleanup();
   });
 
-  it("exibe contadores na Sidebar expandida (bg-primary), Sub-Sidebar (5 estágios semânticos) e Aba Agêntico (bg-muted), oculta ao recolher e reage a eventos", async () => {
+  it("exibe contadores na Sidebar expandida (bg-primary), Sub-Sidebar (inclui Rascunho fora de attention_total) e Aba Agêntico (bg-muted), oculta ao recolher e reage a eventos", async () => {
     let countsPayload = {
+      draft: 2,
       interview: 2,
       planned: 3,
       in_progress: 1,
@@ -67,7 +68,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       completed: 9,
       blocked: 1,
       attention_total: 6,
-      total: 18,
+      total: 20,
     };
 
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
@@ -97,7 +98,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       </RouterProvider>
     );
 
-    // 1. Sidebar Principal expandida: destaque bg-primary no item Tarefas
+    // 1. Sidebar Principal expandida: destaque bg-primary no item Tarefas (não soma draft)
     const sidebarCounter = await screen.findByTestId("sidebar-dev-tasks-attention");
     expect(sidebarCounter.textContent).toBe("6");
     expect(sidebarCounter.className).toContain("bg-primary");
@@ -106,10 +107,14 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       "6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
     );
 
-    // 2. Sub-Sidebar (/ia/tarefas/*): destrincha os 5 estágios com cores semânticas suaves (/15)
+    // 2. Sub-Sidebar (/ia/tarefas/*): destrincha Rascunho + os estágios com cores semânticas suaves (/15)
     const subSidebar = screen.getByRole("complementary", {
       name: "Sub-navegação de Tarefas",
     });
+
+    const rascunhoEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-rascunho");
+    expect(rascunhoEl.textContent).toBe("2");
+    expect(rascunhoEl.className).toContain("bg-slate-500/15");
 
     const entrevistaEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-entrevista");
     expect(entrevistaEl.textContent).toBe("2");
@@ -137,15 +142,16 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       "Concluídas"
     );
 
-    // 3. Aba Agêntico (SessionAppTabBar): visual discreto bg-muted igual a Conversa
+    // 3. Aba Agêntico (SessionAppTabBar): visual discreto bg-muted igual a Conversa (exclui draft)
     const tabCounter = await screen.findByTestId("session-tab-agentico-attention");
     expect(tabCounter.textContent).toBe("6");
     expect(tabCounter.className).toContain("bg-muted");
     expect(tabCounter.className).toContain("text-muted-foreground");
 
-    // 4. Zerar Entrevista e Bloqueadas oculta apenas esses dois estágios mantendo os demais
+    // 4. Zerar Rascunho, Entrevista e Bloqueadas oculta apenas esses estágios mantendo os demais
     countsPayload = {
       ...countsPayload,
+      draft: 0,
       interview: 0,
       blocked: 0,
       total: 15,
@@ -159,6 +165,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     });
 
     await waitFor(() => {
+      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-rascunho")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-entrevista")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-bloqueadas")).toBeNull();
     });
@@ -191,6 +198,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
 
     // 6. Zerar tudo remove contadores de aba, sidebar e sub-sidebar
     countsPayload = {
+      draft: 0,
       interview: 0,
       planned: 0,
       in_progress: 0,
@@ -211,6 +219,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     await waitFor(() => {
       expect(screen.queryByTestId("sidebar-dev-tasks-attention")).toBeNull();
       expect(screen.queryByTestId("session-tab-agentico-attention")).toBeNull();
+      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-rascunho")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-plano")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-execucao")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-homologacao")).toBeNull();

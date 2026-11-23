@@ -5,6 +5,7 @@ import {
   IconFileText,
   IconListCheck,
   IconMessages,
+  IconPencil,
   IconPlayerPlay,
 } from "@tabler/icons-react";
 import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
@@ -15,6 +16,7 @@ export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
     label: "Estágios",
     items: [
       { id: "todas", title: "Todas", icon: IconListCheck },
+      { id: "rascunho", title: "Rascunho", icon: IconPencil },
       { id: "entrevista", title: "Entrevista", icon: IconMessages },
       { id: "plano", title: "Plano", icon: IconFileText },
       { id: "execucao", title: "Execução", icon: IconPlayerPlay },

@@ -8,11 +8,13 @@ import {
   IconGitCommit,
   IconHistory,
   IconListDetails,
+  IconPencil,
   IconPlayerPlay,
   IconRefresh,
   IconRobot,
   IconRotate2,
   IconTerminal2,
+  IconTrash,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -21,7 +23,8 @@ import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui
 import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
-import { ListingFilters, PageHeader } from "@/components/ui/page-header";
+import { Modal } from "@/components/ui/modal";
+import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { parseAppRouteSegments } from "@/features/registry";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
@@ -31,11 +34,13 @@ import {
   ExecuteTaskModal,
   resolveDefaultAgentProfile,
 } from "./ExecuteTaskModal";
+import { TaskPromptModal } from "./TaskPromptModal";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
 
 type StatusFilterKey =
   | "all"
+  | "draft"
   | "interview"
   | "planned"
   | "in_progress"
@@ -46,6 +51,8 @@ type StatusFilterKey =
 const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
   todas: "all",
   all: "all",
+  rascunho: "draft",
+  draft: "draft",
   entrevista: "interview",
   interview: "interview",
   plano: "planned",
@@ -117,6 +124,7 @@ export interface DevTask {
   task_type: "feature" | "bugfix" | "refactor" | "test" | "doc" | "chore";
   priority: "low" | "medium" | "high" | "urgent";
   status:
+    | "draft"
     | "interview"
     | "planned"
     | "todo"
@@ -158,6 +166,11 @@ const PRIORITY_META: Record<string, { label: string; className: string }> = {
 };
 
 const STATUS_META: Record<string, { label: string; dotClass: string; textClass: string }> = {
+  draft: {
+    label: "0. Rascunho",
+    dotClass: "bg-slate-400",
+    textClass: "text-muted-foreground",
+  },
   interview: {
     label: "1. Entrevista",
     dotClass: "bg-sky-500",
@@ -206,6 +219,7 @@ const STATUS_META: Record<string, { label: string; dotClass: string; textClass: 
 };
 
 const PIPELINE_STAGES: { key: string; label: string }[] = [
+  { key: "draft", label: "0. Rascunho" },
   { key: "interview", label: "1. Entrevista" },
   { key: "planned", label: "2. Plano" },
   { key: "in_progress", label: "3. Em Execução" },
@@ -225,6 +239,7 @@ function getTaskInstruction(task: DevTask): string {
 }
 
 function normalizeStatusKey(status: string): string {
+  if (status === "rascunho") return "draft";
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
   return status;
@@ -269,6 +284,11 @@ export const DevTasksView: React.FC = () => {
   const [isReturning, setIsReturning] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [executeModalTask, setExecuteModalTask] = useState<DevTask | null>(null);
+  const [isPromptModalOpen, setIsPromptModalOpen] = useState(false);
+  const [editingDraftTask, setEditingDraftTask] = useState<DevTask | null>(null);
+  const [deletingDraftTask, setDeletingDraftTask] = useState<DevTask | null>(null);
+  const [isDeletingDraft, setIsDeletingDraft] = useState(false);
+  const [copiedPromptRef, setCopiedPromptRef] = useState<string | null>(null);
   const [executionBanner, setExecutionBanner] = useState<{
     taskCode: string;
     agentRoute: string;
@@ -443,6 +463,7 @@ export const DevTasksView: React.FC = () => {
       : undefined;
     return tasks.filter((t) => {
       const normalized = normalizeStatusKey(t.status);
+      if (statusTab === "draft" && normalized !== "draft") return false;
       if (statusTab === "interview" && normalized !== "interview") return false;
       if (statusTab === "planned" && normalized !== "planned") return false;
       if (statusTab === "in_progress" && normalized !== "in_progress") return false;
@@ -508,7 +529,7 @@ export const DevTasksView: React.FC = () => {
   }, [tasks, selectedTaskId, selectedTaskDetail]);
 
   useEffect(() => {
-    if (!selectedTaskId) return;
+    if (!selectedTaskId || isPromptModalOpen || Boolean(deletingDraftTask)) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setSelectedTaskId(null);
@@ -516,7 +537,7 @@ export const DevTasksView: React.FC = () => {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedTaskId]);
+  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask]);
 
   const handleCopyCliRef = (task: DevTask) => {
     const taskRef = formatTaskNumber(task) || task.id;
@@ -531,6 +552,62 @@ export const DevTasksView: React.FC = () => {
     void navigator.clipboard.writeText(`executar ${taskRef}`);
     setCopiedExecRef(task.id);
     setTimeout(() => setCopiedExecRef(null), 2000);
+  };
+
+  const openCreateDraftModal = () => {
+    setEditingDraftTask(null);
+    setIsPromptModalOpen(true);
+  };
+
+  const openEditDraftModal = (task: DevTask) => {
+    setEditingDraftTask(task);
+    setIsPromptModalOpen(true);
+  };
+
+  const handleCopyDraftPrompt = (task: DevTask) => {
+    const taskRef = formatTaskNumber(task);
+    const body = getTaskInstruction(task) || task.title;
+    void navigator.clipboard.writeText(`Tarefa ${taskRef}\n\n${body}`);
+    setCopiedPromptRef(task.id);
+    setTimeout(() => setCopiedPromptRef(null), 2000);
+  };
+
+  const handleDraftSaved = (saved: unknown) => {
+    if (saved && typeof saved === "object" && "id" in saved) {
+      const savedTask = saved as DevTask;
+      if (selectedTaskId === savedTask.id) {
+        setSelectedTaskDetail(savedTask);
+      }
+    }
+    void fetchTasks();
+  };
+
+  const handleConfirmDeleteDraft = async () => {
+    if (!activeWorkspace || !deletingDraftTask || isDeletingDraft) return;
+    setIsDeletingDraft(true);
+    setActionError(null);
+    try {
+      await AXIOS_INSTANCE.delete(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${deletingDraftTask.id}`
+      );
+      if (selectedTaskId === deletingDraftTask.id) {
+        setSelectedTaskId(null);
+        setSelectedTaskDetail(null);
+      }
+      setDeletingDraftTask(null);
+      await fetchTasks();
+    } catch (err: unknown) {
+      const detail =
+        (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
+          ?.message ||
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+        "Não foi possível excluir o rascunho.";
+      setActionError(detail);
+      setErrorMsg(detail);
+      setDeletingDraftTask(null);
+    } finally {
+      setIsDeletingDraft(false);
+    }
   };
 
   const handleOpenAgentSession = (task: DevTask) => {
@@ -628,9 +705,11 @@ export const DevTasksView: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader
+      <ListingHeader
         title="Tarefas"
         subtitle="Pipeline de tarefas agênticas."
+        primaryActionLabel="Nova Tarefa"
+        onPrimaryAction={openCreateDraftModal}
         actions={
           <Button
             size="sm"
@@ -788,6 +867,34 @@ export const DevTasksView: React.FC = () => {
                         label={isSelected ? "Fechar" : "Visualizar"}
                         onClick={() => setSelectedTaskId(isSelected ? null : task.id)}
                       />
+                      {normalizedStatus === "draft" && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconPencil size={14} />}
+                            label="Editar"
+                            onClick={() => openEditDraftModal(task)}
+                          />
+                          <ActionMenuItem
+                            icon={
+                              copiedPromptRef === task.id ? (
+                                <IconCheck size={14} className="text-emerald-500" />
+                              ) : (
+                                <IconCopy size={14} />
+                              )
+                            }
+                            label="Copiar Prompt"
+                            onClick={() => handleCopyDraftPrompt(task)}
+                          />
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            variant="danger"
+                            icon={<IconTrash size={14} />}
+                            label="Excluir"
+                            onClick={() => setDeletingDraftTask(task)}
+                          />
+                        </>
+                      )}
                       {(normalizedStatus === "planned" ||
                         normalizedStatus === "blocked" ||
                         normalizedStatus === "failed") && (
@@ -884,22 +991,37 @@ export const DevTasksView: React.FC = () => {
           </tbody>
         </table>
 
-        {filteredTasks.length === 0 && !loading && (
-          <EmptyState
-            title="Nenhuma tarefa encontrada"
-            description="Crie ou avance tarefas pelas abas dos agentes via dev_tasks.py."
-            actionLabel={
-              statusTab !== "all" || projectFilter || sliceFilter || typeFilter || searchQuery
-                ? "Limpar"
-                : undefined
-            }
-            onAction={
-              statusTab !== "all" || projectFilter || sliceFilter || typeFilter || searchQuery
-                ? resetFilters
-                : undefined
-            }
-          />
-        )}
+        {filteredTasks.length === 0 && !loading && (() => {
+          const hasFilters = Boolean(
+            projectFilter || sliceFilter || typeFilter || searchQuery
+          );
+          const canCreateDraftHere =
+            !hasFilters && (statusTab === "all" || statusTab === "draft");
+          return (
+            <EmptyState
+              title="Nenhuma tarefa encontrada"
+              description={
+                statusTab === "draft" && !hasFilters
+                  ? "Nenhum rascunho cadastrado. Clique em Nova Tarefa para redigir o prompt."
+                  : "Crie uma tarefa via Nova Tarefa ou avance tarefas pelos agentes."
+              }
+              actionLabel={
+                canCreateDraftHere
+                  ? "Nova Tarefa"
+                  : hasFilters || statusTab !== "all"
+                    ? "Limpar"
+                    : undefined
+              }
+              onAction={
+                canCreateDraftHere
+                  ? openCreateDraftModal
+                  : hasFilters || statusTab !== "all"
+                    ? resetFilters
+                    : undefined
+              }
+            />
+          );
+        })()}
       </DataTableCard>
 
       {selectedTask && (
@@ -960,6 +1082,52 @@ export const DevTasksView: React.FC = () => {
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {normalizeStatusKey(selectedTask.status) === "draft" && (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openEditDraftModal(selectedTask)}
+                        title="Editar título e prompt do rascunho"
+                        className="h-7 px-2.5 text-[11px] gap-1"
+                      >
+                        <IconPencil size={13} />
+                        <span>Editar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCopyDraftPrompt(selectedTask)}
+                        title="Copiar código e prompt para colar no agente"
+                        className="h-7 px-2.5 text-[11px] gap-1"
+                      >
+                        {copiedPromptRef === selectedTask.id ? (
+                          <>
+                            <IconCheck size={13} className="text-emerald-500" />
+                            <span>Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <IconCopy size={13} />
+                            <span>Copiar Prompt</span>
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setDeletingDraftTask(selectedTask)}
+                        title="Excluir rascunho"
+                        className="h-7 px-2.5 text-[11px] gap-1 text-destructive hover:text-destructive"
+                      >
+                        <IconTrash size={13} />
+                        <span>Excluir</span>
+                      </Button>
+                    </>
+                  )}
                   {(normalizeStatusKey(selectedTask.status) === "planned" ||
                     normalizeStatusKey(selectedTask.status) === "blocked" ||
                     normalizeStatusKey(selectedTask.status) === "failed") && (
@@ -1367,14 +1535,73 @@ export const DevTasksView: React.FC = () => {
       )}
 
       {activeWorkspace && (
-        <ExecuteTaskModal
-          open={Boolean(executeModalTask)}
-          workspaceId={activeWorkspace.id}
-          task={executeModalTask}
-          allTasks={tasks}
-          onClose={() => setExecuteModalTask(null)}
-          onExecuted={handleTaskExecuted}
-        />
+        <>
+          <ExecuteTaskModal
+            open={Boolean(executeModalTask)}
+            workspaceId={activeWorkspace.id}
+            task={executeModalTask}
+            allTasks={tasks}
+            onClose={() => setExecuteModalTask(null)}
+            onExecuted={handleTaskExecuted}
+          />
+          <TaskPromptModal
+            open={isPromptModalOpen}
+            workspaceId={activeWorkspace.id}
+            editingTask={editingDraftTask}
+            onClose={() => {
+              setIsPromptModalOpen(false);
+              setEditingDraftTask(null);
+            }}
+            onSaved={handleDraftSaved}
+          />
+          <Modal
+            open={Boolean(deletingDraftTask)}
+            onClose={() => {
+              if (!isDeletingDraft) setDeletingDraftTask(null);
+            }}
+            size="sm"
+            icon={<IconTrash size={17} />}
+            title="Excluir Rascunho"
+            subtitle={
+              deletingDraftTask
+                ? `${formatTaskNumber(deletingDraftTask)} — ${deletingDraftTask.title}`
+                : undefined
+            }
+            footer={
+              <>
+                <span className="text-[11px] text-muted-foreground">
+                  Ação permanente
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isDeletingDraft}
+                    onClick={() => setDeletingDraftTask(null)}
+                    className="h-8 text-xs"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={isDeletingDraft}
+                    onClick={() => void handleConfirmDeleteDraft()}
+                    className="h-8 text-xs"
+                  >
+                    {isDeletingDraft ? "Excluindo..." : "Confirmar Exclusão"}
+                  </Button>
+                </div>
+              </>
+            }
+          >
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Deseja realmente excluir permanentemente este rascunho da fila de tarefas? Esta ação não pode ser desfeita.
+            </p>
+          </Modal>
+        </>
       )}
     </div>
   );

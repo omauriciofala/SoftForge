@@ -37,7 +37,6 @@ import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import { PromptCuratorModal } from "./components/PromptCuratorModal";
 import { TerminalManagementSections } from "./components/TerminalManagementSections";
 import {
   CloseSessionConfirmModal,
@@ -46,10 +45,8 @@ import {
 import { getDefaultTerminalCwd } from "./settings";
 import {
   ACTIVE_SPINNER_RE,
-  PROMPT_SLASH_SHORTCUTS,
   SNIPPET_CATEGORY_LABELS,
   type PendingCloseSessionInfo,
-  type PromptHistoryEntry,
   type TerminalActivityState,
   type TerminalCatalogResponse,
   type TerminalProfileInfo,
@@ -57,11 +54,9 @@ import {
   type TerminalSessionItem,
   type TerminalSnippetCategory,
   type TerminalSnippetItem,
-  compactPromptForTokenEconomy,
   decodeBase64Utf8,
   detectWaitingForInteraction,
   encodeUtf8Base64,
-  estimatePromptTokens,
   extractTabNumber,
   extractTaskCode,
   formatAgentTabTooltip,
@@ -86,8 +81,6 @@ import {
   resolveXtermThemeFromDom,
   stripAnsiForActivity,
 } from "./terminalUtils";
-
-export { compactPromptForTokenEconomy, estimatePromptTokens } from "./terminalUtils";
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
@@ -164,24 +157,6 @@ export const TerminalView: React.FC = () => {
   const [snippetAutoExecute, setSnippetAutoExecute] = useState<boolean>(true);
   const [isSavingSnippet, setIsSavingSnippet] = useState<boolean>(false);
   const [isRunningSnippetId, setIsRunningSnippetId] = useState<string | null>(null);
-
-  // Estado do Modal Editor de Prompt (Gestor de Prompt — 1º Passo)
-  const [isPromptEditorOpen, setIsPromptEditorOpen] = useState<boolean>(false);
-  const [promptDraft, setPromptDraft] = useState<string>("");
-  const [promptSideTab, setPromptSideTab] = useState<"favorites" | "history">(
-    "favorites"
-  );
-  const [promptSideSearch, setPromptSideSearch] = useState<string>("");
-  const [promptHistory, setPromptHistory] = useState<PromptHistoryEntry[]>([]);
-  const [promptSavedFeedback, setPromptSavedFeedback] = useState<string | null>(null);
-  const [promptTokensSavedTotal, setPromptTokensSavedTotal] = useState<number>(0);
-  const [showSaveFavoriteForm, setShowSaveFavoriteForm] = useState<boolean>(false);
-  const [quickFavoriteTitle, setQuickFavoriteTitle] = useState<string>("");
-  const [quickFavoriteCategory, setQuickFavoriteCategory] =
-    useState<TerminalSnippetCategory>("custom");
-  const [isQuickSavingFavorite, setIsQuickSavingFavorite] = useState<boolean>(false);
-  const [isSendingPrompt, setIsSendingPrompt] = useState<boolean>(false);
-  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Filtro de busca na aba Perfis & Diretórios
   const [cwdSearch, setCwdSearch] = useState<string>("");
@@ -574,63 +549,6 @@ export const TerminalView: React.FC = () => {
     window.addEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
     return () => {
       window.removeEventListener("softforge:slice-settings-updated", onSliceSettingsUpdated);
-    };
-  }, []);
-
-  // Carrega rascunho persistente e histórico recente do Editor de Prompt por workspace/fatia
-  const promptDraftStorageKey = useMemo(
-    () => `softforge_prompt_editor_draft_${workspaceId || "default"}_${activeSlice}`,
-    [workspaceId, activeSlice]
-  );
-  const promptHistoryStorageKey = useMemo(
-    () => `softforge_prompt_editor_history_${workspaceId || "default"}`,
-    [workspaceId]
-  );
-
-  useEffect(() => {
-    try {
-      const savedDraft = localStorage.getItem(promptDraftStorageKey);
-      setPromptDraft(savedDraft || "");
-    } catch {
-      // Ignora
-    }
-  }, [promptDraftStorageKey]);
-
-  useEffect(() => {
-    try {
-      if (promptDraft) {
-        localStorage.setItem(promptDraftStorageKey, promptDraft);
-      } else {
-        localStorage.removeItem(promptDraftStorageKey);
-      }
-    } catch {
-      // Ignora
-    }
-  }, [promptDraft, promptDraftStorageKey]);
-
-  useEffect(() => {
-    try {
-      const rawHistory = localStorage.getItem(promptHistoryStorageKey);
-      if (!rawHistory) {
-        setPromptHistory([]);
-        return;
-      }
-      const parsed = JSON.parse(rawHistory) as PromptHistoryEntry[];
-      setPromptHistory(Array.isArray(parsed) ? parsed.slice(0, 25) : []);
-    } catch {
-      setPromptHistory([]);
-    }
-  }, [promptHistoryStorageKey]);
-
-  useEffect(() => {
-    const onOpenPromptEditor = () => {
-      setIsSliceDrawerOpen(false);
-      setIsQuickCommandsOpen(false);
-      setIsPromptEditorOpen(true);
-    };
-    window.addEventListener("softforge:open-prompt-editor", onOpenPromptEditor);
-    return () => {
-      window.removeEventListener("softforge:open-prompt-editor", onOpenPromptEditor);
     };
   }, []);
 
@@ -1750,251 +1668,6 @@ export const TerminalView: React.FC = () => {
     [activeSession, sendRawInput, handleTriggerSnippet]
   );
 
-  // =========================================================================
-  // LÓGICA DO MODAL EDITOR DE PROMPT (GESTOR DE PROMPT — 1º PASSO)
-  // =========================================================================
-  const recordPromptInHistory = useCallback(
-    (
-      rawPrompt: string,
-      targetProf: TerminalProfileType,
-      executedImmediately: boolean
-    ) => {
-      const clean = rawPrompt.trim();
-      if (!clean) return;
-      const entry: PromptHistoryEntry = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        prompt: clean,
-        target_profile: targetProf,
-        estimated_tokens: estimatePromptTokens(clean),
-        char_count: clean.length,
-        sent_at: Date.now(),
-        executed_immediately: executedImmediately,
-      };
-      setPromptHistory((prev) => {
-        const deduplicated = prev.filter((item) => item.prompt !== clean);
-        const next = [entry, ...deduplicated].slice(0, 25);
-        try {
-          localStorage.setItem(promptHistoryStorageKey, JSON.stringify(next));
-        } catch {
-          // Ignora
-        }
-        return next;
-      });
-    },
-    [promptHistoryStorageKey]
-  );
-
-  const handleClearPromptHistory = useCallback(() => {
-    setPromptHistory([]);
-    try {
-      localStorage.removeItem(promptHistoryStorageKey);
-    } catch {
-      // Ignora
-    }
-  }, [promptHistoryStorageKey]);
-
-  const handleToggleSlashCommand = useCallback((cmd: string) => {
-    setPromptDraft((prev) => {
-      const trimmed = prev.trimStart();
-      if (trimmed.startsWith(`${cmd} `) || trimmed === cmd) {
-        return trimmed.slice(cmd.length).trimStart();
-      }
-      const existingSlash = PROMPT_SLASH_SHORTCUTS.find(
-        (s) => trimmed.startsWith(`${s.command} `) || trimmed === s.command
-      );
-      if (existingSlash) {
-        const rest = trimmed.slice(existingSlash.command.length).trimStart();
-        return rest ? `${cmd} ${rest}` : `${cmd} `;
-      }
-      return trimmed ? `${cmd} ${trimmed}` : `${cmd} `;
-    });
-    window.requestAnimationFrame(() => {
-      promptTextareaRef.current?.focus();
-    });
-  }, []);
-
-  const handleAppendPromptBlock = useCallback((template: string) => {
-    setPromptDraft((prev) => {
-      const trimmedEnd = prev.replace(/[ \t]+$/g, "");
-      if (!trimmedEnd) return template;
-      const sep = trimmedEnd.endsWith("\n") ? "" : "\n";
-      return `${trimmedEnd}${sep}${template}`;
-    });
-    window.requestAnimationFrame(() => {
-      const el = promptTextareaRef.current;
-      if (el) {
-        el.focus();
-        el.selectionStart = el.value.length;
-        el.selectionEnd = el.value.length;
-      }
-    });
-  }, []);
-
-  const handleCompactPromptDraft = useCallback(() => {
-    const { text, savedTokens, savedChars } = compactPromptForTokenEconomy(promptDraft);
-    setPromptDraft(text);
-    if (savedChars > 0) {
-      setPromptTokensSavedTotal((prev) => prev + savedTokens);
-      setPromptSavedFeedback(
-        `Prompt enxugado: -${savedTokens} ~tokens (-${savedChars} caracteres)`
-      );
-    } else {
-      setPromptSavedFeedback("O prompt já está enxuto e livre de ruídos.");
-    }
-    window.setTimeout(() => setPromptSavedFeedback(null), 3200);
-  }, [promptDraft]);
-
-  const handleOpenSnippetInPromptEditor = useCallback(
-    (snippet: TerminalSnippetItem) => {
-      setPromptDraft(snippet.command);
-      setIsQuickCommandsOpen(false);
-      setIsPromptEditorOpen(true);
-      window.requestAnimationFrame(() => {
-        promptTextareaRef.current?.focus();
-      });
-    },
-    []
-  );
-
-  const handleSaveDraftAsFavorite = useCallback(async () => {
-    const cleanPrompt = promptDraft.trim();
-    const cleanTitle = quickFavoriteTitle.trim();
-    if (!workspaceId || !cleanPrompt || !cleanTitle) return;
-
-    const targetProf = getDefaultProfileForSlice(activeSlice);
-    setIsQuickSavingFavorite(true);
-    setErrorMessage(null);
-    try {
-      const res = await AXIOS_INSTANCE.post<TerminalSnippetItem>(
-        `/api/v1/workspaces/${workspaceId}/terminal/snippets`,
-        {
-          title: cleanTitle,
-          command: cleanPrompt,
-          description: `Curado no Editor de Prompt (~${estimatePromptTokens(cleanPrompt)} tokens)`,
-          category: quickFavoriteCategory,
-          target_profile: targetProf,
-          cwd: resolveDefaultCwdForProfile(targetProf),
-          auto_execute: false,
-        }
-      );
-      setSnippets((prev) => [res.data, ...prev]);
-      setQuickFavoriteTitle("");
-      setShowSaveFavoriteForm(false);
-      setPromptSideTab("favorites");
-      setPromptSavedFeedback("Salvo nos Prompts Favoritos deste agente!");
-      window.setTimeout(() => setPromptSavedFeedback(null), 3000);
-    } catch (err: unknown) {
-      const detail =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Não foi possível salvar o prompt como favorito.";
-      setErrorMessage(detail);
-    } finally {
-      setIsQuickSavingFavorite(false);
-    }
-  }, [
-    workspaceId,
-    promptDraft,
-    quickFavoriteTitle,
-    quickFavoriteCategory,
-    activeSlice,
-    resolveDefaultCwdForProfile,
-  ]);
-
-  const handleSendCuratedPrompt = useCallback(
-    async (executeImmediately: boolean) => {
-      const cleanPrompt = promptDraft.trim();
-      if (!cleanPrompt || !workspaceId) return;
-
-      const targetProf =
-        activeSession?.profile || getDefaultProfileForSlice(activeSlice);
-      recordPromptInHistory(cleanPrompt, targetProf, executeImmediately);
-
-      const ws = wsRef.current;
-      if (
-        isEmulatorSlice &&
-        ws &&
-        ws.readyState === WebSocket.OPEN &&
-        activeSession?.is_alive
-      ) {
-        const payload = executeImmediately
-          ? cleanPrompt.endsWith("\r") || cleanPrompt.endsWith("\n")
-            ? cleanPrompt
-            : `${cleanPrompt}\r`
-          : cleanPrompt;
-        sendRawInput(payload);
-        setIsPromptEditorOpen(false);
-        setIsQuickCommandsOpen(false);
-        window.requestAnimationFrame(() => {
-          xtermRef.current?.focus();
-        });
-        return;
-      }
-
-      setIsSendingPrompt(true);
-      setErrorMessage(null);
-      try {
-        let targetSession =
-          sessions.find((s) => s.is_alive && s.profile === targetProf) || null;
-        if (!targetSession) {
-          targetSession = await handleSpawnSession(
-            targetProf,
-            resolveDefaultCwdForProfile(targetProf),
-            undefined,
-            false
-          );
-        }
-        if (!targetSession) return;
-
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${workspaceId}/terminal/sessions/${targetSession.id}/input`,
-          {
-            data: cleanPrompt,
-            append_newline: executeImmediately,
-          }
-        );
-
-        if (executeImmediately) {
-          const meta = getOrInitActivityMeta(targetSession.id);
-          meta.lastEnterAt = Date.now();
-          meta.tailSinceEnter = "";
-          meta.latchedWaiting = false;
-          meta.wasWorkingInBackground = false;
-          updateSessionActivityState(targetSession.id, "working");
-        }
-
-        setActiveSessionId(targetSession.id);
-        setIsPromptEditorOpen(false);
-        setIsQuickCommandsOpen(false);
-        navigate(getSliceRouteForProfile(targetSession.profile));
-        window.requestAnimationFrame(() => {
-          xtermRef.current?.focus();
-        });
-      } catch (err: unknown) {
-        const detail =
-          (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-          "Não foi possível enviar o prompt curado para o terminal.";
-        setErrorMessage(detail);
-      } finally {
-        setIsSendingPrompt(false);
-      }
-    },
-    [
-      promptDraft,
-      workspaceId,
-      activeSession,
-      activeSlice,
-      recordPromptInHistory,
-      isEmulatorSlice,
-      sendRawInput,
-      sessions,
-      handleSpawnSession,
-      resolveDefaultCwdForProfile,
-      getOrInitActivityMeta,
-      updateSessionActivityState,
-      navigate,
-    ]
-  );
-
   const filteredCwds = useMemo(() => {
     const list = catalog?.allowed_cwds || [];
     const q = cwdSearch.trim().toLowerCase();
@@ -2077,39 +1750,6 @@ export const TerminalView: React.FC = () => {
           void handleCloseSession(targetId, unfinishedAction);
         }}
       />
-      <PromptCuratorModal
-        open={isPromptEditorOpen}
-        activeSession={activeSession}
-        activeSlice={activeSlice}
-        visibleSessions={visibleSessions}
-        snippets={snippets}
-        promptDraft={promptDraft}
-        setPromptDraft={setPromptDraft}
-        promptTextareaRef={promptTextareaRef}
-        promptSideTab={promptSideTab}
-        setPromptSideTab={setPromptSideTab}
-        promptSideSearch={promptSideSearch}
-        setPromptSideSearch={setPromptSideSearch}
-        promptHistory={promptHistory}
-        promptSavedFeedback={promptSavedFeedback}
-        setPromptSavedFeedback={setPromptSavedFeedback}
-        promptTokensSavedTotal={promptTokensSavedTotal}
-        showSaveFavoriteForm={showSaveFavoriteForm}
-        setShowSaveFavoriteForm={setShowSaveFavoriteForm}
-        quickFavoriteTitle={quickFavoriteTitle}
-        setQuickFavoriteTitle={setQuickFavoriteTitle}
-        quickFavoriteCategory={quickFavoriteCategory}
-        setQuickFavoriteCategory={setQuickFavoriteCategory}
-        isQuickSavingFavorite={isQuickSavingFavorite}
-        isSendingPrompt={isSendingPrompt}
-        onClose={() => setIsPromptEditorOpen(false)}
-        onCompactDraft={handleCompactPromptDraft}
-        onToggleSlashCommand={handleToggleSlashCommand}
-        onAppendPromptBlock={handleAppendPromptBlock}
-        onSaveDraftAsFavorite={() => void handleSaveDraftAsFavorite()}
-        onClearPromptHistory={handleClearPromptHistory}
-        onSendCuratedPrompt={(execNow) => void handleSendCuratedPrompt(execNow)}
-      />
     </>
   );
 
@@ -2142,8 +1782,6 @@ export const TerminalView: React.FC = () => {
         openCreateSnippetModal={() => openCreateSnippetModal()}
         openEditSnippetModal={openEditSnippetModal}
         openDuplicateSnippetModal={openDuplicateSnippetModal}
-        onOpenPromptEditor={() => setIsPromptEditorOpen(true)}
-        onOpenSnippetInPromptEditor={handleOpenSnippetInPromptEditor}
         onDeleteSnippet={(id) => void handleDeleteSnippet(id)}
         onTriggerSnippet={(snip, execNow) => void handleTriggerSnippet(snip, execNow)}
         onRefreshCatalog={() => void fetchCatalogSessionsAndSnippets()}
@@ -2409,29 +2047,6 @@ export const TerminalView: React.FC = () => {
 
           <div
             className="group relative inline-flex"
-            title={`Editor de Prompt — Curar e economizar tokens (${sliceHeaderLabel})`}
-          >
-            <Button
-              type="button"
-              size="sm"
-              variant={isPromptEditorOpen ? "default" : "outline"}
-              onClick={() => setIsPromptEditorOpen(true)}
-              className="h-7 gap-1.5 px-2.5 text-xs"
-              aria-label="Editor de Prompt"
-            >
-              <IconEdit className="h-3.5 w-3.5 text-primary" />
-              <span className="hidden sm:inline">Editor de Prompt</span>
-            </Button>
-            <div
-              role="tooltip"
-              className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-border bg-popover px-2.5 py-1 text-[11px] font-medium text-popover-foreground opacity-0 shadow-md transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
-            >
-              Editor de Prompt — Curar e Economizar Tokens
-            </div>
-          </div>
-
-          <div
-            className="group relative inline-flex"
             title={`Comandos Rápidos (${currentScreenSnippetsCount}) — ${sliceHeaderLabel}`}
           >
             <Button
@@ -2622,20 +2237,6 @@ export const TerminalView: React.FC = () => {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => {
-                    setIsQuickCommandsOpen(false);
-                    setIsPromptEditorOpen(true);
-                  }}
-                  className="h-7 px-2 text-[11px]"
-                  title="Abrir o Editor de Prompt para redigir, estruturar e economizar tokens"
-                >
-                  <IconEdit className="mr-1 h-3 w-3 text-primary" />
-                  Editor de Prompt
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
                   onClick={() =>
                     openCreateSnippetModal(
                       activeSlice === "hermes"
@@ -2800,17 +2401,6 @@ export const TerminalView: React.FC = () => {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleOpenSnippetInPromptEditor(snip)}
-                          className="h-7 px-2 text-[11px] text-primary hover:text-primary"
-                          title="Abre no Editor de Prompt para curar, complementar ou enxugar tokens antes de enviar"
-                        >
-                          <IconEdit className="mr-1 h-3 w-3" />
-                          Curar no Editor
-                        </Button>
                         <Button
                           type="button"
                           size="sm"

@@ -4,6 +4,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { DEV_TASKS_CHANGED_EVENT } from "./agentWorkingTasks";
 
 export interface DevTasksStageCounts {
+  draft: number;
   interview: number;
   planned: number;
   in_progress: number;
@@ -15,6 +16,7 @@ export interface DevTasksStageCounts {
 }
 
 export const EMPTY_DEV_TASKS_STAGE_COUNTS: DevTasksStageCounts = {
+  draft: 0,
   interview: 0,
   planned: 0,
   in_progress: 0,
@@ -43,6 +45,7 @@ export function normalizeDevTasksStageCounts(raw: unknown): DevTasksStageCounts 
     return EMPTY_DEV_TASKS_STAGE_COUNTS;
   }
 
+  const draft = toNonNegativeInt(obj.draft);
   const interview = toNonNegativeInt(obj.interview);
   const planned = toNonNegativeInt(obj.planned);
   const in_progress = toNonNegativeInt(obj.in_progress);
@@ -58,9 +61,10 @@ export function normalizeDevTasksStageCounts(raw: unknown): DevTasksStageCounts 
   const total =
     typeof obj.total === "number" && Number.isFinite(obj.total) && obj.total >= 0
       ? Math.trunc(obj.total)
-      : interview + planned + in_progress + review + completed + blocked;
+      : draft + interview + planned + in_progress + review + completed + blocked;
 
   return {
+    draft,
     interview,
     planned,
     in_progress,
@@ -90,6 +94,12 @@ export function buildDevTasksSubNavCounters(
   counts: DevTasksStageCounts
 ): Record<string, SecondarySidebarItemCounter> {
   return {
+    rascunho: {
+      count: counts.draft,
+      className: "bg-slate-500/15 text-slate-700 dark:text-slate-300",
+      title: `${counts.draft} em Rascunho`,
+      testId: "subnav-dev-tasks-count-rascunho",
+    },
     entrevista: {
       count: counts.interview,
       className: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
