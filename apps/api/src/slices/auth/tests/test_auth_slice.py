@@ -360,6 +360,75 @@ async def test_refresh_rotation_grace_window_and_cookie_fallback(client: AsyncCl
     assert after_logout_resp.status_code == 401
 
 
+@pytest.mark.asyncio
+async def test_security_summary_and_revoke_other_sessions_preserves_password_flow(
+    client: AsyncClient,
+) -> None:
+    email = "security_sessions@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Security User"},
+    )
+
+    login1 = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login1.status_code == 200
+    rt_1 = login1.json()["refresh_token"]
+
+    login2 = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login2.status_code == 200
+    access_2 = login2.json()["access_token"]
+    rt_2 = login2.json()["refresh_token"]
+    headers_2 = {"Authorization": f"Bearer {access_2}"}
+
+    # 1. Resumo de segurança mostra has_password=True e pelo menos 2 sessões ativas
+    sec_res = await client.get("/api/v1/auth/me/security", headers=headers_2)
+    assert sec_res.status_code == 200, sec_res.text
+    sec_data = sec_res.json()
+    assert sec_data["email"] == email
+    assert sec_data["has_password"] is True
+    assert sec_data["oauth_providers"] == []
+    assert sec_data["active_sessions_count"] >= 2
+
+    # 2. Troca de senha NÃO revoga a sessão 1 nem a sessão 2
+    pw_res = await client.post(
+        "/api/v1/auth/me/password",
+        headers=headers_2,
+        json={"current_password": "Password123!", "new_password": "NewPassword123!"},
+    )
+    assert pw_res.status_code == 200
+
+    # 3. Encerrar outras sessões mantendo apenas rt_2
+    client.cookies.clear()
+    revoke_res = await client.post(
+        "/api/v1/auth/me/sessions/revoke-others",
+        headers=headers_2,
+        json={"refresh_token": rt_2},
+    )
+    assert revoke_res.status_code == 200, revoke_res.text
+    rev_data = revoke_res.json()
+    assert rev_data["revoked_count"] >= 1
+    assert rev_data["active_sessions_count"] == 1
+
+    # rt_1 foi revogado (401), mas rt_2 continua válido (200)
+    client.cookies.clear()
+    ref1 = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt_1})
+    assert ref1.status_code == 401
+
+    client.cookies.clear()
+    ref2 = await client.post("/api/v1/auth/refresh", json={"refresh_token": rt_2})
+    assert ref2.status_code == 200
+
+    sec_after = await client.get("/api/v1/auth/me/security", headers=headers_2)
+    assert sec_after.status_code == 200
+    assert sec_after.json()["active_sessions_count"] == 1
+
+
 
 
 

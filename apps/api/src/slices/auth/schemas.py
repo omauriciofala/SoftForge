@@ -129,3 +129,20 @@ class OAuthCallbackResponse(BaseModel):
     token_type: str = "bearer"
     user: UserResponse
     is_new_user: bool = Field(..., description="Indica se uma nova conta foi criada ou se foi vinculada")
+
+
+class UserSecuritySummaryResponse(BaseModel):
+    """Resumo de métodos de acesso e sessões ativas do usuário autenticado."""
+
+    email: EmailStr
+    has_password: bool
+    oauth_providers: list[str] = Field(default_factory=list)
+    active_sessions_count: int = 0
+
+
+class RevokeOtherSessionsResponse(BaseModel):
+    """Resultado do encerramento seletivo de outras sessões do usuário."""
+
+    revoked_count: int
+    active_sessions_count: int
+    message: str

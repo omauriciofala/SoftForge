@@ -364,3 +364,30 @@ class PessoasPublicRegistrationResponse(BaseModel):
     name: str
     person_type: str
     doc_num: str
+
+
+class PessoasMyAddressRead(BaseModel):
+    person_id: uuid.UUID
+    person_code: int
+    person_name: str
+    workspace_id: uuid.UUID
+    can_open_in_pessoas: bool
+    addr_postcode: str | None = None
+    addr_street: str | None = None
+    addr_number: str | None = None
+    addr_complement: str | None = None
+    addr_neighborhood: str | None = None
+    addr_city: str | None = None
+    addr_state: str | None = None
+    addr_ibge_code: str | None = None
+
+
+class PessoasMyAddressUpdate(BaseModel):
+    addr_postcode: str | None = Field(default=None, max_length=20)
+    addr_street: str | None = Field(default=None, max_length=255)
+    addr_number: str | None = Field(default=None, max_length=40)
+    addr_complement: str | None = Field(default=None, max_length=255)
+    addr_neighborhood: str | None = Field(default=None, max_length=120)
+    addr_city: str | None = Field(default=None, max_length=120)
+    addr_state: str | None = Field(default=None, max_length=10)
+    addr_ibge_code: str | None = Field(default=None, max_length=20)

@@ -3,10 +3,11 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.brasilapi.schemas import BrasilApiCepResponse, BrasilApiCnpjResponse
@@ -21,6 +22,8 @@ from src.slices.pessoas.schemas import (
     PessoasInviteRead,
     PessoasMoveRequest,
     PessoasMoveResponse,
+    PessoasMyAddressRead,
+    PessoasMyAddressUpdate,
     PessoasPersonCreate,
     PessoasPersonRead,
     PessoasPersonUpdate,
@@ -56,6 +59,55 @@ async def get_pessoas_bootstrap(
     trashed: bool = Query(default=False),
 ) -> PessoasBootstrapResponse:
     return await pessoas_service.get_bootstrap(db, workspace_id, trashed=trashed)
+
+
+@ws_router.get("/me/address", response_model=PessoasMyAddressRead)
+async def get_my_pessoas_address(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> PessoasMyAddressRead:
+    return await pessoas_service.get_my_person_address(
+        db=db,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        membership=membership,
+    )
+
+
+@ws_router.patch("/me/address", response_model=PessoasMyAddressRead)
+async def update_my_pessoas_address(
+    workspace_id: uuid.UUID,
+    payload: PessoasMyAddressUpdate,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> PessoasMyAddressRead:
+    result = await pessoas_service.update_my_person_address(
+        db=db,
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        membership=membership,
+        payload=payload,
+    )
+    await log_audit_event(
+        action="pessoas.my_address_update",
+        resource_type="pessoas_person",
+        resource_id=str(result.person_id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return result
 
 
 @ws_router.get("/list", response_model=list[PessoasPersonRead])
