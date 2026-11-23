@@ -189,7 +189,7 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
     <div
       role="tablist"
       aria-label="Aplicativos abertos na sessão"
-      className="h-[38px] sticky top-14 z-20 border-b border-border bg-background px-3 flex items-stretch overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden shrink-0"
+      className="h-[38px] sticky top-12 z-20 border-b border-border bg-background px-3 flex items-stretch overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden shrink-0"
     >
       <div
         role="tab"

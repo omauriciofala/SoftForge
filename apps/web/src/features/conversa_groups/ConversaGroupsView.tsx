@@ -2180,7 +2180,7 @@ export const ConversaGroupsView: React.FC = () => {
       {isFichaOpen && activeGroup && (
         <aside
           aria-label="Ficha do Grupo"
-          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,56px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
+          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,48px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
         >
           <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
             <div className="flex items-center gap-2 min-w-0">

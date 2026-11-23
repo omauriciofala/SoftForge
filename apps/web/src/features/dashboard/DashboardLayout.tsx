@@ -714,9 +714,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         } sticky top-0 h-screen border-r border-border bg-card flex flex-col justify-between shrink-0 shadow-sm transition-all duration-200 z-30`}
       >
         <div className="flex flex-col min-h-0 flex-1">
-          {/* Brand Header Contextual do App Ativo (h-14 / 56px — Ícone + Nome do Módulo, sem subtítulo) */}
+          {/* Brand Header Contextual do App Ativo (h-12 / 48px — Ícone + Nome do Módulo, sem subtítulo) */}
           <div
-            className={`h-14 border-b flex items-center shrink-0 ${
+            className={`h-12 border-b flex items-center shrink-0 ${
               sidebarCollapsed ? "justify-center px-1" : "px-3.5"
             } ${
               isDevEnv
@@ -1281,12 +1281,12 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           isFixedViewportApp ? "h-screen overflow-hidden" : ""
         }`}
         style={{
-          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "94px" : "56px",
+          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "86px" : "48px",
         }}
       >
-        {/* ZONA 2.1: Topbar - Estilo Tabler (h-14 / 56px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
+        {/* ZONA 2.1: Topbar - Estilo Tabler (h-12 / 48px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
         <header
-          className={`h-14 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
+          className={`h-12 sticky top-0 z-40 border-b backdrop-blur px-6 flex items-center justify-between gap-4 shrink-0 shadow-2xs ${
             isDevEnv
               ? "border-orange-300/80 bg-orange-100/95 text-slate-900"
               : "border-border bg-card/95"
@@ -1528,7 +1528,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   }
                   className={
                     sessionTabs.length > 0
-                      ? "top-[94px] h-[calc(100vh-94px)]"
+                      ? "top-[86px] h-[calc(100vh-86px)]"
                       : undefined
                   }
                 />

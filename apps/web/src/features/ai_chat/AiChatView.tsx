@@ -613,7 +613,7 @@ export const AiChatView: React.FC = () => {
       {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico */}
       <aside
         aria-label="Histórico de conversas de IA"
-        className="w-60 sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
+        className="w-60 sticky top-[var(--sf-shell-top-offset,48px)] h-[calc(100vh-var(--sf-shell-top-offset,48px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
       >
         <div className="flex-1 flex flex-col min-h-0">
           <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
