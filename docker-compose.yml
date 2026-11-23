@@ -6,8 +6,8 @@
 x-app-env: &app-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
   APP_VERSION: ${APP_VERSION:-}
-  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@postgres:5432/${POSTGRES_DB:-softforge_db}
-  REDIS_URL: redis://redis:6379/0
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-softforge_db}
+  REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}/${REDIS_DB:-0}
   WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085
   WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
   STALWART_BASE_URL: ${STALWART_BASE_URL:-http://172.18.0.1:18080}
@@ -28,7 +28,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U softforge -d softforge_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-softforge} -d $${POSTGRES_DB:-softforge_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -92,7 +92,7 @@ services:
     environment:
       PORT: 8085
       DB_DIALECT: ${WHATSAPP_DB_DIALECT:-postgres}
-      DB_URI: "postgres://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@postgres:5432/${POSTGRES_DB:-softforge_db}?sslmode=disable"
+      DB_URI: "postgres://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-softforge_db}?sslmode=disable"
       SQLITE_MIGRATE_PATH: "/app/data/sessions.db"
       WEBHOOK_URL: http://api:8000/api/v1/whatsapp/webhook
       WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}

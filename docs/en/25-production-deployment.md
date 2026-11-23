@@ -94,13 +94,17 @@ Internet
 - **Traefik vs. Nginx boundary (`agy1`):** Traefik is the sole edge for SoftForge and Skills Hub (`softforge.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com`, and `dev-*` subdomains). The host Nginx instance serves exclusively **non-SoftForge** websites and SoftForge has zero dependency on Nginx.
 - **SPA serving (`src/core/spa.py`):** when `SERVE_SPA=true` and `WEB_DIST_DIR` exists, FastAPI serves `/assets` with immutable long cache (`public, max-age=31536000, immutable`), serves `index.html` with `Cache-Control: no-cache` on `/` and SPA deep links (`/ia/projetos`, `/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.), and preserves `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp`, and `/s/*` with JSON `404` when missing.
 - **`prod-spa` target:** `apps/api/Dockerfile` builds from the repository root (`.`) with BuildKit `apps/api/Dockerfile.dockerignore`, producing `prod-spa` (non-root API image embedding `/app/web_dist`). In `dev`, `api` uses `target: dev` with `./apps/web/dist:/app/web_dist:ro`.
-- **Network, Loopback & Sanitized Templates:** `api` attaches to `[default, traefik]` (`traefik` external overlay network) and binds only `127.0.0.1:3010:8000` (prod) / `127.0.0.1:3011:8000` (dev) for local diagnostics. Real secret/override files (`.env`, `.env.prod`, and `docker-compose.agy1.yml`) remain in `.gitignore`, while sanitized templates and validator scripts are versioned under `deploy/agy1/`:
-  - `deploy/agy1/docker-compose.agy1.prod.example.yml` — sanitized production override (`softforge-prod-*`, `prod-spa`, loopback `3010`, `/var/repo/softforge.redepronta.com/...`);
-  - `deploy/agy1/docker-compose.agy1.dev.example.yml` — sanitized on-demand dev override (`softforge-dev-*`, `dev`, loopback `3011`, `/var/repo/dev-softforge.redepronta.com/...`);
+- **Network, Loopback & Sanitized Templates:** `api` attaches to `[default, traefik, softforge-data]` (`traefik` and `softforge-data` declared `external: true`) and binds only `127.0.0.1:3010:8000` (prod) / `127.0.0.1:3011:8000` (dev) for local diagnostics. Real secret/override files (`.env`, `.env.prod`, and `docker-compose.agy1.yml`) remain in `.gitignore`, while sanitized templates and validator scripts are versioned under `deploy/agy1/`:
+  - `deploy/agy1/docker-compose.agy1.prod.example.yml` — sanitized production override (`softforge-prod-*`, `prod-spa`, loopback `3010`, internal `softforge-data` network);
+  - `deploy/agy1/docker-compose.agy1.dev.example.yml` — sanitized on-demand dev override (`3` default containers: `api`, `worker`, `whatsapp-gateway`; `postgres`/`redis` under `profiles: ["local-data"]`; `softforge-data` network);
   - `deploy/agy1/softforge-site.example.yml` — sanitized Traefik dynamic routers/services targeting `softforge-{prod,dev}-api:8000`;
-  - `deploy/agy1/verify-topology.sh` — validates `docker compose ... config --quiet` (prod/dev), `.gitignore` rules, and absence of secrets.
-- **Recreating on another host:** follow the step-by-step bootstrap runbook in `deploy/agy1/README.md` (creating the `traefik` overlay network, `/var/repo/<domain>/...` bind mounts, copying `.env.prod.example` and `docker-compose.agy1.prod.example.yml`, and verifying with `verify-topology.sh`).
-- **Production promotion:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` computes the target release SemVer tag and persists `APP_VERSION` in production `.env.prod` before starting `softforge-prod-api`, then validates both SPA routing and the reported `/health` version via `EXPECTED_VERSION=<version> deploy/agy1/verify-spa.sh prod`.
+  - `deploy/agy1/verify-topology.sh` — validates `docker compose ... config --quiet` (prod/dev/`--profile local-data`), `.gitignore` rules, and absence of secrets;
+  - `deploy/agy1/verify-data-isolation.sh` — validates `softforge-data` (`Internal=true`), PostgreSQL role/database isolation (`softforge_dev` vs. `softforge_db`), Redis DB `1` vs. DB `0`, and `pg_dumpall` coverage.
+- **Unified Data Tier with Logical Isolation (`ADR-0017`):**
+  - Production stays on database `softforge_db` and Redis DB `0`, while development runs on dedicated database `softforge_dev` (under a non-superuser role `softforge_dev` owning schemas `public` and `whatsmeow` and denied access to `softforge_db`) and Redis DB `1`, reachable solely over the internal Docker bridge network `softforge-data` (`--internal`).
+  - Daily backups (`pg_dumpall` + Redis `SAVE`) automatically include `softforge_db`, `softforge_dev`, roles, and Redis DBs `0`/`1`.
+- **Recreating on another host:** follow the step-by-step bootstrap runbook in `deploy/agy1/README.md` (creating the `traefik` overlay network, `softforge-data` internal network, `/var/repo/<domain>/...` bind mounts, copying `.env.prod.example` and `docker-compose.agy1.prod.example.yml`, and verifying with `verify-topology.sh`).
+- **Production promotion:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` computes the target release SemVer tag and persists `APP_VERSION` in production `.env.prod` before starting `softforge-prod-api`, ensures `softforge-data` stays wired in `docker-compose.agy1.yml`, then validates both SPA routing and the reported `/health` version via `EXPECTED_VERSION=<version> deploy/agy1/verify-spa.sh prod`.
 
 ---
 
@@ -116,14 +120,17 @@ For standalone VPS deployments without Traefik (Section 1 topology), the Caddy p
 
 ## 8. On-Demand Dev Environment (`agy1`)
 
-To save host memory, the `softforge-dev-*` stack stays **stopped by default** outside development and verification windows:
+To save host memory, the `softforge-dev-*` stack (3 containers: `api`, `worker`, `whatsapp-gateway`) stays **stopped by default** outside development and verification windows and reuses the shared data services over `softforge-data`:
 
 ```bash
 # Validate sanitized compose templates, .gitignore rules, and secret-free check
 bash deploy/agy1/verify-topology.sh
 
-# Build apps/web/dist if absent, start dev on traefik network, and wait for /health 200
+# Build apps/web/dist if absent, ensure softforge-data, start dev, and wait for /health 200
 bash deploy/agy1/dev-env.sh up
+
+# Verify PostgreSQL/Redis logical and network isolation between dev and prod
+bash deploy/agy1/verify-data-isolation.sh
 
 # Verify SPA served by the API, reserved API routes, and absence of web container
 bash deploy/agy1/verify-spa.sh dev
@@ -131,7 +138,7 @@ bash deploy/agy1/verify-spa.sh dev
 # Run guardrails (dev stack must be running before verify.py)
 python3 tools/scripts/verify.py
 
-# Stop dev containers preserving all volumes and data (`docker compose stop`)
+# Stop dev containers (never touches shared prod Postgres/Redis)
 bash deploy/agy1/dev-env.sh down
 
 # Verify edge routing and disk hygiene with dev stopped

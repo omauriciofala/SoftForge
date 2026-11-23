@@ -1,11 +1,13 @@
 # Override sanitizado de DESENVOLVIMENTO do SoftForge para o servidor agy1 (template versionado).
 # Uso no workspace dev (/var/www/dev-softforge.redepronta.com):
 #   cp deploy/agy1/docker-compose.agy1.dev.example.yml docker-compose.agy1.yml
-#   cp .env.prod.example .env.prod && chmod 600 .env.prod  # preencher segredos de dev
+#   cp .env.prod.example .env.prod && chmod 600 .env.prod  # preencher POSTGRES_HOST=softforge-prod-postgres, POSTGRES_DB=softforge_dev, REDIS_HOST=softforge-prod-redis, REDIS_DB=1
 #   bash deploy/agy1/dev-env.sh up
 #
-# Topologia (ADR-0016 / Minimalismo Nível 1):
-#   - Operação sob demanda (`bash deploy/agy1/dev-env.sh up|down|status`)
+# Topologia (ADR-0016 / ADR-0017 — Minimalismo Nível 2):
+#   - Operação sob demanda com 3 containers (`api`, `worker`, `whatsapp-gateway`) via `dev-env.sh up|down|status`
+#   - Postgres e Redis locais movidos para `profiles: ["local-data"]` (rollback imediato preservando volumes `softforge-dev_*`)
+#   - Conecta em `softforge-prod-postgres` (banco `softforge_dev`) e `softforge-prod-redis` (DB `1`) pela rede interna `softforge-data`
 #   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-dev-api:8000
 #   - API usa target `dev` com hot-reload e monta `./apps/web/dist:/app/web_dist:ro`
 #   - Container Caddy (`web`) desativado por padrão via `profiles: ["web"]`
@@ -13,15 +15,18 @@
 
 services:
   postgres:
+    profiles: ["local-data"]
     container_name: softforge-dev-postgres
     ports: !reset []
 
   redis:
+    profiles: ["local-data"]
     container_name: softforge-dev-redis
     ports: !reset []
 
   whatsapp-gateway:
     container_name: softforge-dev-whatsapp-gateway
+    depends_on: !reset {}
     env_file:
       - path: ${ENV_FILE:-.env.prod}
         required: false
@@ -29,9 +34,13 @@ services:
     volumes: !override
       - /var/repo/dev-softforge.redepronta.com/whatsapp:/app/data
       - /var/repo/dev-softforge.redepronta.com/whatsapp-media:/app/media
+    networks:
+      - default
+      - softforge-data
 
   api:
     container_name: softforge-dev-api
+    depends_on: !reset {}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -54,9 +63,11 @@ services:
     networks:
       - default
       - traefik
+      - softforge-data
 
   worker:
     container_name: softforge-dev-worker
+    depends_on: !reset {}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -69,6 +80,9 @@ services:
       - ./themes:/app/themes:ro
       - /var/repo/dev-softforge.redepronta.com/uploads:/app/uploads
       - /var/repo:/var/repo
+    networks:
+      - default
+      - softforge-data
     healthcheck:
       test: ["CMD", "python", "-c", "import os, redis; redis.from_url(os.environ.get('REDIS_URL', 'redis://redis:6379/0')).ping()"]
       interval: 30s
@@ -105,4 +119,6 @@ volumes:
 
 networks:
   traefik:
+    external: true
+  softforge-data:
     external: true
