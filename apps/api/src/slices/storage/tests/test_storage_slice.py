@@ -1348,6 +1348,55 @@ async def test_quick_share_file_and_text_and_short_s_route(client: AsyncClient) 
     assert img_locked_ok.content == png_bytes
 
 
+@pytest.mark.asyncio
+async def test_storage_repo_explorer_uses_configurable_repo_root(
+    client: AsyncClient,
+    tmp_path: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante que `settings.REPO_ROOT` escopa o navegador de servidor sem hardcode em `/var/repo`."""
+    custom_root = tmp_path / "sandbox_repo"
+    monkeypatch.delenv("STORAGE_SERVER_REPO_ROOT", raising=False)
+    monkeypatch.setattr(settings, "REPO_ROOT", str(custom_root))
+
+    email = f"repo_cfg_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Repo Config"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Repo Config WS", "slug": f"repo-cfg-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    mk_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/folders",
+        json={"parent_path": "", "name": "escopo"},
+        headers=headers,
+    )
+    assert mk_resp.status_code == 201
+    assert mk_resp.json()["host_path"] == f"{custom_root}/escopo"
+    assert (custom_root / "escopo").is_dir()
+
+    exp_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/explorer",
+        headers=headers,
+    )
+    assert exp_resp.status_code == 200
+    exp_data = exp_resp.json()
+    assert exp_data["root_path"] == str(custom_root)
+    assert exp_data["stats"]["root_path"] == str(custom_root)
+    assert f"({custom_root})" in exp_data["current_name"]
+
+
 
 
 

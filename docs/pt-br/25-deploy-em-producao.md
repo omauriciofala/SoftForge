@@ -81,28 +81,34 @@ O erro lista todos os problemas de uma vez, sem ecoar os valores. A regra está 
 
 ---
 
-## 6. `agy1`: Traefik → API (SPA na API)
+## 6. `agy1`: Sandbox Isolado × Staging (`prod-spa`) × Produção
 
-No servidor `agy1`, o **Traefik** (`traefik_traefik` em Docker Swarm) é a borda única TLS/HTTPS (portas `80`/`443`), sem Nginx e sem Caddy no caminho do SoftForge (`ADR-0016` / `UTV-QPC`):
+No servidor `agy1`, **Sandbox** e **Staging** ficam estritamente separados (`HT8-Q3E` / Modo B1), mantendo o **Traefik** (`traefik_traefik` em Docker Swarm) como borda única TLS/HTTPS (portas `80`/`443`), sem Nginx e sem Caddy no caminho do SoftForge (`ADR-0016` / `UTV-QPC`):
 
 ```text
+Sandbox de Código (deploy/local/sandbox.sh)
+  → 127.0.0.1:5173 (Vite HMR) + 127.0.0.1:3012 (API target dev) + Postgres/Redis locais (`softforge_sandbox`)
+  → Sem Traefik, sem `softforge-data`, sem `/var/repo` (`REPO_ROOT=/app/.sandbox/repo`)
+
+Staging & Produção (Traefik → API prod-spa)
 Internet
   → Traefik (TLS Let's Encrypt, Swarm, rede overlay `traefik`)
   ├── `softforge-prod-api:8000` (via `softforge-prod_default` → `softforge-prod-postgres` [`softforge_db`] + `softforge-prod-redis` [DB 0])
-  └── `softforge-dev-api:8000` (sob demanda, target `dev` + `/app/web_dist`)
+  └── `softforge-dev-api:8000`  (Staging sob demanda, `target: prod-spa`, `/var/repo/dev-softforge.redepronta.com` escopado)
         ├── `softforge-dev_default` → `softforge-dev-redis` dedicado (`0 MiB` parado)
         └── `softforge-data` (`Internal=true`) → `softforge-prod-postgres` (`softforge_dev`, `CONNECTION LIMIT 10` + timeouts)
 ```
 
 - **Fronteira Traefik × Nginx (`agy1`):** o Traefik é a borda única para SoftForge e Skills (`softforge.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com` e equivalentes `dev-*`). O serviço Nginx do host existe exclusivamente para outros sites **não-SoftForge** e nunca é atravessado pelo tráfego do SoftForge.
 - **SPA servida pela API (`src/core/spa.py`):** quando `SERVE_SPA=true` e `WEB_DIST_DIR` existe, a API monta `/assets` com cache longo (`public, max-age=31536000, immutable`), serve `index.html` com `Cache-Control: no-cache` em `/` e nas rotas profundas da SPA (`/ia/projetos`, `/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com `404` JSON quando inexistentes.
-- **Target `prod-spa`:** `apps/api/Dockerfile` usa contexto na raiz do repositório (`.`) com `apps/api/Dockerfile.dockerignore` em BuildKit e gera o estágio `prod-spa` (imagem da API não-root com `/app/web_dist` embarcado). Em `dev`, a API usa `target: dev` montando `./apps/web/dist:/app/web_dist:ro`.
-- **Rede, Loopback e Templates Sanitizados:** em `prod`, a `api` conecta-se a `[default, traefik]` e comunica-se com `softforge-prod-postgres` e `softforge-prod-redis` exclusivamente via `softforge-prod_default`; em `dev`, `[api, worker, whatsapp-gateway]` conectam-se também à `softforge-data` (`external: true`, `Internal=true`) exclusivamente para alcançar `softforge-prod-postgres`. Mantém apenas `127.0.0.1:3010:8000` (prod) e `127.0.0.1:3011:8000` (dev) para diagnóstico local. Os arquivos reais com segredos e mounts locais (`.env`, `.env.prod` e `docker-compose.agy1.yml`) permanecem no `.gitignore`, enquanto os equivalentes sanitizados e validadores ficam versionados em `deploy/agy1/`:
+- **Sandbox vs. Staging `prod-spa`:** `apps/api/Dockerfile` usa contexto na raiz (`.`) com `apps/api/Dockerfile.dockerignore` em BuildKit. No **Sandbox** (`docker-compose.sandbox.yml`), `api` roda `target: dev` (`--reload`, imagem `softforge-api:sandbox-dev`) e `web` roda Vite HMR (`127.0.0.1:5173`). Em **Staging** e **Produção**, `api` usa `target: prod-spa` (SPA embarcada em `/app/web_dist`, usuário `app` não-root, sem bind mount de código em `/app`). Os scripts `verify.py`, `export_openapi.py` e `migrate.py sql` priorizam o container `softforge-sandbox-api` ou a imagem `softforge-api:sandbox-dev`, mantendo Staging puro em `prod-spa`.
+- **Rede, `REPO_ROOT` e Templates Sanitizados:** em `prod`, a `api` conecta-se a `[default, traefik]` com `REPO_ROOT=/var/repo`; em `staging`, `[api, worker, whatsapp-gateway]` conectam-se também à `softforge-data` (`external: true`, `Internal=true`) apenas para `softforge-prod-postgres`, montando exclusivamente `/var/repo/dev-softforge.redepronta.com` (`REPO_ROOT=/var/repo/dev-softforge.redepronta.com`). Portas loopback: `3010` (prod), `3011` (staging) e `3012` + `5173` (sandbox). Templates versionados:
+  - `docker-compose.sandbox.yml` + `.env.sandbox.example` + `deploy/local/sandbox.sh` + `tools/scripts/seed_sandbox.py` — Sandbox de código local isolado e descartável;
   - `deploy/agy1/docker-compose.agy1.prod.example.yml` — override sanitizado de produção (`softforge-prod-*`, `prod-spa`, loopback `3010`, `softforge-data` apenas em `postgres`);
-  - `deploy/agy1/docker-compose.agy1.dev.example.yml` — override sanitizado de desenvolvimento (`4` containers sob demanda em `dev`: `api`, `worker`, `whatsapp-gateway`, `redis` dedicado; apenas `postgres` sob `profiles: ["local-data"]`; rede `softforge-data` p/ `softforge-prod-postgres`);
+  - `deploy/agy1/docker-compose.agy1.staging.example.yml` — override sanitizado de Staging (`4` containers sob demanda: `api prod-spa`, `worker prod`, `whatsapp-gateway`, `softforge-dev-redis` dedicado; apenas `postgres` em `profiles: ["local-data"]`; `/var/repo/dev-softforge.redepronta.com` escopado);
   - `deploy/agy1/softforge-site.example.yml` — routers/services dinâmicos sanitizados do Traefik apontando para `softforge-{prod,dev}-api:8000`;
-  - `deploy/agy1/verify-topology.sh` — valida `docker compose ... config` (prod/dev/`--profile local-data`), `.gitignore` e ausência de credenciais (executado automaticamente no CI e em `tools/scripts/verify.py`);
-  - `deploy/agy1/verify-data-isolation.sh` — valida `softforge-data` (`Internal=true`), isolamento de role/banco e guardrails de recurso em `softforge_dev` (`CONNECTION LIMIT 10`, timeouts, `work_mem`, `temp_file_limit`), isolamento físico entre `softforge-dev-redis` e `softforge-prod-redis` e cobertura de `pg_dumpall` (suporta modo padrão tolerante com `dev` parado e `--require-dev`).
+  - `deploy/agy1/verify-topology.sh` — valida standalone, sandbox, staging e prod, `.gitignore` e ausência de credenciais (executado automaticamente no CI e em `tools/scripts/verify.py`);
+  - `deploy/agy1/verify-data-isolation.sh` — valida `softforge-data` (`Internal=true`), guardrails `pg_roles` (`CONNECTION LIMIT 10`, timeouts, `work_mem`, `temp_file_limit`), isolamento físico entre `softforge-dev-redis` e `softforge-prod-redis`, `REPO_ROOT` escopado e cobertura de `pg_dumpall` (suporta modo padrão tolerante e `--require-staging`/`--require-dev`).
 - **Camada de Dados Endurecida (`ADR-0017` / `N2B-B5Q`):**
   - Produção permanece no banco `softforge_db` e `softforge-prod-redis` (DB `0`) via `softforge-prod_default`. Desenvolvimento opera no banco `softforge_dev` via rede interna `softforge-data` (`--internal`), com role não-superuser `softforge_dev` proprietária de `public` e `whatsmeow`, bloqueada em `softforge_db` e protegida por limites (`CONNECTION LIMIT 10`, `statement_timeout='30s'`, `idle_in_transaction_session_timeout='60s'`, `lock_timeout='10s'`, `work_mem='4MB'`, `temp_file_limit='256MB'`). Em Redis, `dev` sobe `softforge-dev-redis` dedicado sob demanda (volume `softforge-dev_redisdata`, `0 MiB` parado), garantindo isolamento físico completo.
   - Backups diários (`pg_dumpall` + Redis `SAVE`) capturam automaticamente `softforge_db`, `softforge_dev` e roles.
@@ -125,30 +131,34 @@ Para implantações em VPS externas sem Traefik (topologia da Seção 1), o cami
 
 ---
 
-## 8. Ambiente Dev Sob Demanda (`agy1`)
+## 8. Sandbox Local & Staging Sob Demanda (`agy1`)
 
-Para preservar memória RAM no servidor, a stack `softforge-dev-*` (4 containers sob demanda: `api`, `worker`, `whatsapp-gateway`, `redis` dedicado) permanece **parada por padrão** fora das janelas de desenvolvimento e testes e acessa exclusivamente `softforge_dev` em `softforge-prod-postgres` via `softforge-data`:
+Para desenvolver código com hot-reload use `deploy/local/sandbox.sh` (`127.0.0.1:3012` API + `127.0.0.1:5173` Vite HMR, sem Traefik e sem `/var/repo`). Para homologar em `https://dev-softforge.redepronta.com` (`prod-spa`), a stack de Staging `softforge-dev-*` (4 containers: `api prod-spa`, `worker prod`, `whatsapp-gateway`, `softforge-dev-redis`) permanece **parada por padrão** e acessa apenas `softforge_dev` + `/var/repo/dev-softforge.redepronta.com` escopado:
 
 ```bash
-# Validar templates sanitizados do compose, .gitignore e ausência de segredos
+# Validar templates sanitizados (standalone, sandbox, staging, prod), .gitignore e segredos
 bash deploy/agy1/verify-topology.sh
 
-# Compilar apps/web/dist (se ausente), garantir softforge-data, subir dev e aguardar /health 200
-bash deploy/agy1/dev-env.sh up
+# Subir Sandbox de código local (API dev :3012 + Vite HMR :5173 + Postgres/Redis locais + seed)
+bash deploy/local/sandbox.sh up
+bash deploy/local/sandbox.sh down
 
-# Validar isolamento físico/lógico Postgres/Redis entre dev e prod (--require-dev exige os 4 containers dev ativos)
-bash deploy/agy1/verify-data-isolation.sh --require-dev
+# Compilar prod-spa + prod, subir Staging (softforge-dev-*) e validar Traefik
+bash deploy/agy1/staging-env.sh up
 
-# Validar SPA servida pela API + rotas reservadas + ausência do container web
-bash deploy/agy1/verify-spa.sh dev
+# Validar isolamento físico/lógico Postgres/Redis e REPO_ROOT escopado (--require-staging / --require-dev)
+bash deploy/agy1/verify-data-isolation.sh --require-staging
 
-# Executar guardrails completos (obrigatório dev ligado antes de verify.py)
+# Validar SPA embutida no prod-spa + rotas reservadas + ausência do container web
+bash deploy/agy1/verify-spa.sh staging
+
+# Executar guardrails completos (delega para softforge-sandbox-api ou imagem softforge-api:sandbox-dev)
 python3 tools/scripts/verify.py
 
-# Parar apenas containers dev (nunca afeta Postgres/Redis de produção)
-bash deploy/agy1/dev-env.sh down
+# Parar apenas containers de Staging (nunca afeta Postgres/Redis de produção)
+bash deploy/agy1/staging-env.sh down
 
-# Validar borda Traefik e higiene de disco com dev parado
+# Validar borda Traefik e higiene de disco com Staging parado
 bash deploy/agy1/verify-edge.sh
 ```
 

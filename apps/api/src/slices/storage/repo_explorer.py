@@ -35,24 +35,43 @@ from src.slices.storage.schemas import (
 from src.slices.storage.spreadsheet_parser import parse_spreadsheet_bytes
 
 # =============================================================================
-# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE /var/repo/
+# SERVIDOR (REPO) — NAVEGADOR E GESTÃO DIRETA DE REPO_ROOT (DEFAULT /var/repo/)
 # =============================================================================
 
 
+def get_server_repo_display_root() -> str:
+    """Retorna o prefixo de exibição do repositório de servidor (env > settings.REPO_ROOT > /var/repo)."""
+    env_override = os.environ.get("STORAGE_SERVER_REPO_ROOT", "").strip()
+    raw = env_override or (settings.REPO_ROOT or "").strip() or "/var/repo"
+    normalized = raw.rstrip("/")
+    return normalized or "/"
+
+
 def get_server_repo_root() -> Path:
-    """Retorna o diretório raiz físico de /var/repo/ no servidor (com fallback seguro em testes isolados)."""
+    """Retorna o diretório raiz físico do repositório de servidor (com fallback seguro em testes isolados)."""
     env_override = os.environ.get("STORAGE_SERVER_REPO_ROOT", "").strip()
     if env_override:
         p = Path(env_override).resolve()
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    var_repo = Path("/var/repo")
-    try:
-        if var_repo.exists() and var_repo.is_dir() and os.access(var_repo, os.R_OK | os.W_OK):
-            return var_repo.resolve()
-    except Exception:
-        pass
+    configured_root = (settings.REPO_ROOT or "").strip() or "/var/repo"
+    target_root = Path(configured_root)
+    if configured_root != "/var/repo":
+        try:
+            if target_root.exists() and target_root.is_dir() and os.access(target_root, os.R_OK):
+                return target_root.resolve()
+            if not target_root.exists():
+                target_root.mkdir(parents=True, exist_ok=True)
+                return target_root.resolve()
+        except Exception:
+            pass
+    else:
+        try:
+            if target_root.exists() and target_root.is_dir() and os.access(target_root, os.R_OK | os.W_OK):
+                return target_root.resolve()
+        except Exception:
+            pass
 
     fallback = (get_local_storage_root() / "_server_repo").resolve()
     fallback.mkdir(parents=True, exist_ok=True)
@@ -99,8 +118,9 @@ def resolve_server_repo_target(
             message="Acesso fora de /var/repo/ bloqueado (Path Traversal protection).",
             status_code=400,
         )
+    display_root = get_server_repo_display_root()
     if must_exist and not lexical_target.exists():
-        raise NotFoundException(message=f"Caminho '/var/repo/{clean_rel}' não encontrado no servidor.")
+        raise NotFoundException(message=f"Caminho '{display_root}/{clean_rel}' não encontrado no servidor.")
     return root, lexical_target, clean_rel
 
 
@@ -153,12 +173,13 @@ def _build_repo_file_item(
     guessed_ct = guess_text_content_type(filename) if is_text_editable_file(filename, None) else (mimetypes.guess_type(filename)[0] or "application/octet-stream")
     parent_rel = "/".join(rel_path.split("/")[:-1]) if "/" in rel_path else ""
     updated_dt = datetime.fromtimestamp(st.st_mtime, tz=UTC)
+    display_root = get_server_repo_display_root()
     return StorageRepoFileItem(
         code=_format_repo_file_code(rel_path),
         name=filename,
         path=rel_path,
         parent_path=parent_rel,
-        host_path=f"/var/repo/{rel_path}",
+        host_path=f"{display_root}/{rel_path}",
         content_type=guessed_ct,
         file_size_bytes=int(st.st_size),
         is_text_editable=is_text_editable_file(filename, guessed_ct),
@@ -282,6 +303,7 @@ def get_server_repo_explorer(
     out_files: list[StorageRepoFileItem] = []
     current_total_bytes = 0
 
+    display_root = get_server_repo_display_root()
     try:
         dir_entries = sorted(os.scandir(current_dir), key=lambda e: e.name.lower())
     except Exception:
@@ -305,7 +327,7 @@ def get_server_repo_explorer(
                         name=entry.name,
                         path=rel,
                         parent_path=clean_rel or None,
-                        host_path=f"/var/repo/{rel}",
+                        host_path=f"{display_root}/{rel}",
                         subfolders_count=sub_cnt,
                         files_count=f_cnt,
                         total_bytes=b_cnt,
@@ -324,9 +346,9 @@ def get_server_repo_explorer(
     out_files.sort(key=lambda item: (item.updated_at or datetime.min.replace(tzinfo=UTC)), reverse=True)
 
     return StorageRepoExplorerResponse(
-        root_path="/var/repo",
+        root_path=display_root,
         current_path=clean_rel,
-        current_name=clean_rel.split("/")[-1] if clean_rel else "Servidor (/var/repo)",
+        current_name=clean_rel.split("/")[-1] if clean_rel else f"Servidor ({display_root})",
         breadcrumbs=breadcrumbs,
         effective_permissions=FolderEffectivePermissions(
             can_view=True,
@@ -340,7 +362,7 @@ def get_server_repo_explorer(
         folders=out_folders,
         files=out_files,
         stats=StorageRepoStats(
-            root_path="/var/repo",
+            root_path=display_root,
             top_folders_count=len(top_dirs),
             current_folders_count=len(out_folders),
             current_files_count=len(out_files),
@@ -368,11 +390,12 @@ def create_server_repo_folder(
 
     target_dir.mkdir(parents=True, exist_ok=False)
     st = target_dir.stat()
+    display_root = get_server_repo_display_root()
     return StorageRepoFolderItem(
         name=clean_name,
         path=norm_rel,
         parent_path=clean_parent or None,
-        host_path=f"/var/repo/{norm_rel}",
+        host_path=f"{display_root}/{norm_rel}",
         subfolders_count=0,
         files_count=0,
         total_bytes=0,
@@ -461,36 +484,38 @@ def rename_server_repo_item(
     if new_target != target_path:
         target_path.rename(new_target)
 
+    display_root = get_server_repo_display_root()
     return {
         "old_path": norm_rel,
         "new_path": norm_new_rel,
         "name": clean_new,
-        "host_path": f"/var/repo/{norm_new_rel}",
+        "host_path": f"{display_root}/{norm_new_rel}",
     }
 
 
 def delete_server_repo_item(
     path: str,
 ) -> dict[str, str]:
-    """Remove um arquivo ou diretório de dentro de /var/repo/."""
+    """Remove um arquivo ou diretório de dentro do diretório raiz do repositório de servidor."""
     _, target_path, norm_rel = resolve_server_repo_target(path, must_exist=True)
     if not norm_rel:
-        raise AppException(message="Operação negada: não é permitido excluir a raiz /var/repo/.", status_code=400)
+        raise AppException(message="Operação negada: não é permitido excluir a raiz do repositório de servidor.", status_code=400)
 
     if target_path.is_symlink() or target_path.is_file():
         target_path.unlink()
     elif target_path.is_dir():
         shutil.rmtree(target_path)
     else:
-        raise NotFoundException(message="Item não encontrado em /var/repo/.")
+        raise NotFoundException(message="Item não encontrado no repositório de servidor.")
 
-    return {"deleted_path": norm_rel, "host_path": f"/var/repo/{norm_rel}"}
+    display_root = get_server_repo_display_root()
+    return {"deleted_path": norm_rel, "host_path": f"{display_root}/{norm_rel}"}
 
 
 def read_server_repo_text(
     path: str,
 ) -> StorageRepoTextResponse:
-    """Lê o conteúdo UTF-8 de um arquivo de texto/código em /var/repo/."""
+    """Lê o conteúdo UTF-8 de um arquivo de texto/código no repositório de servidor."""
     _, target_file, norm_rel = resolve_server_repo_target(path, must_exist=True)
     if not target_file.is_file():
         raise AppException(message="O caminho informado não é um arquivo.", status_code=400)
@@ -503,11 +528,12 @@ def read_server_repo_text(
 
     st = target_file.stat()
     ct = guess_text_content_type(target_file.name)
+    display_root = get_server_repo_display_root()
     return StorageRepoTextResponse(
         code=_format_repo_file_code(norm_rel),
         name=target_file.name,
         path=norm_rel,
-        host_path=f"/var/repo/{norm_rel}",
+        host_path=f"{display_root}/{norm_rel}",
         content_type=ct,
         file_size_bytes=len(raw_bytes),
         content=text,
@@ -518,10 +544,10 @@ def read_server_repo_text(
 def save_server_repo_text(
     req: StorageRepoTextSaveRequest,
 ) -> StorageRepoTextResponse:
-    """Cria ou atualiza um arquivo de texto/código em /var/repo/."""
+    """Cria ou atualiza um arquivo de texto/código no repositório de servidor."""
     _, target_path, norm_rel = resolve_server_repo_target(req.path, must_exist=False)
     if not norm_rel:
-        raise AppException(message="Informe o caminho do arquivo em /var/repo/.", status_code=400)
+        raise AppException(message="Informe o caminho do arquivo no repositório de servidor.", status_code=400)
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
     encoded = (req.content or "").encode("utf-8")
@@ -539,11 +565,12 @@ def save_server_repo_text(
 
     st = target_path.stat()
     ct = guess_text_content_type(target_path.name)
+    display_root = get_server_repo_display_root()
     return StorageRepoTextResponse(
         code=_format_repo_file_code(norm_rel),
         name=target_path.name,
         path=norm_rel,
-        host_path=f"/var/repo/{norm_rel}",
+        host_path=f"{display_root}/{norm_rel}",
         content_type=ct,
         file_size_bytes=len(encoded),
         content=req.content or "",
@@ -555,7 +582,7 @@ def read_server_repo_spreadsheet(
     path: str,
     max_rows: int = 500,
 ) -> StorageSpreadsheetPreviewResponse:
-    """Extrai abas e linhas de uma planilha (.xlsx, .xlsm, .ods, .xls) armazenada diretamente em /var/repo/."""
+    """Extrai abas e linhas de uma planilha (.xlsx, .xlsm, .ods, .xls) armazenada diretamente no repositório de servidor."""
     _, target_file, norm_rel = resolve_server_repo_target(path, must_exist=True)
     if not target_file.is_file():
         raise AppException(message="O caminho informado não é um arquivo.", status_code=400)
@@ -570,6 +597,7 @@ def read_server_repo_spreadsheet(
     )
     st = target_file.stat()
     det_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"repo:{norm_rel}")
+    display_root = get_server_repo_display_root()
     return StorageSpreadsheetPreviewResponse(
         file_id=det_uuid,
         code=_format_repo_file_code(norm_rel),
@@ -578,7 +606,7 @@ def read_server_repo_spreadsheet(
         file_size_bytes=len(raw_bytes),
         max_rows_per_sheet=safe_limit,
         sheets=sheets,
-        host_file_path=f"/var/repo/{norm_rel}",
+        host_file_path=f"{display_root}/{norm_rel}",
         updated_at=datetime.fromtimestamp(st.st_mtime, tz=UTC),
     )
 

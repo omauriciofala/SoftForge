@@ -3,17 +3,17 @@ set -euo pipefail
 
 # Verificação determinística do isolamento físico, lógico e de rede da camada de dados
 # no agy1 (Minimalismo Nível 2 / ADR-0017 / N2B-B5Q).
-# Modo padrão (tolerante): quando dev está parado (0 containers), pula apenas checagens de
-# runtime dev (etapas 3 e 4a) com [AVISO] mantendo rede, dados de prod, pg_roles e backups.
-# Use --require-dev para exigir os 4 containers softforge-dev-* ativos.
+# Modo padrão (tolerante): quando staging está parado (0 containers), pula apenas checagens de
+# runtime dev/staging (etapas 3 e 4a) com [AVISO] mantendo rede, dados de prod, pg_roles e backups.
+# Use --require-staging (ou --require-dev legado) para exigir os 4 containers softforge-dev-* ativos.
 # Nunca imprime senhas, tokens ou DSNs com credenciais.
 
 REQUIRE_DEV=0
 for arg in "$@"; do
   case "${arg}" in
-    --require-dev) REQUIRE_DEV=1 ;;
+    --require-staging|--require-dev) REQUIRE_DEV=1 ;;
     -h|--help)
-      echo "Uso: bash deploy/agy1/verify-data-isolation.sh [--require-dev]"
+      echo "Uso: bash deploy/agy1/verify-data-isolation.sh [--require-staging|--require-dev]"
       exit 0
       ;;
     *)
@@ -214,18 +214,26 @@ async def verify() -> None:
     assert denied, "FALHA DE ISOLAMENTO: role softforge_dev conseguiu conectar em softforge_db!"
 
     redis_parsed = urlparse(settings.REDIS_URL)
-    assert redis_parsed.hostname == "redis", f"Esperado Redis dedicado 'redis' em dev, obtido {redis_parsed.hostname!r}"
-    assert redis_parsed.path in ("", "/0"), f"Esperado Redis DB /0 dedicado em dev, obtido {redis_parsed.path!r}"
+    assert redis_parsed.hostname == "redis", f"Esperado Redis dedicado 'redis' em staging, obtido {redis_parsed.hostname!r}"
+    assert redis_parsed.path in ("", "/0"), f"Esperado Redis DB /0 dedicado em staging, obtido {redis_parsed.path!r}"
     r_dev = redis.from_url(settings.REDIS_URL)
     probe_key = "n2b_b5q:isolation_probe"
     r_dev.set(probe_key, "dev_only", ex=30)
-    assert r_dev.get(probe_key) == b"dev_only", "Falha ao ler chave sentinela no Redis dedicado de dev"
+    assert r_dev.get(probe_key) == b"dev_only", "Falha ao ler chave sentinela no Redis dedicado de staging"
+
+    from pathlib import Path
+    assert settings.REPO_ROOT == "/var/repo/dev-softforge.redepronta.com", (
+        f"REPO_ROOT inesperado em staging: {settings.REPO_ROOT!r}"
+    )
+    assert not Path("/var/repo/softforge.redepronta.com").exists(), (
+        "FALHA DE ESCOPO: staging não deve enxergar /var/repo/softforge.redepronta.com!"
+    )
 
 
 asyncio.run(verify())
 PY
   then
-    pass "softforge-dev-api conectado a softforge_dev (vector + whatsmeow) e Redis dedicado 'redis' (bloqueado em softforge_db)"
+    pass "softforge-dev-api conectado a softforge_dev (vector + whatsmeow), Redis dedicado e REPO_ROOT escopado (/var/repo/dev-softforge.redepronta.com)"
   else
     fail "Falha na validação PostgreSQL/Redis dentro de softforge-dev-api"
   fi

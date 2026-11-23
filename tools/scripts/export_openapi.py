@@ -35,9 +35,10 @@ def _detect_dev_api_container(root_dir: Path) -> str | None:
             break
     slug = repo_name.split(".")[0].strip()
     if slug:
-        candidates.append(f"{slug}-dev-api")
-    if "softforge-dev-api" not in candidates:
-        candidates.append("softforge-dev-api")
+        candidates.extend([f"{slug}-sandbox-api", f"{slug}-dev-api"])
+    for default_cname in ("softforge-sandbox-api", "softforge-dev-api"):
+        if default_cname not in candidates:
+            candidates.append(default_cname)
 
     for name in candidates:
         try:
@@ -49,7 +50,34 @@ def _detect_dev_api_container(root_dir: Path) -> str | None:
                 timeout=3,
             )
             if res.returncode == 0 and res.stdout.strip() == "true":
-                return name
+                deps_ok = subprocess.run(
+                    ["docker", "exec", name, "python", "-c", "import fastapi, aiosqlite, pytest"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=5,
+                )
+                if deps_ok.returncode == 0:
+                    return name
+        except Exception:
+            continue
+    return None
+
+
+def _detect_dev_api_image() -> str | None:
+    env_override = os.environ.get("SOFTFORGE_DEV_API_IMAGE", "").strip()
+    candidates = [c for c in (env_override, "softforge-api:sandbox-dev", "softforge-sandbox-api") if c]
+    for img in candidates:
+        try:
+            res = subprocess.run(
+                ["docker", "image", "inspect", img],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3,
+            )
+            if res.returncode == 0:
+                return img
         except Exception:
             continue
     return None
@@ -72,9 +100,10 @@ def export_openapi() -> int:
         return 0
     except ModuleNotFoundError:
         container = _detect_dev_api_container(project_root)
-        if not container:
+        image = None if container else _detect_dev_api_image()
+        if not container and not image:
             print(
-                "[ERRO] Dependencias FastAPI ausentes no Python local e nenhum container *-dev-api em execucao.",
+                "[ERRO] Dependencias FastAPI ausentes no Python local e nenhum container/imagem sandbox-dev disponível.",
                 file=sys.stderr,
             )
             return 1
@@ -86,8 +115,31 @@ def export_openapi() -> int:
             "from src.main import app; "
             "print(json.dumps(app.openapi(), indent=2, ensure_ascii=False))"
         )
+        if container:
+            docker_cmd = ["docker", "exec", "-w", "/app", container, "python", "-c", py_snippet]
+            via_label = container
+        else:
+            assert image is not None
+            user_args = ["-u", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
+            docker_cmd = [
+                "docker",
+                "run",
+                "--rm",
+                *user_args,
+                "-w",
+                "/app",
+                "-v",
+                f"{api_dir}:/app:ro",
+                "-e",
+                "PYTHONDONTWRITEBYTECODE=1",
+                image,
+                "python",
+                "-c",
+                py_snippet,
+            ]
+            via_label = f"imagem {image}"
         res = subprocess.run(
-            ["docker", "exec", "-w", "/app", container, "python", "-c", py_snippet],
+            docker_cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -103,7 +155,7 @@ def export_openapi() -> int:
             encoding="utf-8",
         )
         print(
-            f"[OK] Especificacao OpenAPI 3.1 exportada via {container} em: {output_path}"
+            f"[OK] Especificacao OpenAPI 3.1 exportada via {via_label} em: {output_path}"
         )
         return 0
 
