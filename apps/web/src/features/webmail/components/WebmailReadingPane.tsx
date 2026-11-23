@@ -9,6 +9,8 @@ import {
   IconChevronRight,
   IconDownload,
   IconFolderPlus,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
   IconMail,
   IconMailOpened,
   IconPaperclip,
@@ -34,6 +36,8 @@ export type ComposeIntentMode = "reply" | "reply_all" | "forward";
 export interface WebmailReadingPaneProps {
   thread: WebmailThreadDetailResponse | null;
   loading: boolean;
+  isListCollapsed?: boolean;
+  onToggleListCollapsed?: () => void;
   onReplyAction: (mode: ComposeIntentMode, message: WebmailMessageDetail) => void;
   onMessageAction: (action: WebmailActionType, emailIds: string[]) => void;
   onDownloadAttachment: (messageId: string, att: WebmailAttachmentItem) => void;
@@ -124,6 +128,8 @@ function formatAddressList(items: EmailAddressEntry[]): string {
 export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   thread,
   loading,
+  isListCollapsed = false,
+  onToggleListCollapsed,
   onReplyAction,
   onMessageAction,
   onDownloadAttachment,
@@ -131,7 +137,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   onOpenPersonModal,
   onNavigate,
 }) => {
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [expandedMessageId, setExpandedMessageId] = useState<string | null>(null);
   const [savingAttKey, setSavingAttKey] = useState<string | null>(null);
   const [savedStorageMap, setSavedStorageMap] = useState<
     Record<string, WebmailSaveAttachmentResult>
@@ -139,11 +145,11 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
 
   useEffect(() => {
     if (!thread?.messages?.length) {
-      setExpandedIds({});
+      setExpandedMessageId(null);
       return;
     }
     const lastId = thread.messages[thread.messages.length - 1].id;
-    setExpandedIds({ [lastId]: true });
+    setExpandedMessageId(lastId);
   }, [thread?.thread_id, thread?.account_id, thread?.messages]);
 
   if (loading) {
@@ -177,7 +183,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   const anyStarred = thread.messages.some((m) => m.is_starred);
 
   const toggleExpand = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setExpandedMessageId((prev) => (prev === id ? null : id));
   };
 
   const handleSaveStorage = async (
@@ -200,14 +206,40 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
     <div className="flex-1 min-w-0 flex flex-col h-full bg-background overflow-hidden">
       {/* Cabeçalho da conversa */}
       <div className="shrink-0 border-b border-border bg-card px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h2 className="text-base font-bold text-foreground truncate">
-              {thread.subject || "(Sem assunto)"}
-            </h2>
-            <span className="inline-flex items-center rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {thread.account_email}
-            </span>
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {onToggleListCollapsed && (
+            <button
+              type="button"
+              data-testid="webmail-toggle-list-btn"
+              onClick={onToggleListCollapsed}
+              title={
+                isListCollapsed
+                  ? "Mostrar lista de conversas"
+                  : "Ocultar lista de conversas"
+              }
+              aria-label={
+                isListCollapsed
+                  ? "Mostrar lista de conversas"
+                  : "Ocultar lista de conversas"
+              }
+              className="hidden md:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+            >
+              {isListCollapsed ? (
+                <IconLayoutSidebarLeftExpand size={16} stroke={1.75} />
+              ) : (
+                <IconLayoutSidebarLeftCollapse size={16} stroke={1.75} />
+              )}
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-bold text-foreground truncate">
+                {thread.subject || "(Sem assunto)"}
+              </h2>
+              <span className="inline-flex items-center rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                {thread.account_email}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -280,9 +312,10 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
       </div>
 
       {/* Lista de mensagens da thread */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3">
         {thread.messages.map((msg) => {
-          const isOpen = Boolean(expandedIds[msg.id]);
+          const isOpen = expandedMessageId === msg.id;
+          const visibleAttachments = msg.attachments.filter((att) => !att.is_inline);
           const primaryFrom = msg.from_addresses[0] || {
             name: msg.account_email,
             email: msg.account_email,
@@ -292,7 +325,11 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
           return (
             <div
               key={msg.id}
-              className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs"
+              data-testid={`webmail-message-card-${msg.id}`}
+              className={cn(
+                "rounded-lg border border-border bg-card overflow-hidden shadow-2xs",
+                isOpen ? "flex-1 min-h-[420px] flex flex-col" : "shrink-0"
+              )}
             >
               <div
                 role="button"
@@ -304,7 +341,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                     toggleExpand(msg.id);
                   }
                 }}
-                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors"
+                className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="text-muted-foreground">
@@ -366,10 +403,10 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
-                  {msg.attachments.length > 0 && (
+                  {visibleAttachments.length > 0 && (
                     <span className="inline-flex items-center gap-1">
                       <IconPaperclip size={13} />
-                      <span>{msg.attachments.length}</span>
+                      <span>{visibleAttachments.length}</span>
                     </span>
                   )}
                   <span>{formatDateTime(msg.received_at || msg.sent_at)}</span>
@@ -377,22 +414,22 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
               </div>
 
               {isOpen && (
-                <div className="border-t border-border px-4 py-3 space-y-3 bg-background">
+                <div className="flex-1 min-h-0 flex flex-col border-t border-border px-4 py-3 gap-3 bg-background">
                   <iframe
                     title={`Conteúdo do e-mail ${msg.subject || msg.id}`}
                     sandbox="allow-popups allow-popups-to-escape-sandbox"
                     srcDoc={buildEmailSrcDoc(msg.html_body, msg.text_body)}
-                    className="w-full h-[360px] rounded border border-border bg-white"
+                    className="w-full flex-1 min-h-[320px] rounded border border-border bg-white"
                   />
 
-                  {msg.attachments.length > 0 && (
-                    <div className="space-y-1.5 pt-2 border-t border-border">
+                  {visibleAttachments.length > 0 && (
+                    <div className="shrink-0 space-y-1.5 pt-2 border-t border-border">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                         <IconPaperclip size={13} />
-                        <span>Anexos ({msg.attachments.length})</span>
+                        <span>Anexos ({visibleAttachments.length})</span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {msg.attachments.map((att) => {
+                        {visibleAttachments.map((att) => {
                           const key = `${msg.id}:${att.blob_id}`;
                           const saved = savedStorageMap[key];
                           const isSaving = savingAttKey === key;
@@ -453,7 +490,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="shrink-0 flex items-center gap-2 pt-1">
                     <Button
                       size="sm"
                       variant="ghost"

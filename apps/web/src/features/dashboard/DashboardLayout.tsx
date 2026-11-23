@@ -1544,6 +1544,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           hasConversaInboxFeature={accessibleFeatures.some((f) => f.id === "conversa_inbox")}
           hasConversaGroupsFeature={accessibleFeatures.some((f) => f.id === "conversa_groups")}
           hasDevTasksFeature={hasDevTasksFeature}
+          hasWebmailFeature={accessibleFeatures.some((f) => f.appId === "email")}
           devTasksCounts={devTasksCounts}
           onNavigate={(to) => navigate(to)}
           onCloseTab={handleCloseAppTab}

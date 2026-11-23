@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import html
 import re
 import secrets
 import string
+import urllib.parse
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -1004,7 +1007,127 @@ async def list_threads(
     )
 
 
-def _extract_body_and_attachments(em: dict[str, Any]) -> tuple[str, str, list[WebmailAttachmentItem]]:
+_SAFE_INLINE_IMAGE_TYPES = frozenset(
+    {
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/x-icon",
+        "image/vnd.microsoft.icon",
+        "image/avif",
+    }
+)
+_MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024
+_MAX_INLINE_TOTAL_BYTES = 8 * 1024 * 1024
+_CID_ATTR_RE = re.compile(r"""(\bsrc\s*=\s*)(["'])cid:([^"']+)\2""", re.IGNORECASE)
+_CID_CSS_URL_RE = re.compile(r"""url\(\s*(["']?)cid:([^"')]+)\1\s*\)""", re.IGNORECASE)
+
+
+def _normalize_mime_type(raw: str | None) -> str:
+    return (raw or "").split(";", 1)[0].strip().lower()
+
+
+def _normalize_cid(raw: str | None) -> str:
+    if not raw:
+        return ""
+    unquoted = urllib.parse.unquote(html.unescape(raw))
+    return unquoted.strip().lstrip("<").rstrip(">").strip().lower()
+
+
+def _extract_referenced_cids(safe_html: str) -> set[str]:
+    if not safe_html:
+        return set()
+    refs: set[str] = set()
+    for match in _CID_ATTR_RE.finditer(safe_html):
+        cid = _normalize_cid(match.group(3))
+        if cid:
+            refs.add(cid)
+    for match in _CID_CSS_URL_RE.finditer(safe_html):
+        cid = _normalize_cid(match.group(2))
+        if cid:
+            refs.add(cid)
+    return refs
+
+
+def _collect_inline_body_structure_parts(
+    em: dict[str, Any],
+    known_blob_ids: set[str],
+) -> list[dict[str, Any]]:
+    body_part_ids = {
+        str(part.get("partId"))
+        for key in ("htmlBody", "textBody")
+        for part in (em.get(key) or [])
+        if isinstance(part, dict) and part.get("partId")
+    }
+    found: list[dict[str, Any]] = []
+    seen_blobs = set(known_blob_ids)
+
+    def _walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        blob_id = str(node.get("blobId") or "")
+        part_id = str(node.get("partId") or "")
+        if blob_id and blob_id not in seen_blobs and (not part_id or part_id not in body_part_ids):
+            has_cid = bool(_normalize_cid(str(node.get("cid") or "")))
+            disp = str(node.get("disposition") or "").strip().lower()
+            mime = _normalize_mime_type(str(node.get("type") or ""))
+            if has_cid or (disp == "inline" and mime.startswith("image/")):
+                seen_blobs.add(blob_id)
+                found.append(node)
+        for child in node.get("subParts") or []:
+            _walk(child)
+
+    _walk(em.get("bodyStructure"))
+    return found
+
+
+def _rewrite_html_cids(safe_html: str, cid_to_data_uri: dict[str, str]) -> str:
+    if not safe_html or not cid_to_data_uri:
+        return safe_html
+
+    def _replace_attr(match: re.Match[str]) -> str:
+        norm = _normalize_cid(match.group(3))
+        uri = cid_to_data_uri.get(norm)
+        if not uri:
+            return match.group(0)
+        return f'{match.group(1)}"{uri}"'
+
+    def _replace_css(match: re.Match[str]) -> str:
+        norm = _normalize_cid(match.group(2))
+        uri = cid_to_data_uri.get(norm)
+        if not uri:
+            return match.group(0)
+        return f'url("{uri}")'
+
+    rewritten = _CID_ATTR_RE.sub(_replace_attr, safe_html)
+    return _CID_CSS_URL_RE.sub(_replace_css, rewritten)
+
+
+def _append_inline_images_html(
+    safe_html: str,
+    plain_text: str,
+    images: list[tuple[str, str]],
+) -> str:
+    base_html = safe_html
+    if not base_html.strip() and plain_text.strip():
+        escaped_text = html.escape(plain_text)
+        base_html = (
+            f'<pre style="white-space:pre-wrap;font-family:inherit;margin:0">{escaped_text}</pre>'
+        )
+    img_tags = "".join(
+        f'<img src="{data_uri}" alt="{html.escape(name or "imagem", quote=True)}" '
+        'style="display:block;max-width:100%;height:auto;margin-top:8px" />'
+        for data_uri, name in images
+    )
+    return f'{base_html}<div class="sf-inline-images" style="margin-top:12px">{img_tags}</div>'
+
+
+def _extract_body_and_attachments(
+    em: dict[str, Any],
+) -> tuple[str, str, list[WebmailAttachmentItem], list[str]]:
     body_values = em.get("bodyValues") or {}
     html_parts: list[str] = []
     text_parts: list[str] = []
@@ -1030,13 +1153,14 @@ def _extract_body_and_attachments(em: dict[str, Any]) -> tuple[str, str, list[We
     plain_text = "\n".join(text_parts).strip() or html_to_plain_text(safe_html)
 
     attachments: list[WebmailAttachmentItem] = []
+    dispositions: list[str] = []
     for att in em.get("attachments") or []:
         if not isinstance(att, dict):
             continue
         blob_id = str(att.get("blobId") or "")
         if not blob_id:
             continue
-        disp = str(att.get("disposition") or "attachment").lower()
+        disp = str(att.get("disposition") or "attachment").strip().lower()
         cid = str(att.get("cid")) if att.get("cid") else None
         attachments.append(
             WebmailAttachmentItem(
@@ -1046,10 +1170,115 @@ def _extract_body_and_attachments(em: dict[str, Any]) -> tuple[str, str, list[We
                 content_type=str(att.get("type") or "application/octet-stream"),
                 size=int(att.get("size") or 0),
                 cid=cid,
-                is_inline=disp == "inline" and bool(cid),
+                is_inline=False,
             )
         )
-    return safe_html, plain_text, attachments
+        dispositions.append(disp)
+    return safe_html, plain_text, attachments, dispositions
+
+
+async def _resolve_inline_images_for_message(
+    client: StalwartClient,
+    acc: WebmailAccount,
+    em: dict[str, Any],
+    safe_html: str,
+    plain_text: str,
+    attachments: list[WebmailAttachmentItem],
+    dispositions: list[str],
+) -> tuple[str, list[WebmailAttachmentItem]]:
+    referenced_cids = _extract_referenced_cids(safe_html)
+    known_blob_ids = {att.blob_id for att in attachments if att.blob_id}
+    extra_parts = _collect_inline_body_structure_parts(em, known_blob_ids)
+
+    candidates: list[tuple[int | None, str, str, str, int, str, str]] = []
+    planned_total = 0
+
+    for idx, att in enumerate(attachments):
+        disp = dispositions[idx] if idx < len(dispositions) else "attachment"
+        norm_cid = _normalize_cid(att.cid)
+        mime = _normalize_mime_type(att.content_type)
+        is_cid_match = bool(norm_cid and norm_cid in referenced_cids)
+        is_unlinked_inline = disp == "inline" and not is_cid_match and mime in _SAFE_INLINE_IMAGE_TYPES
+        if not (is_cid_match or is_unlinked_inline):
+            continue
+        if mime not in _SAFE_INLINE_IMAGE_TYPES:
+            continue
+        if att.size > _MAX_INLINE_IMAGE_BYTES or planned_total + max(att.size, 0) > _MAX_INLINE_TOTAL_BYTES:
+            continue
+        planned_total += max(att.size, 0)
+        candidates.append((idx, att.blob_id, att.name, mime, att.size, norm_cid, "cid" if is_cid_match else "append"))
+
+    for part in extra_parts:
+        blob_id = str(part.get("blobId") or "")
+        mime = _normalize_mime_type(str(part.get("type") or ""))
+        size = int(part.get("size") or 0)
+        name = str(part.get("name") or "imagem")
+        norm_cid = _normalize_cid(str(part.get("cid") or ""))
+        disp = str(part.get("disposition") or "attachment").strip().lower()
+        is_cid_match = bool(norm_cid and norm_cid in referenced_cids)
+        is_unlinked_inline = disp == "inline" and not is_cid_match and mime in _SAFE_INLINE_IMAGE_TYPES
+        if not (is_cid_match or is_unlinked_inline) or mime not in _SAFE_INLINE_IMAGE_TYPES:
+            continue
+        if size > _MAX_INLINE_IMAGE_BYTES or planned_total + max(size, 0) > _MAX_INLINE_TOTAL_BYTES:
+            continue
+        planned_total += max(size, 0)
+        candidates.append((None, blob_id, name, mime, size, norm_cid, "cid" if is_cid_match else "append"))
+
+    if not candidates:
+        return safe_html, attachments
+
+    async def _download_one(
+        cand: tuple[int | None, str, str, str, int, str, str],
+    ) -> tuple[bytes, str]:
+        _, blob_id, name, mime, _, _, _ = cand
+        return await client.download_blob(acc.email_address, acc.stalwart_account_id, blob_id, name, mime)
+
+    results = await asyncio.gather(*(_download_one(c) for c in candidates), return_exceptions=True)
+
+    cid_to_data_uri: dict[str, str] = {}
+    appended_inline_images: list[tuple[str, str]] = []
+    embedded_att_indices: set[int] = set()
+    used_bytes = 0
+
+    for cand, res in zip(candidates, results, strict=True):
+        if isinstance(res, BaseException):
+            logger.warning(f"[Webmail] Falha ao baixar imagem inline blob={cand[1]}: {res}")
+            continue
+        raw_bytes, resolved_ct = res
+        if not isinstance(raw_bytes, bytes) or not raw_bytes:
+            continue
+        if len(raw_bytes) > _MAX_INLINE_IMAGE_BYTES or used_bytes + len(raw_bytes) > _MAX_INLINE_TOTAL_BYTES:
+            continue
+
+        resolved_mime = _normalize_mime_type(resolved_ct)
+        if resolved_mime == "image/svg+xml":
+            continue
+        final_mime = resolved_mime if resolved_mime in _SAFE_INLINE_IMAGE_TYPES else cand[3]
+        if final_mime not in _SAFE_INLINE_IMAGE_TYPES:
+            continue
+
+        used_bytes += len(raw_bytes)
+        data_uri = f"data:{final_mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+        att_idx, _, name, _, _, norm_cid, mode = cand
+        if mode == "cid" and norm_cid:
+            cid_to_data_uri[norm_cid] = data_uri
+        else:
+            appended_inline_images.append((data_uri, name))
+        if att_idx is not None:
+            embedded_att_indices.add(att_idx)
+
+    updated_html = _rewrite_html_cids(safe_html, cid_to_data_uri)
+    if appended_inline_images:
+        updated_html = _append_inline_images_html(updated_html, plain_text, appended_inline_images)
+
+    if not embedded_att_indices:
+        return updated_html, attachments
+
+    updated_attachments = [
+        att.model_copy(update={"is_inline": True}) if idx in embedded_att_indices else att
+        for idx, att in enumerate(attachments)
+    ]
+    return updated_html, updated_attachments
 
 
 async def get_thread_detail(
@@ -1078,7 +1307,10 @@ async def get_thread_detail(
     for em in raw_messages:
         from_list = _parse_addresses(em.get("from"))
         keywords = em.get("keywords") or {}
-        safe_html, plain_text, atts = _extract_body_and_attachments(em)
+        safe_html, plain_text, atts, dispositions = _extract_body_and_attachments(em)
+        safe_html, atts = await _resolve_inline_images_for_message(
+            client, acc, em, safe_html, plain_text, atts, dispositions
+        )
         primary_sender = from_list[0].email.lower() if from_list else ""
         person_match = pessoas_map.get(primary_sender)
         messages.append(
