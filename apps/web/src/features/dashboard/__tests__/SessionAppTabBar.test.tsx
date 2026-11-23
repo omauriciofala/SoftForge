@@ -4,6 +4,7 @@ import type { SessionAppTab } from "@/core/router";
 import {
   CONVERSA_UNREAD_CHANGED_EVENT,
   SessionAppTabBar,
+  WEBMAIL_UNREAD_CHANGED_EVENT,
 } from "@/features/dashboard/SessionAppTabBar";
 import { DEV_TASKS_CHANGED_EVENT } from "@/features/dashboard/agentWorkingTasks";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -253,5 +254,105 @@ describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contad
     await waitFor(() => {
       expect(screen.queryByTestId("session-tab-agentico-attention")).toBeNull();
     });
+  });
+
+  it("exibe contador discreto na aba E-mail (Entrada + Compartilhado), atualiza via evento e oculta quando zerado ou desabilitado", async () => {
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/webmail/state")) {
+        return {
+          data: {
+            total_unread: 5,
+            personal_unread: 3,
+            shared_unread: 2,
+          },
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const tabsWithEmail: SessionAppTab[] = [
+      { app_id: "email", last_path: "/mail/inbox" },
+      { app_id: "financas", last_path: "/fin/fluxo" },
+    ];
+
+    const { rerender } = render(
+      <SessionAppTabBar
+        sessionTabs={tabsWithEmail}
+        activeAppId="financas"
+        workspaceId="ws-tab-email"
+        hasWebmailFeature
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+      />
+    );
+
+    const counter = await screen.findByTestId(
+      "session-tab-email-unread",
+      {},
+      { timeout: 4000 }
+    );
+    expect(counter.textContent).toBe("5");
+    expect(counter.className).toContain("bg-muted");
+    expect(counter.className).toContain("text-muted-foreground");
+    expect(counter.getAttribute("title")).toBe(
+      "5 e-mails não lidos: 3 em Entrada, 2 em Compartilhado"
+    );
+
+    // Atualiza imediatamente ao disparar WEBMAIL_UNREAD_CHANGED_EVENT
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(WEBMAIL_UNREAD_CHANGED_EVENT, {
+          detail: {
+            workspaceId: "ws-tab-email",
+            personalUnread: 1,
+            sharedUnread: 0,
+            totalUnread: 1,
+          },
+        })
+      );
+    });
+
+    expect(screen.getByTestId("session-tab-email-unread").textContent).toBe("1");
+    expect(
+      screen.getByTestId("session-tab-email-unread").getAttribute("title")
+    ).toBe("1 e-mail não lido: 1 em Entrada");
+
+    // Oculta completamente quando zerado
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(WEBMAIL_UNREAD_CHANGED_EVENT, {
+          detail: {
+            workspaceId: "ws-tab-email",
+            personalUnread: 0,
+            sharedUnread: 0,
+            totalUnread: 0,
+          },
+        })
+      );
+    });
+
+    expect(screen.queryByTestId("session-tab-email-unread")).toBeNull();
+
+    // Não consulta /webmail/state quando hasWebmailFeature está desativado
+    const callsBeforeDisabled = getSpy.mock.calls.filter(([u]) =>
+      String(u).includes("/webmail/state")
+    ).length;
+
+    rerender(
+      <SessionAppTabBar
+        sessionTabs={tabsWithEmail}
+        activeAppId="financas"
+        workspaceId="ws-tab-email"
+        hasWebmailFeature={false}
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId("session-tab-email-unread")).toBeNull();
+    const callsAfterDisabled = getSpy.mock.calls.filter(([u]) =>
+      String(u).includes("/webmail/state")
+    ).length;
+    expect(callsAfterDisabled).toBe(callsBeforeDisabled);
   });
 });

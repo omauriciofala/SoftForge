@@ -747,7 +747,7 @@ class StalwartClient:
                         "accountId": stalwart_account_id,
                         "#ids": {"resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"},
                         "fetchAllBodyValues": True,
-                        "bodyProperties": ["partId", "blobId", "size", "name", "type", "disposition", "cid"],
+                        "bodyProperties": ["partId", "blobId", "size", "name", "type", "disposition", "cid", "subParts"],
                         "properties": [
                             "id",
                             "threadId",
@@ -766,6 +766,7 @@ class StalwartClient:
                             "textBody",
                             "htmlBody",
                             "bodyValues",
+                            "bodyStructure",
                             "attachments",
                             "messageId",
                             "inReplyTo",

@@ -1136,3 +1136,156 @@ async def test_webmail_personal_smtp_global_config_send_and_sent_copy(
         headers=member_headers,
     )
     assert req_err_after.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_webmail_thread_resolves_inline_cid_and_disposition_images_safely(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve cid: e disposition=inline (raster <= 2 MB) embutidos e ocultos de Anexos, bloqueando SVG e > 2 MB."""
+    import base64
+
+    fake_stalwart = FakeStalwartClient()
+    monkeypatch.setattr(webmail_service, "get_stalwart_client", lambda: fake_stalwart)
+
+    owner_headers = await _register_and_login(client, "owner_inline@uai21.com", "Owner Inline")
+    dev_headers = await _register_and_login(client, "devuser@uai21.com", "Dev Inline")
+
+    ws = (
+        await client.post("/api/v1/workspaces", json={"name": "Inline WS"}, headers=owner_headers)
+    ).json()
+    ws_id = ws["id"]
+
+    inv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/invites",
+        json={"email": "devuser@uai21.com", "role": "member"},
+        headers=owner_headers,
+    )
+    assert inv.status_code == 201
+    assert (
+        await client.post(
+            "/api/v1/workspaces/invites/accept",
+            json={"token": inv.json()["token"]},
+            headers=dev_headers,
+        )
+    ).status_code == 200
+
+    sync_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/sync",
+        headers=owner_headers,
+    )
+    assert sync_res.status_code == 200
+    dev_acc = next(
+        a for a in sync_res.json()["accounts"] if a["email_address"] == "devuser@uai21.com"
+    )
+
+    png_bytes = b"\x89PNG\r\n\x1a\nSIGLOGO"
+    jpg_bytes = b"\xff\xd8\xff\xe0APPMAIL_BANNER"
+    svg_bytes = b"<svg onload='alert(1)'></svg>"
+    big_png_bytes = b"\x89PNG" + (b"A" * 16)
+
+    fake_stalwart.blobs["blob-sig-png"] = (png_bytes, "image/png")
+    fake_stalwart.blobs["blob-inline-jpg"] = (jpg_bytes, "image/jpeg")
+    fake_stalwart.blobs["blob-evil-svg"] = (svg_bytes, "image/svg+xml")
+    fake_stalwart.blobs["blob-huge-png"] = (big_png_bytes, "image/png")
+    fake_stalwart.blobs["blob-doc-pdf"] = (b"%PDF-1.4\nCONTRATO", "application/pdf")
+
+    fake_stalwart.emails["d:em-inline"] = {
+        "id": "em-inline",
+        "threadId": "th-inline",
+        "mailboxIds": {"mb-in-d": True},
+        "keywords": {},
+        "from": [{"name": "Remetente Assinatura", "email": "parceiro@cliente.com"}],
+        "to": [{"name": "Dev User", "email": "devuser@uai21.com"}],
+        "cc": [],
+        "bcc": [],
+        "replyTo": [],
+        "subject": "Assinatura com imagens inline",
+        "preview": "Veja nossa assinatura",
+        "receivedAt": "2026-11-23T12:00:00Z",
+        "sentAt": "2026-11-23T12:00:00Z",
+        "hasAttachment": True,
+        "messageId": ["<em-inline@cliente.com>"],
+        "references": [],
+        "htmlBody": [{"partId": "1", "type": "text/html"}],
+        "textBody": [{"partId": "2", "type": "text/plain"}],
+        "attachments": [
+            {
+                "blobId": "blob-sig-png",
+                "partId": "3",
+                "name": "logo-assinatura.png",
+                "type": "image/png",
+                "size": len(png_bytes),
+                # Sem disposition explícita e com colchetes angulares no cid
+                "cid": "<sig-logo@empresa.com>",
+            },
+            {
+                "blobId": "blob-inline-jpg",
+                "partId": "4",
+                "name": "banner-apple.jpg",
+                "type": "image/jpeg",
+                "size": len(jpg_bytes),
+                "disposition": "inline",
+            },
+            {
+                "blobId": "blob-evil-svg",
+                "partId": "5",
+                "name": "vetor.svg",
+                "type": "image/svg+xml",
+                "size": len(svg_bytes),
+                "disposition": "inline",
+                "cid": "evil-svg",
+            },
+            {
+                "blobId": "blob-huge-png",
+                "partId": "6",
+                "name": "foto-enorme.png",
+                "type": "image/png",
+                "size": 3 * 1024 * 1024,
+                "disposition": "inline",
+            },
+            {
+                "blobId": "blob-doc-pdf",
+                "partId": "7",
+                "name": "proposta.pdf",
+                "type": "application/pdf",
+                "size": 17,
+                "disposition": "attachment",
+            },
+        ],
+        "bodyValues": {
+            "1": {
+                "value": (
+                    "<p>Atenciosamente,</p>"
+                    '<img src="cid:sig-logo@empresa.com" alt="Logo" />'
+                    '<img src="cid:evil-svg" alt="SVG" />'
+                )
+            },
+            "2": {"value": "Atenciosamente,"},
+        },
+    }
+
+    detail_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads/{dev_acc['id']}/th-inline",
+        headers=dev_headers,
+    )
+    assert detail_res.status_code == 200, detail_res.text
+    msg = detail_res.json()["messages"][0]
+
+    expected_png_uri = f"data:image/png;base64,{base64.b64encode(png_bytes).decode('ascii')}"
+    expected_jpg_uri = f"data:image/jpeg;base64,{base64.b64encode(jpg_bytes).decode('ascii')}"
+
+    assert expected_png_uri in msg["html_body"]
+    assert "cid:sig-logo@empresa.com" not in msg["html_body"]
+    assert expected_jpg_uri in msg["html_body"]
+    assert "sf-inline-images" in msg["html_body"]
+    assert "data:image/svg+xml" not in msg["html_body"]
+    assert base64.b64encode(big_png_bytes).decode("ascii") not in msg["html_body"]
+
+    by_name = {att["name"]: att for att in msg["attachments"]}
+    assert by_name["logo-assinatura.png"]["is_inline"] is True
+    assert by_name["banner-apple.jpg"]["is_inline"] is True
+    assert by_name["vetor.svg"]["is_inline"] is False
+    assert by_name["foto-enorme.png"]["is_inline"] is False
+    assert by_name["proposta.pdf"]["is_inline"] is False

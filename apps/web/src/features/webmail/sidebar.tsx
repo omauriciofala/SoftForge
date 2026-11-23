@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { IconEdit, IconFolder, IconPlus, IconTrash } from "@tabler/icons-react";
 import type {
@@ -29,6 +29,37 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
     refetchInterval: 12000,
     staleTime: 5000,
   });
+
+  useEffect(() => {
+    const state = stateQuery.data;
+    if (!workspaceId || !state || typeof window === "undefined") {
+      return;
+    }
+    const allAccounts = state.accounts || [];
+    const personalAccounts =
+      state.personal_accounts ?? allAccounts.filter((a) => a.account_type === "personal");
+    const sharedAccounts =
+      state.shared_accounts ?? allAccounts.filter((a) => a.account_type === "shared");
+    const personalUnread =
+      state.personal_unread ??
+      personalAccounts.reduce((acc, item) => acc + (item.unread_count || 0), 0);
+    const sharedUnread =
+      state.shared_unread ??
+      sharedAccounts.reduce((acc, item) => acc + (item.unread_count || 0), 0);
+    const totalUnread =
+      typeof state.total_unread === "number" ? state.total_unread : personalUnread + sharedUnread;
+
+    window.dispatchEvent(
+      new CustomEvent("softforge:webmail-unread-changed", {
+        detail: {
+          workspaceId,
+          personalUnread,
+          sharedUnread,
+          totalUnread,
+        },
+      })
+    );
+  }, [workspaceId, stateQuery.data]);
 
   return useMemo<DynamicAppSidebarContribution>(() => {
     const state = stateQuery.data;
