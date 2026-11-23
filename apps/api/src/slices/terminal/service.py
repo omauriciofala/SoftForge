@@ -289,7 +289,7 @@ async def _fetch_bound_tasks_for_sessions(
     sid_set = set(session_ids)
     sid_by_prov = {code: sid for sid, code in provisional_by_sid.items() if code}
     high_open_statuses = {"interview", "in_progress"}
-    secondary_open_statuses = {"planned", "review", "blocked", "todo"}
+    secondary_open_statuses = {"new", "draft", "planned", "review", "blocked", "todo"}
 
     best_by_sid: dict[str, tuple[tuple[int, int, float, int], Any]] = {}
     for task in rows:
@@ -347,7 +347,7 @@ async def _handle_unfinished_task_on_close(
         stmt = select(DevTask).where(
             DevTask.workspace_id == workspace_id,
             DevTask.terminal_session_id == session_id,
-            DevTask.status.in_(["interview", "in_progress", "todo", "blocked"]),
+            DevTask.status.in_(["draft", "new", "interview", "in_progress", "todo", "blocked"]),
         )
         res = await db.execute(stmt)
         open_tasks = res.scalars().all()
@@ -358,13 +358,19 @@ async def _handle_unfinished_task_on_close(
             if action == "keep_pending":
                 if task.status == DevTaskStatus.IN_PROGRESS.value:
                     task.status = DevTaskStatus.PLANNED.value
-                    status_label = "em 2. Plano"
+                    status_label = "em 3. Plano"
                 elif task.status == DevTaskStatus.INTERVIEW.value:
                     task.status = DevTaskStatus.INTERVIEW.value
-                    status_label = "em 1. Entrevista"
+                    status_label = "em 2. Entrevista"
+                elif task.status == DevTaskStatus.NEW.value:
+                    task.status = DevTaskStatus.NEW.value
+                    status_label = "em 1. Nova"
+                elif task.status == DevTaskStatus.DRAFT.value:
+                    task.status = DevTaskStatus.DRAFT.value
+                    status_label = "em 1. Nova · Rascunho"
                 else:
                     task.status = DevTaskStatus.PLANNED.value
-                    status_label = "em 2. Plano"
+                    status_label = "em 3. Plano"
                 task.terminal_session_id = None
                 session_note = DevTaskNote(
                     task_id=task.id,

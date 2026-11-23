@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -14,6 +14,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
     DevTaskClaim,
     DevTaskComplete,
+    DevTaskConfirmNew,
     DevTaskCreate,
     DevTaskExecuteRequest,
     DevTaskExecuteResponse,
@@ -24,6 +25,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskPlan,
     DevTaskPromoteRelease,
     DevTaskPromoteReleaseResponse,
+    DevTaskReopenInterview,
     DevTaskResponse,
     DevTaskReturn,
     DevTaskStageCountsResponse,
@@ -35,6 +37,7 @@ from src.slices.dev_tasks.service import (
     approve_dev_task,
     claim_dev_task,
     complete_dev_task,
+    confirm_new_dev_task,
     create_dev_task,
     delete_dev_task,
     execute_dev_task,
@@ -43,6 +46,7 @@ from src.slices.dev_tasks.service import (
     list_dev_tasks,
     plan_dev_task,
     promote_release_tasks,
+    reopen_interview_dev_task,
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
     return_dev_task,
@@ -205,13 +209,34 @@ async def delete_item(
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     if (
         membership.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN)
-        and normalize_dev_task_status(task.status) != DevTaskStatus.DRAFT.value
+        and normalize_dev_task_status(task.status)
+        not in (DevTaskStatus.DRAFT.value, DevTaskStatus.NEW.value)
     ):
         raise AppException(
-            message="Apenas administradores ou proprietários podem excluir tarefas fora de '0. Rascunho'.",
+            message="Apenas administradores ou proprietários podem excluir tarefas após '1. Nova' (draft/new).",
             status_code=status.HTTP_403_FORBIDDEN,
         )
     await delete_dev_task(session, workspace_id, task.id)
+
+
+@router.post("/{task_id}/confirm-new", response_model=DevTaskResponse)
+async def confirm_new(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: Annotated[DevTaskConfirmNew | None, Body()] = None,
+) -> DevTaskResponse:
+    _ = membership
+    author = (req.author if req and req.author else None) or current_user.email or "Operador"
+    task = await confirm_new_dev_task(
+        session,
+        workspace_id,
+        task_id,
+        author=author,
+    )
+    return DevTaskResponse.model_validate(task)
 
 
 @router.post("/{task_id}/interview", response_model=DevTaskResponse)
@@ -228,6 +253,24 @@ async def start_interview(
         workspace_id,
         task_id,
         author=current_user.email or "agent",
+    )
+    return DevTaskResponse.model_validate(task)
+
+
+@router.post("/{task_id}/reopen-interview", response_model=DevTaskResponse)
+async def reopen_interview(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskReopenInterview,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskResponse:
+    _ = membership
+    task = await reopen_interview_dev_task(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req,
     )
     return DevTaskResponse.model_validate(task)
 

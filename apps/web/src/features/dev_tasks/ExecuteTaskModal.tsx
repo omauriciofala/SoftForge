@@ -80,6 +80,8 @@ export function resolvePreferredDevCwd(task?: DevTask | null): string {
 }
 
 function normalizeTaskStatus(status: string): string {
+  if (status === "nova") return "new";
+  if (status === "rascunho") return "draft";
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
   return status;
@@ -218,8 +220,8 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
       title={isRetry ? `Reexecutar tarefa ${taskCode}` : `Executar tarefa ${taskCode}`}
       subtitle={
         isRetry
-          ? "Reexecução -> 3. Em Execução em nova sessão PTY limpa"
-          : "2. Plano -> 3. Em Execução em nova sessão PTY limpa"
+          ? "Reexecução -> 4. Em Execução em nova sessão PTY limpa"
+          : "3. Plano -> 4. Em Execução em nova sessão PTY limpa"
       }
       footer={
         <>
@@ -251,7 +253,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
           </div>
           <div className="font-semibold text-sm text-foreground">{task.title}</div>
           <div className="text-[11px] text-muted-foreground">
-            {isRetry ? "Reexecução -> 3. Em Execução" : "2. Plano -> 3. Em Execução"}
+            {isRetry ? "Reexecução -> 4. Em Execução" : "3. Plano -> 4. Em Execução"}
           </div>
         </div>
 

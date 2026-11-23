@@ -19,7 +19,7 @@ from src.slices.projects.schemas import (
 )
 
 _OPEN_DEV_TASK_STATUSES = frozenset(
-    {"interview", "planned", "todo", "in_progress", "review", "homologation", "blocked", "failed"}
+    {"draft", "new", "interview", "planned", "todo", "in_progress", "review", "homologation", "blocked", "failed"}
 )
 
 

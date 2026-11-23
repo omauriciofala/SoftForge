@@ -71,7 +71,10 @@ class DevTaskCreate(BaseModel):
     domain_target: str = Field(default="softforge.redepronta.com", max_length=120, description="Domínio alvo no servidor")
     initial_status: str | None = Field(
         default=None,
-        description="Estágio inicial ('interview' por padrão, 'draft' para rascunho no Editor de Prompt, ou 'planned' com contrato completo / subtarefa)",
+        description=(
+            "Estágio inicial para tarefa-raiz: 'draft' (padrão, proposta pendente de revisão) "
+            "ou 'new' (confirmada pelo humano). Subtarefas nascem em 'planned'."
+        ),
     )
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
@@ -100,7 +103,6 @@ class DevTaskUpdate(BaseModel):
     project_id: uuid.UUID | None = None
     task_type: DevTaskType | None = None
     priority: DevTaskPriority | None = None
-    status: str | None = None
     target_files: list[str] | None = None
     acceptance_criteria: list[str] | None = None
     verification_command: str | None = Field(default=None, max_length=500)
@@ -114,10 +116,15 @@ class DevTaskUpdate(BaseModel):
     assigned_agent: str | None = Field(default=None, max_length=100)
     terminal_session_id: str | None = Field(default=None, max_length=64)
 
-    @field_validator("status")
+    @model_validator(mode="before")
     @classmethod
-    def validate_status(cls, value: str | None) -> str | None:
-        return normalize_dev_task_status(value)
+    def reject_direct_status_mutation(cls, data: object) -> object:
+        if isinstance(data, dict) and data.get("status") is not None:
+            raise ValueError(
+                "Não é permitido alterar 'status' via PATCH. Utilize os endpoints dedicados "
+                "(/confirm-new, /interview, /plan, /reopen-interview, /claim, /submit, /approve, /return, /fail)."
+            )
+        return data
 
     @model_validator(mode="after")
     def reconcile_instruction_and_description(self) -> "DevTaskUpdate":
@@ -126,6 +133,18 @@ class DevTaskUpdate(BaseModel):
         elif self.description is not None and self.instruction is None:
             self.instruction = self.description
         return self
+
+
+class DevTaskConfirmNew(BaseModel):
+    author: str = Field(default="Operador", min_length=1, max_length=100)
+
+
+class DevTaskReopenInterview(BaseModel):
+    reason: str = Field(
+        min_length=2,
+        description="Motivo obrigatório para reabrir 2. Entrevista a partir de 3. Plano",
+    )
+    author: str = Field(default="Operador", min_length=1, max_length=100)
 
 
 class DevTaskPlan(BaseModel):
@@ -178,7 +197,7 @@ class DevTaskApprove(BaseModel):
 
 
 class DevTaskReturn(BaseModel):
-    reason: str = Field(min_length=2, description="Motivo obrigatório para devolução ao estágio 2. Plano")
+    reason: str = Field(min_length=2, description="Motivo obrigatório para devolução ao estágio 3. Plano")
     author: str = Field(default="Operador", min_length=1, max_length=100)
 
 
@@ -243,6 +262,7 @@ class DevTaskListResponse(BaseModel):
 
 
 class DevTaskStageCountsResponse(BaseModel):
+    new: int = 0
     draft: int = 0
     interview: int = 0
     planned: int = 0

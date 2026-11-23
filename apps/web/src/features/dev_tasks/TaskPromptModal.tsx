@@ -26,6 +26,7 @@ export interface TaskPromptEditable {
   task_number?: number;
   formatted_number?: string;
   title: string;
+  status?: string;
   instruction?: string | null;
   description?: string | null;
 }
@@ -171,7 +172,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
               slice_name: "core",
               task_type: "feature",
               priority: "medium",
-              initial_status: "draft",
+              initial_status: "new",
               domain_target: resolveCurrentDomainTarget(),
             }
           );
@@ -185,7 +186,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
       onClose();
     } catch (err: unknown) {
       setErrorMessage(
-        extractApiErrorMessage(err, "Não foi possível salvar o rascunho da tarefa.")
+        extractApiErrorMessage(err, "Não foi possível salvar a tarefa em 1. Nova.")
       );
     } finally {
       setIsSaving(false);
@@ -203,6 +204,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
   );
 
   const taskRefLabel = editingTask?.formatted_number || editingTask?.code;
+  const isEditingDraft = isEditMode && editingTask?.status === "draft";
 
   return (
     <Modal
@@ -216,7 +218,11 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
           ? `Editar Tarefa ${taskRefLabel ? `(${taskRefLabel})` : ""} — Editor de Prompt`
           : "Nova Tarefa — Editor de Prompt"
       }
-      subtitle="Salva em 0. Rascunho para revisão e cópia antes da entrevista com o agente."
+      subtitle={
+        isEditingDraft
+          ? "Edite o rascunho em 1. Nova antes de confirmar e iniciar a entrevista."
+          : "Salva em 1. Nova (confirmada) pronta para iniciar a entrevista com o agente."
+      }
       subHeader={
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -224,8 +230,10 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
               data-testid="task-prompt-stage-pill"
               className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/40 px-2 py-0.5 font-medium text-foreground"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-              <span>0. Rascunho</span>
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${isEditingDraft ? "bg-slate-400" : "bg-indigo-500"}`}
+              />
+              <span>{isEditingDraft ? "1. Nova · Rascunho" : "1. Nova"}</span>
             </span>
             <span
               data-testid="task-prompt-tokens"

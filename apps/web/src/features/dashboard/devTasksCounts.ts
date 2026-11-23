@@ -4,6 +4,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { DEV_TASKS_CHANGED_EVENT } from "./agentWorkingTasks";
 
 export interface DevTasksStageCounts {
+  new: number;
   draft: number;
   interview: number;
   planned: number;
@@ -16,6 +17,7 @@ export interface DevTasksStageCounts {
 }
 
 export const EMPTY_DEV_TASKS_STAGE_COUNTS: DevTasksStageCounts = {
+  new: 0,
   draft: 0,
   interview: 0,
   planned: 0,
@@ -45,6 +47,7 @@ export function normalizeDevTasksStageCounts(raw: unknown): DevTasksStageCounts 
     return EMPTY_DEV_TASKS_STAGE_COUNTS;
   }
 
+  const newCount = toNonNegativeInt(obj.new);
   const draft = toNonNegativeInt(obj.draft);
   const interview = toNonNegativeInt(obj.interview);
   const planned = toNonNegativeInt(obj.planned);
@@ -61,9 +64,10 @@ export function normalizeDevTasksStageCounts(raw: unknown): DevTasksStageCounts 
   const total =
     typeof obj.total === "number" && Number.isFinite(obj.total) && obj.total >= 0
       ? Math.trunc(obj.total)
-      : draft + interview + planned + in_progress + review + completed + blocked;
+      : newCount + draft + interview + planned + in_progress + review + completed + blocked;
 
   return {
+    new: newCount,
     draft,
     interview,
     planned,
@@ -93,12 +97,18 @@ export function formatDevTasksAttentionTooltip(counts: DevTasksStageCounts): str
 export function buildDevTasksSubNavCounters(
   counts: DevTasksStageCounts
 ): Record<string, SecondarySidebarItemCounter> {
+  const novaTotal = counts.new + counts.draft;
   return {
-    rascunho: {
-      count: counts.draft,
-      className: "bg-slate-500/15 text-slate-700 dark:text-slate-300",
-      title: `${counts.draft} em Rascunho`,
-      testId: "subnav-dev-tasks-count-rascunho",
+    nova: {
+      count: novaTotal,
+      className: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
+      title:
+        counts.draft > 0
+          ? `${novaTotal} em Nova (${counts.draft} ${
+              counts.draft === 1 ? "pendente" : "pendentes"
+            } de revisão)`
+          : `${novaTotal} em Nova`,
+      testId: "subnav-dev-tasks-count-nova",
     },
     entrevista: {
       count: counts.interview,

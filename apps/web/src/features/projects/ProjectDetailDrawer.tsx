@@ -58,11 +58,12 @@ const STATUS_STYLE: Record<string, { label: string; dotClass: string; textClass:
 };
 
 const STAGE_CHIPS: Array<{ key: string; label: string }> = [
-  { key: "interview", label: "1. Entrevista" },
-  { key: "planned", label: "2. Plano" },
-  { key: "in_progress", label: "3. Em Execução" },
-  { key: "review", label: "4. Homologação" },
-  { key: "completed", label: "5. Concluída" },
+  { key: "new", label: "1. Nova" },
+  { key: "interview", label: "2. Entrevista" },
+  { key: "planned", label: "3. Plano" },
+  { key: "in_progress", label: "4. Em Execução" },
+  { key: "review", label: "5. Homologação" },
+  { key: "completed", label: "6. Concluída" },
 ];
 
 const AGENT_BUTTONS: Array<{
@@ -420,18 +421,23 @@ export const ProjectDetailDrawer: React.FC<ProjectDetailDrawerProps> = ({
               </Button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
-              {STAGE_CHIPS.map((stage) => (
-                <div
-                  key={stage.key}
-                  className="rounded-md border border-border bg-muted/20 px-2.5 py-1.5"
-                >
-                  <div className="text-[10px] text-muted-foreground truncate">{stage.label}</div>
-                  <div className="font-mono text-sm font-bold text-foreground">
-                    {project.dev_tasks_by_stage?.[stage.key] || 0}
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
+              {STAGE_CHIPS.map((stage) => {
+                const count =
+                  stage.key === "new"
+                    ? (project.dev_tasks_by_stage?.new || 0) +
+                      (project.dev_tasks_by_stage?.draft || 0)
+                    : project.dev_tasks_by_stage?.[stage.key] || 0;
+                return (
+                  <div
+                    key={stage.key}
+                    className="rounded-md border border-border bg-muted/20 px-2.5 py-1.5"
+                  >
+                    <div className="text-[10px] text-muted-foreground truncate">{stage.label}</div>
+                    <div className="font-mono text-sm font-bold text-foreground">{count}</div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {loadingTasks ? (

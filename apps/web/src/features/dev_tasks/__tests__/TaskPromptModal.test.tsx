@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { TaskPromptModal } from "../TaskPromptModal";
 import {
@@ -66,24 +66,24 @@ describe("Editor de Prompt (dev_tasks) — Curadoria e Economia de Tokens", () =
   });
 });
 
-describe("<TaskPromptModal /> — Abertura limpa em 0. Rascunho", () => {
+describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
 
-  it("abre sempre limpo sem Favoritos, Histórico ou Slash Commands e salva rascunho com título derivado", async () => {
+  it("abre sempre limpo sem Favoritos, Histórico ou Slash Commands e salva em 1. Nova (new) com título derivado", async () => {
     window.localStorage.setItem("softforge_prompt_editor_draft_ws-1_todas", "Rascunho antigo");
 
     const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
       data: {
-        id: "task-draft-1",
+        id: "task-new-1",
         code: "ABC-234",
         task_number: 224,
         formatted_number: "ABC-234",
         title: "Implementar relatório de vendas",
         instruction: "Objetivo: Implementar relatório de vendas",
-        status: "draft",
+        status: "new",
       },
     } as never);
     const onClose = vi.fn();
@@ -103,7 +103,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 0. Rascunho", () => {
 
     expect(titleInput.value).toBe("");
     expect(promptTextarea.value).toBe("");
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toContain("0. Rascunho");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova");
     expect(screen.getByTestId("task-prompt-tokens").textContent).toBe("~0 tokens");
 
     // Garante ausência de Favoritos, Histórico e Slash Commands
@@ -140,7 +140,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 0. Rascunho", () => {
           slice_name: "core",
           task_type: "feature",
           priority: "medium",
-          initial_status: "draft",
+          initial_status: "new",
         })
       );
     });
@@ -168,7 +168,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 0. Rascunho", () => {
     expect((screen.getByLabelText("Título (opcional)") as HTMLInputElement).value).toBe("");
   });
 
-  it("carrega tarefa existente no modo edição e envia PATCH", async () => {
+  it("carrega tarefa existente (draft/new) no modo edição, exibe pill adequada e envia PATCH", async () => {
     const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValueOnce({
       data: {
         id: "task-draft-2",
@@ -188,12 +188,14 @@ describe("<TaskPromptModal /> — Abertura limpa em 0. Rascunho", () => {
           id: "task-draft-2",
           code: "DEF-567",
           title: "Título original",
+          status: "draft",
           instruction: "Prompt original",
         }}
         onClose={onClose}
       />
     );
 
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova · Rascunho");
     const titleInput = screen.getByLabelText("Título (opcional)") as HTMLInputElement;
     const promptTextarea = screen.getByLabelText("Prompt da Tarefa") as HTMLTextAreaElement;
     expect(titleInput.value).toBe("Título original");
@@ -217,6 +219,23 @@ describe("<TaskPromptModal /> — Abertura limpa em 0. Rascunho", () => {
       );
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        editingTask={{
+          id: "task-new-2",
+          code: "NEW-789",
+          title: "Tarefa confirmada",
+          status: "new",
+          instruction: "Prompt da tarefa confirmada",
+        }}
+        onClose={onClose}
+      />
+    );
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova");
   });
 
   it("exibe erro inline caso a API retorne HTTP 403 no ambiente DEV", async () => {
