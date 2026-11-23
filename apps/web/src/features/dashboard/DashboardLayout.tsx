@@ -15,6 +15,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import {
   closeSessionAppTab,
+  openOrFocusAppTab,
   type SessionAppTab,
   updateDocumentFavicon,
   updateDocumentTitle,
@@ -155,6 +156,13 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
+        if (
+          f.allowedRoles &&
+          activeWorkspace?.role &&
+          !f.allowedRoles.includes(activeWorkspace.role)
+        ) {
+          return false;
+        }
         if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
           return false;
         }
@@ -196,8 +204,15 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     const defaultRootAppId = registeredApps.some((a) => a.id === "home")
       ? "home"
       : "core";
+    const isContaBillingFallback =
+      !matchedFeature &&
+      (first === "pix" ||
+        first === "billing" ||
+        first === "faturamento" ||
+        first === "pagamentos");
     const resolvedAppId =
-      matchedFeature?.appId || (first ? "core" : defaultRootAppId);
+      matchedFeature?.appId ||
+      (isContaBillingFallback ? "conta" : first ? "core" : defaultRootAppId);
     return {
       appId: resolvedAppId,
       matchedFeature,
@@ -1214,14 +1229,17 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           {sidebarCollapsed ? (
             <>
               <a
-                href="/perfil"
+                href="/conta/perfil"
                 onClick={(e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();
-                    navigate("/perfil");
+                    openOrFocusAppTab("conta", "/conta/perfil", {
+                      currentAppId: activeAppId,
+                      onSameTabNavigate: (to) => navigate(to),
+                    });
                   }
                 }}
-                title={`Editar perfil: ${user?.full_name || "Usuário"}${user?.email ? ` (${user.email})` : ""}`}
+                title={`Abrir Minha Conta: ${user?.full_name || "Usuário"}${user?.email ? ` (${user.email})` : ""}`}
                 className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20 overflow-hidden hover:ring-2 hover:ring-primary/40 transition-all"
               >
                 {user?.avatar_url ? (
@@ -1242,8 +1260,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
               >
                 <ActionMenuItem
                   icon={<IconUserEdit size={14} />}
-                  label="Meu Perfil"
-                  onClick={() => navigate("/perfil")}
+                  label="Minha Conta"
+                  onClick={() =>
+                    openOrFocusAppTab("conta", "/conta/perfil", {
+                      currentAppId: activeAppId,
+                      navigateToSliceHref: "/conta/perfil",
+                      onSameTabNavigate: (to) => navigate(to),
+                    })
+                  }
                 />
                 {onOpenDocs && (
                   <ActionMenuItem
@@ -1264,14 +1288,17 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           ) : (
             <>
               <a
-                href="/perfil"
+                href="/conta/perfil"
                 onClick={(e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();
-                    navigate("/perfil");
+                    openOrFocusAppTab("conta", "/conta/perfil", {
+                      currentAppId: activeAppId,
+                      onSameTabNavigate: (to) => navigate(to),
+                    });
                   }
                 }}
-                title="Abrir Meu Perfil (/perfil)"
+                title="Abrir Minha Conta (/conta/perfil)"
                 className="flex items-center gap-2 min-w-0 flex-1 rounded-md p-1 -m-1 hover:bg-muted/70 transition-colors group"
               >
                 <div className="h-7 w-7 rounded-full bg-primary/10 text-primary font-bold text-[11px] flex items-center justify-center shrink-0 border border-primary/20 overflow-hidden group-hover:border-primary/50 transition-colors">
@@ -1303,8 +1330,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 >
                   <ActionMenuItem
                     icon={<IconUserEdit size={14} />}
-                    label="Meu Perfil"
-                    onClick={() => navigate("/perfil")}
+                    label="Minha Conta"
+                    onClick={() =>
+                      openOrFocusAppTab("conta", "/conta/perfil", {
+                        currentAppId: activeAppId,
+                        navigateToSliceHref: "/conta/perfil",
+                        onSameTabNavigate: (to) => navigate(to),
+                      })
+                    }
                   />
                   {onOpenDocs && (
                     <ActionMenuItem

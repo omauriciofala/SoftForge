@@ -2,12 +2,13 @@ import React from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { ProfileAddressSection } from "./ProfileAddressSection";
+import { ProfileFeedSection } from "./ProfileFeedSection";
 import { ProfileGeneralSection } from "./ProfileGeneralSection";
 import { ProfileSecuritySection } from "./ProfileSecuritySection";
 
-export { FEATURE_META, PROFILE_SUB_NAV } from "./meta";
+export { FEATURE_META } from "./meta";
 
-type ProfileSectionKey = "dados" | "endereco" | "seguranca";
+type ProfileSectionKey = "dados" | "feed" | "endereco" | "seguranca";
 
 const PROFILE_SECTION_HEADERS: Record<
   ProfileSectionKey,
@@ -15,7 +16,11 @@ const PROFILE_SECTION_HEADERS: Record<
 > = {
   dados: {
     title: "Perfil",
-    subtitle: "Dados de exibição, foto de perfil e escala da sua sessão.",
+    subtitle: "Dados de exibição, cargo, bio, foto de perfil e escala da sua sessão.",
+  },
+  feed: {
+    title: "Meu Feed",
+    subtitle: "Suas publicações, imagens e atividades recentes neste workspace.",
   },
   endereco: {
     title: "Endereço",
@@ -29,6 +34,7 @@ const PROFILE_SECTION_HEADERS: Record<
 
 function resolveProfileSection(subSegment?: string): ProfileSectionKey {
   const clean = (subSegment || "").trim().toLowerCase();
+  if (clean === "feed" || clean === "meu-feed" || clean === "timeline") return "feed";
   if (clean === "endereco" || clean === "address") return "endereco";
   if (clean === "seguranca" || clean === "security") return "seguranca";
   return "dados";
@@ -36,7 +42,9 @@ function resolveProfileSection(subSegment?: string): ProfileSectionKey {
 
 export const ProfileView: React.FC = () => {
   const { segments } = useRouter();
-  const activeSection = resolveProfileSection(segments[1]);
+  const targetSegment =
+    segments[0]?.toLowerCase() === "conta" ? segments[1] : segments[1] || segments[0];
+  const activeSection = resolveProfileSection(targetSegment);
   const header = PROFILE_SECTION_HEADERS[activeSection];
 
   return (
@@ -47,7 +55,9 @@ export const ProfileView: React.FC = () => {
         hideSliceSettings
       />
 
-      {activeSection === "endereco" ? (
+      {activeSection === "feed" ? (
+        <ProfileFeedSection />
+      ) : activeSection === "endereco" ? (
         <ProfileAddressSection />
       ) : activeSection === "seguranca" ? (
         <ProfileSecuritySection />

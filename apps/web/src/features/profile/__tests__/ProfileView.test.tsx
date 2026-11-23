@@ -1,70 +1,87 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROFILE_SUB_NAV } from "@/features/profile/meta";
+import { AppLauncher } from "@/components/ui/app-launcher";
+import { writeSessionAppTabs } from "@/core/router";
+import { BillingView } from "@/features/billing/BillingView";
+import { FEATURE_META } from "@/features/profile/meta";
+import type { ProfileFeedPost } from "@/features/profile/profileApi";
 import { ProfileView } from "@/features/profile/ProfileView";
+import { getRegisteredApps, getRegisteredFeatures } from "@/features/registry";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 const mockNavigate = vi.fn();
-let mockPathname = "/perfil";
-let mockSegments = ["perfil"];
+let mockPathname = "/conta/perfil";
+let mockSegments = ["conta", "perfil"];
+
+const authUserMock = {
+  id: "user-owner-1",
+  email: "owner@softforge.local",
+  full_name: "Maurício Owner",
+  avatar_url: null as string | null,
+  bio: "Arquiteto SoftForge",
+  job_title: "CTO",
+  department: "Engenharia",
+  preferred_font_scale: "",
+  is_active: true,
+  is_superuser: false,
+  created_at: "2026-11-20T12:00:00Z",
+};
+
+const mockWorkspaceState = {
+  id: "ws-1",
+  name: "Workspace Teste",
+  slug: "teste",
+  owner_id: "user-owner-1",
+  role: "owner" as "owner" | "admin" | "member" | "viewer",
+  created_at: "2026-11-20T12:00:00Z",
+};
 
 vi.mock("@/features/auth/AuthContext", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/auth/AuthContext")>();
-  const authValue = {
-    user: {
-      id: "user-owner-1",
-      email: "owner@softforge.local",
-      full_name: "Maurício Owner",
-      avatar_url: null,
-      preferred_font_scale: "",
-      is_active: true,
-      is_superuser: false,
-      created_at: "2026-11-20T12:00:00Z",
-    },
-    isLoading: false,
-    login: vi.fn(),
-    logout: vi.fn(),
-    refreshUser: vi.fn().mockResolvedValue(undefined),
-    updateUser: vi.fn(),
-  };
   return {
     ...actual,
-    useAuth: () => authValue,
-    useOptionalAuth: () => authValue,
+    useAuth: () => ({
+      user: authUserMock,
+      isLoading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      refreshUser: vi.fn().mockResolvedValue(undefined),
+      updateUser: vi.fn(),
+    }),
+    useOptionalAuth: () => ({
+      user: authUserMock,
+      isLoading: false,
+      login: vi.fn(),
+      logout: vi.fn(),
+      refreshUser: vi.fn().mockResolvedValue(undefined),
+      updateUser: vi.fn(),
+    }),
   };
 });
 
 vi.mock("@/features/workspaces/WorkspaceContext", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/features/workspaces/WorkspaceContext")>();
-  const wsValue = {
-    workspaces: [
-      {
-        id: "ws-1",
-        name: "Workspace Teste",
-        slug: "teste",
-        owner_id: "user-owner-1",
-        role: "owner" as const,
-        created_at: "2026-11-20T12:00:00Z",
-      },
-    ],
-    activeWorkspace: {
-      id: "ws-1",
-      name: "Workspace Teste",
-      slug: "teste",
-      owner_id: "user-owner-1",
-      role: "owner" as const,
-      created_at: "2026-11-20T12:00:00Z",
-    },
-    isLoading: false,
-    hasInitialized: true,
-    setActiveWorkspace: vi.fn(),
-    createWorkspace: vi.fn(),
-    refreshWorkspaces: vi.fn().mockResolvedValue(undefined),
-  };
   return {
     ...actual,
-    useWorkspaces: () => wsValue,
-    useOptionalWorkspaces: () => wsValue,
+    useWorkspaces: () => ({
+      workspaces: [mockWorkspaceState],
+      activeWorkspace: mockWorkspaceState,
+      isLoading: false,
+      hasInitialized: true,
+      setActiveWorkspace: vi.fn(),
+      createWorkspace: vi.fn(),
+      refreshWorkspaces: vi.fn().mockResolvedValue(undefined),
+    }),
+    useOptionalWorkspaces: () => ({
+      workspaces: [mockWorkspaceState],
+      activeWorkspace: mockWorkspaceState,
+      isLoading: false,
+      hasInitialized: true,
+      setActiveWorkspace: vi.fn(),
+      createWorkspace: vi.fn(),
+      refreshWorkspaces: vi.fn().mockResolvedValue(undefined),
+    }),
   };
 });
 
@@ -97,44 +114,291 @@ vi.mock("@/core/router", async (importOriginal) => {
   };
 });
 
-describe("ProfileView (/perfil) — Sub-Sidebar (Perfil, Endereço e Segurança)", () => {
+function renderWithQuery(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança & Pagamentos", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
     mockNavigate.mockReset();
-    mockPathname = "/perfil";
-    mockSegments = ["perfil"];
+    mockPathname = "/conta/perfil";
+    mockSegments = ["conta", "perfil"];
+    mockWorkspaceState.role = "owner";
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("declara PROFILE_SUB_NAV com grupo Minha Conta e 3 itens em ordem (dados, endereco, seguranca)", () => {
-    expect(PROFILE_SUB_NAV).toHaveLength(1);
-    expect(PROFILE_SUB_NAV[0].label).toBe("Minha Conta");
-    expect(PROFILE_SUB_NAV[0].items.map((item) => ({ id: item.id, title: item.title }))).toEqual([
-      { id: "dados", title: "Perfil" },
-      { id: "endereco", title: "Endereço" },
-      { id: "seguranca", title: "Segurança" },
-    ]);
+  it("registra App Minha Conta oculto da grade 9-pontos (showInLauncher=false), pesquisável via Ctrl+K e migra abas legadas /perfil* e /pix", () => {
+    expect(FEATURE_META.appId).toBe("conta");
+    expect(FEATURE_META.showInSidebar).toBe(true);
+    expect(FEATURE_META.sidebarSection).toBe("Identidade");
+    expect(FEATURE_META.subNav).toBeUndefined();
+
+    const features = getRegisteredFeatures();
+    const apps = getRegisteredApps(features);
+    const contaApp = apps.find((a) => a.id === "conta");
+    expect(contaApp).toBeDefined();
+    expect(contaApp?.showInLauncher).toBe(false);
+    expect(contaApp?.defaultPath).toBe("/conta/perfil");
+
+    render(
+      <AppLauncher
+        apps={apps}
+        features={features}
+        activeAppId="core"
+        onNavigate={mockNavigate}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Menu de Aplicativos" }));
+    expect(screen.queryByRole("link", { name: /Minha Conta/i })).toBeNull();
+
+    const searchInput = screen.getByLabelText("Pesquisar aplicativo");
+    fireEvent.change(searchInput, { target: { value: "Meu Feed" } });
+    expect(screen.getByRole("link", { name: /Meu Feed/i }).getAttribute("href")).toBe(
+      "/conta/feed"
+    );
+
+    expect(
+      writeSessionAppTabs([{ app_id: "core", last_path: "/perfil" }], false)
+    ).toEqual([{ app_id: "conta", last_path: "/conta/perfil" }]);
+    expect(
+      writeSessionAppTabs([{ app_id: "core", last_path: "/perfil/endereco" }], false)
+    ).toEqual([{ app_id: "conta", last_path: "/conta/endereco" }]);
+    expect(
+      writeSessionAppTabs([{ app_id: "core", last_path: "/pix" }], false)
+    ).toEqual([{ app_id: "conta", last_path: "/conta/pagamentos" }]);
   });
 
-  it("abre Perfil por padrão em /perfil sem ícone de engrenagem, sem SliceSettingsDrawer e sem space-y-6 na raiz", () => {
+  it("abre Perfil por padrão em /conta/perfil sem SliceSettingsDrawer, sem space-y-6 na raiz e salva cargo/departamento/bio", async () => {
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
+      data: {
+        ...authUserMock,
+        job_title: "Principal Engineer",
+        department: "Arquitetura",
+        bio: "Construindo apps modulares.",
+      },
+    } as never);
+
     const { container } = render(<ProfileView />);
 
     expect(screen.getByText("Dados Pessoais & Foto de Perfil")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Alterar Senha" })).toBeNull();
-
     expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
-    expect(screen.queryByRole("dialog", { name: /Painel de Operações/i })).toBeNull();
 
     const rootEl = container.firstElementChild;
     expect(rootEl?.className || "").not.toContain("space-y-6");
+
+    fireEvent.change(screen.getByLabelText("Cargo / Função"), {
+      target: { value: "Principal Engineer" },
+    });
+    fireEvent.change(screen.getByLabelText("Departamento / Área"), {
+      target: { value: "Arquitetura" },
+    });
+    fireEvent.change(screen.getByLabelText("Bio / Sobre Você"), {
+      target: { value: "Construindo apps modulares." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/auth/me",
+        expect.objectContaining({
+          job_title: "Principal Engineer",
+          department: "Arquitetura",
+          bio: "Construindo apps modulares.",
+        })
+      );
+    });
   });
 
-  it("renderiza /perfil/endereco com busca CEP BrasilAPI, salvamento em Pessoas e link condicional Abrir em Pessoas", async () => {
-    mockPathname = "/perfil/endereco";
-    mockSegments = ["perfil", "endereco"];
+  it("renderiza /conta/feed híbrido, valida bloqueio SVG, publica post, alterna curtida, comenta e filtra fonte", async () => {
+    mockPathname = "/conta/feed";
+    mockSegments = ["conta", "feed"];
+
+    let posts: ProfileFeedPost[] = [
+      {
+        id: "post-1",
+        workspace_id: "ws-1",
+        author: {
+          id: "user-owner-1",
+          full_name: "Maurício Owner",
+          email: "owner@softforge.local",
+          avatar_url: null,
+          job_title: "CTO",
+          department: "Engenharia",
+          bio: "Arquiteto SoftForge",
+        },
+        content: "Kickoff do App Minha Conta concluído!",
+        visibility: "workspace" as const,
+        attachments: [],
+        likes_count: 0,
+        liked_by_me: false,
+        comments_count: 0,
+        comments: [],
+        can_edit: true,
+        can_delete: true,
+        created_at: "2026-11-23T15:00:00Z",
+        updated_at: "2026-11-23T15:00:00Z",
+      },
+    ];
+
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string, config?: any) => {
+      if (url.includes("/profile/feed")) {
+        const source = config?.params?.source || "all";
+        const items = [
+          ...(source !== "activity"
+            ? posts.map((p) => ({
+                kind: "post",
+                id: `post:${p.id}`,
+                created_at: p.created_at,
+                post: p,
+                activity: null,
+              }))
+            : []),
+          ...(source !== "posts"
+            ? [
+                {
+                  kind: "activity",
+                  id: "activity:act-1",
+                  created_at: "2026-11-23T14:00:00Z",
+                  post: null,
+                  activity: {
+                    id: "act-1",
+                    action: "auth.profile_update",
+                    action_label: "Atualizou dados do perfil",
+                    resource_type: "user",
+                    resource_id: "user-owner-1",
+                    created_at: "2026-11-23T14:00:00Z",
+                  },
+                },
+              ]
+            : []),
+        ];
+        return {
+          data: {
+            items,
+            total: items.length,
+            total_posts: posts.length,
+            total_activities: 1,
+            page: 1,
+            page_size: 20,
+            target_user: posts[0].author,
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async (url: string, body?: any) => {
+      if (url.endsWith("/profile/feed/posts")) {
+        const created = {
+          ...posts[0],
+          id: "post-2",
+          content: body.content,
+          visibility: body.visibility,
+        };
+        posts = [created, ...posts];
+        return { data: created } as never;
+      }
+      if (url.endsWith("/like")) {
+        posts = posts.map((p) =>
+          p.id === "post-1" ? { ...p, liked_by_me: true, likes_count: 1 } : p
+        );
+        return { data: { post_id: "post-1", liked: true, likes_count: 1 } } as never;
+      }
+      if (url.endsWith("/comments")) {
+        const cmt = {
+          id: "cmt-1",
+          post_id: "post-1",
+          content: body.content,
+          author: posts[0].author,
+          can_delete: true,
+          created_at: "2026-11-23T15:10:00Z",
+          updated_at: "2026-11-23T15:10:00Z",
+        };
+        posts = posts.map((p) =>
+          p.id === "post-1"
+            ? { ...p, comments_count: p.comments_count + 1, comments: [cmt] }
+            : p
+        );
+        return { data: cmt } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    renderWithQuery(<ProfileView />);
+
+    expect(await screen.findByText("Kickoff do App Minha Conta concluído!")).toBeInTheDocument();
+    expect(screen.getByText("Atualizou dados do perfil")).toBeInTheDocument();
+
+    // Valida bloqueio client-side de SVG
+    const fileInput = screen.getByLabelText("Selecionar imagem ou documento para o Meu Feed");
+    const svgFile = new File(["<svg></svg>"], "malicious.svg", { type: "image/svg+xml" });
+    fireEvent.change(fileInput, { target: { files: [svgFile] } });
+    expect(await screen.findByText(/Arquivos SVG não são permitidos/i)).toBeInTheDocument();
+
+    // Publica novo post
+    fireEvent.change(screen.getByLabelText("Compartilhar atualização no workspace"), {
+      target: { value: "Nova atualização para a Intranet!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Publicar" }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/profile/feed/posts",
+        expect.objectContaining({
+          content: "Nova atualização para a Intranet!",
+          visibility: "workspace",
+        })
+      );
+    });
+    expect(await screen.findByText("Nova atualização para a Intranet!")).toBeInTheDocument();
+
+    // Curtir e comentar
+    const likeButtons = screen.getAllByRole("button", { name: /^Curtir/i });
+    fireEvent.click(likeButtons[likeButtons.length - 1]);
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/profile/feed/posts/post-1/like"
+      );
+    });
+
+    const commentInputs = screen.getAllByPlaceholderText("Escreva um comentário...");
+    fireEvent.change(commentInputs[commentInputs.length - 1], {
+      target: { value: "Excelente marco!" },
+    });
+    const commentButtons = screen.getAllByRole("button", { name: "Comentar" });
+    fireEvent.click(commentButtons[commentButtons.length - 1]);
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/profile/feed/posts/post-1/comments",
+        { content: "Excelente marco!" }
+      );
+    });
+
+    // Filtra para somente Atividades do sistema
+    fireEvent.click(screen.getByRole("tab", { name: "Atividades do sistema" }));
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/profile/feed",
+        expect.objectContaining({ params: expect.objectContaining({ source: "activity" }) })
+      );
+    });
+  });
+
+  it("renderiza /conta/endereco com busca CEP BrasilAPI, salvamento em Pessoas e link condicional Abrir em Pessoas", async () => {
+    mockPathname = "/conta/endereco";
+    mockSegments = ["conta", "endereco"];
 
     const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
       if (url.includes("/pessoas/me/address")) {
@@ -247,9 +511,9 @@ describe("ProfileView (/perfil) — Sub-Sidebar (Perfil, Endereço e Segurança)
     expect(screen.queryByRole("button", { name: /Abrir em Pessoas/i })).toBeNull();
   });
 
-  it("renderiza /perfil/seguranca com Alterar Senha, resumo OAuth/sessões e ação Encerrar outras sessões", async () => {
-    mockPathname = "/perfil/seguranca";
-    mockSegments = ["perfil", "seguranca"];
+  it("renderiza /conta/seguranca com Alterar Senha, resumo OAuth/sessões e ação Encerrar outras sessões", async () => {
+    mockPathname = "/conta/seguranca";
+    mockSegments = ["conta", "seguranca"];
 
     vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
       data: {
@@ -288,5 +552,95 @@ describe("ProfileView (/perfil) — Sub-Sidebar (Perfil, Endereço e Segurança)
         screen.getByText("2 outra(s) sessão(ões) encerrada(s) com sucesso.")
       ).toBeInTheDocument();
     });
+  });
+
+  it("alinha BillingView (/conta/pagamentos) ao contrato /api/v1/billing/plans, /subscription e /checkout e restringe a owner/admin", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url === "/api/v1/billing/plans") {
+        return {
+          data: [
+            {
+              tier: "free",
+              name: "Starter",
+              price_cents: 0,
+              max_projects: 3,
+              max_members: 2,
+              features: ["Auth JWT"],
+            },
+            {
+              tier: "pro",
+              name: "Profissional",
+              price_cents: 4900,
+              max_projects: 25,
+              max_members: 10,
+              features: ["Webhooks"],
+            },
+          ],
+        } as never;
+      }
+      if (url === "/api/v1/billing/subscription") {
+        return {
+          data: {
+            id: "sub-1",
+            workspace_id: "ws-1",
+            plan_tier: "free",
+            status: "active",
+            max_projects: 3,
+            max_members: 2,
+            current_period_end: null,
+            cancel_at_period_end: false,
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        subscription: {
+          id: "sub-1",
+          workspace_id: "ws-1",
+          plan_tier: "pro",
+          status: "active",
+          max_projects: 25,
+          max_members: 10,
+          cancel_at_period_end: false,
+        },
+        invoice: {
+          id: "inv-1",
+          amount_cents: 4900,
+          status: "pending",
+          payment_method: "pix",
+          pix_copy_paste: "000201PIXTESTE123",
+          pix_qr_code: "pix-qr-data",
+        },
+        message: "Checkout gerado",
+      },
+    } as never);
+
+    render(<BillingView />);
+
+    expect(await screen.findByText("Profissional")).toBeInTheDocument();
+    expect(screen.getByText("Plano ativo")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Assinar via Pix/i }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/billing/checkout",
+        expect.objectContaining({
+          target_type: "workspace",
+          workspace_id: "ws-1",
+          plan_tier: "pro",
+          payment_method: "pix",
+          payer_email: "owner@softforge.local",
+        })
+      );
+      expect(screen.getByDisplayValue("000201PIXTESTE123")).toBeInTheDocument();
+    });
+
+    cleanup();
+    mockWorkspaceState.role = "member";
+    render(<BillingView />);
+    expect(screen.getByText("Acesso restrito à gestão financeira")).toBeInTheDocument();
   });
 });

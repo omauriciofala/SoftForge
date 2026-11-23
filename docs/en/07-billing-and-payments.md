@@ -6,7 +6,7 @@
 
 ## 1. Slice Architecture Overview
 
-The `billing` slice (`apps/api/src/slices/billing/`) manages the full subscription and payment lifecycle:
+The `billing` slice (`apps/api/src/slices/billing/`) manages the full subscription and payment lifecycle (rendered in the frontend inside the hidden **Minha Conta** app at **`/conta/pagamentos`** for `owner` and `admin` roles, with automatic redirects from `/pix` and `/billing`):
 
 - **Hybrid Tenancy Model:** Native support for both organization-level subscriptions by **Workspace** (standard B2B SaaS) and personal subscriptions by **User** (B2C).
 - **Mercado Pago Integration:** Full support for Brazilian payment methods: **Transparent Pix (QR Code and Copy-Paste)**, Boletos, and Credit Cards.

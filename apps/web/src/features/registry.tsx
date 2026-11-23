@@ -67,6 +67,9 @@ import {
   IconUsers,
   IconUsersGroup,
   IconWebhook,
+  IconMapPin,
+  IconNews,
+  IconShieldLock,
 } from "@tabler/icons-react";
 
 export interface SubNavItem {
@@ -91,6 +94,8 @@ export interface AppMetadata {
   description: string;
   icon: React.ComponentType<any>;
   order: number;
+  /** Quando false, o app fica oculto da grade 9-pontos e cards da Home, mas acessível via rodapé e busca Ctrl+K */
+  showInLauncher?: boolean;
 }
 
 export interface RegisteredApp extends AppMetadata {
@@ -111,6 +116,7 @@ export interface FeatureMetadata {
   showInSidebar?: boolean;
   sidebarSection?: string;
   customShellLayout?: boolean;
+  allowedRoles?: Array<"owner" | "admin" | "member" | "viewer">;
   subNav?: SubNavGroup[];
   subNavSearchPlaceholder?: string;
 }
@@ -257,6 +263,17 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Central Agêntica de Projetos de Código & Produto, Tarefas Autônomas de IA, Agentes TUI (Hermes, Gemini/Agy, Claude, Codex & OpenCode), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
     icon: IconRobot,
     order: 9,
+  },
+  conta: {
+    id: "conta",
+    slug: "conta",
+    aliases: ["minha-conta", "account", "perfil"],
+    label: "Minha Conta",
+    subtitle: "Perfil, Meu Feed, Endereço, Segurança & Pagamentos",
+    description: "Central pessoal de identidade, Meu Feed no workspace, endereço, segurança da conta e gestão de pagamentos.",
+    icon: IconUser,
+    order: 99,
+    showInLauncher: false,
   },
 };
 
@@ -534,16 +551,17 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
   billing: {
     id: "billing",
-    appId: "core",
-    slug: "pix",
-    aliases: ["faturamento", "billing"],
-    label: "Billing & Pix",
+    appId: "conta",
+    slug: "pagamentos",
+    aliases: ["pix", "faturamento", "billing", "planos", "assinatura"],
+    label: "Pagamentos",
     icon: IconCreditCard,
     exportName: "BillingView",
     category: "addon",
     order: 50,
     showInSidebar: true,
-    sidebarSection: "Integrações & Cobrança",
+    sidebarSection: "Conta & Acesso",
+    allowedRoles: ["owner", "admin"],
   },
   notifications: {
     id: "notifications",
@@ -582,7 +600,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 70,
     showInSidebar: true,
-    sidebarSection: "Integrações & Cobrança",
+    sidebarSection: "Integrações",
   },
   brasilapi: {
     id: "brasilapi",
@@ -595,7 +613,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 75,
     showInSidebar: true,
-    sidebarSection: "Integrações & Cobrança",
+    sidebarSection: "Integrações",
   },
   apikeys: {
     id: "apikeys",
@@ -608,7 +626,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 80,
     showInSidebar: true,
-    sidebarSection: "Integrações & Cobrança",
+    sidebarSection: "Integrações",
   },
   arquivos_inicio: {
     id: "arquivos_inicio",
@@ -757,15 +775,55 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   profile: {
     id: "profile",
-    appId: "core",
+    appId: "conta",
     slug: "perfil",
-    aliases: ["profile", "meu-perfil", "minha-conta"],
-    label: "Meu Perfil",
+    aliases: ["dados", "profile", "meu-perfil", "minha-conta"],
+    label: "Perfil",
     icon: IconUser,
     exportName: "ProfileView",
     category: "core",
-    order: 120,
-    showInSidebar: false,
+    order: 10,
+    showInSidebar: true,
+    sidebarSection: "Identidade",
+  },
+  profile_feed: {
+    id: "profile_feed",
+    appId: "conta",
+    slug: "feed",
+    aliases: ["meu-feed", "timeline", "atividades"],
+    label: "Meu Feed",
+    icon: IconNews,
+    exportName: "ProfileView",
+    category: "core",
+    order: 20,
+    showInSidebar: true,
+    sidebarSection: "Identidade",
+  },
+  profile_address: {
+    id: "profile_address",
+    appId: "conta",
+    slug: "endereco",
+    aliases: ["address", "localizacao"],
+    label: "Endereço",
+    icon: IconMapPin,
+    exportName: "ProfileView",
+    category: "core",
+    order: 30,
+    showInSidebar: true,
+    sidebarSection: "Conta & Acesso",
+  },
+  profile_security: {
+    id: "profile_security",
+    appId: "conta",
+    slug: "seguranca",
+    aliases: ["security", "senha", "2fa"],
+    label: "Segurança",
+    icon: IconShieldLock,
+    exportName: "ProfileView",
+    category: "core",
+    order: 40,
+    showInSidebar: true,
+    sidebarSection: "Conta & Acesso",
   },
 
   // =========================================================================
@@ -1660,6 +1718,7 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
       sidebarSection: customMeta.sidebarSection ?? catalogEntry?.sidebarSection,
       customShellLayout:
         customMeta.customShellLayout ?? catalogEntry?.customShellLayout ?? false,
+      allowedRoles: customMeta.allowedRoles ?? catalogEntry?.allowedRoles,
       subNav: customMeta.subNav ?? catalogEntry?.subNav,
       subNavSearchPlaceholder:
         customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,
@@ -1735,6 +1794,26 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
           ...entry,
           appId: entry.appId || "email",
           Component: webmailFeature.Component,
+        });
+      }
+    }
+  }
+
+  // Propaga as views virtuais do App `Minha Conta` reutilizando o componente `ProfileView`
+  const profileFeature = discovered.get("profile");
+  if (profileFeature) {
+    const virtualProfileIds = [
+      "profile_feed",
+      "profile_address",
+      "profile_security",
+    ];
+    for (const vId of virtualProfileIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "conta",
+          Component: profileFeature.Component,
         });
       }
     }

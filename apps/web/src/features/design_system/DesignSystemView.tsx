@@ -485,7 +485,7 @@ export const DesignSystemView: React.FC = () => {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => navigate("/perfil")}
+                          onClick={() => navigate("/conta/perfil")}
                           className="h-8 text-xs gap-1.5 shrink-0"
                         >
                           <IconUserEdit size={14} className="text-primary" />

@@ -134,13 +134,30 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       }))
     ).toEqual([
       {
-        label: "Integrações & Cobrança",
-        ids: ["billing", "webhooks", "brasilapi", "apikeys"],
+        label: "Integrações",
+        ids: ["webhooks", "brasilapi", "apikeys"],
       },
       { label: "Governança", ids: ["audit"] },
       {
         label: "Identidade & UI",
         ids: ["tenant_branding", "themes", "design_system"],
+      },
+    ]);
+
+    const conta = getSidebarSectionsForApp("conta");
+    expect(
+      conta.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Identidade",
+        ids: ["profile", "profile_feed"],
+      },
+      {
+        label: "Conta & Acesso",
+        ids: ["profile_address", "profile_security", "billing"],
       },
     ]);
 
@@ -303,8 +320,8 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     ).toBe("/ia/agy");
   });
 
-  it("renderiza as 3 seções no App SoftForge (core) e oculta cabeçalhos de seção em Home e Tickets", () => {
-    window.history.replaceState(null, "", "/pix");
+  it("renderiza as 3 seções no App SoftForge (core), oculta cabeçalhos em Home/Tickets e exibe Minha Conta (2 seções, 5 itens owner / 4 itens member)", () => {
+    window.history.replaceState(null, "", "/hooks");
 
     const { unmount } = render(
       <RouterProvider>
@@ -320,11 +337,52 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         .getAllByTestId("primary-sidebar-section-label")
         .map((el) => el.textContent)
     ).toEqual([
-      "Integrações & Cobrança",
+      "Integrações",
       "Governança",
       "Identidade & UI",
     ]);
+
+    // Clicar no rodapé da sidebar deve abrir/navegar para o App Minha Conta (/conta/perfil)
+    const footerAccountLink = within(coreAside).getByTitle("Abrir Minha Conta (/conta/perfil)");
+    fireEvent.click(footerAccountLink);
+    expect(window.location.pathname).toBe("/conta/perfil");
     unmount();
+
+    // Em /conta/perfil (owner): 2 seções (Identidade, Conta & Acesso), 5 itens e zero SecondarySidebar
+    window.history.replaceState(null, "", "/conta/perfil");
+    const contaOwnerRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    const contaAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    expect(
+      within(contaAside)
+        .getAllByTestId("primary-sidebar-section-label")
+        .map((el) => el.textContent)
+    ).toEqual(["Identidade", "Conta & Acesso"]);
+    expect(within(contaAside).getByRole("link", { name: "Pagamentos" })).toBeTruthy();
+    expect(screen.queryByRole("complementary", { name: /Sub-navegação|Navegação secundária/i })).toBeNull();
+    contaOwnerRender.unmount();
+
+    // Em /conta/perfil (member): oculta Pagamentos
+    const previousRole = mockWs.role;
+    (mockWs as { role: string }).role = "member";
+    window.history.replaceState(null, "", "/conta/perfil");
+    const contaMemberRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    const memberAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    expect(within(memberAside).queryByRole("link", { name: "Pagamentos" })).toBeNull();
+    expect(within(memberAside).getByRole("link", { name: "Meu Feed" })).toBeTruthy();
+    contaMemberRender.unmount();
+    (mockWs as { role: string }).role = previousRole;
 
     window.history.replaceState(null, "", "/home/inicio");
     const homeRender = render(
