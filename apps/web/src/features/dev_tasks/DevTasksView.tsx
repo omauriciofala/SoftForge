@@ -4,6 +4,7 @@ import {
   IconCopy,
   IconEye,
   IconFileCode,
+  IconFolders,
   IconGitCommit,
   IconHistory,
   IconListDetails,
@@ -101,6 +102,9 @@ export interface DevTask {
   slice_name: string;
   workspace_id: string;
   project_id: string | null;
+  project_name?: string | null;
+  project_slug?: string | null;
+  project_dev_path?: string | null;
   title: string;
   instruction: string | null;
   description: string | null;
@@ -228,19 +232,30 @@ function normalizeStatusKey(status: string): string {
 
 export const DevTasksView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { segments, navigate } = useRouter();
+  const { pathname, segments, search, navigate } = useRouter();
   const [tasks, setTasks] = useState<DevTask[]>([]);
+  const [projectsList, setProjectsList] = useState<
+    Array<{ id: string; name: string; slug: string; domain?: string | null }>
+  >([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const activeSubRoute = parseAppRouteSegments(segments).subSegment || "todas";
   const statusTab: StatusFilterKey = SUB_ROUTE_TO_STATUS[activeSubRoute] || "all";
 
+  const [projectFilter, setProjectFilter] = useState<string>(
+    () => new URLSearchParams(search).get("project") || ""
+  );
   const [sliceFilter, setSliceFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [page, setPage] = useState<number>(1);
   const pageSize = 15;
+
+  useEffect(() => {
+    const paramProj = new URLSearchParams(search).get("project") || "";
+    setProjectFilter((prev) => (prev === paramProj ? prev : paramProj));
+  }, [search]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedTaskDetail, setSelectedTaskDetail] = useState<DevTask | null>(null);
@@ -285,6 +300,35 @@ export const DevTasksView: React.FC = () => {
 
   useEffect(() => {
     void fetchTasks();
+  }, [activeWorkspace?.id]);
+
+  useEffect(() => {
+    if (!activeWorkspace?.id) {
+      setProjectsList([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{
+          items?: Array<{ id: string; name: string; slug: string; domain?: string | null }>;
+        }>(`/api/v1/workspaces/${activeWorkspace.id}/projects?limit=100&include_archived=true`);
+        if (cancelled) return;
+        const rawItems = (
+          res.data as {
+            items?: Array<{ id: string; name: string; slug: string; domain?: string | null }>;
+          } | null
+        )?.items;
+        setProjectsList(Array.isArray(rawItems) ? rawItems : []);
+      } catch {
+        if (!cancelled) {
+          setProjectsList([]);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [activeWorkspace?.id]);
 
   // Carrega detalhes completos (incluindo subtasks[] e notes[]) ao abrir o Drawer
@@ -345,6 +389,40 @@ export const DevTasksView: React.FC = () => {
       }));
   }, [tasks]);
 
+  const projectOptions: SearchableOption[] = useMemo(() => {
+    const map = new Map<string, SearchableOption>();
+    for (const p of projectsList) {
+      map.set(p.id, {
+        value: p.id,
+        label: p.name,
+        subtitle: p.domain || p.slug,
+      });
+    }
+    for (const t of tasks) {
+      if (t.project_id && t.project_name && !map.has(t.project_id)) {
+        map.set(t.project_id, {
+          value: t.project_id,
+          label: t.project_name,
+          subtitle: t.project_slug || t.domain_target,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
+  }, [projectsList, tasks]);
+
+  const handleProjectFilterChange = (nextProject: string) => {
+    setProjectFilter(nextProject);
+    const params = new URLSearchParams(search);
+    if (nextProject) {
+      params.set("project", nextProject);
+    } else {
+      params.delete("project");
+    }
+    const qs = params.toString();
+    const target = qs ? `${pathname}?${qs}` : pathname;
+    navigate(target, { replace: true });
+  };
+
   const typeOptions: SearchableOption[] = useMemo(
     () =>
       Object.entries(TASK_TYPE_LABELS).map(([val, label]) => ({
@@ -356,6 +434,13 @@ export const DevTasksView: React.FC = () => {
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const selectedProj = projectFilter
+      ? projectsList.find(
+          (p) =>
+            p.id === projectFilter ||
+            p.slug.toLowerCase() === projectFilter.toLowerCase()
+        )
+      : undefined;
     return tasks.filter((t) => {
       const normalized = normalizeStatusKey(t.status);
       if (statusTab === "interview" && normalized !== "interview") return false;
@@ -365,6 +450,17 @@ export const DevTasksView: React.FC = () => {
       if (statusTab === "completed" && normalized !== "completed") return false;
       if (statusTab === "blocked" && normalized !== "blocked" && normalized !== "failed") {
         return false;
+      }
+      if (projectFilter) {
+        const matchesId = t.project_id === projectFilter;
+        const matchesSlug = (t.project_slug || "").toLowerCase() === projectFilter.toLowerCase();
+        const matchesSelected = selectedProj
+          ? t.project_id === selectedProj.id ||
+            (!t.project_id &&
+              Boolean(selectedProj.domain) &&
+              (t.domain_target || "").toLowerCase() === selectedProj.domain?.toLowerCase())
+          : false;
+        if (!matchesId && !matchesSlug && !matchesSelected) return false;
       }
       if (sliceFilter && (t.slice_name || "core") !== sliceFilter) return false;
       if (typeFilter && t.task_type !== typeFilter) return false;
@@ -376,6 +472,7 @@ export const DevTasksView: React.FC = () => {
         const instr = getTaskInstruction(t).toLowerCase();
         const slice = (t.slice_name || "core").toLowerCase();
         const agent = (t.assigned_agent || "").toLowerCase();
+        const projName = (t.project_name || "").toLowerCase();
         const matches =
           numStr.includes(q) ||
           rawCode.includes(q) ||
@@ -384,13 +481,14 @@ export const DevTasksView: React.FC = () => {
           t.title.toLowerCase().includes(q) ||
           instr.includes(q) ||
           slice.includes(q) ||
+          projName.includes(q) ||
           t.task_type.toLowerCase().includes(q) ||
           agent.includes(q);
         if (!matches) return false;
       }
       return true;
     });
-  }, [tasks, statusTab, sliceFilter, typeFilter, searchQuery]);
+  }, [tasks, projectsList, statusTab, projectFilter, sliceFilter, typeFilter, searchQuery]);
 
   const paginatedTasks = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -399,7 +497,7 @@ export const DevTasksView: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [statusTab, sliceFilter, typeFilter, searchQuery]);
+  }, [statusTab, projectFilter, sliceFilter, typeFilter, searchQuery]);
 
   const selectedTask = useMemo(() => {
     const fromList = tasks.find((t) => t.id === selectedTaskId) || null;
@@ -517,11 +615,14 @@ export const DevTasksView: React.FC = () => {
   };
 
   const resetFilters = () => {
+    setProjectFilter("");
     setSliceFilter("");
     setTypeFilter("");
     setSearchQuery("");
     if (statusTab !== "all") {
       navigate("/ia/tarefas/todas");
+    } else if (new URLSearchParams(search).has("project")) {
+      navigate(pathname, { replace: true });
     }
   };
 
@@ -591,6 +692,17 @@ export const DevTasksView: React.FC = () => {
         searchPlaceholder="Buscar código, título ou slice..."
         rightSlot={
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+            {projectOptions.length > 0 && (
+              <div className="w-44">
+                <SearchableSelect
+                  options={projectOptions}
+                  value={projectFilter}
+                  onChange={handleProjectFilterChange}
+                  placeholder="Projeto"
+                  searchPlaceholder="Buscar projeto..."
+                />
+              </div>
+            )}
             <div className="w-44">
               <SearchableSelect
                 options={sliceOptions}
@@ -741,6 +853,12 @@ export const DevTasksView: React.FC = () => {
                     <div className="font-semibold text-foreground leading-snug break-words">
                       {task.title}
                     </div>
+                    {task.project_name && (
+                      <div className="mt-0.5 font-mono text-[10px] text-primary/90 flex items-center gap-1 truncate">
+                        <IconFolders size={11} className="shrink-0" />
+                        <span>{task.project_name}</span>
+                      </div>
+                    )}
                     {instructionText && (
                       <p className="mt-0.5 text-[11px] text-muted-foreground line-clamp-1 leading-relaxed">
                         {instructionText}
@@ -771,12 +889,12 @@ export const DevTasksView: React.FC = () => {
             title="Nenhuma tarefa encontrada"
             description="Crie ou avance tarefas pelas abas dos agentes via dev_tasks.py."
             actionLabel={
-              statusTab !== "all" || sliceFilter || typeFilter || searchQuery
+              statusTab !== "all" || projectFilter || sliceFilter || typeFilter || searchQuery
                 ? "Limpar"
                 : undefined
             }
             onAction={
-              statusTab !== "all" || sliceFilter || typeFilter || searchQuery
+              statusTab !== "all" || projectFilter || sliceFilter || typeFilter || searchQuery
                 ? resetFilters
                 : undefined
             }
@@ -822,6 +940,15 @@ export const DevTasksView: React.FC = () => {
                   <span className="font-mono font-semibold text-foreground">
                     {selectedTask.slice_name || "core"}
                   </span>
+                  {selectedTask.project_name && (
+                    <>
+                      <span className="text-muted-foreground">•</span>
+                      <span className="inline-flex items-center gap-1 font-mono text-primary">
+                        <IconFolders size={12} />
+                        <span>{selectedTask.project_name}</span>
+                      </span>
+                    </>
+                  )}
                   <span className="text-muted-foreground">•</span>
                   <span
                     className={

@@ -198,7 +198,7 @@ const AppContent: React.FC = () => {
     const backTarget =
       previousAppPathRef.current && previousAppPathRef.current !== "/"
         ? previousAppPathRef.current
-        : "/projetos";
+        : "/home/inicio";
     navigate(backTarget);
   };
 

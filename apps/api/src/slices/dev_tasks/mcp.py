@@ -39,6 +39,7 @@ from src.slices.dev_tasks.service import (
     list_dev_tasks,
     plan_dev_task,
     resolve_dev_task_by_ref,
+    resolve_project_ref_for_dev_task,
     return_dev_task,
     submit_dev_task,
 )
@@ -107,6 +108,14 @@ TOOLS_DEFINITIONS = [
                     "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"],
                     "description": "Filtrar por tipo de tarefa",
                 },
+                "project_id": {
+                    "type": "string",
+                    "description": "UUID do projeto vinculado",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "UUID, slug ou domínio do projeto",
+                },
                 "root_only": {
                     "type": "boolean",
                     "default": True,
@@ -159,6 +168,8 @@ TOOLS_DEFINITIONS = [
                 "verification_command": {"type": "string"},
                 "interview_summary": {"type": "string"},
                 "plan_markdown": {"type": "string"},
+                "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
+                "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
                 "domain_target": {"type": "string", "default": "softforge.redepronta.com"},
                 "initial_status": {"type": "string", "enum": ["interview", "planned"]},
                 "git_branch": {"type": "string"},
@@ -184,6 +195,8 @@ TOOLS_DEFINITIONS = [
                 "verification_command": {"type": "string"},
                 "interview_summary": {"type": "string"},
                 "instruction": {"type": "string"},
+                "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
+                "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
                 "domain_target": {"type": "string"},
                 "author": {"type": "string", "default": "agent"},
                 "workspace_id": {"type": "string"},
@@ -320,6 +333,14 @@ async def execute_slice_tool(
     ws_id = workspace_id
 
     if tool_name == "list_dev_tasks":
+        proj_ref = arguments.get("project_id") or arguments.get("project")
+        resolved_pid: uuid.UUID | None = None
+        if proj_ref is not None and str(proj_ref).strip():
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, str(proj_ref))
+            if resolved_pid is None:
+                await session.commit()
+                return {"content": [{"type": "text", "text": json.dumps({"tasks": [], "total": 0}, indent=2)}]}
+
         tasks, total = await list_dev_tasks(
             session=session,
             workspace_id=ws_id,
@@ -327,6 +348,7 @@ async def execute_slice_tool(
             priority=arguments.get("priority"),
             slice_name=arguments.get("slice_name"),
             task_type=arguments.get("task_type"),
+            project_id=resolved_pid,
             root_only=arguments.get("root_only", True),
             limit=arguments.get("limit", 20),
         )
@@ -337,6 +359,9 @@ async def execute_slice_tool(
                 "task_number": t.task_number,
                 "formatted_number": t.formatted_number,
                 "parent_task_id": str(t.parent_task_id) if t.parent_task_id else None,
+                "project_id": str(t.project_id) if t.project_id else None,
+                "project_name": t.project_name,
+                "project_slug": t.project_slug,
                 "terminal_session_id": t.terminal_session_id,
                 "slice_name": t.slice_name,
                 "title": t.title,
@@ -366,26 +391,39 @@ async def execute_slice_tool(
 
     elif tool_name == "create_dev_task":
         instruction_text = arguments.get("instruction") or arguments.get("description")
-        req = DevTaskCreate(
-            title=arguments["title"],
-            instruction=instruction_text,
-            description=instruction_text,
-            parent_task_id=arguments.get("parent_task_id"),
-            slice_name=arguments.get("slice_name") or "core",
-            task_type=DevTaskType(arguments.get("task_type", "feature")),
-            priority=DevTaskPriority(arguments.get("priority", "medium")),
-            target_files=arguments.get("target_files") or [],
-            acceptance_criteria=arguments.get("acceptance_criteria") or [],
-            verification_command=arguments.get("verification_command"),
-            interview_summary=arguments.get("interview_summary"),
-            plan_markdown=arguments.get("plan_markdown"),
-            domain_target=arguments.get("domain_target") or "softforge.redepronta.com",
-            initial_status=arguments.get("initial_status"),
-            git_branch=arguments.get("git_branch"),
-            assigned_agent=arguments.get("assigned_agent") or "antigravity",
-            code=arguments.get("code"),
-            terminal_session_id=arguments.get("terminal_session_id"),
-        )
+        proj_ref = arguments.get("project_id") or arguments.get("project")
+        resolved_pid = None
+        if proj_ref is not None and str(proj_ref).strip():
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, str(proj_ref))
+            if resolved_pid is None:
+                await session.rollback()
+                return {
+                    "content": [{"type": "text", "text": f"Projeto '{proj_ref}' não encontrado no workspace."}],
+                    "isError": True,
+                }
+        create_kwargs: dict[str, Any] = {
+            "title": arguments["title"],
+            "instruction": instruction_text,
+            "description": instruction_text,
+            "parent_task_id": arguments.get("parent_task_id"),
+            "project_id": resolved_pid,
+            "slice_name": arguments.get("slice_name") or "core",
+            "task_type": DevTaskType(arguments.get("task_type", "feature")),
+            "priority": DevTaskPriority(arguments.get("priority", "medium")),
+            "target_files": arguments.get("target_files") or [],
+            "acceptance_criteria": arguments.get("acceptance_criteria") or [],
+            "verification_command": arguments.get("verification_command"),
+            "interview_summary": arguments.get("interview_summary"),
+            "plan_markdown": arguments.get("plan_markdown"),
+            "initial_status": arguments.get("initial_status"),
+            "git_branch": arguments.get("git_branch"),
+            "assigned_agent": arguments.get("assigned_agent") or "antigravity",
+            "code": arguments.get("code"),
+            "terminal_session_id": arguments.get("terminal_session_id"),
+        }
+        if arguments.get("domain_target"):
+            create_kwargs["domain_target"] = str(arguments["domain_target"]).strip()
+        req = DevTaskCreate(**create_kwargs)
         task = await create_dev_task(session, ws_id, req)
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
@@ -393,6 +431,12 @@ async def execute_slice_tool(
 
     elif tool_name == "plan_dev_task":
         task_ref = str(arguments["task_id"])
+        proj_ref = arguments.get("project_id") or arguments.get("project")
+        resolved_pid = (
+            await resolve_project_ref_for_dev_task(session, ws_id, str(proj_ref))
+            if proj_ref is not None and str(proj_ref).strip()
+            else None
+        )
         plan_req = DevTaskPlan(
             plan_markdown=arguments["plan_markdown"],
             target_files=arguments.get("target_files") or [],
@@ -400,6 +444,7 @@ async def execute_slice_tool(
             verification_command=arguments["verification_command"],
             interview_summary=arguments.get("interview_summary"),
             instruction=arguments.get("instruction"),
+            project_id=resolved_pid,
             domain_target=arguments.get("domain_target"),
             author=arguments.get("author", "agent"),
         )

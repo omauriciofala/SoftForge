@@ -42,6 +42,7 @@ from src.slices.dev_tasks.service import (
     plan_dev_task,
     promote_release_tasks,
     resolve_dev_task_by_ref,
+    resolve_project_ref_for_dev_task,
     return_dev_task,
     submit_dev_task,
     update_dev_task,
@@ -103,12 +104,18 @@ async def list_all(
     slice_name: str | None = Query(default=None, description="Filtrar por fatia vertical (slice)"),
     task_type: str | None = Query(default=None, description="Filtrar por tipo de tarefa"),
     project_id: uuid.UUID | None = Query(default=None, description="Filtrar por ID do projeto"),
+    project: str | None = Query(default=None, description="Filtrar por UUID, slug ou domínio do projeto"),
     parent_task_id: uuid.UUID | None = Query(default=None, description="Filtrar subtarefas de uma Tarefa-Mãe"),
     root_only: bool = Query(default=True, description="Oculta subtarefas na listagem raiz quando true"),
     limit: int = Query(default=50, ge=1, le=100, description="Quantidade por página"),
     offset: int = Query(default=0, ge=0, description="Deslocamento para paginação"),
 ) -> DevTaskListResponse:
     _ = membership
+    resolved_project_id = project_id
+    if resolved_project_id is None and project and project.strip():
+        resolved_project_id = await resolve_project_ref_for_dev_task(session, workspace_id, project)
+        if resolved_project_id is None:
+            return DevTaskListResponse(items=[], total=0)
     items, total = await list_dev_tasks(
         session=session,
         workspace_id=workspace_id,
@@ -116,7 +123,7 @@ async def list_all(
         priority=priority,
         slice_name=slice_name,
         task_type=task_type,
-        project_id=project_id,
+        project_id=resolved_project_id,
         parent_task_id=parent_task_id,
         root_only=root_only,
         limit=limit,

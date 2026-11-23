@@ -166,6 +166,21 @@ class DevTask(Base):
         return self.code or f"#{self.task_number:03d}"
 
     @property
+    def project_name(self) -> str | None:
+        val = getattr(self, "_project_name", None)
+        return str(val) if val else None
+
+    @property
+    def project_slug(self) -> str | None:
+        val = getattr(self, "_project_slug", None)
+        return str(val) if val else None
+
+    @property
+    def project_dev_path(self) -> str | None:
+        val = getattr(self, "_project_dev_path", None)
+        return str(val) if val else None
+
+    @property
     def subtasks_total(self) -> int:
         cached = getattr(self, "_subtasks_total", None)
         if isinstance(cached, int):
