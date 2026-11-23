@@ -23,6 +23,7 @@ CORE_SLICES: tuple[str, ...] = (
     "auth",
     "workspaces",
     "pessoas",
+    "profile",
     "brasilapi",
     "audit",
     "storage",
@@ -68,6 +69,8 @@ SLICE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
 APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "core": (
         "ai_chat",
+    ),
+    "conta": (
         "billing",
     ),
     "agentico": (

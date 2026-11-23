@@ -215,6 +215,13 @@ export const StartpageView: React.FC = () => {
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
+        if (
+          f.allowedRoles &&
+          activeWorkspace?.role &&
+          !f.allowedRoles.includes(activeWorkspace.role)
+        ) {
+          return false;
+        }
         if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
           return false;
         }
@@ -230,7 +237,7 @@ export const StartpageView: React.FC = () => {
 
   const appTiles = useMemo<StartpageAppTile[]>(() => {
     const tiles: StartpageAppTile[] = registeredApps
-      .filter((app) => app.id !== "home")
+      .filter((app) => app.id !== "home" && app.showInLauncher !== false)
       .map((app) => {
         const featureKeywords = app.features.flatMap((f) => [
           f.label,

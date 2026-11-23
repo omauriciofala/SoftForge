@@ -6,7 +6,7 @@
 
 ## 1. Visão Geral da Fatia
 
-A fatia `billing` (`apps/api/src/slices/billing/`) implementa o ciclo financeiro completo para produtos SaaS no mercado brasileiro e internacional:
+A fatia `billing` (`apps/api/src/slices/billing/`) implementa o ciclo financeiro completo para produtos SaaS no mercado brasileiro e internacional (e, no frontend, integra o App oculto **Minha Conta** em **`/conta/pagamentos`**, restrito a `owner` e `admin`, com redirecionamento automático das rotas legadas `/pix` e `/billing`):
 
 - **Modelo Híbrido:** Suporte nativo a assinaturas corporativas por **Workspace** (B2B multi-tenant padrão) e assinaturas individuais por **Usuário** (B2C).
 - **Mercado Pago Integrado:** Emissão de **Pix Transparente com QR Code e Copia e Cola**, Boletos bancários e Cartão de Crédito.

@@ -7,6 +7,8 @@ import { useAuth, type User } from "@/features/auth/AuthContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import {
   IconAlertTriangle,
+  IconBriefcase,
+  IconBuilding,
   IconCamera,
   IconCheck,
   IconMail,
@@ -54,6 +56,9 @@ export const ProfileGeneralSection: React.FC = () => {
   const [fullName, setFullName] = useState(user?.full_name || "");
   const [email, setEmail] = useState(user?.email || "");
   const [avatarUrl, setAvatarUrl] = useState(user?.avatar_url || "");
+  const [jobTitle, setJobTitle] = useState(user?.job_title || "");
+  const [department, setDepartment] = useState(user?.department || "");
+  const [bio, setBio] = useState(user?.bio || "");
   const [hasCustomFontScale, setHasCustomFontScale] = useState<boolean>(
     Boolean(user?.preferred_font_scale && user.preferred_font_scale.trim() !== "")
   );
@@ -73,6 +78,9 @@ export const ProfileGeneralSection: React.FC = () => {
       setFullName(user.full_name || "");
       setEmail(user.email || "");
       setAvatarUrl(user.avatar_url || "");
+      setJobTitle(user.job_title || "");
+      setDepartment(user.department || "");
+      setBio(user.bio || "");
       if (user.preferred_font_scale && user.preferred_font_scale.trim() !== "") {
         setHasCustomFontScale(true);
         setUserFontScalePct(parseFontScaleToPct(user.preferred_font_scale));
@@ -146,6 +154,9 @@ export const ProfileGeneralSection: React.FC = () => {
         full_name: fullName.trim(),
         email: email.trim(),
         avatar_url: avatarUrl.trim() || "",
+        job_title: jobTitle.trim(),
+        department: department.trim(),
+        bio: bio.trim(),
         preferred_font_scale: hasCustomFontScale ? `${userFontScalePct}%` : "",
       });
       updateUser(res.data);
@@ -333,6 +344,60 @@ export const ProfileGeneralSection: React.FC = () => {
                   placeholder="voce@empresa.com"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="profile-job-title"
+                  className="text-xs font-normal text-muted-foreground block"
+                >
+                  Cargo / Função
+                </label>
+                <ClearableInput
+                  id="profile-job-title"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  onClear={() => setJobTitle("")}
+                  leftIcon={<IconBriefcase size={14} />}
+                  placeholder="Ex.: Engenheiro de Produto"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="profile-department"
+                  className="text-xs font-normal text-muted-foreground block"
+                >
+                  Departamento / Área
+                </label>
+                <ClearableInput
+                  id="profile-department"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                  onClear={() => setDepartment("")}
+                  leftIcon={<IconBuilding size={14} />}
+                  placeholder="Ex.: Tecnologia & IA"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="profile-bio"
+                className="text-xs font-normal text-muted-foreground block"
+              >
+                Bio / Sobre Você
+              </label>
+              <textarea
+                id="profile-bio"
+                rows={3}
+                maxLength={500}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Descreva rapidamente suas responsabilidades e interesses no workspace..."
+                className="flex w-full rounded-[var(--sf-radius,0.375rem)] border border-input bg-background px-3 py-2 text-xs text-foreground shadow-2xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              />
             </div>
 
             <div className="space-y-1.5">

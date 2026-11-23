@@ -253,6 +253,18 @@ async def update_user_profile(
         cleaned_avatar = (req.avatar_url or "").strip()
         user.avatar_url = cleaned_avatar if cleaned_avatar else None
 
+    if "bio" in req.model_fields_set:
+        cleaned_bio = (req.bio or "").strip()
+        user.bio = cleaned_bio if cleaned_bio else None
+
+    if "job_title" in req.model_fields_set:
+        cleaned_job_title = (req.job_title or "").strip()
+        user.job_title = cleaned_job_title if cleaned_job_title else None
+
+    if "department" in req.model_fields_set:
+        cleaned_department = (req.department or "").strip()
+        user.department = cleaned_department if cleaned_department else None
+
     if "preferred_font_scale" in req.model_fields_set:
         cleaned_scale = (req.preferred_font_scale or "").strip()
         user.preferred_font_scale = cleaned_scale if cleaned_scale else None

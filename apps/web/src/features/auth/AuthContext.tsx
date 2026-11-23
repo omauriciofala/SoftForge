@@ -17,6 +17,9 @@ export interface User {
   email: string;
   full_name: string;
   avatar_url?: string | null;
+  bio?: string | null;
+  job_title?: string | null;
+  department?: string | null;
   preferred_font_scale?: string | null;
   table_columns_config?: Record<string, StoredColumnState> | null;
   is_active: boolean;
