@@ -72,53 +72,97 @@ validate_compose_template() {
     return
   fi
 
-  local rendered_default rendered_web rendered_local_data
+  local rendered_default rendered_default_json rendered_web rendered_local_data
   rendered_default="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" config)"
+  rendered_default_json="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" config --format json)"
   rendered_web="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" --profile web config)"
 
-  if printf '%s\n' "${rendered_default}" | python3 -c '
+  if printf '%s' "${rendered_default_json}" | python3 -c '
+import json
 import sys
 
 env_label, port, target, uploads, web_container = sys.argv[1:6]
-cfg = sys.stdin.read()
+cfg = json.load(sys.stdin)
+services = cfg.get("services") or {}
+top_nets = cfg.get("networks") or {}
 
-required_tokens = [
-    f"container_name: softforge-{env_label}-whatsapp-gateway",
-    f"container_name: softforge-{env_label}-api",
-    f"container_name: softforge-{env_label}-worker",
-    "host_ip: 127.0.0.1",
-    f"published: \"{port}\"",
-    "SERVE_SPA: \"true\"",
-    f"target: {target}",
-    uploads,
-    "softforge-data:",
-    "external: true",
-]
+if "softforge-data" not in top_nets or not top_nets["softforge-data"].get("external"):
+    print(f"Rede externa softforge-data ausente em {env_label}", file=sys.stderr)
+    sys.exit(1)
 
-forbidden_tokens = [web_container]
+if web_container in {s.get("container_name") for s in services.values()}:
+    print(f"{web_container} vazou para o perfil padrão em {env_label}", file=sys.stderr)
+    sys.exit(1)
+
+expected_apps = {
+    "whatsapp-gateway": f"softforge-{env_label}-whatsapp-gateway",
+    "api": f"softforge-{env_label}-api",
+    "worker": f"softforge-{env_label}-worker",
+}
+for svc_key, cname in expected_apps.items():
+    svc = services.get(svc_key) or {}
+    if svc.get("container_name") != cname:
+        actual_cname = svc.get("container_name")
+        print(f"container_name inesperado para {svc_key}: {actual_cname}", file=sys.stderr)
+        sys.exit(1)
+
+api_svc = services.get("api") or {}
+api_env = api_svc.get("environment") or {}
+if str(api_env.get("SERVE_SPA", "")).lower() != "true":
+    print(f"SERVE_SPA != true em api ({env_label})", file=sys.stderr)
+    sys.exit(1)
+build_target = (api_svc.get("build") or {}).get("target")
+if build_target != target:
+    print(f"Target inesperado de build em api ({env_label}): {build_target}", file=sys.stderr)
+    sys.exit(1)
+
+ports = api_svc.get("ports") or []
+if not any(str(p.get("host_ip")) == "127.0.0.1" and str(p.get("published")) == str(port) for p in ports if isinstance(p, dict)):
+    print(f"Porta loopback 127.0.0.1:{port} ausente em api ({env_label})", file=sys.stderr)
+    sys.exit(1)
+
+vol_sources = [v.get("source") for v in (api_svc.get("volumes") or []) if isinstance(v, dict)]
+vol_targets = [v.get("target") for v in (api_svc.get("volumes") or []) if isinstance(v, dict)]
+if uploads not in vol_sources:
+    print(f"Volume de uploads {uploads} ausente em api ({env_label})", file=sys.stderr)
+    sys.exit(1)
+
+pg_nets = set(((services.get("postgres") or {}).get("networks") or {}).keys())
+redis_svc = services.get("redis") or {}
+redis_nets = set((redis_svc.get("networks") or {}).keys())
+
 if env_label == "prod":
-    required_tokens.extend([
-        "container_name: softforge-prod-postgres",
-        "container_name: softforge-prod-redis",
-    ])
+    if (services.get("postgres") or {}).get("container_name") != "softforge-prod-postgres":
+        print("postgres ausente ou mal nomeado no perfil padrão de prod", file=sys.stderr)
+        sys.exit(1)
+    if redis_svc.get("container_name") != "softforge-prod-redis":
+        print("redis ausente ou mal nomeado no perfil padrão de prod", file=sys.stderr)
+        sys.exit(1)
+    if "softforge-data" not in pg_nets:
+        print("softforge-prod-postgres deve participar de softforge-data", file=sys.stderr)
+        sys.exit(1)
+    if "softforge-data" in redis_nets:
+        print("softforge-prod-redis NÃO deve participar de softforge-data (isolamento físico N2B-B5Q)", file=sys.stderr)
+        sys.exit(1)
 else:
-    required_tokens.append("/app/web_dist")
-    forbidden_tokens.extend([
-        "softforge-dev-postgres",
-        "softforge-dev-redis",
-    ])
-
-missing = [tok for tok in required_tokens if tok not in cfg]
-if missing:
-    print(f"Tokens ausentes no compose renderizado ({env_label}): {missing}", file=sys.stderr)
-    sys.exit(1)
-
-leaked = [tok for tok in forbidden_tokens if tok in cfg]
-if leaked:
-    print(f"Containers que deveriam estar isolados em perfil opcional vazaram no perfil padrão ({env_label}): {leaked}", file=sys.stderr)
-    sys.exit(1)
+    if "/app/web_dist" not in vol_targets:
+        print("Mount /app/web_dist ausente em dev api", file=sys.stderr)
+        sys.exit(1)
+    if "postgres" in services:
+        print("softforge-dev-postgres vazou para o perfil padrão de dev", file=sys.stderr)
+        sys.exit(1)
+    if redis_svc.get("container_name") != "softforge-dev-redis":
+        print("softforge-dev-redis dedicado deve estar ativo no perfil padrão de dev", file=sys.stderr)
+        sys.exit(1)
+    if "softforge-data" in redis_nets:
+        print("softforge-dev-redis NÃO deve conectar em softforge-data", file=sys.stderr)
+        sys.exit(1)
+    for app_svc in ("api", "worker", "whatsapp-gateway"):
+        if "softforge-data" not in set(((services.get(app_svc) or {}).get("networks") or {}).keys()):
+            print(f"{app_svc} em dev deve conectar em softforge-data", file=sys.stderr)
+            sys.exit(1)
 ' "${env_label}" "${expected_port}" "${expected_target}" "${expected_uploads}" "${web_container}"; then
-    pass "Estrutura renderizada de ${env_label} conforme ADR-0016/ADR-0017 (Minimalismo Nível 2)"
+    pass "Estrutura renderizada de ${env_label} conforme ADR-0016/ADR-0017/N2B-B5Q"
   else
     fail "Estrutura renderizada de ${env_label} divergente da topologia esperada"
   fi
@@ -133,7 +177,7 @@ if leaked:
     rendered_local_data="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" --profile local-data config)"
     if printf '%s\n' "${rendered_local_data}" | grep -q "container_name: softforge-dev-postgres" && \
        printf '%s\n' "${rendered_local_data}" | grep -q "container_name: softforge-dev-redis"; then
-      pass "Perfil opcional --profile local-data preserva rollback de Postgres/Redis locais em dev"
+      pass "Perfil opcional --profile local-data preserva rollback de Postgres local em dev (e mantém softforge-dev-redis)"
     else
       fail "Perfil opcional --profile local-data não expôs softforge-dev-postgres/redis"
     fi

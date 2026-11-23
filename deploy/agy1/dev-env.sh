@@ -17,23 +17,21 @@ usage() {
 Uso: deploy/agy1/dev-env.sh <up|down|status> [--build-web]
 
 Comandos:
-  up      Garante rede interna 'softforge-data' e camada de dados compartilhada
-          (`softforge-prod-postgres`/`softforge-prod-redis`) saudáveis, compila
-          apps/web/dist se ausente, remove eventuais containers dev legados
-          (web/postgres/redis sem apagar volumes) e sobe os 3 containers
-          `softforge-dev-*` (`api`, `worker`, `whatsapp-gateway`).
+  up      Garante rede interna 'softforge-data' com 'softforge-prod-postgres' saudável,
+          compila apps/web/dist se ausente, remove eventuais containers dev legados
+          (web/postgres sem apagar volumes) e sobe os 4 containers `softforge-dev-*`
+          (`api`, `worker`, `whatsapp-gateway`, `redis` dedicado em softforge-dev_default).
   down    Para apenas os containers softforge-dev-* com 'docker compose stop'
-          (preserva volumes e nunca afeta Postgres/Redis compartilhados).
+          (preserva volumes e nunca afeta Postgres/Redis de produção).
   status  Exibe o estado atual dos containers softforge-dev-*.
 EOF
 }
 
 ensure_shared_data_ready() {
-  local postgres_host redis_host
+  local postgres_host
   postgres_host="$(grep -E '^POSTGRES_HOST=' "${REPO_ROOT}/.env.prod" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)"
-  redis_host="$(grep -E '^REDIS_HOST=' "${REPO_ROOT}/.env.prod" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)"
 
-  if [[ "${postgres_host}" != "softforge-prod-postgres" && "${redis_host}" != "softforge-prod-redis" ]]; then
+  if [[ "${postgres_host}" != "softforge-prod-postgres" ]]; then
     return 0
   fi
 
@@ -42,16 +40,14 @@ ensure_shared_data_ready() {
     docker network create --driver bridge --internal softforge-data >/dev/null
   fi
 
-  for data_c in softforge-prod-postgres softforge-prod-redis; do
-    if [[ "$(docker inspect -f '{{.State.Running}}' "${data_c}" 2>/dev/null || echo false)" != "true" ]]; then
-      echo "[dev-env] ERRO: Container de dados compartilhado '${data_c}' não está em execução." >&2
-      return 1
-    fi
-    if ! docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "${data_c}" 2>/dev/null | grep -qw "softforge-data"; then
-      echo "[dev-env] Conectando ${data_c} à rede interna 'softforge-data'..."
-      docker network connect softforge-data "${data_c}"
-    fi
-  done
+  if [[ "$(docker inspect -f '{{.State.Running}}' softforge-prod-postgres 2>/dev/null || echo false)" != "true" ]]; then
+    echo "[dev-env] ERRO: Container de dados compartilhado 'softforge-prod-postgres' não está em execução." >&2
+    return 1
+  fi
+  if ! docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' softforge-prod-postgres 2>/dev/null | grep -qw "softforge-data"; then
+    echo "[dev-env] Conectando softforge-prod-postgres à rede interna 'softforge-data'..."
+    docker network connect softforge-data softforge-prod-postgres
+  fi
 }
 
 cmd_up() {
@@ -73,13 +69,13 @@ cmd_up() {
     (cd "${REPO_ROOT}/apps/web" && npm run build)
   fi
 
-  # Remove eventuais containers legados/locais obsoletos de dev sem remover volumes
+  # Remove eventuais containers legados/locais obsoletos de dev sem remover volumes (preserva softforge-dev-redis dedicado)
   docker rm -f softforge-dev-web >/dev/null 2>&1 || true
   if [[ -z "${COMPOSE_PROFILES:-}" ]]; then
-    docker rm -f softforge-dev-postgres softforge-dev-redis >/dev/null 2>&1 || true
+    docker rm -f softforge-dev-postgres >/dev/null 2>&1 || true
   fi
 
-  echo "[dev-env] Subindo stack softforge-dev (3 containers: api, worker, whatsapp-gateway)..."
+  echo "[dev-env] Subindo stack softforge-dev (4 containers: api, worker, whatsapp-gateway, redis)..."
   (cd "${REPO_ROOT}" && "${COMPOSE_CMD[@]}" up -d)
 
   if ! docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' softforge-dev-api 2>/dev/null | grep -qw "traefik"; then
