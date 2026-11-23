@@ -1668,3 +1668,215 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
         headers=owner_headers,
     )
     assert owner_del_iv.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_interview_assistant_compile_draft_self_eval_and_guardrails(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    from src.slices.dev_tasks.models import DevTask
+    from src.slices.dev_tasks.service import build_execution_bootstrap_prompt
+
+    headers, workspace_id = await _setup_workspace(
+        client, "interview_assistant@softforge.com", "Interview Assistant Workspace"
+    )
+
+    # 1. Criar em 'new' e validar bloqueio antes de 'interview'
+    new_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Exportar auditoria CSV com filtro de período",
+            "instruction": "Permitir exportar logs filtrados em /auditoria sem alterar core/database.py.",
+            "slice_name": "audit",
+            "initial_status": "new",
+        },
+        headers=headers,
+    )
+    assert new_res.status_code == 201
+    task_id = new_res.json()["id"]
+    task_code = new_res.json()["code"]
+
+    compile_before_iv = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/compile",
+        json={},
+        headers=headers,
+    )
+    assert compile_before_iv.status_code == 400
+
+    # 2. Avançar para 2. Entrevista ('interview')
+    iv_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview",
+        headers=headers,
+    )
+    assert iv_res.status_code == 200
+    assert iv_res.json()["status"] == "interview"
+
+    # Sem interview_summary, draft-plan é bloqueado com HTTP 400
+    draft_empty = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/draft-plan",
+        json={},
+        headers=headers,
+    )
+    assert draft_empty.status_code == 400
+
+    # 3. Criar conversa vinculada no ai_chat com ruído + decisões reais para compilar
+    conv_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/ai-chat/conversations",
+        json={"title": "Nova Conversa", "dev_task_id": task_id},
+        headers=headers,
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    # Inserir mensagens direto na sessão de chat simulando turno longo de entrevista
+    from src.slices.ai_chat.models import AiMessage
+
+    db_session.add_all(
+        [
+            AiMessage(
+                conversation_id=uuid.UUID(conv_id),
+                workspace_id=uuid.UUID(workspace_id),
+                role="user",
+                content=(
+                    "oi ok perfeito\n"
+                    "Decisão: usar streaming CSV diretamente do endpoint de auditoria.\n"
+                    "Fora de escopo: não incluir exportação XLSX agora.\n"
+                    "Arquivo impactado: `apps/api/src/slices/audit/router.py`\n"
+                    "Critério de aceite: garantir cabeçalho Content-Disposition CSV.\n"
+                    "Verificação: `pytest src/slices/audit/tests/ -q`"
+                ),
+            ),
+            AiMessage(
+                conversation_id=uuid.UUID(conv_id),
+                workspace_id=uuid.UUID(workspace_id),
+                role="assistant",
+                content=(
+                    "Risco: consultas grandes devem respeitar limite de 5000 linhas.\n"
+                    "Parking lot: exportação agendada fica para v2."
+                ),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    # 4. Compilar entrevista (deterministic fallback, sem LLM externo)
+    compile_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/compile",
+        json={"conversation_id": conv_id, "use_ai": False, "save": True},
+        headers=headers,
+    )
+    assert compile_res.status_code == 200, compile_res.text
+    comp_data = compile_res.json()
+    assert comp_data["conversation_id"] == conv_id
+    assert comp_data["messages_used"] == 2
+    assert comp_data["used_llm"] is False
+    assert "## Objetivo" in comp_data["compiled_markdown"]
+    assert "## Fora de Escopo (Não inclui)" in comp_data["compiled_markdown"]
+    assert "apps/api/src/slices/audit/router.py" in comp_data["compiled_markdown"]
+    assert comp_data["task"]["interview_summary"] == comp_data["compiled_markdown"]
+    assert comp_data["task"]["status"] == "interview"
+    assert comp_data["self_evaluation"]["score"] > 0
+
+    # 5. Gerar rascunho de plano ESTRITAMENTE da Compilação editada pelo usuário (ignora chat bruto!)
+    edited_compilation = (
+        "## Objetivo\n- Exportar auditoria CSV com filtros de período.\n\n"
+        "## Contexto\n- Endpoints de auditoria em `/auditoria`.\n\n"
+        "## Escopo (Inclui)\n- Endpoint CSV em `apps/api/src/slices/audit/router.py`.\n\n"
+        "## Fora de Escopo (Não inclui)\n- Planilha XLSX.\n\n"
+        "## Decisões\n- Limitar consulta exportada a 5000 registros.\n\n"
+        "## Premissas\n- Tabela `audit_logs` já indexada.\n\n"
+        "## Perguntas em Aberto\n- Qual separador usar para clientes Excel PT-BR?\n\n"
+        "## Riscos\n- Timeout se período for ilimitado.\n\n"
+        "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/audit/router.py`\n- `apps/web/src/features/audit/AuditView.tsx`\n\n"
+        "## Critérios de Aceite\n- Endpoint retorna Content-Type text/csv com ponto-e-vírgula.\n\n"
+        "## Verificação\n- `pytest src/slices/audit/tests/ -q`\n\n"
+        "## Parking Lot\n- Agendamento por email na v2."
+    )
+    draft_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/draft-plan",
+        json={"interview_summary": edited_compilation, "use_ai": False},
+        headers=headers,
+    )
+    assert draft_res.status_code == 200, draft_res.text
+    draft_data = draft_res.json()
+    assert draft_data["target_files"] == [
+        "apps/api/src/slices/audit/router.py",
+        "apps/web/src/features/audit/AuditView.tsx",
+    ]
+    assert draft_data["acceptance_criteria"] == [
+        "Endpoint retorna Content-Type text/csv com ponto-e-vírgula."
+    ]
+    assert draft_data["verification_command"] == "pytest src/slices/audit/tests/ -q"
+    assert task_code in draft_data["execution_prompt"]
+    assert "AuditView.tsx" in draft_data["plan_markdown"]
+    # Autoavaliação deve detectar pergunta em aberto -> needs_attention
+    assert draft_data["self_evaluation"]["can_promote_to_plan"] is True
+    assert draft_data["self_evaluation"]["readiness"] == "needs_attention"
+    assert len(draft_data["self_evaluation"]["open_questions"]) == 1
+
+    # Status continua obrigatoriamente em 'interview' e claim/execute seguem bloqueados
+    curr_task = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}", headers=headers)
+    ).json()
+    assert curr_task["status"] == "interview"
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/claim",
+            json={"agent_name": "antigravity"},
+            headers=headers,
+        )
+    ).status_code == 400
+
+    # 6. Remover pergunta em aberto e testar /self-evaluate -> ready (>= 80)
+    resolved_compilation = edited_compilation.replace(
+        "- Qual separador usar para clientes Excel PT-BR?",
+        "- Nenhuma pendência bloqueante registrada.",
+    )
+    eval_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/self-evaluate",
+        json={
+            "interview_summary": resolved_compilation,
+            "plan_markdown": draft_data["plan_markdown"],
+            "target_files": draft_data["target_files"],
+            "acceptance_criteria": draft_data["acceptance_criteria"],
+            "verification_command": draft_data["verification_command"],
+            "execution_prompt": draft_data["execution_prompt"],
+            "persist": True,
+        },
+        headers=headers,
+    )
+    assert eval_res.status_code == 200
+    eval_data = eval_res.json()
+    assert eval_data["readiness"] == "ready"
+    assert eval_data["score"] == 100
+    assert eval_data["open_questions"] == []
+
+    # 7. Promoção explícita para 3. Plano via /plan com execution_prompt
+    plan_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/plan",
+        json={
+            "plan_markdown": draft_data["plan_markdown"],
+            "target_files": draft_data["target_files"],
+            "acceptance_criteria": draft_data["acceptance_criteria"],
+            "verification_command": draft_data["verification_command"],
+            "interview_summary": resolved_compilation,
+            "execution_prompt": draft_data["execution_prompt"],
+            "author": "Operador",
+        },
+        headers=headers,
+    )
+    assert plan_res.status_code == 200, plan_res.text
+    planned = plan_res.json()
+    assert planned["status"] == "planned"
+    assert planned["execution_prompt"] == draft_data["execution_prompt"]
+    assert planned["self_evaluation"]["score"] == 100
+
+    # Validar que build_execution_bootstrap_prompt injeta o Prompt de Execução Curado
+    db_task = await db_session.get(DevTask, uuid.UUID(task_id))
+    assert db_task is not None
+    bootstrap_prompt = build_execution_bootstrap_prompt(
+        db_task, agent_profile="claude", cwd="/var/www/dev-softforge.redepronta.com"
+    )
+    assert "Prompt de Execução Curado:" in bootstrap_prompt
+    assert task_code in bootstrap_prompt

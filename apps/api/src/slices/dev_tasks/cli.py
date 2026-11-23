@@ -177,8 +177,12 @@ async def cmd_get(args: argparse.Namespace) -> None:
                 print(f"Versão Prod:  {data['prod_version']}")
             print(f"Branch:       {data['git_branch'] or 'N/A'}")
             print(f"Instrução:    {data['instruction'] or data['description'] or 'Sem instrução'}")
+            if data.get("interview_summary"):
+                print("\nCompilação da Entrevista:\n" + data["interview_summary"])
             if data.get("plan_markdown"):
                 print("\nPlano de Execução:\n" + data["plan_markdown"])
+            if data.get("execution_prompt"):
+                print("\nPrompt de Execução Curado:\n" + data["execution_prompt"])
             if data["target_files"]:
                 print(f"Arquivos:     {', '.join(data['target_files'])}")
             if data["acceptance_criteria"]:

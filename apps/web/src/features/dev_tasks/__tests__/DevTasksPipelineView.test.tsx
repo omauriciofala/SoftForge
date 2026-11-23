@@ -647,4 +647,85 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       );
     });
   });
+
+  it("renderiza interview_summary, execution_prompt, autoavaliação e ação Entrevista no Drawer", async () => {
+    const interviewTask = {
+      id: "task-iv-drawer",
+      task_number: 220,
+      code: "WT6-CEF",
+      formatted_number: "WT6-CEF",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Assistente de entrevista no Drawer",
+      instruction: "Renderizar compilação e prompt curado",
+      description: "Renderizar compilação e prompt curado",
+      interview_summary: "## Objetivo\n- Renderizar a compilação estruturada na UI.",
+      plan_markdown: "## Plano\n- Drawer completo",
+      execution_prompt: "[WT6-CEF] Prompt enxuto curado para o TUI.",
+      self_evaluation: {
+        score: 92,
+        readiness: "ready",
+        can_promote_to_plan: true,
+        estimated_tokens: 140,
+        checks: [
+          {
+            id: "objective_context",
+            label: "Objetivo e Contexto",
+            status: "pass",
+            detail: "Contexto estruturado.",
+          },
+        ],
+        open_questions: [],
+        warnings: [],
+        evaluated_at: "2026-11-23T12:00:00Z",
+      },
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status: "interview",
+      target_files: ["DevTasksView.tsx"],
+      acceptance_criteria: ["Renderizar interview_summary"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: null,
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-11-23T00:00:00Z",
+      updated_at: "2026-11-23T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes(`/dev-tasks/${interviewTask.id}`)) {
+        return { data: interviewTask } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [interviewTask], total: 1 } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/entrevista");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("WT6-CEF")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Assistente de entrevista no Drawer"));
+
+    expect(await screen.findByTestId("drawer-interview-summary")).toBeInTheDocument();
+    expect(screen.getByText("Renderizar a compilação estruturada na UI.")).toBeInTheDocument();
+    expect(screen.getByTestId("drawer-execution-prompt")).toBeInTheDocument();
+    expect(screen.getByText("[WT6-CEF] Prompt enxuto curado para o TUI.")).toBeInTheDocument();
+    expect(screen.getByTestId("drawer-self-evaluation")).toBeInTheDocument();
+    expect(screen.getByText("92/100")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Entrevista" })).toBeInTheDocument();
+  });
 });

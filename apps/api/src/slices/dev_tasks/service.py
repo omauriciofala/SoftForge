@@ -14,6 +14,7 @@ from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.security import get_password_hash
 from src.slices.auth.models import User
+from src.slices.dev_tasks.interview import evaluate_dev_task_readiness
 from src.slices.dev_tasks.models import (
     TASK_CODE_ALPHABET,
     DevTask,
@@ -378,6 +379,11 @@ async def create_dev_task(
     target_files_clean = _clean_str_list(req.target_files)
     criteria_clean = _clean_str_list(req.acceptance_criteria)
     plan_md = req.plan_markdown.strip() if req.plan_markdown and req.plan_markdown.strip() else None
+    exec_prompt = (
+        req.execution_prompt.strip()
+        if req.execution_prompt and req.execution_prompt.strip()
+        else None
+    )
 
     if parent_task is not None:
         resolved_status = DevTaskStatus.PLANNED.value
@@ -457,6 +463,7 @@ async def create_dev_task(
         description=instruction_text,
         interview_summary=req.interview_summary,
         plan_markdown=plan_md,
+        execution_prompt=exec_prompt,
         domain_target=domain_target,
         task_type=req.task_type.value,
         priority=req.priority.value,
@@ -740,6 +747,10 @@ async def update_dev_task(
         task.interview_summary = req.interview_summary
     if req.plan_markdown is not None:
         task.plan_markdown = req.plan_markdown
+    if req.execution_prompt is not None:
+        task.execution_prompt = req.execution_prompt.strip() or None
+    if req.self_evaluation is not None:
+        task.self_evaluation = req.self_evaluation
     if req.delivery_summary is not None:
         task.delivery_summary = req.delivery_summary
     if req.dev_commit_sha is not None:
@@ -816,6 +827,8 @@ async def plan_dev_task(
         task.interview_summary = req.interview_summary.strip() or None
     if req.instruction is not None:
         task.description = req.instruction.strip() or task.description
+    if req.execution_prompt is not None:
+        task.execution_prompt = req.execution_prompt.strip() or None
     if req.project_id is not None or (req.domain_target and req.domain_target.strip()):
         domain_explicit_plan = bool(req.domain_target and req.domain_target.strip())
         plan_pid = req.project_id if req.project_id is not None else (
@@ -834,6 +847,16 @@ async def plan_dev_task(
         task.project_id = synced_pid
         task.domain_target = synced_domain
     task.status = DevTaskStatus.PLANNED.value
+    task.self_evaluation = evaluate_dev_task_readiness(
+        title=task.title,
+        instruction=task.description,
+        interview_summary=task.interview_summary,
+        plan_markdown=task.plan_markdown,
+        target_files=task.target_files,
+        acceptance_criteria=task.acceptance_criteria,
+        verification_command=task.verification_command,
+        execution_prompt=task.execution_prompt,
+    ).model_dump(mode="json")
     task.updated_at = datetime.now(UTC)
 
     note = DevTaskNote(
@@ -1620,6 +1643,10 @@ def build_execution_bootstrap_prompt(
                 f"ATENÇÃO — Nota recente de devolução da Homologação (priorize este ajuste): {homologation_note}",
             ]
         )
+
+    curated_exec = (getattr(task, "execution_prompt", None) or "").strip()
+    if curated_exec:
+        lines.extend(["", f"Prompt de Execução Curado:\n{curated_exec}"])
 
     extra = (extra_instruction or "").strip()
     if extra:

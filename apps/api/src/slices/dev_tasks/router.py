@@ -9,13 +9,22 @@ from src.core.errors import AppException
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.dev_tasks.interview import (
+    compile_dev_task_interview,
+    draft_plan_from_compilation,
+    self_evaluate_dev_task,
+)
 from src.slices.dev_tasks.models import DevTaskStatus, normalize_dev_task_status
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
     DevTaskClaim,
+    DevTaskCompileInterviewRequest,
+    DevTaskCompileInterviewResponse,
     DevTaskComplete,
     DevTaskConfirmNew,
     DevTaskCreate,
+    DevTaskDraftPlanRequest,
+    DevTaskDraftPlanResponse,
     DevTaskExecuteRequest,
     DevTaskExecuteResponse,
     DevTaskFail,
@@ -28,6 +37,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskReopenInterview,
     DevTaskResponse,
     DevTaskReturn,
+    DevTaskSelfEvaluateRequest,
+    DevTaskSelfEvaluationResponse,
     DevTaskStageCountsResponse,
     DevTaskSubmit,
     DevTaskUpdate,
@@ -273,6 +284,61 @@ async def reopen_interview(
         req=req,
     )
     return DevTaskResponse.model_validate(task)
+
+
+@router.post("/{task_id}/interview/compile", response_model=DevTaskCompileInterviewResponse)
+async def compile_interview(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: Annotated[DevTaskCompileInterviewRequest | None, Body()] = None,
+) -> DevTaskCompileInterviewResponse:
+    _ = membership
+    return await compile_dev_task_interview(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req or DevTaskCompileInterviewRequest(),
+        user_id=current_user.id,
+    )
+
+
+@router.post("/{task_id}/interview/draft-plan", response_model=DevTaskDraftPlanResponse)
+async def draft_plan_from_interview(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: Annotated[DevTaskDraftPlanRequest | None, Body()] = None,
+) -> DevTaskDraftPlanResponse:
+    _ = membership
+    return await draft_plan_from_compilation(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req or DevTaskDraftPlanRequest(),
+        user_id=current_user.id,
+    )
+
+
+@router.post("/{task_id}/self-evaluate", response_model=DevTaskSelfEvaluationResponse)
+async def self_evaluate(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: Annotated[DevTaskSelfEvaluateRequest | None, Body()] = None,
+) -> DevTaskSelfEvaluationResponse:
+    _ = membership
+    return await self_evaluate_dev_task(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req or DevTaskSelfEvaluateRequest(),
+    )
 
 
 @router.post("/{task_id}/plan", response_model=DevTaskResponse)

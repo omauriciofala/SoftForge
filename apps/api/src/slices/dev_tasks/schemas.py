@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -68,6 +68,7 @@ class DevTaskCreate(BaseModel):
     verification_command: str | None = Field(default=None, max_length=500, description="Comando técnico a executar para verificar conclusão")
     interview_summary: str | None = Field(default=None, description="Resumo consolidado da entrevista (/grill-me)")
     plan_markdown: str | None = Field(default=None, description="Plano técnico estruturado em Markdown")
+    execution_prompt: str | None = Field(default=None, description="Prompt de execução curado e enxuto para o Momento 2")
     domain_target: str = Field(default="softforge.redepronta.com", max_length=120, description="Domínio alvo no servidor")
     initial_status: str | None = Field(
         default=None,
@@ -108,6 +109,8 @@ class DevTaskUpdate(BaseModel):
     verification_command: str | None = Field(default=None, max_length=500)
     interview_summary: str | None = None
     plan_markdown: str | None = None
+    execution_prompt: str | None = None
+    self_evaluation: dict[str, Any] | None = None
     delivery_summary: str | None = None
     dev_commit_sha: str | None = Field(default=None, max_length=64)
     prod_version: str | None = Field(default=None, max_length=32)
@@ -154,6 +157,7 @@ class DevTaskPlan(BaseModel):
     verification_command: str = Field(min_length=2, max_length=500, description="Comando de verificação determinística")
     interview_summary: str | None = Field(default=None, description="Resumo da entrevista alinhada com o operador")
     instruction: str | None = Field(default=None, description="Instrução técnica consolidada")
+    execution_prompt: str | None = Field(default=None, description="Prompt curado de execução para disparo do agente")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
     domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
@@ -234,6 +238,8 @@ class DevTaskResponse(BaseModel):
     description: str | None = None
     interview_summary: str | None = None
     plan_markdown: str | None = None
+    execution_prompt: str | None = None
+    self_evaluation: dict[str, Any] | None = None
     delivery_summary: str | None = None
     dev_commit_sha: str | None = None
     prod_version: str | None = None
@@ -311,3 +317,97 @@ class DevTaskExecuteResponse(BaseModel):
     agent_route: str
     cwd: str
     prompt_preview: str
+
+
+class DevTaskSelfEvaluationCheck(BaseModel):
+    id: str
+    label: str
+    status: Literal["pass", "warn", "fail"]
+    detail: str
+
+
+class DevTaskSelfEvaluationResponse(BaseModel):
+    score: int = Field(ge=0, le=100)
+    readiness: Literal["ready", "needs_attention", "incomplete"]
+    can_promote_to_plan: bool
+    estimated_tokens: int = Field(ge=0)
+    checks: list[DevTaskSelfEvaluationCheck] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    evaluated_at: datetime
+
+
+class DevTaskCurationMetrics(BaseModel):
+    raw_tokens: int = Field(ge=0)
+    compiled_tokens: int = Field(ge=0)
+    tokens_saved: int = Field(ge=0)
+    reduction_pct: float = Field(ge=0.0, le=100.0)
+
+
+class DevTaskCompileInterviewRequest(BaseModel):
+    conversation_id: uuid.UUID | None = Field(
+        default=None,
+        description="ID opcional da conversa vinculada em ai_conversations (usa a mais recente da tarefa se omitido)",
+    )
+    additional_notes: str | None = Field(
+        default=None,
+        max_length=12000,
+        description="Notas adicionais do operador para incorporar à compilação estruturada",
+    )
+    use_ai: bool = Field(
+        default=True,
+        description="Tenta consolidar via LLM configurado no workspace com fallback determinístico",
+    )
+    save: bool = Field(
+        default=True,
+        description="Persiste o resultado em dev_tasks.interview_summary e atualiza self_evaluation",
+    )
+
+
+class DevTaskCompileInterviewResponse(BaseModel):
+    task: DevTaskResponse
+    compiled_markdown: str
+    conversation_id: uuid.UUID | None = None
+    messages_used: int = 0
+    used_llm: bool = False
+    provider: str | None = None
+    model: str | None = None
+    curation: DevTaskCurationMetrics
+    self_evaluation: DevTaskSelfEvaluationResponse
+
+
+class DevTaskDraftPlanRequest(BaseModel):
+    interview_summary: str | None = Field(
+        default=None,
+        description="Texto opcional da Compilação (se omitido, utiliza o interview_summary salvo na tarefa)",
+    )
+    use_ai: bool = Field(
+        default=True,
+        description="Tenta gerar o rascunho de plano e execution_prompt via LLM com fallback determinístico",
+    )
+
+
+class DevTaskDraftPlanResponse(BaseModel):
+    plan_markdown: str
+    target_files: list[str]
+    acceptance_criteria: list[str]
+    verification_command: str
+    execution_prompt: str
+    used_llm: bool = False
+    provider: str | None = None
+    model: str | None = None
+    curation: DevTaskCurationMetrics
+    self_evaluation: DevTaskSelfEvaluationResponse
+
+
+class DevTaskSelfEvaluateRequest(BaseModel):
+    interview_summary: str | None = None
+    plan_markdown: str | None = None
+    target_files: list[str] | None = None
+    acceptance_criteria: list[str] | None = None
+    verification_command: str | None = None
+    execution_prompt: str | None = None
+    persist: bool = Field(
+        default=True,
+        description="Se True, grava o resultado calculado em dev_tasks.self_evaluation",
+    )

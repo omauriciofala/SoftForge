@@ -539,19 +539,91 @@ async def test_ai_provider_connection(
     )
 
 
+async def _resolve_optional_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    dev_task_id: uuid.UUID,
+) -> Any | None:
+    """Resolve DevTask vinculado no mesmo workspace preservando Deletion Test."""
+    try:
+        from src.slices.dev_tasks.models import DevTask
+    except ImportError:
+        return None
+
+    res = await session.execute(
+        select(DevTask).where(
+            DevTask.id == dev_task_id,
+            DevTask.workspace_id == workspace_id,
+        )
+    )
+    task = res.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tarefa de desenvolvimento não encontrada neste Workspace.",
+        )
+    return task
+
+
+async def _build_optional_dev_task_interview_context(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    dev_task_id: uuid.UUID,
+) -> tuple[str, bool]:
+    """Monta prompt de contexto curado da tarefa para entrevistas no pipeline DevTasks."""
+    try:
+        from src.slices.dev_tasks.models import DevTask
+    except ImportError:
+        return "", False
+
+    res = await session.execute(
+        select(DevTask).where(
+            DevTask.id == dev_task_id,
+            DevTask.workspace_id == workspace_id,
+        )
+    )
+    task = res.scalar_one_or_none()
+    if task is None:
+        return "", False
+
+    raw_instruction = (task.description or "").strip()[:1600]
+    raw_compilation = (task.interview_summary or "").strip()[:2400]
+    has_compilation = bool(raw_compilation)
+
+    context_block = (
+        "\n\n--- Contexto da Entrevista (DevTasks · Modo Economico/Curado) ---\n"
+        "Você está atuando como Assistente de Entrevista Técnico da tarefa abaixo.\n"
+        "Diretrizes:\n"
+        "- Faça perguntas curtas e objetivas (1 a 3 por turno, estilo /grill-me) para remover ambiguidades antes de gerar o plano.\n"
+        "- Confronte a demanda com os padrões arquiteturais do sistema (Vertical Slices, RBAC multi-tenant, banco/alembic, DESIGN.md e testes).\n"
+        "- Ajude o operador a consolidar: Objetivo, Contexto, Escopo (Inclui / Não inclui), Decisões, Premissas, Perguntas em Aberto, Riscos, Arquivos/Áreas Afetadas, Critérios de Aceite, Verificação e Parking Lot.\n"
+        "- NÃO escreva código completo de implementação nem instrua pular o fechamento do plano.\n"
+        f"\nMetadados: Código={task.code} | Estágio={task.status} | Slice={task.slice_name} | "
+        f"Tipo={task.task_type} | Prioridade={task.priority} | Domínio={task.domain_target}\n"
+        f"Título: {task.title}\n"
+        f"Instrução inicial:\n{raw_instruction or '(não informada)'}\n"
+        f"Compilação atual:\n{raw_compilation or '(ainda não compilada — use as perguntas para estruturá-la)'}\n"
+    )
+    return context_block, has_compilation
+
+
 async def list_conversations(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
+    *,
+    dev_task_id: uuid.UUID | None = None,
+    include_task_conversations: bool = False,
 ) -> list[AiConversation]:
-    stmt = (
-        select(AiConversation)
-        .where(
-            AiConversation.workspace_id == workspace_id,
-            AiConversation.user_id == user_id,
-        )
-        .order_by(AiConversation.updated_at.desc())
+    stmt = select(AiConversation).where(
+        AiConversation.workspace_id == workspace_id,
+        AiConversation.user_id == user_id,
     )
+    if dev_task_id is not None:
+        stmt = stmt.where(AiConversation.dev_task_id == dev_task_id)
+    elif not include_task_conversations:
+        stmt = stmt.where(AiConversation.dev_task_id.is_(None))
+    stmt = stmt.order_by(AiConversation.updated_at.desc())
     res = await session.execute(stmt)
     return list(res.scalars().all())
 
@@ -561,14 +633,22 @@ async def create_conversation(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     title: str = "Nova Conversa",
+    dev_task_id: uuid.UUID | None = None,
     assistant_id: uuid.UUID | None = None,
     provider_connection_id: uuid.UUID | None = None,
     model: str | None = None,
 ) -> AiConversation:
+    resolved_title = title.strip() or "Nova Conversa"
+    if dev_task_id is not None:
+        linked_task = await _resolve_optional_dev_task(session, workspace_id, dev_task_id)
+        if linked_task is not None and resolved_title == "Nova Conversa":
+            resolved_title = f"Entrevista {linked_task.code} — {str(linked_task.title)[:80]}"
+
     conv = AiConversation(
         workspace_id=workspace_id,
         user_id=user_id,
-        title=title.strip() or "Nova Conversa",
+        title=resolved_title,
+        dev_task_id=dev_task_id,
         assistant_id=assistant_id,
         provider_connection_id=provider_connection_id,
         model=model.strip() if model else None,
@@ -785,9 +865,20 @@ async def _prepare_chat_turn(
     session.add(user_msg)
     await session.flush()
 
+    history_limit = 14
+    task_context_block = ""
+    if conv.dev_task_id is not None:
+        task_context_block, has_compilation = await _build_optional_dev_task_interview_context(
+            session=session,
+            workspace_id=workspace_id,
+            dev_task_id=conv.dev_task_id,
+        )
+        if has_compilation:
+            history_limit = 10
+
     history_messages: list[dict[str, str]] = [
         {"role": m.role, "content": m.content}
-        for m in conv.messages[-14:]
+        for m in conv.messages[-history_limit:]
         if m.role in ("user", "assistant")
     ]
     if not history_messages or history_messages[-1]["content"] != clean_content:
@@ -802,7 +893,7 @@ async def _prepare_chat_turn(
             query_text=clean_content,
         )
 
-    effective_system_prompt = effective_system_base + rag_block
+    effective_system_prompt = effective_system_base + task_context_block + rag_block
     return _PreparedChatTurn(
         conv=conv,
         user_msg=user_msg,
