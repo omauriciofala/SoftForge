@@ -91,9 +91,15 @@ Internet
   → `softforge-prod-api:8000` / `softforge-dev-api:8000` (FastAPI + static SPA)
 ```
 
-- **SPA serving (`src/core/spa.py`):** when `SERVE_SPA=true` and `WEB_DIST_DIR` exists, FastAPI serves `/assets` with immutable long cache (`public, max-age=31536000, immutable`), serves `index.html` with `Cache-Control: no-cache` on `/` and SPA deep links (`/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.), and preserves `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp`, and `/s/*` with JSON `404` when missing.
+- **Traefik vs. Nginx boundary (`agy1`):** Traefik is the sole edge for SoftForge and Skills Hub (`softforge.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com`, and `dev-*` subdomains). The host Nginx instance serves exclusively **non-SoftForge** websites and SoftForge has zero dependency on Nginx.
+- **SPA serving (`src/core/spa.py`):** when `SERVE_SPA=true` and `WEB_DIST_DIR` exists, FastAPI serves `/assets` with immutable long cache (`public, max-age=31536000, immutable`), serves `index.html` with `Cache-Control: no-cache` on `/` and SPA deep links (`/ia/projetos`, `/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.), and preserves `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp`, and `/s/*` with JSON `404` when missing.
 - **`prod-spa` target:** `apps/api/Dockerfile` builds from the repository root (`.`) with BuildKit `apps/api/Dockerfile.dockerignore`, producing `prod-spa` (non-root API image embedding `/app/web_dist`). In `dev`, `api` uses `target: dev` with `./apps/web/dist:/app/web_dist:ro`.
-- **Network & Loopback:** `api` attaches to `[default, traefik]` (`traefik` external overlay network) and binds only `127.0.0.1:3010:8000` (prod) / `127.0.0.1:3011:8000` (dev) for local diagnostics. `docker-compose.agy1.yml` stays gitignored; sanitized Traefik config lives in `deploy/agy1/softforge-site.example.yml`.
+- **Network, Loopback & Sanitized Templates:** `api` attaches to `[default, traefik]` (`traefik` external overlay network) and binds only `127.0.0.1:3010:8000` (prod) / `127.0.0.1:3011:8000` (dev) for local diagnostics. Real secret/override files (`.env`, `.env.prod`, and `docker-compose.agy1.yml`) remain in `.gitignore`, while sanitized templates and validator scripts are versioned under `deploy/agy1/`:
+  - `deploy/agy1/docker-compose.agy1.prod.example.yml` — sanitized production override (`softforge-prod-*`, `prod-spa`, loopback `3010`, `/var/repo/softforge.redepronta.com/...`);
+  - `deploy/agy1/docker-compose.agy1.dev.example.yml` — sanitized on-demand dev override (`softforge-dev-*`, `dev`, loopback `3011`, `/var/repo/dev-softforge.redepronta.com/...`);
+  - `deploy/agy1/softforge-site.example.yml` — sanitized Traefik dynamic routers/services targeting `softforge-{prod,dev}-api:8000`;
+  - `deploy/agy1/verify-topology.sh` — validates `docker compose ... config --quiet` (prod/dev), `.gitignore` rules, and absence of secrets.
+- **Recreating on another host:** follow the step-by-step bootstrap runbook in `deploy/agy1/README.md` (creating the `traefik` overlay network, `/var/repo/<domain>/...` bind mounts, copying `.env.prod.example` and `docker-compose.agy1.prod.example.yml`, and verifying with `verify-topology.sh`).
 - **Production promotion:** `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` computes the target release SemVer tag and persists `APP_VERSION` in production `.env.prod` before starting `softforge-prod-api`, then validates both SPA routing and the reported `/health` version via `EXPECTED_VERSION=<version> deploy/agy1/verify-spa.sh prod`.
 
 ---
@@ -113,6 +119,9 @@ For standalone VPS deployments without Traefik (Section 1 topology), the Caddy p
 To save host memory, the `softforge-dev-*` stack stays **stopped by default** outside development and verification windows:
 
 ```bash
+# Validate sanitized compose templates, .gitignore rules, and secret-free check
+bash deploy/agy1/verify-topology.sh
+
 # Build apps/web/dist if absent, start dev on traefik network, and wait for /health 200
 bash deploy/agy1/dev-env.sh up
 

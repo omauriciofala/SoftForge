@@ -1,0 +1,104 @@
+# Override sanitizado de PRODUÇÃO do SoftForge para o servidor agy1 (template versionado).
+# Uso no servidor real:
+#   cp deploy/agy1/docker-compose.agy1.prod.example.yml docker-compose.agy1.yml
+#   cp .env.prod.example .env.prod && chmod 600 .env.prod  # preencher segredos reais
+#   docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml up -d --build
+#
+# Topologia (ADR-0016 / Minimalismo Nível 1):
+#   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-prod-api:8000
+#   - API compila/embarca a SPA (`target: prod-spa`, SERVE_SPA=true)
+#   - Sem Nginx no caminho do SoftForge/Skills (Nginx do host atende somente sites não-SoftForge)
+#   - Container Caddy (`web`) desativado por padrão via `profiles: ["web"]` (apenas fallback)
+#   - Este template NÃO contém senhas, tokens ou segredos (.env.prod e docker-compose.agy1.yml ficam fora do Git)
+
+services:
+  postgres:
+    container_name: softforge-prod-postgres
+    ports: !reset []
+
+  redis:
+    container_name: softforge-prod-redis
+    ports: !reset []
+
+  whatsapp-gateway:
+    container_name: softforge-prod-whatsapp-gateway
+    env_file:
+      - path: ${ENV_FILE:-.env.prod}
+        required: false
+    ports: !reset []
+    volumes: !override
+      - /var/repo/softforge.redepronta.com/whatsapp:/app/data
+      - /var/repo/softforge.redepronta.com/whatsapp-media:/app/media
+
+  api:
+    container_name: softforge-prod-api
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: prod-spa
+    env_file:
+      - path: ${ENV_FILE:-.env.prod}
+        required: false
+    environment:
+      SERVE_SPA: "true"
+      WEB_DIST_DIR: "/app/web_dist"
+    ports: !override
+      - "127.0.0.1:3010:8000"
+    volumes: !override
+      - ./themes:/app/themes:ro
+      - /var/repo/softforge.redepronta.com/uploads:/app/uploads
+      - /var/repo:/var/repo
+    networks:
+      - default
+      - traefik
+
+  worker:
+    container_name: softforge-prod-worker
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: prod
+    env_file:
+      - path: ${ENV_FILE:-.env.prod}
+        required: false
+    volumes: !override
+      - ./themes:/app/themes:ro
+      - /var/repo/softforge.redepronta.com/uploads:/app/uploads
+      - /var/repo:/var/repo
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, redis; redis.from_url(os.environ.get('REDIS_URL', 'redis://redis:6379/0')).ping()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  web:
+    profiles: ["web"]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: softforge-prod-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:80"
+    environment:
+      DOMAIN: ":80"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    networks:
+      - default
+      - traefik
+
+volumes:
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
+
+networks:
+  traefik:
+    external: true
