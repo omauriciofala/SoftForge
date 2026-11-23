@@ -7,22 +7,24 @@
 
 ---
 
-## 1. Pipeline Canônico de 5 Estágios (+ Pré-estágio `0. Rascunho`) e Subtarefas
+## 1. Pipeline Canônico de 6 Estágios e Subestado `Rascunho`
 
 A fatia **DevTasks** (`dev_tasks`) orquestra o ciclo completo das tarefas agênticas entre **Gemini**, **Claude**, **Codex** e **Hermes** com código alfanumérico único **`XXX-XXX`** sem caracteres ambíguos (`0/O/1/I`):
 
-- **`0. Rascunho` (`draft`):** Pré-estágio opcional antes da entrevista para redação e otimização de tokens via botão **Nova Tarefa** (`/ia/tarefas/*` e sub-rota `/ia/tarefas/rascunho`, sem disparar PTY automaticamente). Em `0. Rascunho`, o operador pode **Editar**, **Copiar Prompt** ou **Excluir** antes de iniciar a entrevista. Não compõe `attention_total` na sidebar/abas.
-1. **`1. Entrevista` (`interview`):** Estágio inicial de alinhamento de escopo (`/grill-me`).
-2. **`2. Plano` (`planned`):** Contrato completo validado (`plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`), espelhado automaticamente para `Planos/` no Obsidian. O agente encerra o turno neste estágio aguardando `executar XXX-XXX`.
-3. **`3. Em Execução` (`in_progress`):** Iniciado apenas via `claim` a partir de `planned` (ou `blocked`), criando marcador ativo local para liberar edições no ambiente `dev`.
-4. **`4. Homologação` (`review`):** Destino obrigatório do `submit` de Tarefas-Mãe após guardrail código `0`, 100% das subtarefas concluídas e commit em `dev` (`dev_commit_sha`), gerando relatório automático em `Relatórios/` no Obsidian. Na UI, o operador pode **Concluir** ou **Devolver** para `2. Plano`.
-5. **`5. Concluída` (`completed`):** Alcançada automaticamente pelo `/atualizar-produção` (`promote-release`, gravando `prod_version`), pelo botão **Concluir** na UI ou diretamente por subagentes ao concluir **Subtarefas** (`parent_task_id`).
+1. **`1. Nova` (`new` / subestado `draft`):** Porta de entrada do pipeline (`/ia/tarefas/nova`). Possui dois estados distintos:
+   - **`draft` (`1. Nova · Rascunho`):** Proposta criada por agente, MCP, CLI (sem `--initial-status new`) ou processo futuro, aguardando revisão e confirmação humana. Exibe marcador `Rascunho` na grade e não entra em `attention_total`.
+   - **`new` (`1. Nova`):** Tarefa confirmada pelo operador (via botão **Nova Tarefa** na UI, `POST /confirm-new`, `confirm_dev_task` no MCP ou `dev_tasks.py confirm` no CLI), pronta para iniciar a entrevista.
+2. **`2. Entrevista` (`interview`):** Estágio de alinhamento de escopo (`/grill-me`), acessível exclusivamente a partir de `new` (ou via `POST /reopen-interview` a partir de `planned`).
+3. **`3. Plano` (`planned`):** Contrato completo validado (`plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`), espelhado automaticamente para `Planos/` no Obsidian. Tarefas-raiz só chegam aqui passando por `2. Entrevista` (subtarefas nascem diretamente em `3. Plano`). O agente encerra o turno neste estágio aguardando `executar XXX-XXX`.
+4. **`4. Em Execução` (`in_progress`):** Iniciado apenas via `claim` a partir de `planned` (ou `blocked`/`failed`), criando marcador ativo local para liberar edições no ambiente `dev`.
+5. **`5. Homologação` (`review`):** Destino obrigatório do `submit` de Tarefas-Mãe após guardrail código `0`, 100% das subtarefas concluídas e commit em `dev` (`dev_commit_sha`), gerando relatório automático em `Relatórios/` no Obsidian. Na UI, o operador pode **Concluir** ou **Devolver** para `3. Plano`.
+6. **`6. Concluída` (`completed`):** Alcançada automaticamente pelo `/atualizar-produção` (`promote-release`, gravando `prod_version`), pelo botão **Concluir** na UI ou diretamente por subagentes ao concluir **Subtarefas** (`parent_task_id`).
 
 ---
 
 ## 2. Trava Determinística em 3 Camadas
 
-1. **Camada 1 (API / CLI):** `claim` rejeita `draft` e `interview`; `submit` exige sair de `draft`/`interview` + guardrail `0` + subtarefas 100% concluídas + `dev_commit_sha`; `plan` exige contrato completo (aceita partir de `draft` ou `interview`). `DELETE` permite `MEMBER` apenas em `draft`.
+1. **Camada 1 (API / CLI):** `create` de tarefa-raiz aceita apenas `draft` (padrão) ou `new`; `start_interview` aceita apenas `new` (rejeita `draft` orientando confirmar primeiro); `plan` aceita `interview` para fechamento e `planned`/`review`/`blocked` para revisões; `claim` rejeita `draft`, `new` e `interview`; `PATCH` não permite mutação direta de `status`; `submit` exige guardrail `0` + subtarefas 100% concluídas + `dev_commit_sha`. `DELETE` permite `MEMBER` apenas em `draft` e `new`.
 2. **Camada 2 (`PreToolUse` `safety-gate.py`):** Bloqueia edição direta em produção e bloqueia edições em `/var/www/dev-softforge.redepronta.com/` sem marcador ativo de tarefa `in_progress` em `/run/user/1001/softforge-active-tasks/`.
 3. **Camada 3 (Git Hook `commit-msg`):** Exige código `(XXX-XXX)` ativo em `in_progress` na mensagem de commit.
 
@@ -31,13 +33,16 @@ A fatia **DevTasks** (`dev_tasks`) orquestra o ciclo completo das tarefas agênt
 ## 3. Uso via Terminal (CLI)
 
 ```bash
-# Criar em 0. Rascunho e mover para 1. Entrevista (ou criar direto em interview)
-python3 tools/scripts/dev_tasks.py create --slice "core" --title "Ajustar filtro" --initial-status draft
+# Criar em 1. Nova · Rascunho (draft), confirmar para 1. Nova (new), iniciar 2. Entrevista e fechar 3. Plano
+python3 tools/scripts/dev_tasks.py create --slice "core" --title "Ajustar filtro"
+python3 tools/scripts/dev_tasks.py confirm XXX-XXX --author "Operador"
 python3 tools/scripts/dev_tasks.py interview XXX-XXX
-python3 tools/scripts/dev_tasks.py create --slice "storage" --title "Validar upload SHA-256" --initial-status interview
-python3 tools/scripts/dev_tasks.py plan XXX-XXX --plan-file /tmp/plano.md --target-files "apps/api/src/slices/storage/service.py" --criteria "Testes aprovados" --verify-cmd "pytest src/slices/storage/tests/ -q"
+python3 tools/scripts/dev_tasks.py plan XXX-XXX --plan-file /tmp/plano.md --target-files "apps/api/src/slices/core/service.py" --criteria "Testes aprovados" --verify-cmd "pytest src/slices/storage/tests/ -q"
 
-# Criar subtarefa vinculada à Tarefa-Mãe (nasce direto em 2. Plano)
+# Opcional: reabrir 2. Entrevista a partir de 3. Plano preservando o plano
+python3 tools/scripts/dev_tasks.py reopen-interview XXX-XXX --reason "Alinhar novo critério"
+
+# Criar subtarefa vinculada à Tarefa-Mãe (nasce direto em 3. Plano)
 python3 tools/scripts/dev_tasks.py create --parent XXX-XXX --title "Subtarefa de testes" --target-files "test.py" --criteria "Pytest ok" --verify-cmd "pytest" --agent "subagente"
 
 # Assumir após 'executar XXX-XXX' e entregar após commit em dev
@@ -55,11 +60,13 @@ python3 tools/scripts/dev_tasks.py promote-release --domain softforge.redepronta
 ## 4. Integração com Model Context Protocol (MCP)
 
 Tools nativas expostas em `/api/v1/mcp` e `python3 tools/scripts/dev_tasks.py mcp`:
-- `list_dev_tasks` (`root_only`, filtros por estágio incluindo `draft`, slice e prioridade)
+- `list_dev_tasks` (`root_only`, filtros por estágio incluindo `new` e `draft`, slice e prioridade)
 - `get_dev_task` (inclui plano, commit, versão e árvore `subtasks`)
-- `create_dev_task` (suporta `parent_task_id` e `initial_status` `'draft' | 'interview' | 'planned'`)
-- `start_interview_dev_task` (`0. Rascunho` -> `1. Entrevista`)
-- `plan_dev_task`
+- `create_dev_task` (suporta `parent_task_id` e `initial_status` `'draft' | 'new'` para raízes)
+- `confirm_dev_task` (`1. Nova · Rascunho` (`draft`) -> `1. Nova` (`new`))
+- `start_interview_dev_task` (`1. Nova` (`new`) -> `2. Entrevista` (`interview`))
+- `plan_dev_task` (`2. Entrevista` -> `3. Plano`)
+- `reopen_interview_dev_task` (`3. Plano` -> `2. Entrevista` preservando plano)
 - `claim_dev_task`
 - `log_dev_task_progress`
 - `submit_dev_task`

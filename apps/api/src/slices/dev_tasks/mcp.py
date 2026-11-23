@@ -24,6 +24,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskCreate,
     DevTaskNoteCreate,
     DevTaskPlan,
+    DevTaskReopenInterview,
     DevTaskResponse,
     DevTaskReturn,
     DevTaskSubmit,
@@ -33,11 +34,13 @@ from src.slices.dev_tasks.service import (
     approve_dev_task,
     claim_dev_task,
     complete_dev_task,
+    confirm_new_dev_task,
     create_dev_task,
     ensure_default_workspace,
     fail_dev_task,
     list_dev_tasks,
     plan_dev_task,
+    reopen_interview_dev_task,
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
     return_dev_task,
@@ -57,7 +60,7 @@ SLICE_MCP_META = {
     "slice_id": "dev_tasks",
     "slice_label": "Tarefas Autônomas (DevTasks)",
     "category": "addon",
-    "description": "Orquestração de tarefas agênticas em pipeline de 5 estágios (Entrevista, Plano, Execução, Homologação, Concluída) com subtarefas e código XXX-XXX.",
+    "description": "Orquestração de tarefas agênticas em pipeline de 6 estágios (Nova/Rascunho, Entrevista, Plano, Execução, Homologação, Concluída) com subtarefas e código XXX-XXX.",
 }
 
 
@@ -92,8 +95,8 @@ TOOLS_DEFINITIONS = [
             "properties": {
                 "status": {
                     "type": "string",
-                    "enum": ["draft", "interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
-                    "description": "Filtrar por status (inclui pré-estágio 'draft')",
+                    "enum": ["new", "draft", "interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
+                    "description": "Filtrar por status (estágios 1–6: 'new', substato 'draft', 'interview', 'planned', 'in_progress', 'review', 'completed', 'blocked', etc.)",
                 },
                 "priority": {
                     "type": "string",
@@ -152,7 +155,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "create_dev_task",
-        "description": "Cria nova tarefa (inicia em 'interview' por padrão, 'draft' para pré-estágio 0. Rascunho, ou 'planned' se contrato completo / subtarefa com parent_task_id).",
+        "description": "Cria nova tarefa-raiz (inicia em 'draft' por padrão em 1. Nova · Rascunho para confirmação humana, ou 'new' já confirmada; subtarefas com parent_task_id nascem em 'planned').",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -172,7 +175,7 @@ TOOLS_DEFINITIONS = [
                 "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
                 "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
                 "domain_target": {"type": "string", "default": "softforge.redepronta.com"},
-                "initial_status": {"type": "string", "enum": ["draft", "interview", "planned"]},
+                "initial_status": {"type": "string", "enum": ["draft", "new"]},
                 "git_branch": {"type": "string"},
                 "assigned_agent": {"type": "string"},
                 "code": {"type": "string"},
@@ -183,8 +186,22 @@ TOOLS_DEFINITIONS = [
         },
     },
     {
+        "name": "confirm_dev_task",
+        "description": "Confirma proposta de '1. Nova · Rascunho' (draft) para '1. Nova' (new) antes da entrevista.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "author": {"type": "string", "default": "Operador"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id"],
+        },
+    },
+    {
         "name": "start_interview_dev_task",
-        "description": "Move tarefa de '0. Rascunho' (draft) para '1. Entrevista' (interview).",
+        "description": "Move tarefa confirmada de '1. Nova' (new) para '2. Entrevista' (interview). Rejeita 'draft' — confirme primeiro.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -198,7 +215,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "plan_dev_task",
-        "description": "Fecha o contrato completo (plan_markdown, target_files, acceptance_criteria, verification_command) e move para '2. Plano' (planned).",
+        "description": "Fecha o contrato completo (plan_markdown, target_files, acceptance_criteria, verification_command) e move para '3. Plano' (planned). Exige ter passado por '2. Entrevista' (ou estar em Plano/Homologação/Bloqueada para revisão).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -220,8 +237,23 @@ TOOLS_DEFINITIONS = [
         },
     },
     {
+        "name": "reopen_interview_dev_task",
+        "description": "Reabre '2. Entrevista' (interview) a partir de '3. Plano' (planned) com motivo obrigatório, preservando o plano existente.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "reason": {"type": "string", "description": "Motivo obrigatório para reabrir a entrevista"},
+                "author": {"type": "string", "default": "Operador"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id", "reason"],
+        },
+    },
+    {
         "name": "claim_dev_task",
-        "description": "Assume tarefa em '2. Plano' (planned) ou 'blocked', movendo para '3. Em Execução' (in_progress). Rejeita 'interview'.",
+        "description": "Assume tarefa em '3. Plano' (planned) ou 'blocked', movendo para '4. Em Execução' (in_progress). Rejeita 'draft', 'new' e 'interview'.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -256,7 +288,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "submit_dev_task",
-        "description": "Entrega tarefa após guardrail código 0: subtarefa vai direto para 'completed'; Tarefa-Mãe exige 100% das subtarefas concluídas + dev_commit_sha e vai para '4. Homologação' (review).",
+        "description": "Entrega tarefa após guardrail código 0: subtarefa vai direto para 'completed'; Tarefa-Mãe exige 100% das subtarefas concluídas + dev_commit_sha e vai para '5. Homologação' (review).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -272,7 +304,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "approve_dev_task",
-        "description": "Aprova tarefa em '4. Homologação' (review) para '5. Concluída' (completed).",
+        "description": "Aprova tarefa em '5. Homologação' (review) para '6. Concluída' (completed).",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -288,7 +320,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "return_dev_task",
-        "description": "Devolve tarefa de '4. Homologação' (review) para '2. Plano' (planned) com motivo obrigatório.",
+        "description": "Devolve tarefa de '5. Homologação' (review) para '3. Plano' (planned) com motivo obrigatório.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -596,6 +628,21 @@ async def execute_slice_tool(
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
 
+    elif tool_name == "confirm_dev_task":
+        task_ref = str(arguments["task_id"])
+        author = str(arguments.get("author") or "Operador")
+        try:
+            task = await confirm_new_dev_task(session, ws_id, task_ref, author=author)
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.rollback()
+            return {
+                "content": [{"type": "text", "text": f"Erro ao confirmar tarefa em 1. Nova: {exc}"}],
+                "isError": True,
+            }
+
     elif tool_name == "start_interview_dev_task":
         task_ref = str(arguments["task_id"])
         author = str(arguments.get("author") or "agent")
@@ -608,6 +655,24 @@ async def execute_slice_tool(
             await session.rollback()
             return {
                 "content": [{"type": "text", "text": f"Erro ao iniciar entrevista: {exc}"}],
+                "isError": True,
+            }
+
+    elif tool_name == "reopen_interview_dev_task":
+        task_ref = str(arguments["task_id"])
+        try:
+            reopen_req = DevTaskReopenInterview(
+                reason=str(arguments["reason"]),
+                author=str(arguments.get("author") or "Operador"),
+            )
+            task = await reopen_interview_dev_task(session, ws_id, task_ref, reopen_req)
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.rollback()
+            return {
+                "content": [{"type": "text", "text": f"Erro ao reabrir entrevista: {exc}"}],
                 "isError": True,
             }
 

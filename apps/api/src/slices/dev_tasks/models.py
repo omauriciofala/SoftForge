@@ -35,6 +35,7 @@ def normalize_task_code(raw: str | None) -> str | None:
 
 class DevTaskStatus(enum.StrEnum):
     DRAFT = "draft"
+    NEW = "new"
     INTERVIEW = "interview"
     PLANNED = "planned"
     IN_PROGRESS = "in_progress"
@@ -46,7 +47,10 @@ class DevTaskStatus(enum.StrEnum):
 
 
 _STATUS_ALIASES: dict[str, str] = {
+    "nova": DevTaskStatus.NEW.value,
+    "new": DevTaskStatus.NEW.value,
     "rascunho": DevTaskStatus.DRAFT.value,
+    "draft": DevTaskStatus.DRAFT.value,
     "todo": DevTaskStatus.PLANNED.value,
     "homologation": DevTaskStatus.REVIEW.value,
     "homologacao": DevTaskStatus.REVIEW.value,
@@ -54,7 +58,7 @@ _STATUS_ALIASES: dict[str, str] = {
 
 
 def normalize_dev_task_status(raw: str | None) -> str | None:
-    """Normaliza aliases retroativos ('todo' -> 'planned', 'homologation' -> 'review')."""
+    """Normaliza aliases retroativos ('nova' -> 'new', 'rascunho' -> 'draft', 'todo' -> 'planned', 'homologation' -> 'review')."""
     if raw is None:
         return None
     cleaned = raw.strip().lower()
@@ -153,7 +157,7 @@ class DevTask(Base):
     )
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)
     priority: Mapped[str] = mapped_column(String(50), default=DevTaskPriority.MEDIUM.value, nullable=False)
-    status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.INTERVIEW.value, index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.DRAFT.value, index=True, nullable=False)
 
     @property
     def instruction(self) -> str | None:
