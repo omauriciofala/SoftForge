@@ -597,6 +597,14 @@ PY
   fi
 fi
 
+# 6. Docs pós-release (NÃO bloqueante): gera o manifest para o subagente /sf-docs-release.
+DOCS_RELEASE_SCRIPT="${DEV_DIR}/scripts/sf-docs-release.py"
+if [[ -x "${DOCS_RELEASE_SCRIPT}" ]]; then
+  echo "      Preparando docs pós-release (manifest para /sf-docs-release)..."
+  python3 "${DOCS_RELEASE_SCRIPT}" prepare --version "${NEW_VERSION}" >/dev/null 2>&1 || true
+  echo "      Docs pós-release pendentes: invoque a skill /sf-docs-release ${NEW_VERSION} para revisar os capítulos afetados."
+fi
+
 PROMO_DATETIME="$(TZ='America/Sao_Paulo' date +'%d/%m/%Y às %H:%M')"
 echo "=================================================================="
 echo " Promoção concluída! Dev (${DEV_HEAD}) -> Produção (${PROD_AFTER}) [${NEW_VERSION}]"
