@@ -34,6 +34,7 @@ def normalize_task_code(raw: str | None) -> str | None:
 
 
 class DevTaskStatus(enum.StrEnum):
+    DRAFT = "draft"
     INTERVIEW = "interview"
     PLANNED = "planned"
     IN_PROGRESS = "in_progress"
@@ -45,6 +46,7 @@ class DevTaskStatus(enum.StrEnum):
 
 
 _STATUS_ALIASES: dict[str, str] = {
+    "rascunho": DevTaskStatus.DRAFT.value,
     "todo": DevTaskStatus.PLANNED.value,
     "homologation": DevTaskStatus.REVIEW.value,
     "homologacao": DevTaskStatus.REVIEW.value,

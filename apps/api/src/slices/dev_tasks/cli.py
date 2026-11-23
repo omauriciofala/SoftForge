@@ -43,6 +43,7 @@ from src.slices.dev_tasks.service import (
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
     return_dev_task,
+    start_interview_dev_task,
     submit_dev_task,
 )
 
@@ -241,6 +242,23 @@ async def cmd_create(args: argparse.Namespace) -> None:
             print(f"Código: {task.code} (ID: {task.id})")
             print(f"Slice:  {task.slice_name} | Tipo: {task.task_type} | Prioridade: {task.priority}")
             print(f"Título: {task.title}")
+
+
+async def cmd_interview(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        task = await start_interview_dev_task(
+            session,
+            ws_id,
+            args.task_id,
+            author=args.author or "antigravity",
+        )
+        await session.commit()
+        if args.json:
+            print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+        else:
+            print(f"🎙️ Tarefa {task.code} movida para '1. Entrevista' ({task.status}).")
 
 
 async def cmd_plan(args: argparse.Namespace) -> None:
@@ -452,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_list = subparsers.add_parser("list", help="Listar tarefas autônomas do agente")
     p_list.add_argument(
         "--status",
-        choices=["interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
+        choices=["draft", "interview", "planned", "todo", "in_progress", "review", "homologation", "completed", "failed", "blocked", "cancelled"],
     )
     p_list.add_argument("--priority", choices=["low", "medium", "high", "urgent"])
     p_list.add_argument("--slice", help="Filtrar por fatia vertical (ex: storage, auth, design_system)")
@@ -470,7 +488,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_get.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # create
-    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz (Entrevista/Plano) ou subtarefa")
+    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz (Rascunho/Entrevista/Plano) ou subtarefa")
     p_create.add_argument("--title", required=True, help="Título conciso da tarefa")
     p_create.add_argument("--instruction", help="Instrução detalhada para o agente executar a tarefa")
     p_create.add_argument("--description", help="Alias para --instruction")
@@ -486,12 +504,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--plan-file", help="Caminho de arquivo Markdown para preencher plan_markdown")
     p_create.add_argument("--project", help="UUID, slug ou domínio do projeto vinculado")
     p_create.add_argument("--domain", default=None, help="Domínio alvo no servidor")
-    p_create.add_argument("--initial-status", choices=["interview", "planned", "todo"])
+    p_create.add_argument("--initial-status", choices=["draft", "interview", "planned", "todo"])
     p_create.add_argument("--branch", help="Nome da branch git")
     p_create.add_argument("--agent", default="antigravity", help="Nome do agente alocado")
     p_create.add_argument("--code", help="Código XXX-XXX opcional")
     p_create.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_create.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
+    # interview
+    p_interview = subparsers.add_parser("interview", help="Mover tarefa de '0. Rascunho' (draft) para '1. Entrevista'")
+    p_interview.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
+    p_interview.add_argument("--author", default="antigravity", help="Autor da transição")
+    p_interview.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_interview.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # plan
     p_plan = subparsers.add_parser("plan", help="Fechar contrato completo e mover tarefa para '2. Plano'")
@@ -596,6 +621,8 @@ def main() -> None:
         asyncio.run(cmd_get(args))
     elif args.command == "create":
         asyncio.run(cmd_create(args))
+    elif args.command == "interview":
+        asyncio.run(cmd_interview(args))
     elif args.command == "plan":
         asyncio.run(cmd_plan(args))
     elif args.command == "claim":

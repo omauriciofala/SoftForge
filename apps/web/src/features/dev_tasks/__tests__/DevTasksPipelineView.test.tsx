@@ -34,10 +34,11 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
     cleanup();
   });
 
-  it("declara os 5 estágios na sub-sidebar com rótulos de uma palavra", () => {
+  it("declara os estágios na sub-sidebar com Rascunho e rótulos de uma palavra", () => {
     const items = DEV_TASKS_SUB_NAV[0].items.map((i) => ({ id: i.id, title: i.title }));
     expect(items).toEqual([
       { id: "todas", title: "Todas" },
+      { id: "rascunho", title: "Rascunho" },
       { id: "entrevista", title: "Entrevista" },
       { id: "plano", title: "Plano" },
       { id: "execucao", title: "Execução" },
@@ -411,6 +412,164 @@ describe("DevTasksView — Pipeline de 5 Estágios, Subtarefas e Homologação",
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/claude");
       expect(window.location.search).toBe("?session=sess-claude-555");
+    });
+  });
+
+  it("cria tarefa em 0. Rascunho via Nova Tarefa (TaskPromptModal) e oferece Editar, Copiar Prompt e Excluir com confirmação em Rascunho", async () => {
+    const clipboardSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: clipboardSpy },
+      configurable: true,
+    });
+
+    const draftTask = {
+      id: "task-draft-1",
+      task_number: 225,
+      code: "ZXY-789",
+      formatted_number: "ZXY-789",
+      terminal_session_id: null,
+      slice_name: "core",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Adicionar exportação CSV",
+      instruction: "Objetivo: Adicionar exportação CSV na listagem",
+      description: "Objetivo: Adicionar exportação CSV na listagem",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status: "draft",
+      target_files: [],
+      acceptance_criteria: [],
+      verification_command: null,
+      verification_output: null,
+      git_branch: null,
+      assigned_agent: null,
+      created_by_id: null,
+      created_at: "2026-11-22T12:00:00Z",
+      updated_at: "2026-11-22T12:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    let currentItems = [draftTask];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes(`/dev-tasks/${draftTask.id}`)) {
+        return { data: currentItems[0] || draftTask } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: currentItems, total: currentItems.length } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async (url: string) => {
+      if (url.endsWith("/dev-tasks")) {
+        return { data: draftTask } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
+      data: { ...draftTask, title: "Exportação CSV ajustada" },
+    } as never);
+
+    const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockImplementation(async () => {
+      currentItems = [];
+      return { data: null } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("ZXY-789")).toBeInTheDocument();
+
+    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva em 0. Rascunho sem disparar PTY
+    fireEvent.click(screen.getByRole("button", { name: "Nova Tarefa" }));
+    const promptTextarea = await screen.findByLabelText("Prompt da Tarefa");
+    expect((promptTextarea as HTMLTextAreaElement).value).toBe("");
+    fireEvent.change(promptTextarea, {
+      target: { value: "Objetivo: Criar filtro de auditoria" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.objectContaining({
+          title: "Criar filtro de auditoria",
+          initial_status: "draft",
+        })
+      );
+    });
+    expect(postSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining("/execute"),
+      expect.anything()
+    );
+
+    // 2. Na rota /ia/tarefas/rascunho: testar Editar, Copiar Prompt e Excluir com confirmação
+    cleanup();
+    window.history.replaceState(null, "", "/ia/tarefas/rascunho");
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("ZXY-789")).toBeInTheDocument();
+
+    // Copiar Prompt no ActionMenu
+    fireEvent.click(screen.getByTitle("Ações da tarefa ZXY-789"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Copiar Prompt",
+      })
+    );
+    expect(clipboardSpy).toHaveBeenCalledWith(
+      "Tarefa ZXY-789\n\nObjetivo: Adicionar exportação CSV na listagem"
+    );
+
+    // Editar pelo ActionMenu -> PATCH
+    fireEvent.click(screen.getByTitle("Ações da tarefa ZXY-789"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Editar",
+      })
+    );
+    const editTitleInput = await screen.findByLabelText("Título (opcional)");
+    expect((editTitleInput as HTMLInputElement).value).toBe("Adicionar exportação CSV");
+    fireEvent.change(editTitleInput, { target: { value: "Exportação CSV ajustada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/ws-1/dev-tasks/${draftTask.id}`,
+        expect.objectContaining({ title: "Exportação CSV ajustada" })
+      );
+    });
+
+    // Excluir pelo ActionMenu -> abre <Modal> de confirmação e chama DELETE
+    fireEvent.click(screen.getByTitle("Ações da tarefa ZXY-789"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Excluir",
+      })
+    );
+
+    expect(await screen.findByText("Excluir Rascunho")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar Exclusão" }));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/ws-1/dev-tasks/${draftTask.id}`
+      );
     });
   });
 });

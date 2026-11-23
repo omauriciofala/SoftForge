@@ -397,11 +397,12 @@ async def create_dev_task(
                 status_code=400,
             )
         if req.initial_status not in (
+            DevTaskStatus.DRAFT.value,
             DevTaskStatus.INTERVIEW.value,
             DevTaskStatus.PLANNED.value,
         ):
             raise AppException(
-                message="Estágio inicial inválido. Tarefas-raiz iniciam em 'interview' ou 'planned'.",
+                message="Estágio inicial inválido. Tarefas-raiz iniciam em 'draft', 'interview' ou 'planned'.",
                 status_code=400,
             )
         resolved_status = req.initial_status
@@ -413,7 +414,7 @@ async def create_dev_task(
     resolved_session_id = (req.terminal_session_id or "").strip() or None
     provisional_code = normalize_task_code(req.code)
 
-    if parent_task is None:
+    if parent_task is None and resolved_status != DevTaskStatus.DRAFT.value:
         if resolved_session_id is None or provisional_code is None:
             caller_sid, caller_code = await resolve_caller_pty_context(workspace_id)
             if resolved_session_id is None:
@@ -595,6 +596,7 @@ async def get_dev_task_stage_counts(
 
     result = await session.execute(stmt)
     counts: dict[str, int] = {
+        "draft": 0,
         "interview": 0,
         "planned": 0,
         "in_progress": 0,
@@ -790,6 +792,7 @@ async def plan_dev_task(
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
     allowed_from = {
+        DevTaskStatus.DRAFT.value,
         DevTaskStatus.INTERVIEW.value,
         DevTaskStatus.PLANNED.value,
         DevTaskStatus.REVIEW.value,
@@ -800,7 +803,7 @@ async def plan_dev_task(
         raise AppException(
             message=(
                 f"Não é possível fechar '2. Plano' a partir do status '{task.status}'. "
-                "A tarefa deve estar em Entrevista, Plano, Homologação ou Bloqueada."
+                "A tarefa deve estar em Rascunho, Entrevista, Plano, Homologação ou Bloqueada."
             ),
             status_code=400,
         )
@@ -864,6 +867,38 @@ async def plan_dev_task(
     return task
 
 
+async def start_interview_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    author: str = "agent",
+) -> DevTask:
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    current_status = normalize_dev_task_status(task.status)
+    if current_status != DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} está em '{task.status}'. "
+                "Apenas tarefas em '0. Rascunho' (draft) podem iniciar '1. Entrevista' por esta transição."
+            ),
+            status_code=400,
+        )
+
+    task.status = DevTaskStatus.INTERVIEW.value
+    task.updated_at = datetime.now(UTC)
+    note = DevTaskNote(
+        task_id=task.id,
+        author=author or "agent",
+        note_type=DevTaskNoteType.DECISION.value,
+        content=f"Rascunho {task.formatted_number} movido para '1. Entrevista' ({DevTaskStatus.INTERVIEW.value}).",
+    )
+    session.add(note)
+    await session.flush()
+    await session.refresh(task)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    return task
+
+
 async def claim_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -873,6 +908,14 @@ async def claim_dev_task(
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
+    if task.status == DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message=(
+                f"A tarefa {task.formatted_number} ainda está em '0. Rascunho' (draft). "
+                "Avance para '1. Entrevista' e feche o contrato em '2. Plano' antes de assumir a execução."
+            ),
+            status_code=400,
+        )
     if task.status == DevTaskStatus.INTERVIEW.value:
         raise AppException(
             message=(
@@ -1026,6 +1069,11 @@ async def submit_dev_task(
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
+    if task.status == DevTaskStatus.DRAFT.value:
+        raise AppException(
+            message="Não é possível entregar uma tarefa ainda em '0. Rascunho'.",
+            status_code=400,
+        )
     if task.status == DevTaskStatus.INTERVIEW.value:
         raise AppException(
             message="Não é possível entregar uma tarefa ainda em '1. Entrevista'.",
