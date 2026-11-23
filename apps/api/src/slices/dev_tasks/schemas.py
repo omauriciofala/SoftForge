@@ -135,6 +135,7 @@ class DevTaskPlan(BaseModel):
     verification_command: str = Field(min_length=2, max_length=500, description="Comando de verificação determinística")
     interview_summary: str | None = Field(default=None, description="Resumo da entrevista alinhada com o operador")
     instruction: str | None = Field(default=None, description="Instrução técnica consolidada")
+    project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
     domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
 
@@ -206,6 +207,9 @@ class DevTaskResponse(BaseModel):
     slice_name: str = "core"
     workspace_id: uuid.UUID
     project_id: uuid.UUID | None
+    project_name: str | None = None
+    project_slug: str | None = None
+    project_dev_path: str | None = None
     title: str
     instruction: str | None = None
     description: str | None = None

@@ -549,4 +549,65 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
     assert res_check_cancel.json()["terminal_session_id"] is None
 
 
+@pytest.mark.asyncio
+async def test_terminal_catalog_merges_active_project_dev_paths_with_dev_first_guard(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+) -> None:
+    ws_id = test_workspace["id"]
+
+    active_proj = await client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        headers=auth_headers,
+        json={
+            "name": "Portal Custom",
+            "domain": "custom.redepronta.com",
+            "dev_path": "/var/www/dev-custom.redepronta.com",
+            "prod_path": "/var/www/custom.redepronta.com",
+            "status": "active",
+        },
+    )
+    assert active_proj.status_code == 201, active_proj.text
+
+    archived_proj = await client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        headers=auth_headers,
+        json={
+            "name": "Legacy Arquivado",
+            "domain": "legacy.redepronta.com",
+            "dev_path": "/var/www/dev-legacy.redepronta.com",
+            "prod_path": "/var/www/legacy.redepronta.com",
+            "status": "archived",
+        },
+    )
+    assert archived_proj.status_code == 201, archived_proj.text
+
+    bad_prod_proj = await client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        headers=auth_headers,
+        json={
+            "name": "Projeto Sem Dev Prefix",
+            "domain": "unsafe.redepronta.com",
+            "dev_path": "/var/www/unsafe.redepronta.com",
+            "prod_path": "/var/www/unsafe.redepronta.com",
+            "status": "active",
+        },
+    )
+    assert bad_prod_proj.status_code == 201, bad_prod_proj.text
+
+    cat_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/catalog",
+        headers=auth_headers,
+    )
+    assert cat_res.status_code == 200
+    cwd_paths = [c["path"] for c in cat_res.json()["allowed_cwds"]]
+
+    assert "/var/www/dev-custom.redepronta.com" in cwd_paths
+    assert "/var/www/custom.redepronta.com" not in cwd_paths
+    assert "/var/www/dev-legacy.redepronta.com" not in cwd_paths
+    assert "/var/www/unsafe.redepronta.com" not in cwd_paths
+
+
+
 

@@ -41,6 +41,7 @@ from src.slices.dev_tasks.service import (
     plan_dev_task,
     promote_release_tasks,
     resolve_dev_task_by_ref,
+    resolve_project_ref_for_dev_task,
     return_dev_task,
     submit_dev_task,
 )
@@ -75,6 +76,16 @@ async def cmd_list(args: argparse.Namespace) -> None:
     await init_db()
     async with AsyncSessionLocal() as session:
         ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        resolved_pid = None
+        if getattr(args, "project", None):
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, args.project)
+            if resolved_pid is None:
+                if args.json:
+                    print(json.dumps({"tasks": [], "total": 0}, indent=2, ensure_ascii=False))
+                else:
+                    print(f"\n📋 Nenhuma tarefa encontrada (projeto '{args.project}' não localizado).")
+                await session.commit()
+                return
         tasks, total = await list_dev_tasks(
             session=session,
             workspace_id=ws_id,
@@ -82,6 +93,7 @@ async def cmd_list(args: argparse.Namespace) -> None:
             priority=args.priority,
             slice_name=args.slice,
             task_type=args.task_type,
+            project_id=resolved_pid,
             root_only=not args.include_subtasks,
             limit=args.limit,
         )
@@ -146,6 +158,9 @@ async def cmd_get(args: argparse.Namespace) -> None:
             )
             print(f"Slice:        {data['slice_name']}")
             print(f"Domínio:      {data.get('domain_target') or 'softforge.redepronta.com'}")
+            if data.get("project_name"):
+                slug_part = f" ({data['project_slug']})" if data.get("project_slug") else ""
+                print(f"Projeto:      {data['project_name']}{slug_part}")
             print(f"Tipo:         {data['task_type']}")
             print(f"Prioridade:   {data['priority']}")
             print(f"Status:       {data['status'].upper()}")
@@ -188,26 +203,35 @@ async def cmd_create(args: argparse.Namespace) -> None:
         criteria = _split_csv(args.criteria)
         instruction_text = args.instruction if args.instruction is not None else args.description
         plan_md = _read_plan_markdown(args.plan_markdown, args.plan_file)
+        resolved_pid = None
+        if getattr(args, "project", None):
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, args.project)
+            if resolved_pid is None:
+                print(f"❌ Projeto '{args.project}' não encontrado no workspace.", file=sys.stderr)
+                sys.exit(1)
 
-        req = DevTaskCreate(
-            title=args.title,
-            instruction=instruction_text,
-            description=instruction_text,
-            slice_name=args.slice,
-            parent_task_id=args.parent,
-            task_type=DevTaskType(args.task_type),
-            priority=DevTaskPriority(args.priority),
-            target_files=target_files,
-            acceptance_criteria=criteria,
-            verification_command=args.verify_cmd,
-            interview_summary=args.interview_summary,
-            plan_markdown=plan_md,
-            domain_target=args.domain,
-            initial_status=args.initial_status,
-            git_branch=args.branch,
-            assigned_agent=args.agent,
-            code=args.code,
-        )
+        create_payload: dict[str, object] = {
+            "title": args.title,
+            "instruction": instruction_text,
+            "description": instruction_text,
+            "slice_name": args.slice,
+            "project_id": resolved_pid,
+            "parent_task_id": args.parent,
+            "task_type": DevTaskType(args.task_type),
+            "priority": DevTaskPriority(args.priority),
+            "target_files": target_files,
+            "acceptance_criteria": criteria,
+            "verification_command": args.verify_cmd,
+            "interview_summary": args.interview_summary,
+            "plan_markdown": plan_md,
+            "initial_status": args.initial_status,
+            "git_branch": args.branch,
+            "assigned_agent": args.agent,
+            "code": args.code,
+        }
+        if args.domain:
+            create_payload["domain_target"] = args.domain
+        req = DevTaskCreate(**create_payload)  # type: ignore[arg-type]
         task = await create_dev_task(session, ws_id, req)
         await session.commit()
         if args.json:
@@ -227,6 +251,12 @@ async def cmd_plan(args: argparse.Namespace) -> None:
         if not plan_md:
             print("❌ Informe --plan-markdown ou --plan-file.", file=sys.stderr)
             sys.exit(1)
+        resolved_pid = None
+        if getattr(args, "project", None):
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, args.project)
+            if resolved_pid is None:
+                print(f"❌ Projeto '{args.project}' não encontrado no workspace.", file=sys.stderr)
+                sys.exit(1)
         req = DevTaskPlan(
             plan_markdown=plan_md,
             target_files=_split_csv(args.target_files),
@@ -234,6 +264,7 @@ async def cmd_plan(args: argparse.Namespace) -> None:
             verification_command=args.verify_cmd,
             interview_summary=args.interview_summary,
             instruction=args.instruction,
+            project_id=resolved_pid,
             domain_target=args.domain,
             author=args.author,
         )
@@ -425,6 +456,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_list.add_argument("--priority", choices=["low", "medium", "high", "urgent"])
     p_list.add_argument("--slice", help="Filtrar por fatia vertical (ex: storage, auth, design_system)")
+    p_list.add_argument("--project", help="Filtrar por UUID, slug ou domínio do projeto")
     p_list.add_argument("--task-type", choices=["feature", "bugfix", "refactor", "test", "doc", "chore"])
     p_list.add_argument("--include-subtasks", "--all-levels", dest="include_subtasks", action="store_true")
     p_list.add_argument("--limit", type=int, default=20)
@@ -452,7 +484,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--interview-summary", help="Resumo da entrevista (/grill-me)")
     p_create.add_argument("--plan-markdown", help="Plano técnico completo em Markdown")
     p_create.add_argument("--plan-file", help="Caminho de arquivo Markdown para preencher plan_markdown")
-    p_create.add_argument("--domain", default="softforge.redepronta.com", help="Domínio alvo no servidor")
+    p_create.add_argument("--project", help="UUID, slug ou domínio do projeto vinculado")
+    p_create.add_argument("--domain", default=None, help="Domínio alvo no servidor")
     p_create.add_argument("--initial-status", choices=["interview", "planned", "todo"])
     p_create.add_argument("--branch", help="Nome da branch git")
     p_create.add_argument("--agent", default="antigravity", help="Nome do agente alocado")
@@ -470,6 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--verify-cmd", required=True, help="Comando de verificação determinística")
     p_plan.add_argument("--interview-summary", help="Resumo da entrevista")
     p_plan.add_argument("--instruction", help="Instrução consolidada de execução")
+    p_plan.add_argument("--project", help="UUID, slug ou domínio do projeto vinculado")
     p_plan.add_argument("--domain", help="Domínio alvo")
     p_plan.add_argument("--author", default="antigravity", help="Autor do plano")
     p_plan.add_argument("--workspace-id", help="UUID do workspace (opcional)")

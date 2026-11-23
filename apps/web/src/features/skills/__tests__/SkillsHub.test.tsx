@@ -744,7 +744,7 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     expect(within(breadcrumb).getAllByText("Skills")).toHaveLength(1);
     expect(within(breadcrumb).getByRole("link", { name: "Agêntico" })).toHaveAttribute(
       "href",
-      "/ia/tarefas/todas"
+      "/ia/projetos"
     );
     expect(within(breadcrumb).getByRole("link", { name: "Skills" })).toHaveAttribute(
       "href",

@@ -106,7 +106,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ids: s.items.map((i) => i.id),
       }))
     ).toEqual([
-      { label: "Orquestração", ids: ["dev_tasks"] },
+      { label: "Orquestração", ids: ["projects", "dev_tasks"] },
       {
         label: "Plataforma IA",
         ids: [
@@ -133,7 +133,6 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ids: s.items.map((i) => i.id),
       }))
     ).toEqual([
-      { label: "Produto & IA", ids: ["projects"] },
       {
         label: "Integrações & Cobrança",
         ids: ["billing", "webhooks", "brasilapi", "apikeys"],
@@ -304,8 +303,8 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     ).toBe("/ia/agy");
   });
 
-  it("renderiza as 4 seções no App SoftForge (core) e oculta cabeçalhos de seção em Home e Tickets", () => {
-    window.history.replaceState(null, "", "/proj");
+  it("renderiza as 3 seções no App SoftForge (core) e oculta cabeçalhos de seção em Home e Tickets", () => {
+    window.history.replaceState(null, "", "/pix");
 
     const { unmount } = render(
       <RouterProvider>
@@ -321,7 +320,6 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         .getAllByTestId("primary-sidebar-section-label")
         .map((el) => el.textContent)
     ).toEqual([
-      "Produto & IA",
       "Integrações & Cobrança",
       "Governança",
       "Identidade & UI",

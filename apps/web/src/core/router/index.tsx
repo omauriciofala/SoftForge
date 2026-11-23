@@ -164,7 +164,7 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
   } else if (lastPath === "/canais" || lastPath.startsWith("/canais/")) {
     const suffix = lastPath.slice("/canais".length);
     if (appId === "core") {
-      lastPath = "/proj";
+      lastPath = "/pix";
     } else {
       appId = "conversa";
       lastPath = `/crm/wpp${suffix}`;
@@ -173,6 +173,16 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
 
   if (appId === "agentico" && (lastPath === "/tarefas" || lastPath.startsWith("/tarefas/"))) {
     lastPath = `/ia${lastPath}`;
+  } else if (
+    appId === "agentico" &&
+    (lastPath === "/proj" ||
+      lastPath.startsWith("/proj/") ||
+      lastPath === "/projetos" ||
+      lastPath.startsWith("/projetos/") ||
+      lastPath === "/projects" ||
+      lastPath.startsWith("/projects/"))
+  ) {
+    lastPath = "/ia/projetos";
   } else if (
     appId === "agentico" &&
     (lastPath === "/rag" ||
@@ -207,7 +217,12 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
     appId === "core" &&
     (lastPath === "/tarefas" ||
       lastPath.startsWith("/tarefas/") ||
+      lastPath === "/proj" ||
+      lastPath.startsWith("/proj/") ||
       lastPath === "/projetos" ||
+      lastPath.startsWith("/projetos/") ||
+      lastPath === "/projects" ||
+      lastPath.startsWith("/projects/") ||
       lastPath === "/rag" ||
       lastPath === "/conhecimento" ||
       lastPath === "/knowledge" ||
@@ -216,7 +231,7 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
       lastPath === "/equipe" ||
       lastPath.startsWith("/equipe/"))
   ) {
-    lastPath = "/proj";
+    lastPath = "/pix";
   }
 
   return { app_id: appId, last_path: lastPath };

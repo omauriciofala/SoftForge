@@ -12,17 +12,15 @@ from src.slices.billing.dependencies import check_quota
 from src.slices.projects.schemas import (
     PaginatedProjectsResponse,
     ProjectCreate,
+    ProjectKindLiteral,
     ProjectResponse,
+    ProjectStatusLiteral,
     ProjectUpdate,
-    TaskCreate,
-    TaskResponse,
 )
 from src.slices.projects.service import (
     create_project,
-    create_task,
     delete_project,
     get_project,
-    list_project_tasks,
     list_projects,
     update_project,
 )
@@ -30,7 +28,7 @@ from src.slices.webhooks.service import trigger_webhook_event
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
-router = APIRouter(prefix="/workspaces/{workspace_id}/projects", tags=["Projetos e Tarefas"])
+router = APIRouter(prefix="/workspaces/{workspace_id}/projects", tags=["Projetos"])
 
 
 @router.post(
@@ -38,7 +36,7 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/projects", tags=["Projetos
     response_model=ProjectResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Criar novo projeto",
-    description="Cria um novo projeto vinculado a um workspace específico. Requer permissão mínima de Membro.",
+    description="Cria um novo projeto (Hub de Contexto de Código & Produto) no workspace. Requer Membro.",
     dependencies=[Depends(check_quota("projects"))],
 )
 async def create(
@@ -66,7 +64,10 @@ async def create(
         event_type="project.created",
         payload={
             "project_id": str(project.id),
+            "slug": project.slug,
             "name": project.name,
+            "kind": project.kind,
+            "domain": project.domain,
             "created_by": str(current_user.id),
             "workspace_id": str(workspace_id),
         },
@@ -78,13 +79,17 @@ async def create(
     "",
     response_model=PaginatedProjectsResponse,
     summary="Listar projetos do workspace",
-    description="Lista projetos com suporte a paginação e busca por nome. Requer permissão mínima de Viewer.",
+    description="Lista projetos com suporte a busca, filtros de tipo/status e contagem de DevTasks vinculadas.",
 )
 async def list_all(
     workspace_id: uuid.UUID,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
-    search: str | None = Query(default=None, description="Termo para busca pelo nome do projeto"),
+    search: str | None = Query(default=None, description="Busca por nome, slug, domínio ou stack"),
+    kind: ProjectKindLiteral | None = Query(default=None, description="Filtrar por tipo de projeto"),
+    status_filter: ProjectStatusLiteral | None = Query(
+        default=None, alias="status", description="Filtrar por status do projeto"
+    ),
     include_archived: bool = Query(default=False, description="Incluir projetos arquivados"),
     limit: int = Query(default=20, ge=1, le=100, description="Quantidade por página"),
     offset: int = Query(default=0, ge=0, description="Deslocamento para paginação"),
@@ -94,6 +99,8 @@ async def list_all(
         session=session,
         workspace_id=workspace_id,
         search=search,
+        kind=kind,
+        status=status_filter,
         include_archived=include_archived,
         limit=limit,
         offset=offset,
@@ -104,7 +111,7 @@ async def list_all(
     "/{project_id}",
     response_model=ProjectResponse,
     summary="Obter detalhes de um projeto",
-    description="Retorna dados do projeto por ID. Requer permissão mínima de Viewer.",
+    description="Retorna metadados técnicos e resumo de DevTasks do projeto por ID. Requer Viewer.",
 )
 async def get_by_id(
     workspace_id: uuid.UUID,
@@ -120,7 +127,7 @@ async def get_by_id(
     "/{project_id}",
     response_model=ProjectResponse,
     summary="Atualizar dados de um projeto",
-    description="Atualização parcial de nome, descrição ou status de arquivamento. Requer permissão mínima de Membro.",
+    description="Atualização parcial de contexto técnico, caminhos DEV/PROD, domínio, stack ou status. Requer Membro.",
 )
 async def update(
     workspace_id: uuid.UUID,
@@ -137,7 +144,7 @@ async def update(
     "/{project_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Excluir projeto",
-    description="Remove permanentemente o projeto e suas tarefas. Requer permissão mínima de Admin.",
+    description="Remove o projeto preservando as DevTasks associadas (project_id desvinculado via SET NULL). Requer Admin.",
 )
 async def delete_item(
     workspace_id: uuid.UUID,
@@ -147,40 +154,3 @@ async def delete_item(
 ) -> None:
     _ = membership
     await delete_project(session, workspace_id, project_id)
-
-
-@router.post(
-    "/{project_id}/tasks",
-    response_model=TaskResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Adicionar tarefa ao projeto",
-    description="Cria uma nova tarefa associada a este projeto. Requer permissão mínima de Membro.",
-)
-async def create_project_task(
-    workspace_id: uuid.UUID,
-    project_id: uuid.UUID,
-    req: TaskCreate,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
-    session: Annotated[AsyncSession, Depends(get_db)],
-) -> TaskResponse:
-    _ = membership
-    # Garante que o projeto existe no workspace
-    await get_project(session, workspace_id, project_id)
-    return await create_task(session, project_id, req)
-
-
-@router.get(
-    "/{project_id}/tasks",
-    response_model=list[TaskResponse],
-    summary="Listar tarefas do projeto",
-    description="Retorna todas as tarefas vinculadas a este projeto. Requer permissão mínima de Viewer.",
-)
-async def get_project_tasks(
-    workspace_id: uuid.UUID,
-    project_id: uuid.UUID,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
-    session: Annotated[AsyncSession, Depends(get_db)],
-) -> list[TaskResponse]:
-    _ = membership
-    await get_project(session, workspace_id, project_id)
-    return await list_project_tasks(session, project_id)

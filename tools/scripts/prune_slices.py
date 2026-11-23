@@ -68,10 +68,10 @@ SLICE_DEPENDENCIES: dict[str, tuple[str, ...]] = {
 APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "core": (
         "ai_chat",
-        "projects",
         "billing",
     ),
     "agentico": (
+        "projects",
         "dev_tasks",
         "ai_providers",
         "ai_assistants",
@@ -187,6 +187,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0055_mature_dev_tasks_5stage_pipeline_and_subtasks": "dev_tasks",
     "0056_add_webmail_user_smtp_config": "webmail",
     "0057_add_ai_architecture_catalog_assistants_transcription": "ai_providers",
+    "0058_evolve_projects_agentic_hub_drop_legacy_tasks": "projects",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

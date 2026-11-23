@@ -174,7 +174,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     aliases: ["core", "softforge", "plataforma", "hub", "admin"],
     label: "SoftForge",
     subtitle: "Plataforma & Governança",
-    description: "Gestão central da plataforma, projetos, auditoria, APIs, temas e infraestrutura.",
+    description: "Gestão central da plataforma, cobrança, auditoria, APIs, temas e infraestrutura.",
     icon: IconBolt,
     order: 1,
   },
@@ -253,8 +253,8 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     slug: "ia",
     aliases: ["agentico", "terminal", "agêntico", "agentes", "pty", "shell", "hermes-terminal"],
     label: "Agêntico",
-    subtitle: "Tarefas Autônomas, Agentes IA & Terminais",
-    description: "Central Agêntica de Tarefas Autônomas de IA, Agentes TUI (Hermes, Gemini/Agy, Claude, Codex & OpenCode), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
+    subtitle: "Projetos, Tarefas Autônomas, Agentes IA & Terminais",
+    description: "Central Agêntica de Projetos de Código & Produto, Tarefas Autônomas de IA, Agentes TUI (Hermes, Gemini/Agy, Claude, Codex & OpenCode), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
     icon: IconRobot,
     order: 9,
   },
@@ -300,6 +300,19 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
   // APP: Agêntico (`appId: "agentico"` — rotas `/ia/<slug>`)
   // =========================================================================
+  projects: {
+    id: "projects",
+    appId: "agentico",
+    slug: "projetos",
+    aliases: ["proj", "projects"],
+    label: "Projetos",
+    icon: IconFolders,
+    exportName: "ProjectsView",
+    category: "addon",
+    order: 2,
+    showInSidebar: true,
+    sidebarSection: "Orquestração",
+  },
   dev_tasks: {
     id: "dev_tasks",
     appId: "agentico",
@@ -519,19 +532,6 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
   // APP: SoftForge Core (`appId: "core"` — rotas `/<slug>`)
   // =========================================================================
-  projects: {
-    id: "projects",
-    appId: "core",
-    slug: "proj",
-    aliases: ["projetos", "projects"],
-    label: "Projetos",
-    icon: IconFolders,
-    exportName: "ProjectsView",
-    category: "addon",
-    order: 10,
-    showInSidebar: true,
-    sidebarSection: "Produto & IA",
-  },
   billing: {
     id: "billing",
     appId: "core",

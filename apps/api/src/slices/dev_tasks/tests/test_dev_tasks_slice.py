@@ -1081,3 +1081,118 @@ async def test_dev_tasks_stage_counts_endpoint(client: AsyncClient) -> None:
         "attention_total": 1,
         "total": 1,
     }
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_bidirectional_project_integration_and_dev_cwd(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers, workspace_id = await _setup_workspace(
+        client, "dev_proj_link@softforge.com", "DevTasks Projects Integration"
+    )
+
+    proj_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/projects",
+        json={
+            "name": "Produto Integrado",
+            "slug": "produto-integrado",
+            "kind": "product",
+            "domain": "integrado.redepronta.com",
+            "dev_path": "/var/www/dev-integrado.redepronta.com",
+            "prod_path": "/var/www/integrado.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert proj_res.status_code == 201, proj_res.text
+    proj = proj_res.json()
+
+    # 1. Criar DevTask com project_id -> preenche domain_target + project_name/slug/dev_path
+    by_pid = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Executar com dev_path do projeto",
+            "project_id": proj["id"],
+            "plan_markdown": "## Plano",
+            "target_files": ["main.py"],
+            "acceptance_criteria": ["Passa verify"],
+            "verification_command": "echo OK",
+        },
+        headers=headers,
+    )
+    assert by_pid.status_code == 201, by_pid.text
+    t1 = by_pid.json()
+    assert t1["project_id"] == proj["id"]
+    assert t1["domain_target"] == "integrado.redepronta.com"
+    assert t1["project_name"] == "Produto Integrado"
+    assert t1["project_slug"] == "produto-integrado"
+    assert t1["project_dev_path"] == "/var/www/dev-integrado.redepronta.com"
+
+    # 2. Criar DevTask apenas com domain_target -> vincula project_id automaticamente
+    by_domain = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks",
+        json={
+            "title": "Vinculada via domain_target",
+            "domain_target": "integrado.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert by_domain.status_code == 201, by_domain.text
+    t2 = by_domain.json()
+    assert t2["project_id"] == proj["id"]
+    assert t2["project_name"] == "Produto Integrado"
+
+    # 3. Filtro por ?project_id= e ?project=<slug>
+    by_slug_list = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks?project=produto-integrado",
+        headers=headers,
+    )
+    assert by_slug_list.status_code == 200
+    assert by_slug_list.json()["total"] == 2
+
+    # 4. Disparo /execute prioriza project.dev_path e bloqueia prod_path
+    captured_cwds: list[str] = []
+
+    async def fake_bridge(payload: dict[str, object], timeout: float = 3.0) -> dict[str, object]:
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "create":
+            captured_cwds.append(str(payload.get("cwd") or ""))
+            return {
+                "ok": True,
+                "session": {
+                    "id": "pty-proj-cwd-1",
+                    "workspace_id": workspace_id,
+                    "user_id": "u1",
+                    "user_email": "dev_proj_link@softforge.com",
+                    "profile": str(payload.get("profile") or "agy"),
+                    "title": str(payload.get("title") or ""),
+                    "cwd": str(payload.get("cwd") or ""),
+                    "cols": 120,
+                    "rows": 34,
+                    "pid": 2222,
+                    "is_alive": True,
+                    "created_at": 1700000000.0,
+                    "last_activity_at": 1700000000.0,
+                    "attached_clients": 0,
+                },
+            }
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge)
+
+    blocked_prod = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t1['id']}/execute",
+        json={"agent_profile": "agy", "cwd": "/var/www/integrado.redepronta.com"},
+        headers=headers,
+    )
+    assert blocked_prod.status_code == 400
+
+    exec_ok = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t1['id']}/execute",
+        json={"agent_profile": "claude"},
+        headers=headers,
+    )
+    assert exec_ok.status_code == 200, exec_ok.text
+    assert exec_ok.json()["cwd"] == "/var/www/dev-integrado.redepronta.com"
+    assert captured_cwds == ["/var/www/dev-integrado.redepronta.com"]

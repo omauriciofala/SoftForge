@@ -18,11 +18,11 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     expect(canonical.id).toBe("agentico");
     expect(canonical.slug).toBe("ia");
     expect(canonical.label).toBe("Agêntico");
-    expect(canonical.subtitle).toBe("Tarefas Autônomas, Agentes IA & Terminais");
+    expect(canonical.subtitle).toBe("Projetos, Tarefas Autônomas, Agentes IA & Terminais");
     expect(legacy).toEqual(canonical);
   });
 
-  it("posiciona Tarefas como 1ª tela padrão do App Agêntico (/ia/tarefas/todas) e remove dev_tasks do Core", () => {
+  it("posiciona Projetos como 1ª tela padrão do App Agêntico (/ia/projetos) acima de Tarefas e remove projects/dev_tasks do Core", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
 
@@ -33,13 +33,14 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     expect(agenticoByShortSlug).toBeDefined();
     expect(agenticoByLegacySlug?.id).toBe("agentico");
     expect(agenticoByLegacyAlias?.id).toBe("agentico");
-    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/tarefas/todas");
+    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/projetos");
 
     const sidebarIds = (agenticoByShortSlug?.features || [])
       .filter((f) => f.showInSidebar !== false)
       .map((f) => f.id);
 
     expect(sidebarIds).toEqual([
+      "projects",
       "dev_tasks",
       "ai_providers",
       "ai_assistants",
@@ -59,6 +60,12 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
 
     const coreApp = resolveAppBySlug("core", apps);
     expect(coreApp?.features.some((f) => f.id === "dev_tasks")).toBe(false);
+    expect(coreApp?.features.some((f) => f.id === "projects")).toBe(false);
+
+    const byLegacyProj = resolveFeatureBySlug("proj", features);
+    expect(byLegacyProj?.id).toBe("projects");
+    expect(byLegacyProj?.appId).toBe("agentico");
+    expect(getFeatureBasePath(byLegacyProj!)).toBe("/ia/projetos");
   });
 
   it("resolve rotas curtas /ia/* e rotas legadas /app/agentico/*, /app/arquivos/* e /tarefas/*", () => {
@@ -114,8 +121,19 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
 
     expect(normalized).toEqual([
       { app_id: "agentico", last_path: "/ia/agy" },
-      { app_id: "core", last_path: "/proj" },
+      { app_id: "core", last_path: "/pix" },
       { app_id: "arquivos", last_path: "/arq/meus-arquivos" },
+    ]);
+
+    const normalizedDirectProjects = writeSessionAppTabs(
+      [
+        { app_id: "agentico", last_path: "/proj" },
+      ],
+      false
+    );
+
+    expect(normalizedDirectProjects).toEqual([
+      { app_id: "agentico", last_path: "/ia/projetos" },
     ]);
 
     const normalizedDirectTasks = writeSessionAppTabs(
