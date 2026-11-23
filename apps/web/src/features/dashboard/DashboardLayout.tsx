@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { isDevelopmentEnvironment } from "@/lib/utils";
+import { isDevelopmentEnvironment, resolveDevelopmentEnvironmentUrl } from "@/lib/utils";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { AppLauncher } from "@/components/ui/app-launcher";
 import { Button } from "@/components/ui/button";
@@ -63,6 +63,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCode,
+  IconExternalLink,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLoader2,
@@ -569,6 +570,12 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     (activeFeature?.appId === "email" && activeFeature?.id !== "webmail_config");
 
   const isDevEnv = isDevelopmentEnvironment();
+  const devEnvUrl = isDevEnv ? null : resolveDevelopmentEnvironmentUrl();
+  const showHomeDevEnvLink =
+    !isDevEnv &&
+    activeAppId === "home" &&
+    activeWorkspace?.role === "owner" &&
+    Boolean(devEnvUrl);
 
   const breadcrumbCrumbs = useMemo(() => {
     const items: Array<{ key: string; label: string; href?: string }> = [];
@@ -871,6 +878,19 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   </a>
                 );
               })}
+              {showHomeDevEnvLink && devEnvUrl && (
+                <a
+                  href={devEnvUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="sidebar-dev-environment-link"
+                  title="Abrir Versão de Desenvolvimento em nova aba"
+                  aria-label="Desenvolvimento"
+                  className="mx-auto flex h-8 w-8 items-center justify-center rounded-md border border-orange-300/80 bg-orange-50/80 text-orange-800 hover:bg-orange-100/90 dark:border-orange-500/35 dark:bg-orange-500/10 dark:text-orange-200 dark:hover:bg-orange-500/20 transition-all"
+                >
+                  <IconCode size={18} stroke={1.8} className="shrink-0" />
+                </a>
+              )}
             </nav>
           ) : (
             <nav className="flex-1 overflow-y-auto px-2 py-2 space-y-3.5 [@media(max-height:860px)]:space-y-2.5">
@@ -1147,6 +1167,38 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   </div>
                 );
               })}
+              {showHomeDevEnvLink && devEnvUrl && (
+                <div className="space-y-0.5">
+                  <div
+                    data-testid="primary-sidebar-section-label"
+                    className="px-2.5 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/85 truncate select-none"
+                  >
+                    Ambiente
+                  </div>
+                  <a
+                    href={devEnvUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="sidebar-dev-environment-link"
+                    title="Abrir Versão de Desenvolvimento em nova aba"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 [@media(max-height:860px)]:py-1 rounded-md border border-orange-300/80 bg-orange-50/80 text-sm font-medium text-orange-900 hover:bg-orange-100/90 dark:border-orange-500/35 dark:bg-orange-500/10 dark:text-orange-200 dark:hover:bg-orange-500/20 transition-all text-left group"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <IconCode
+                        size={18}
+                        stroke={1.8}
+                        className="shrink-0 text-orange-700 dark:text-orange-300"
+                      />
+                      <span className="truncate leading-tight">Desenvolvimento</span>
+                    </span>
+                    <IconExternalLink
+                      size={14}
+                      stroke={1.7}
+                      className="shrink-0 text-orange-700/80 group-hover:text-orange-900 dark:text-orange-300/80 dark:group-hover:text-orange-100"
+                    />
+                  </a>
+                </div>
+              )}
             </nav>
           )}
         </div>
