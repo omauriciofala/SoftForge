@@ -577,7 +577,7 @@ export const WebmailView: React.FC = () => {
       {toast && (
         <div
           className={cn(
-            "fixed top-14 right-5 z-50 rounded-md border px-3.5 py-2 text-xs font-medium shadow-lg",
+            "fixed top-12 right-5 z-50 rounded-md border px-3.5 py-2 text-xs font-medium shadow-lg",
             toast.type === "error"
               ? "border-destructive/40 bg-destructive/10 text-destructive bg-card"
               : "border-emerald-500/40 bg-card text-emerald-700"

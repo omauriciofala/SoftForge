@@ -128,7 +128,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
       style={{ width: `${width}px` }}
       aria-label={`Sub-navegação de ${title}`}
       className={cn(
-        "relative sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
+        "relative sticky top-[var(--sf-shell-top-offset,48px)] h-[calc(100vh-var(--sf-shell-top-offset,48px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10",
         className
       )}
     >
@@ -144,7 +144,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
         />
       </div>
 
-      {/* Lista de Grupos e Sub-rotas compactada responsivamente para caber em calc(100vh-3.5rem) */}
+      {/* Lista de Grupos e Sub-rotas compactada responsivamente para caber em calc(100vh-3rem) */}
       <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-5 [@media(max-height:860px)]:space-y-4">
         {filteredGroups.map((group) => (
           <div key={group.id} className="space-y-0.5">

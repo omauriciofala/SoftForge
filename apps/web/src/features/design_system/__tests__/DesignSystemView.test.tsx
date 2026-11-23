@@ -139,11 +139,11 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     fireEvent.click(screen.getByRole("button", { name: /Recolhida \(56px\)/i }));
     expect(within(zone1).queryByText("ZONA 1.2 • Workspace")).toBeNull();
     expect(within(zone1).getByText("56px × 100vh")).toBeInTheDocument();
-    expect(within(zone2).getByText(/calc\(100vw - 56px\) × 94px/i)).toBeInTheDocument();
+    expect(within(zone2).getByText(/calc\(100vw - 56px\) × 86px/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Zona 2\.2 • Barra de Abas \(38px\)/i }));
     expect(within(zone2).queryByText("ZONA 2.2 • Barra de Abas")).toBeNull();
-    expect(within(zone2).getByText(/56px \(sem abas\)/i)).toBeInTheDocument();
+    expect(within(zone2).getByText(/48px \(sem abas\)/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Zona 3 • Sub-Sidebar \(224px\)/i }));
     const zone3 = screen.getByTestId("wireframe-zone-3");

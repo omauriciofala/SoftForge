@@ -465,7 +465,7 @@ export const StartpageView: React.FC = () => {
   const hasAnyVisibleElement = hasAnyHeaderElement || showSearchBar || showAppsGrid;
 
   return (
-    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,56px))] px-6 py-12 bg-background overflow-y-auto">
+    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,48px))] px-6 py-12 bg-background overflow-y-auto">
       {/* Botão de Engrenagem no canto superior direito para abrir o Menu Drawer da Home */}
       <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
         <button

@@ -500,7 +500,7 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
     <aside
       ref={subSidebarRef}
       style={{ width: `${subSidebarWidth}px` }}
-      className="relative sticky top-[var(--sf-shell-top-offset,56px)] h-[calc(100vh-var(--sf-shell-top-offset,56px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
+      className="relative sticky top-[var(--sf-shell-top-offset,48px)] h-[calc(100vh-var(--sf-shell-top-offset,48px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
     >
       {/* Topo da Sub-Sidebar: Filtro rápido de pastas + Botão Nova Pasta */}
       <div className="h-11 px-2.5 flex items-center gap-1.5 border-b border-border bg-card/40 shrink-0">

@@ -24,7 +24,7 @@ export const WireframeBlueprintSection: React.FC = () => {
   const [showSliceDrawer, setShowSliceDrawer] = useState(false);
 
   const sidebarWidthPx = sidebarCollapsed ? 56 : 240;
-  const topBarHeightPx = showTabBar ? 94 : 56;
+  const topBarHeightPx = showTabBar ? 86 : 48;
   const subSidebarWidthPx = showSubSidebar ? 224 : 0;
   const zone2WidthFormula = `calc(100vw - ${sidebarWidthPx}px)`;
   const zone4WidthFormula = showSubSidebar
@@ -203,12 +203,12 @@ export const WireframeBlueprintSection: React.FC = () => {
                 </div>
 
                 {/* ZONA 1.1 • BRAND */}
-                <div className="h-14 border-b border-dashed border-foreground/60 px-3 flex items-center justify-between gap-2 bg-background/60 shrink-0">
+                <div className="h-12 border-b border-dashed border-foreground/60 px-3 flex items-center justify-between gap-2 bg-background/60 shrink-0">
                   <span className="font-bold text-[11px] text-foreground">
                     ZONA 1.1 • Brand
                   </span>
                   <span className="text-[10px] font-semibold text-muted-foreground">
-                    56px
+                    48px
                   </span>
                 </div>
 
@@ -265,7 +265,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                   {/* ZONA 2.1 • TOPBAR GLOBAL */}
                   <div
                     className={cn(
-                      "h-14 px-4 flex items-center justify-between gap-2 bg-background/60",
+                      "h-12 px-4 flex items-center justify-between gap-2 bg-background/60",
                       showTabBar && "border-b border-dashed border-foreground/60"
                     )}
                   >
@@ -273,7 +273,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                       ZONA 2.1 • Topbar Global
                     </span>
                     <span className="text-[10px] font-semibold text-muted-foreground">
-                      56px
+                      48px
                     </span>
                   </div>
 
@@ -464,11 +464,11 @@ export const WireframeBlueprintSection: React.FC = () => {
                   <td className="py-2 px-3 font-semibold">
                     Brand Header (Apenas Ícone + Nome do Módulo, sem subtítulo)
                   </td>
-                  <td className="py-2 px-3 font-mono">56px (h-14)</td>
+                  <td className="py-2 px-3 font-mono">48px (h-12)</td>
                   <td className="py-2 px-3 font-mono">100% da Sidebar</td>
                   <td className="py-2 px-3 font-mono">Padding H: 14px (px-3.5) • Gap: 10px (gap-2.5)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-14 border-b border-border px-3.5 flex items-center
+                    h-12 border-b border-border px-3.5 flex items-center
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
@@ -504,7 +504,7 @@ export const WireframeBlueprintSection: React.FC = () => {
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2</td>
                   <td className="py-2 px-3 font-semibold">Barra Superior (Topbar Global + Barra de Abas)</td>
-                  <td className="py-2 px-3 font-mono">94px (com abas) / 56px (sem abas)</td>
+                  <td className="py-2 px-3 font-mono">86px (com abas) / 48px (sem abas)</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
                   <td className="py-2 px-3 font-mono">Container superior fixo (--sf-shell-top-offset)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
@@ -514,11 +514,11 @@ export const WireframeBlueprintSection: React.FC = () => {
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2.1</td>
                   <td className="py-2 px-3 font-semibold">Topbar Global (&lt;header&gt;)</td>
-                  <td className="py-2 px-3 font-mono">56px (h-14)</td>
+                  <td className="py-2 px-3 font-mono">48px (h-12)</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
                   <td className="py-2 px-3 font-mono">Padding H: 24px (px-6) • Botões: 32×32px (h-8 w-8)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-14 sticky top-0 z-40 border-b bg-card/95 px-6
+                    h-12 sticky top-0 z-40 border-b bg-card/95 px-6
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
@@ -532,17 +532,17 @@ export const WireframeBlueprintSection: React.FC = () => {
                     Padding H: 12px (px-3) • Itens h-full • × hover (opacity-0 group-hover:opacity-100)
                   </td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-[38px] sticky top-14 z-20 border-b bg-background px-3 flex items-stretch
+                    h-[38px] sticky top-12 z-20 border-b bg-background px-3 flex items-stretch
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 3</td>
                   <td className="py-2 px-3 font-semibold">Sub-Sidebar (&lt;SecondarySidebar /&gt;)</td>
-                  <td className="py-2 px-3 font-mono">calc(100vh - 56px)</td>
+                  <td className="py-2 px-3 font-mono">calc(100vh - 48px)</td>
                   <td className="py-2 px-3 font-mono">224px (w-56) ou 0px</td>
                   <td className="py-2 px-3 font-mono">Busca: p-2.5 (10px) • Nav: px-2 py-2.5 space-y-5 (pl-4)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    w-56 sticky top-14 h-[calc(100vh-3.5rem)] border-r
+                    w-56 sticky top-12 h-[calc(100vh-3rem)] border-r
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
