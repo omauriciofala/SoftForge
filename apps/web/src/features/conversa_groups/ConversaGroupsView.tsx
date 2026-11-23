@@ -13,13 +13,17 @@ import {
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconPhoto,
-  IconPlus,
   IconRefresh,
   IconSearch,
   IconSettings,
   IconUsersGroup,
   IconX,
 } from "@tabler/icons-react";
+import {
+  GroupParticipantPicker,
+  normalizeBrWhatsAppDigits,
+  type VerifiedGroupParticipant,
+} from "./components/GroupParticipantPicker";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
@@ -978,13 +982,23 @@ export const ConversaGroupsView: React.FC = () => {
     setIsFichaOpen((prev) => !prev);
   }, []);
 
-  // Create group form + drag overlay + composer ref
-  const [showCreateGroup, setShowCreateGroup] = useState(false);
-  const [newGroupJid, setNewGroupJid] = useState("");
-  const [newInstanceName, setNewInstanceName] = useState("principal");
+  // Create group modal + Add participants in Drawer + drag overlay + composer ref
+  const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [newSubject, setNewSubject] = useState("");
-  const [newParticipantsCount, setNewParticipantsCount] = useState("12");
-  const [sending, setSending] = useState(false);
+  const [createParticipants, setCreateParticipants] = useState<VerifiedGroupParticipant[]>([]);
+  const [selectedCreateInstance, setSelectedCreateInstance] = useState("");
+  const [checkingCreateParticipant, setCheckingCreateParticipant] = useState(false);
+  const [createGroupError, setCreateGroupError] = useState<string | null>(null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
+  const [isAddParticipantsOpen, setIsAddParticipantsOpen] = useState(false);
+  const [drawerAddParticipants, setDrawerAddParticipants] = useState<VerifiedGroupParticipant[]>(
+    []
+  );
+  const [checkingDrawerParticipant, setCheckingDrawerParticipant] = useState(false);
+  const [addingParticipants, setAddingParticipants] = useState(false);
+  const [addParticipantsError, setAddParticipantsError] = useState<string | null>(null);
+  const [addParticipantsNotice, setAddParticipantsNotice] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
   const composerRef = useRef<ChatConversationComposerHandle>(null);
 
@@ -1164,6 +1178,10 @@ export const ConversaGroupsView: React.FC = () => {
     setInsertContactDraft(null);
     setIsRenameGroupOpen(false);
     setRenameError(null);
+    setIsAddParticipantsOpen(false);
+    setDrawerAddParticipants([]);
+    setAddParticipantsError(null);
+    setAddParticipantsNotice(null);
     setParticipants([]);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
@@ -1626,33 +1644,152 @@ export const ConversaGroupsView: React.FC = () => {
     }
   };
 
+  const connectedInstances = useMemo(
+    () => instancesList.filter((i) => i.is_active !== false && i.status === "connected"),
+    [instancesList]
+  );
+
+  const effectiveCreateInstance = useMemo(() => {
+    if (
+      connectedInstances.length > 1 &&
+      selectedCreateInstance &&
+      connectedInstances.some((i) => i.name === selectedCreateInstance)
+    ) {
+      return selectedCreateInstance;
+    }
+    return connectedInstances[0]?.name || "";
+  }, [connectedInstances, selectedCreateInstance]);
+
+  const existingGroupParticipantPhones = useMemo(() => {
+    const out: string[] = [];
+    for (const p of participants) {
+      if (p.phone) {
+        out.push(normalizeBrWhatsAppDigits(p.phone) || p.phone);
+      }
+      const tokenDigits = (p.mention_token || "").replace(/\D+/g, "");
+      if (tokenDigits.length >= 8) {
+        out.push(normalizeBrWhatsAppDigits(tokenDigits) || tokenDigits);
+      }
+    }
+    return out;
+  }, [participants]);
+
+  const handleOpenCreateGroup = useCallback(() => {
+    setNewSubject("");
+    setCreateParticipants([]);
+    setCreateGroupError(null);
+    setSelectedCreateInstance((prev) =>
+      prev && connectedInstances.some((i) => i.name === prev)
+        ? prev
+        : connectedInstances[0]?.name || ""
+    );
+    setIsCreateGroupOpen(true);
+  }, [connectedInstances]);
+
+  const extractApiError = (err: unknown, fallback: string): string => {
+    const respData = (
+      err as { response?: { data?: { message?: unknown; error?: { message?: unknown } } } }
+    )?.response?.data;
+    const apiMsg = respData?.message ?? respData?.error?.message;
+    return typeof apiMsg === "string" && apiMsg.trim() ? apiMsg.trim() : fallback;
+  };
+
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !newGroupJid.trim() || !newSubject.trim()) return;
-    setSending(true);
+    if (!activeWorkspace || !newSubject.trim() || createParticipants.length === 0) return;
+    setCreatingGroup(true);
+    setCreateGroupError(null);
     try {
-      const jid = newGroupJid.includes("@g.us")
-        ? newGroupJid.trim()
-        : `${newGroupJid.trim()}@g.us`;
       const res = await AXIOS_INSTANCE.post<ConversaGroupItem>(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`,
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/create-whatsapp`,
         {
-          group_jid: jid,
-          instance_name: newInstanceName.trim() || "principal",
           subject: newSubject.trim(),
-          participant_count: Number(newParticipantsCount) || 1,
-          is_monitored: true,
+          instance_name: effectiveCreateInstance || undefined,
+          participants: createParticipants.map((p) => ({
+            phone: p.phone,
+            name: p.name,
+          })),
         }
       );
-      setShowCreateGroup(false);
-      setNewGroupJid("");
+      setIsCreateGroupOpen(false);
       setNewSubject("");
+      setCreateParticipants([]);
       await fetchGroups({ force: true });
       setSelectedGroupId(res.data.id);
-    } catch (err) {
-      console.error("Erro ao cadastrar grupo:", err);
+    } catch (err: unknown) {
+      setCreateGroupError(
+        extractApiError(err, "Não foi possível criar o grupo no WhatsApp.")
+      );
     } finally {
-      setSending(false);
+      setCreatingGroup(false);
+    }
+  };
+
+  const handleAddGroupParticipants = async () => {
+    const targetGroupId = selectedGroupIdRef.current;
+    if (!activeWorkspace || !targetGroupId || drawerAddParticipants.length === 0) return;
+    setAddingParticipants(true);
+    setAddParticipantsError(null);
+    setAddParticipantsNotice(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<{
+        added_jids?: string[];
+        failed?: Array<{ name?: string | null; phone?: string | null; reason: string }>;
+        participants?: GroupMentionParticipant[];
+      }>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${targetGroupId}/participants`,
+        {
+          participants: drawerAddParticipants.map((p) => ({
+            phone: p.phone,
+            name: p.name,
+          })),
+        }
+      );
+
+      const nextParts = Array.isArray(res.data?.participants) ? res.data.participants : [];
+      if (nextParts.length > 0) {
+        setParticipants(nextParts);
+        setGroups((prev) => {
+          const next = prev.map((g) =>
+            g.id === targetGroupId
+              ? { ...g, participant_count: nextParts.length }
+              : g
+          );
+          groupsSigRef.current = buildGroupsSignature(next);
+          return next;
+        });
+      } else {
+        await fetchGroupParticipants(targetGroupId);
+      }
+
+      const addedList = Array.isArray(res.data?.added_jids) ? res.data.added_jids : [];
+      const failedList = Array.isArray(res.data?.failed) ? res.data.failed : [];
+      setDrawerAddParticipants([]);
+
+      if (failedList.length > 0) {
+        const failedSummary = failedList
+          .map((f) => `${f.name || f.phone || "Contato"}: ${f.reason}`)
+          .join(" ");
+        if (addedList.length === 0) {
+          setAddParticipantsError(failedSummary);
+          return;
+        }
+        setAddParticipantsNotice(
+          `${addedList.length} participante(s) adicionado(s). ${failedSummary}`
+        );
+      }
+
+      setIsAddParticipantsOpen(false);
+      await fetchGroups({ silent: true, force: true });
+    } catch (err: unknown) {
+      setAddParticipantsError(
+        extractApiError(
+          err,
+          "Não foi possível adicionar os participantes ao grupo no momento."
+        )
+      );
+    } finally {
+      setAddingParticipants(false);
     }
   };
 
@@ -1764,13 +1901,13 @@ export const ConversaGroupsView: React.FC = () => {
             <div className="flex items-center gap-1 shrink-0">
               <Button
                 type="button"
-                variant={showCreateGroup ? "default" : "outline"}
+                variant={isCreateGroupOpen ? "default" : "outline"}
                 size="sm"
-                onClick={() => setShowCreateGroup((prev) => !prev)}
-                title="Vincular novo grupo (@g.us)"
-                className="h-7 px-2 text-[11px] gap-1"
+                data-testid="conversa-groups-new-btn"
+                onClick={handleOpenCreateGroup}
+                title="Criar novo grupo no WhatsApp"
+                className="h-7 px-2.5 text-[11px]"
               >
-                <IconPlus size={13} />
                 <span>Novo</span>
               </Button>
               <Button
@@ -1851,61 +1988,6 @@ export const ConversaGroupsView: React.FC = () => {
                 />
               </div>
             </div>
-          )}
-
-          {showCreateGroup && (
-            <form
-              onSubmit={handleCreateGroup}
-              className="pt-2 border-t border-primary/30 space-y-2 bg-primary/5 -mx-2.5 px-2.5 pb-2"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-foreground">
-                  Vincular Grupo (@g.us)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateGroup(false)}
-                  aria-label="Fechar formulário de grupo"
-                  className="text-muted-foreground hover:text-foreground p-0.5"
-                >
-                  <IconX size={13} />
-                </button>
-              </div>
-              <ClearableInput
-                placeholder="Assunto do grupo (ex: VIP Clientes)"
-                value={newSubject}
-                onChange={(e) => setNewSubject(e.target.value)}
-                onClear={() => setNewSubject("")}
-                className="h-7 text-xs"
-              />
-              <ClearableInput
-                placeholder="JID (ex: 12036304958@g.us)"
-                value={newGroupJid}
-                onChange={(e) => setNewGroupJid(e.target.value)}
-                onClear={() => setNewGroupJid("")}
-                className="h-7 text-xs"
-              />
-              <div className="grid grid-cols-2 gap-1.5">
-                <ClearableInput
-                  placeholder="Instância"
-                  value={newInstanceName}
-                  onChange={(e) => setNewInstanceName(e.target.value)}
-                  onClear={() => setNewInstanceName("")}
-                  className="h-7 text-xs"
-                />
-                <ClearableInput
-                  placeholder="Membros"
-                  value={newParticipantsCount}
-                  onChange={(e) => setNewParticipantsCount(e.target.value)}
-                  onClear={() => setNewParticipantsCount("")}
-                  className="h-7 text-xs"
-                />
-              </div>
-              <Button type="submit" size="sm" className="w-full h-7 text-xs" disabled={sending}>
-                <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                Salvar
-              </Button>
-            </form>
           )}
         </div>
 
@@ -2322,12 +2404,96 @@ export const ConversaGroupsView: React.FC = () => {
                 data-testid="group-ficha-participants"
                 className="pt-3 border-t border-border/60 space-y-2"
               >
-                <div className="flex items-center justify-between text-xs font-semibold text-foreground">
-                  <span>Participantes</span>
-                  <span className="font-mono text-[11px] text-muted-foreground">
-                    ({participants.length})
-                  </span>
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span>Participantes</span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      ({participants.length})
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant={isAddParticipantsOpen ? "default" : "outline"}
+                    size="sm"
+                    data-testid="group-ficha-add-participants-btn"
+                    onClick={() => {
+                      setIsAddParticipantsOpen((prev) => !prev);
+                      setDrawerAddParticipants([]);
+                      setAddParticipantsError(null);
+                      setAddParticipantsNotice(null);
+                    }}
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    Adicionar
+                  </Button>
                 </div>
+
+                {addParticipantsNotice && (
+                  <div
+                    role="status"
+                    data-testid="group-ficha-add-participants-notice"
+                    className="rounded-md border border-border bg-muted/60 px-2.5 py-1.5 text-[11px] text-foreground"
+                  >
+                    {addParticipantsNotice}
+                  </div>
+                )}
+
+                {isAddParticipantsOpen && (
+                  <div className="rounded-lg border border-border bg-muted/25 p-2.5 space-y-2">
+                    <GroupParticipantPicker
+                      workspaceId={activeWorkspace.id}
+                      instanceName={activeGroup.instance_name}
+                      selected={drawerAddParticipants}
+                      onChange={setDrawerAddParticipants}
+                      excludePhones={existingGroupParticipantPhones}
+                      compact
+                      disabled={addingParticipants}
+                      onCheckingChange={setCheckingDrawerParticipant}
+                      searchPlaceholder="Buscar contato para adicionar..."
+                    />
+
+                    {addParticipantsError && (
+                      <div
+                        role="alert"
+                        data-testid="group-ficha-add-participants-error"
+                        className="rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive"
+                      >
+                        {addParticipantsError}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setIsAddParticipantsOpen(false);
+                          setDrawerAddParticipants([]);
+                          setAddParticipantsError(null);
+                        }}
+                        disabled={addingParticipants}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        data-testid="group-ficha-confirm-add-btn"
+                        onClick={() => void handleAddGroupParticipants()}
+                        disabled={
+                          addingParticipants ||
+                          checkingDrawerParticipant ||
+                          drawerAddParticipants.length === 0
+                        }
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        {addingParticipants ? "Adicionando..." : "Adicionar"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {loadingParticipants && participants.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground py-2">
@@ -2443,6 +2609,108 @@ export const ConversaGroupsView: React.FC = () => {
               required
             />
           </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={isCreateGroupOpen}
+        onClose={() => {
+          if (!creatingGroup) setIsCreateGroupOpen(false);
+        }}
+        title="Criar Grupo"
+        size="sm"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsCreateGroupOpen(false)}
+              disabled={creatingGroup}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="create-whatsapp-group-form"
+              size="sm"
+              data-testid="create-group-submit-btn"
+              disabled={
+                creatingGroup ||
+                checkingCreateParticipant ||
+                !newSubject.trim() ||
+                createParticipants.length === 0
+              }
+            >
+              {creatingGroup ? "Criando..." : "Criar Grupo"}
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="create-whatsapp-group-form"
+          onSubmit={handleCreateGroup}
+          className="space-y-3"
+        >
+          {createGroupError && (
+            <div
+              role="alert"
+              data-testid="create-group-error"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {createGroupError}
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <label
+              htmlFor="create-group-subject-input"
+              className="text-xs font-normal text-muted-foreground"
+            >
+              Nome do Grupo *
+            </label>
+            <ClearableInput
+              id="create-group-subject-input"
+              placeholder="Ex: Equipe Comercial"
+              value={newSubject}
+              onChange={(e) => setNewSubject(e.target.value)}
+              onClear={() => setNewSubject("")}
+              maxLength={100}
+              disabled={creatingGroup}
+              required
+            />
+          </div>
+
+          <div className="space-y-1">
+            <span className="text-xs font-normal text-muted-foreground">
+              Contato *
+            </span>
+            <GroupParticipantPicker
+              workspaceId={activeWorkspace.id}
+              instanceName={effectiveCreateInstance}
+              selected={createParticipants}
+              onChange={setCreateParticipants}
+              disabled={creatingGroup}
+              onCheckingChange={setCheckingCreateParticipant}
+            />
+          </div>
+
+          {connectedInstances.length > 1 && (
+            <div className="space-y-1">
+              <span className="text-xs font-normal text-muted-foreground">
+                Instância WhatsApp
+              </span>
+              <SearchableSelect
+                options={connectedInstances.map((i) => ({
+                  value: i.name,
+                  label: i.name,
+                }))}
+                value={effectiveCreateInstance}
+                onChange={setSelectedCreateInstance}
+                placeholder="Selecionar instância"
+              />
+            </div>
+          )}
         </form>
       </Modal>
 

@@ -614,3 +614,87 @@ func TestResolveOutboundMediaMetaPreservesExtensionsAndPDF(t *testing.T) {
 	}
 }
 
+func TestCheckWhatsAppAndGroupManagementValidation(t *testing.T) {
+	if got := normalizePhoneForWhatsAppCheck("(31) 99988-7766"); got != "+5531999887766" {
+		t.Fatalf("esperado +5531999887766, obteve %q", got)
+	}
+	if got := normalizePhoneForWhatsAppCheck("(55) 99988-7766"); got != "+5555999887766" {
+		t.Fatalf("esperado +5555999887766 para DDD 55, obteve %q", got)
+	}
+	if got := normalizePhoneForWhatsAppCheck("+14155552671"); got != "+14155552671" {
+		t.Fatalf("esperado +14155552671, obteve %q", got)
+	}
+	if got := normalizePhoneForWhatsAppCheck("123"); got != "" {
+		t.Fatalf("esperado string vazia para número curto, obteve %q", got)
+	}
+
+	gw := newTestGateway(t)
+	mux := gw.buildMux()
+
+	reqEmptyCheck := httptest.NewRequest(
+		http.MethodPost,
+		"/api/sessions/inst-abc/check-whatsapp",
+		strings.NewReader(`{"phones":[]}`),
+	)
+	recEmptyCheck := httptest.NewRecorder()
+	mux.ServeHTTP(recEmptyCheck, reqEmptyCheck)
+	if recEmptyCheck.Code != http.StatusBadRequest {
+		t.Fatalf("check-whatsapp vazio esperava 400, obteve %d", recEmptyCheck.Code)
+	}
+
+	reqValidCheckDisconnected := httptest.NewRequest(
+		http.MethodPost,
+		"/api/sessions/inst-abc/check-whatsapp",
+		strings.NewReader(`{"phones":["31999887766"]}`),
+	)
+	recValidCheckDisconnected := httptest.NewRecorder()
+	mux.ServeHTTP(recValidCheckDisconnected, reqValidCheckDisconnected)
+	if recValidCheckDisconnected.Code != http.StatusServiceUnavailable {
+		t.Fatalf("check-whatsapp desconectado esperava 503, obteve %d", recValidCheckDisconnected.Code)
+	}
+
+	reqCreateEmptyParts := httptest.NewRequest(
+		http.MethodPost,
+		"/api/sessions/inst-abc/groups",
+		strings.NewReader(`{"subject":"Projeto Alpha","participants":[]}`),
+	)
+	recCreateEmptyParts := httptest.NewRecorder()
+	mux.ServeHTTP(recCreateEmptyParts, reqCreateEmptyParts)
+	if recCreateEmptyParts.Code != http.StatusBadRequest {
+		t.Fatalf("create-group sem participantes esperava 400, obteve %d", recCreateEmptyParts.Code)
+	}
+
+	reqCreateGroupAsParticipant := httptest.NewRequest(
+		http.MethodPost,
+		"/api/sessions/inst-abc/groups",
+		strings.NewReader(`{"subject":"Projeto Alpha","participants":["120363049581111@g.us"]}`),
+	)
+	recCreateGroupAsParticipant := httptest.NewRecorder()
+	mux.ServeHTTP(recCreateGroupAsParticipant, reqCreateGroupAsParticipant)
+	if recCreateGroupAsParticipant.Code != http.StatusBadRequest {
+		t.Fatalf("create-group com JID de grupo esperava 400, obteve %d", recCreateGroupAsParticipant.Code)
+	}
+
+	reqAddBadGroup := httptest.NewRequest(
+		http.MethodPost,
+		"/api/sessions/inst-abc/groups/5511999998888@s.whatsapp.net/participants",
+		strings.NewReader(`{"participants":["5531999887766@s.whatsapp.net"]}`),
+	)
+	recAddBadGroup := httptest.NewRecorder()
+	mux.ServeHTTP(recAddBadGroup, reqAddBadGroup)
+	if recAddBadGroup.Code != http.StatusBadRequest {
+		t.Fatalf("add-participants em JID não-grupo esperava 400, obteve %d", recAddBadGroup.Code)
+	}
+
+	reqAddValidDisconnected := httptest.NewRequest(
+		http.MethodPost,
+		"/api/sessions/inst-abc/groups/120363049581111@g.us/participants",
+		strings.NewReader(`{"participants":["5531999887766@s.whatsapp.net"]}`),
+	)
+	recAddValidDisconnected := httptest.NewRecorder()
+	mux.ServeHTTP(recAddValidDisconnected, reqAddValidDisconnected)
+	if recAddValidDisconnected.Code != http.StatusServiceUnavailable {
+		t.Fatalf("add-participants desconectado esperava 503, obteve %d", recAddValidDisconnected.Code)
+	}
+}
+
