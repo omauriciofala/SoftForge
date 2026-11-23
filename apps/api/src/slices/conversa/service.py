@@ -650,6 +650,7 @@ async def _attach_person_metadata_to_contacts(
 
     for c in contacts:
         c.person_name = None
+        c.person_profile_name = None
         c.person_code = None
         c.person_doc_num = None
 
@@ -686,12 +687,14 @@ async def _attach_person_metadata_to_contacts(
             if c.person_id != matched_p.id:
                 c.person_id = matched_p.id
             c.person_name = matched_p.name
+            c.person_profile_name = (matched_p.profile_name or "").strip() or None
             c.person_code = matched_p.code
             c.person_doc_num = matched_p.doc_num
         elif c.person_id is not None:
             # Pessoa foi movida para a lixeira ou removida -> limpa referência obsoleta
             c.person_id = None
             c.person_name = None
+            c.person_profile_name = None
 
 
 async def list_contacts(
@@ -3062,7 +3065,121 @@ def _is_generic_group_sender_name(raw_name: str | None, fallback_digits: str = "
     if clean.lower() in ("participante", "operador", "você", "voce", "system"):
         return True
     digits = re.sub(r"\D+", "", clean)
-    return bool(digits and (digits == clean or digits == fallback_digits))
+    if digits and (digits == clean or digits == fallback_digits):
+        return True
+    return bool(len(digits) >= 7 and not re.search(r"[A-Za-zÀ-ÿ]", clean))
+
+
+def _clean_friendly_name(raw: str | None, fallback_digits: str = "") -> str | None:
+    clean = str(raw or "").strip()
+    if not clean or _is_generic_group_sender_name(clean, fallback_digits):
+        return None
+    return clean
+
+
+def _br_phone_lookup_keys(raw_digits: str | None) -> tuple[list[str], list[str]]:
+    """Gera chaves exatas (com variações BR de DDI 55 e 9º dígito) e sufixos (>=8 dígitos)."""
+    digits = re.sub(r"\D+", "", str(raw_digits or ""))
+    if len(digits) < 8:
+        return [], []
+
+    exact: list[str] = [digits]
+
+    def _add_br_9th_variants(num_digits: str, with_ddi: bool) -> None:
+        prefix = "55" if with_ddi else ""
+        if len(num_digits) == 10:
+            exact.append(f"{prefix}{num_digits}")
+            exact.append(f"{prefix}{num_digits[:2]}9{num_digits[2:]}")
+        elif len(num_digits) == 11 and num_digits[2] == "9":
+            exact.append(f"{prefix}{num_digits}")
+            exact.append(f"{prefix}{num_digits[:2]}{num_digits[3:]}")
+        else:
+            exact.append(f"{prefix}{num_digits}")
+
+    if len(digits) in (10, 11):
+        _add_br_9th_variants(digits, with_ddi=False)
+        _add_br_9th_variants(digits, with_ddi=True)
+    elif digits.startswith("55") and len(digits) in (12, 13):
+        local = digits[2:]
+        _add_br_9th_variants(local, with_ddi=True)
+        _add_br_9th_variants(local, with_ddi=False)
+
+    exact_unique = list(dict.fromkeys(exact))
+    suffix_unique = list(dict.fromkeys([digits[-10:], digits[-8:]]))
+    return exact_unique, suffix_unique
+
+
+def _register_unique_person_phone_key(
+    target: dict[str, Any | None],
+    key: str,
+    person: Any,
+) -> None:
+    if not key:
+        return
+    if key not in target:
+        target[key] = person
+        return
+    existing = target[key]
+    if existing is not None and getattr(existing, "id", None) != getattr(person, "id", None):
+        # Chave ambígua entre duas pessoas distintas -> anula para evitar associação incorreta
+        target[key] = None
+
+
+def _resolve_group_participant_names(
+    *,
+    matched_contact: ConversaContact | None,
+    direct_person: Any | None,
+    gw_name: str | None,
+    hist_name: str | None,
+    raw_phone: str | None,
+    mention_token: str,
+) -> tuple[str, str | None, str | None]:
+    """
+    Resolve o nome amigável do participante seguindo a precedência:
+    Nome de Perfil/Fantasia (Pessoas) -> Nome salvo no Contato -> Nome Completo/Razão Social (Pessoas)
+    -> pushName (WhatsApp) -> Nome histórico -> Telefone / mention_token.
+    """
+    raw_person_name = (
+        (matched_contact.person_name if matched_contact else None)
+        or (getattr(direct_person, "name", None) if direct_person is not None else None)
+    )
+    person_name = str(raw_person_name).strip() if raw_person_name else None
+    person_name = person_name or None
+
+    raw_profile_name = (
+        (matched_contact.person_profile_name if matched_contact else None)
+        or (getattr(direct_person, "profile_name", None) if direct_person is not None else None)
+    )
+    raw_profile_clean = _clean_friendly_name(raw_profile_name, mention_token)
+    contact_name = _clean_friendly_name(
+        matched_contact.name if matched_contact else None,
+        mention_token,
+    )
+    clean_person_name = _clean_friendly_name(person_name, mention_token)
+    # Em Pessoas, `profile_name` recebe cópia automática de `name` quando não preenchido;
+    # só tratamos como Nome de Perfil / Fantasia distinto quando difere do Nome Completo / Razão Social.
+    if (
+        raw_profile_clean
+        and clean_person_name
+        and raw_profile_clean.casefold() == clean_person_name.casefold()
+    ):
+        person_profile_name = None
+    else:
+        person_profile_name = raw_profile_clean
+
+    clean_gw_name = _clean_friendly_name(gw_name, mention_token)
+    clean_hist_name = _clean_friendly_name(hist_name, mention_token)
+
+    display_name = (
+        person_profile_name
+        or contact_name
+        or clean_person_name
+        or clean_gw_name
+        or clean_hist_name
+        or raw_phone
+        or mention_token
+    )
+    return display_name, person_name, person_profile_name
 
 
 async def list_group_participants(
@@ -3084,6 +3201,33 @@ async def list_group_participants(
     )
     contacts = list(contacts_res.scalars().all())
     await _attach_person_metadata_to_contacts(session, workspace_id, contacts)
+
+    # Indexa Pessoas ativas do workspace para match direto por telefone (preserva Deletion Test — ADR-0007)
+    person_by_id: dict[uuid.UUID, Any] = {}
+    person_by_exact_phone: dict[str, Any | None] = {}
+    person_by_suffix_phone: dict[str, Any | None] = {}
+    try:
+        from src.slices.pessoas.models import PessoasPerson
+    except ModuleNotFoundError:  # pragma: no cover
+        PessoasPerson = None  # type: ignore[assignment,misc]
+
+    if PessoasPerson is not None:
+        p_rows = (
+            await session.scalars(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+        ).all()
+        for p in p_rows:
+            person_by_id[p.id] = p
+            for raw_p_phone in (p.ct_whatsapp_phone, p.ct_mobile_phone):
+                exact_keys, suffix_keys = _br_phone_lookup_keys(raw_p_phone)
+                for ek in exact_keys:
+                    _register_unique_person_phone_key(person_by_exact_phone, ek, p)
+                for sk in suffix_keys:
+                    _register_unique_person_phone_key(person_by_suffix_phone, sk, p)
 
     contact_by_identity: dict[str, ConversaContact] = {}
     contact_by_user: dict[str, ConversaContact] = {}
@@ -3124,6 +3268,35 @@ async def list_group_participants(
                 or contact_by_phone.get(p_digits[-10:])
                 or contact_by_phone.get(p_digits[-8:])
             )
+        return None
+
+    def _match_direct_person(
+        matched_contact: ConversaContact | None,
+        raw_phone: str | None,
+        mention_token: str,
+        is_lid: bool,
+    ) -> Any | None:
+        if matched_contact is not None and matched_contact.person_id is not None:
+            linked = person_by_id.get(matched_contact.person_id)
+            if linked is not None:
+                return linked
+        candidates: list[str] = []
+        if raw_phone:
+            candidates.append(raw_phone)
+        if matched_contact and matched_contact.phone:
+            candidates.append(matched_contact.phone)
+        if not is_lid and mention_token:
+            candidates.append(mention_token)
+        for cand in candidates:
+            exact_keys, suffix_keys = _br_phone_lookup_keys(cand)
+            for ek in exact_keys:
+                found = person_by_exact_phone.get(ek)
+                if found is not None:
+                    return found
+            for sk in suffix_keys:
+                found = person_by_suffix_phone.get(sk)
+                if found is not None:
+                    return found
         return None
 
     hist_rows = (
@@ -3205,20 +3378,29 @@ async def list_group_participants(
             )
 
             matched_contact = _match_contact(jid, lid, raw_phone)
-            person_name = (
-                str(matched_contact.person_name).strip()
-                if matched_contact and getattr(matched_contact, "person_name", None)
-                else None
-            )
-            contact_name = (
-                matched_contact.name.strip()
-                if matched_contact
-                and matched_contact.name
-                and not _is_generic_group_sender_name(matched_contact.name, mention_token)
-                else None
-            )
             if not raw_phone and matched_contact and matched_contact.phone:
                 raw_phone = re.sub(r"\D+", "", matched_contact.phone) or None
+            direct_person = _match_direct_person(
+                matched_contact,
+                raw_phone,
+                mention_token,
+                is_lid=bool(jid.lower().endswith("@lid")),
+            )
+            if not raw_phone and direct_person is not None:
+                dp_phone = (
+                    re.sub(
+                        r"\D+",
+                        "",
+                        str(
+                            getattr(direct_person, "ct_whatsapp_phone", None)
+                            or getattr(direct_person, "ct_mobile_phone", None)
+                            or ""
+                        ),
+                    )
+                    or None
+                )
+                if dp_phone:
+                    raw_phone = dp_phone
 
             hist_entry = (
                 hist_by_token.get(mention_token)
@@ -3226,10 +3408,15 @@ async def list_group_participants(
                 or (hist_by_token.get(raw_phone) if raw_phone else None)
             )
             hist_name = hist_entry[2] if hist_entry else None
-            if gw_name and _is_generic_group_sender_name(gw_name, mention_token):
-                gw_name = ""
 
-            display_name = person_name or contact_name or gw_name or hist_name or raw_phone or mention_token
+            display_name, person_name, person_profile_name = _resolve_group_participant_names(
+                matched_contact=matched_contact,
+                direct_person=direct_person,
+                gw_name=gw_name,
+                hist_name=hist_name,
+                raw_phone=raw_phone,
+                mention_token=mention_token,
+            )
             results.append(
                 ConversaGroupParticipantResponse(
                     jid=jid or f"{mention_token}@s.whatsapp.net",
@@ -3238,6 +3425,7 @@ async def list_group_participants(
                     phone=raw_phone,
                     display_name=display_name,
                     person_name=person_name,
+                    person_profile_name=person_profile_name,
                     is_admin=bool(gp.get("is_admin", False)),
                     is_super_admin=bool(gp.get("is_super_admin", False)),
                     is_me=is_me,
@@ -3259,24 +3447,41 @@ async def list_group_participants(
             continue
         lid_tok = s_tok if s_jid.lower().endswith("@lid") else None
         matched_contact = _match_contact(s_jid, s_jid if lid_tok else "", s_phone)
-        person_name = (
-            str(matched_contact.person_name).strip()
-            if matched_contact and getattr(matched_contact, "person_name", None)
-            else None
-        )
-        contact_name = (
-            matched_contact.name.strip()
-            if matched_contact
-            and matched_contact.name
-            and not _is_generic_group_sender_name(matched_contact.name, s_tok)
-            else None
-        )
         eff_phone = s_phone or (
             re.sub(r"\D+", "", matched_contact.phone)
             if matched_contact and matched_contact.phone
             else None
         )
-        display_name = person_name or contact_name or hist_name or eff_phone or s_tok
+        direct_person = _match_direct_person(
+            matched_contact,
+            eff_phone,
+            s_tok,
+            is_lid=bool(s_jid.lower().endswith("@lid")),
+        )
+        if not eff_phone and direct_person is not None:
+            dp_phone = (
+                re.sub(
+                    r"\D+",
+                    "",
+                    str(
+                        getattr(direct_person, "ct_whatsapp_phone", None)
+                        or getattr(direct_person, "ct_mobile_phone", None)
+                        or ""
+                    ),
+                )
+                or None
+            )
+            if dp_phone:
+                eff_phone = dp_phone
+
+        display_name, person_name, person_profile_name = _resolve_group_participant_names(
+            matched_contact=matched_contact,
+            direct_person=direct_person,
+            gw_name=None,
+            hist_name=hist_name,
+            raw_phone=eff_phone,
+            mention_token=s_tok,
+        )
         results.append(
             ConversaGroupParticipantResponse(
                 jid=s_jid,
@@ -3285,6 +3490,7 @@ async def list_group_participants(
                 phone=eff_phone,
                 display_name=display_name,
                 person_name=person_name,
+                person_profile_name=person_profile_name,
                 is_admin=False,
                 is_super_admin=False,
                 is_me=False,

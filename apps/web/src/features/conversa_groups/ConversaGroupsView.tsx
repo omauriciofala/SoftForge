@@ -55,10 +55,13 @@ import {
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import {
   buildMessageReplyPreviewText,
+  buildParticipantLookup,
   ChatBubbleHoverMenu,
   ChatBubbleQuotedCard,
   type GroupMentionParticipant,
   type QuotedReplyDraft,
+  resolveGroupMessageSenderDisplayName,
+  resolveGroupQuotedSenderDisplayName,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import {
   buildForwardPayloadFromMessages,
@@ -425,6 +428,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
       [allMessages]
     );
 
+    const participantLookup = useMemo(
+      () => buildParticipantLookup(participants),
+      [participants]
+    );
+
     if (loadingMessages && totalCount === 0) {
       return (
         <div className="text-center text-xs text-muted-foreground py-12">
@@ -509,11 +517,15 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       isOutbound={isOutbound}
                     />
                     <div className="font-semibold text-[11px] opacity-85 pr-5">
-                      {primary.sender_name}
+                      {resolveGroupMessageSenderDisplayName(primary, participantLookup)}
                     </div>
                     {(primary.quoted_message_id || primary.quoted_text) && (
                       <ChatBubbleQuotedCard
-                        quotedSenderName={primary.quoted_sender_name}
+                        quotedSenderName={resolveGroupQuotedSenderDisplayName(
+                          primary.quoted_participant,
+                          primary.quoted_sender_name,
+                          participantLookup
+                        )}
                         quotedText={primary.quoted_text}
                         isOutbound={isOutbound}
                         onClick={
@@ -654,7 +666,9 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                             m.media_url!,
                             buildFriendlyMediaFilename({
                               mediaType: m.message_type,
-                              contactName: m.sender_name || groupSubject,
+                              contactName:
+                                resolveGroupMessageSenderDisplayName(m, participantLookup) ||
+                                groupSubject,
                               createdAt: m.created_at,
                               mediaFilename: m.media_filename,
                               mediaMimeType: m.media_mime_type,
@@ -669,11 +683,15 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   isOutbound={isOutbound}
                 />
                 <div className="font-semibold text-[11px] opacity-85 pr-5">
-                  {m.sender_name}
+                  {resolveGroupMessageSenderDisplayName(m, participantLookup)}
                 </div>
                 {(m.quoted_message_id || m.quoted_text) && (
                   <ChatBubbleQuotedCard
-                    quotedSenderName={m.quoted_sender_name}
+                    quotedSenderName={resolveGroupQuotedSenderDisplayName(
+                      m.quoted_participant,
+                      m.quoted_sender_name,
+                      participantLookup
+                    )}
                     quotedText={m.quoted_text}
                     isOutbound={isOutbound}
                     onClick={
@@ -1569,19 +1587,26 @@ export const ConversaGroupsView: React.FC = () => {
     [messages]
   );
 
-  const handleSelectReplyMessage = useCallback((msg: ConversaGroupMessageItem) => {
-    const targetAuthor =
-      msg.direction === "outbound" ? msg.sender_name || "Você" : msg.sender_name;
-    setReplyTarget({
-      messageId: msg.id,
-      externalId: msg.external_id || msg.id,
-      senderName: targetAuthor,
-      quotedParticipant: msg.direction === "outbound" ? "self" : msg.sender_jid,
-      previewText: buildMessageReplyPreviewText(msg),
-      mediaType: msg.message_type,
-    });
-    composerRef.current?.focusInput();
-  }, []);
+  const participantLookup = useMemo(
+    () => buildParticipantLookup(participants),
+    [participants]
+  );
+
+  const handleSelectReplyMessage = useCallback(
+    (msg: ConversaGroupMessageItem) => {
+      const targetAuthor = resolveGroupMessageSenderDisplayName(msg, participantLookup);
+      setReplyTarget({
+        messageId: msg.id,
+        externalId: msg.external_id || msg.id,
+        senderName: targetAuthor,
+        quotedParticipant: msg.direction === "outbound" ? "self" : msg.sender_jid,
+        previewText: buildMessageReplyPreviewText(msg),
+        mediaType: msg.message_type,
+      });
+      composerRef.current?.focusInput();
+    },
+    [participantLookup]
+  );
 
   const handleOpenForwardMessages = useCallback((msgs: ConversaGroupMessageItem[]) => {
     const built = buildForwardPayloadFromMessages(msgs);
@@ -2505,44 +2530,51 @@ export const ConversaGroupsView: React.FC = () => {
                   </p>
                 ) : (
                   <div className="divide-y divide-border/50 rounded-lg border border-border/60 bg-card max-h-72 overflow-y-auto">
-                    {participants.map((p) => (
-                      <div
-                        key={`${p.jid}-${p.mention_token}`}
-                        className="flex items-center justify-between gap-2 px-2.5 py-2"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <ContactAvatar
-                            workspaceId={activeWorkspace.id}
-                            name={p.display_name}
-                            seed={p.jid || p.mention_token}
-                            avatarTarget={p.phone || p.jid}
-                            size="sm"
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-foreground truncate">
-                              {p.display_name}
-                            </div>
-                            {p.phone ? (
-                              <div className="text-[10px] font-mono text-muted-foreground truncate">
-                                {p.phone}
+                    {participants.map((p) => {
+                      const personDiff =
+                        p.person_name && p.person_name.trim() !== p.display_name.trim()
+                          ? p.person_name.trim()
+                          : null;
+                      const participantMeta = [personDiff, p.phone].filter(Boolean).join(" · ");
+                      return (
+                        <div
+                          key={`${p.jid}-${p.mention_token}`}
+                          className="flex items-center justify-between gap-2 px-2.5 py-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ContactAvatar
+                              workspaceId={activeWorkspace.id}
+                              name={p.display_name}
+                              seed={p.jid || p.mention_token}
+                              avatarTarget={p.phone || p.jid}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-foreground truncate">
+                                {p.display_name}
                               </div>
-                            ) : null}
+                              {participantMeta ? (
+                                <div className="text-[10px] font-mono text-muted-foreground truncate">
+                                  {participantMeta}
+                                </div>
+                              ) : null}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {p.is_me && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary">
+                                Você
+                              </span>
+                            )}
+                            {(p.is_super_admin || p.is_admin) && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                                {p.is_super_admin ? "Super Admin" : "Admin"}
+                              </span>
+                            )}
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {p.is_me && (
-                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-primary/10 text-primary">
-                              Você
-                            </span>
-                          )}
-                          {(p.is_super_admin || p.is_admin) && (
-                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                              {p.is_super_admin ? "Super Admin" : "Admin"}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

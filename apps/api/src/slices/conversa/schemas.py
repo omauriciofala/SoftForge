@@ -353,6 +353,7 @@ class ConversaGroupParticipantResponse(BaseModel):
     phone: str | None = None
     display_name: str
     person_name: str | None = None
+    person_profile_name: str | None = None
     is_admin: bool = False
     is_super_admin: bool = False
     is_me: bool = False
