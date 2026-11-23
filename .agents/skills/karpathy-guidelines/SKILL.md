@@ -152,4 +152,4 @@ Before presenting your work to the user, ensure you can check off every item:
 - [ ] **Contracts Synced:** Was `export_openapi.py` run if schemas or endpoints changed?
 - [ ] **Tests Executed:** Are there automated tests covering success and failure paths?
 - [ ] **Guardrails Passed:** Did `python tools/scripts/verify.py` pass with 100% success?
-- [ ] **Documentation Updated:** Were bilingual docs (`docs/pt-br/` and `docs/en/`) updated to match?
+- [ ] **Documentation Updated (if permanent state changed):** Were bilingual docs (`docs/pt-br/` and `docs/en/`) updated **only if** this change alters the permanent state (new slice, contract, architecture, deploy, or user-visible UX)? Internal refactors, CSS, bugfixes, and performance work need no chapter.
