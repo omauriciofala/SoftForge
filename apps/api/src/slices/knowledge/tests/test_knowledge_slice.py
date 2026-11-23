@@ -4,6 +4,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.slices.auth.models import User
 from src.slices.knowledge.embeddings import (
     calculate_cosine_similarity,
     chunk_text,
@@ -16,6 +17,25 @@ from src.slices.knowledge.service import (
     list_knowledge_documents,
     semantic_search,
 )
+from src.slices.workspaces.models import Workspace
+
+
+async def _create_test_workspace(db_session: AsyncSession, name: str = "Knowledge WS") -> uuid.UUID:
+    suffix = uuid.uuid4().hex[:8]
+    user = User(
+        email=f"knowledge_{suffix}@softforge.com",
+        full_name="Knowledge Test User",
+    )
+    db_session.add(user)
+    await db_session.flush()
+    workspace = Workspace(
+        name=name,
+        slug=f"knowledge-{suffix}",
+        owner_id=user.id,
+    )
+    db_session.add(workspace)
+    await db_session.flush()
+    return workspace.id
 
 
 def test_chunk_and_embedding_utilities() -> None:
@@ -47,7 +67,7 @@ def test_chunk_and_embedding_utilities() -> None:
 @pytest.mark.asyncio
 async def test_create_and_list_knowledge_documents(db_session: AsyncSession) -> None:
     """Verifica persistência de documento, fatiamento e consulta de chunks no banco de dados."""
-    workspace_id = uuid.uuid4()
+    workspace_id = await _create_test_workspace(db_session, "Knowledge Docs WS")
     content = "Capítulo 1: Autenticação com JWT e MFA.\n\nCapítulo 2: Controle de acesso baseado em papéis (RBAC)."
 
     doc = await create_knowledge_document(
@@ -92,8 +112,8 @@ async def test_create_and_list_knowledge_documents(db_session: AsyncSession) -> 
 @pytest.mark.asyncio
 async def test_semantic_search_and_tenant_isolation(db_session: AsyncSession) -> None:
     """Verifica busca semântica por similaridade vetorial e isolamento estrito entre workspaces."""
-    ws_empresa_a = uuid.uuid4()
-    ws_empresa_b = uuid.uuid4()
+    ws_empresa_a = await _create_test_workspace(db_session, "Empresa A")
+    ws_empresa_b = await _create_test_workspace(db_session, "Empresa B")
 
     # Documentos da Empresa A
     await create_knowledge_document(

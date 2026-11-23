@@ -16,6 +16,33 @@ from src.slices.audit.service import (
     list_system_incidents,
     run_observer_scan,
 )
+from src.slices.auth.models import User
+from src.slices.workspaces.models import Workspace
+
+
+async def _create_test_workspace(
+    db_session: AsyncSession,
+    *,
+    commit: bool = False,
+) -> tuple[User, Workspace]:
+    suffix = uuid.uuid4().hex[:8]
+    user = User(
+        email=f"audit_{suffix}@softforge.com",
+        full_name="Audit Test User",
+    )
+    db_session.add(user)
+    await db_session.flush()
+    workspace = Workspace(
+        name=f"Audit WS {suffix}",
+        slug=f"audit-ws-{suffix}",
+        owner_id=user.id,
+    )
+    db_session.add(workspace)
+    if commit:
+        await db_session.commit()
+    else:
+        await db_session.flush()
+    return user, workspace
 
 
 @pytest.mark.asyncio
@@ -53,8 +80,9 @@ async def test_audit_log_enqueued_on_login(client: AsyncClient) -> None:
 @pytest.mark.asyncio
 async def test_record_audit_log_task_persists(db_session: AsyncSession) -> None:
     """Valida execução da task do Arq persistindo registro imutável no banco de dados."""
-    workspace_id = uuid.uuid4()
-    user_id = uuid.uuid4()
+    user, workspace = await _create_test_workspace(db_session, commit=True)
+    workspace_id = workspace.id
+    user_id = user.id
     ctx = {"session_maker": TestingSessionLocal}
 
     task_res = await record_audit_log_task(
@@ -177,7 +205,8 @@ async def test_flight_recorder_buffer_and_sanitization() -> None:
 @pytest.mark.asyncio
 async def test_system_incident_creation_and_retrieval(db_session: AsyncSession) -> None:
     """Verifica criação, persistência e sanitização de incidentes no banco de dados."""
-    workspace_id = uuid.uuid4()
+    _, workspace = await _create_test_workspace(db_session)
+    workspace_id = workspace.id
     incident_id = generate_incident_id()
 
     raw_logs = [
@@ -430,9 +459,10 @@ async def test_observer_ignores_synthetic_health_slow_and_groups_distinct_routes
 
     monkeypatch.setattr("src.slices.audit.service._bridge_rpc", _fake_bridge_rpc)
 
+    _, workspace = await _create_test_workspace(db_session)
     report = await run_observer_scan(
         session=db_session,
-        workspace_id=uuid.uuid4(),
+        workspace_id=workspace.id,
         trigger_source="cli_skill",
     )
 

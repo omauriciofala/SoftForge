@@ -25,7 +25,7 @@ def check_quota(resource: str) -> Callable[..., Awaitable[None]]:
     ) -> None:
         subscription = await get_or_create_subscription(
             session=session,
-            user_id=uuid.uuid4(),  # Fallback caso seja por workspace
+            user_id=None,
             workspace_id=workspace_id,
             target_type=BillingTargetType.WORKSPACE,
         )
@@ -77,7 +77,7 @@ def require_plan_tier(min_tier: PlanTier) -> Callable[..., Awaitable[None]]:
     ) -> None:
         subscription = await get_or_create_subscription(
             session=session,
-            user_id=uuid.uuid4(),
+            user_id=None,
             workspace_id=workspace_id,
             target_type=BillingTargetType.WORKSPACE,
         )
