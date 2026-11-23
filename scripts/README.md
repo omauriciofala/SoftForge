@@ -17,6 +17,23 @@ prefixo **`sf-*`**, alinhados ao CLI nativo em Rust (`tools/sf-cli/.../sf`).
 | Script | Comando | Descrição |
 |---|---|---|
 | `sf-atualiza-prod.sh` | `/sf-atualiza-prod` | Promoção oficial `dev` → produção do SoftForge (self-contained, sem dependência da lógica multi-domínio do CoreDebian). |
+| `sf-docs-release.py` | `/sf-docs-release` | Docs pós-release: agrega as tarefas da release + `git diff`, mapeia `target_files`/slice → capítulos candidatos e gera o manifest para o subagente revisar o manual. |
+
+## `sf-docs-release.py`
+
+```bash
+# Gera o manifest da release (e provisiona a tarefa de docs para o subagente)
+python3 scripts/sf-docs-release.py prepare --version vX.Y.Z --with-task
+
+# Sincroniza o portal /docs e commita os capítulos atualizados
+python3 scripts/sf-docs-release.py apply --version vX.Y.Z
+
+# Verificação determinística (sem rede)
+python3 scripts/sf-docs-release.py selftest
+```
+
+Passo final **não bloqueante** de `sf-atualiza-prod.sh`: gera `staging/docs-release/<versão>/`
+(`manifest.json`, `PROMPT.md`, `candidatos.md`) para o subagente da skill `sf-docs-release`.
 
 ## `sf-atualiza-prod.sh`
 

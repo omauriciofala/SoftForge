@@ -31,7 +31,7 @@
      ```
 
 ### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Globais (`~/.agents/skills/`)
-- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `observa-softforge.redepronta.com`, `sf-atualiza-prod`.
+- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `observa-softforge.redepronta.com`, `sf-atualiza-prod`, `sf-docs-release`.
 - **Globais do servidor `agy1`:** `softforge-ops`, `diagnosing-bugs`, `code-review`, `codebase-design`, `domain-modeling`, `tdd`, `writing-for-agents`, `atualizar-producao`, `obsidian-second-brain`.
 
 ---
@@ -78,6 +78,7 @@
 4. **Testes, Documentação (`/docs`), OpenAPI e Guardrails:**
    - **Capítulo do `/docs` só quando muda o estado permanente.** O portal público `/docs` é um *manual de referência* (como o sistema funciona hoje), não um changelog. Atualize `docs/pt-br/` (+ `docs/en/`) **apenas** para: nova fatia vertical, contrato/OpenAPI alterado, arquitetura/deploy/topologia ou UX visível ao usuário final. Refactor interno, CSS, bugfix e performance **não** exigem capítulo; o histórico de mudanças pertence ao `Change-log.md` do Obsidian.
    - Ao alterar um capítulo, sincronize-o para `apps/web/src/features/docs/docsData.ts` via `sync_docs_portal.py`.
+   - **Revisão do manual por release (pós-promoção):** a atualização dos capítulos afetados é feita em lote **após** `/sf-atualiza-prod`, pelo subagente `/sf-docs-release` (a partir do manifest gerado por `scripts/sf-docs-release.py prepare`). Não é tarefa do desenvolvimento da fatia.
    ```bash
    python3 tools/scripts/sync_docs_portal.py   # apenas se houver capítulo novo/alterado
    python3 tools/scripts/export_openapi.py
