@@ -16,6 +16,7 @@ from src.slices.auth.schemas import (
     OAuthAuthorizeResponse,
     OAuthCallbackResponse,
     RefreshTokenRequest,
+    RevokeOtherSessionsResponse,
     TableColumnSavedState,
     TokenResponse,
     UserLoginRequest,
@@ -23,6 +24,7 @@ from src.slices.auth.schemas import (
     UserProfileUpdateRequest,
     UserRegisterRequest,
     UserResponse,
+    UserSecuritySummaryResponse,
     UserTableColumnSingleUpdateRequest,
 )
 from src.slices.auth.service import (
@@ -31,7 +33,9 @@ from src.slices.auth.service import (
     change_user_password,
     create_tokens_for_user,
     create_user,
+    get_user_security_summary,
     refresh_tokens,
+    revoke_other_user_sessions,
     revoke_refresh_token,
     update_user_profile,
     update_user_table_column_config,
@@ -268,6 +272,64 @@ async def update_my_password(
         request=request,
     )
     return {"message": "Senha de acesso atualizada com sucesso."}
+
+
+@router.get(
+    "/me/security",
+    response_model=UserSecuritySummaryResponse,
+    summary="Resumo de segurança e sessões do usuário autenticado",
+    description="Retorna e-mail, existência de senha local, provedores OAuth vinculados e contagem de sessões ativas.",
+)
+async def get_my_security(
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> UserSecuritySummaryResponse:
+    return await get_user_security_summary(session, current_user)
+
+
+@router.post(
+    "/me/sessions/revoke-others",
+    response_model=RevokeOtherSessionsResponse,
+    summary="Encerrar outras sessões ativas do usuário",
+    description="Revoga todos os refresh tokens ativos do usuário autenticado preservando apenas a sessão atual.",
+)
+async def revoke_my_other_sessions(
+    request: Request,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    body: RefreshTokenRequest | None = None,
+) -> RevokeOtherSessionsResponse:
+    current_refresh = (
+        (body.refresh_token.strip() if body and body.refresh_token else None)
+        or request.cookies.get("refresh_token")
+    )
+    revoked_count, active_count, new_tokens = await revoke_other_user_sessions(
+        session=session,
+        user=current_user,
+        current_refresh_token=current_refresh,
+    )
+    if new_tokens is not None:
+        _set_auth_cookies(response, new_tokens)
+
+    await log_audit_event(
+        action="auth.sessions_revoke_others",
+        resource_type="user",
+        resource_id=str(current_user.id),
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    message = (
+        f"{revoked_count} outra(s) sessão(ões) encerrada(s) com sucesso."
+        if revoked_count > 0
+        else "Nenhuma outra sessão ativa para encerrar."
+    )
+    return RevokeOtherSessionsResponse(
+        revoked_count=revoked_count,
+        active_sessions_count=active_count,
+        message=message,
+    )
 
 
 # ==========================================

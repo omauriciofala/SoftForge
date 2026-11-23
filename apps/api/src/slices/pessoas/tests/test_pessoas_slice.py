@@ -256,4 +256,158 @@ async def test_get_person_by_id_tenant_isolation_and_contact_sync(client: AsyncC
         assert contact_after.json()["person_name"] == "EMPRESA ALFA S.A."
 
 
+@pytest.mark.asyncio
+async def test_pessoas_my_address_self_service_rbac_and_tenant_isolation(
+    client: AsyncClient,
+) -> None:
+    workspace_id, owner_headers = await _setup_workspace(client)
+    other_ws_id, _ = await _setup_workspace(client)
+
+    # 1. Owner consulta /me/address (auto-vínculo garante Pessoa) e atualiza endereço
+    my_get = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/me/address",
+        headers=owner_headers,
+    )
+    assert my_get.status_code == 200, my_get.text
+    my_data = my_get.json()
+    assert my_data["can_open_in_pessoas"] is True
+    owner_person_id = my_data["person_id"]
+
+    my_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/me/address",
+        headers=owner_headers,
+        json={
+            "addr_postcode": "30140-071",
+            "addr_street": "Av. Brasil",
+            "addr_number": "1000",
+            "addr_complement": "Sala 402",
+            "addr_neighborhood": "Funcionários",
+            "addr_city": "Belo Horizonte",
+            "addr_state": "mg",
+            "addr_ibge_code": "3106200",
+        },
+    )
+    assert my_patch.status_code == 200, my_patch.text
+    patched = my_patch.json()
+    assert patched["addr_postcode"] == "30140-071"
+    assert patched["addr_street"] == "Av. Brasil"
+    assert patched["addr_state"] == "MG"
+    assert patched["addr_ibge_code"] == "3106200"
+
+    # Confirma que o mesmo registro PessoasPerson em /pessoas/items/{id} recebeu o endereço
+    item_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{owner_person_id}",
+        headers=owner_headers,
+    )
+    assert item_res.status_code == 200
+    assert item_res.json()["addr_street"] == "Av. Brasil"
+    assert item_res.json()["addr_city"] == "Belo Horizonte"
+    assert item_res.json()["addr_state"] == "MG"
+
+    # 2. Adiciona membro VIEWER: bloqueado em PUT /pessoas/items/{id}, liberado em /me/address
+    viewer_email = f"viewer_{uuid.uuid4().hex[:8]}@softforge.dev"
+    add_mem = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        headers=owner_headers,
+        json={
+            "email": viewer_email,
+            "role": "viewer",
+            "person_name": "Viewer Self Service",
+            "initial_password": "ViewerPassword123!",
+        },
+    )
+    assert add_mem.status_code in (200, 201), add_mem.text
+
+    viewer_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": viewer_email, "password": "ViewerPassword123!"},
+    )
+    assert viewer_login.status_code == 200
+    viewer_headers = {"Authorization": f"Bearer {viewer_login.json()['access_token']}"}
+
+    v_get = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/me/address",
+        headers=viewer_headers,
+    )
+    assert v_get.status_code == 200
+    viewer_person_id = v_get.json()["person_id"]
+    assert viewer_person_id != owner_person_id
+    assert v_get.json()["can_open_in_pessoas"] is True
+
+    forbidden_put = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{viewer_person_id}",
+        headers=viewer_headers,
+        json={"addr_city": "Tentativa Indevida"},
+    )
+    assert forbidden_put.status_code == 403
+
+    v_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/me/address",
+        headers=viewer_headers,
+        json={
+            "addr_postcode": "01310-100",
+            "addr_street": "Av. Paulista",
+            "addr_number": "1578",
+            "addr_city": "São Paulo",
+            "addr_state": "SP",
+        },
+    )
+    assert v_patch.status_code == 200
+    assert v_patch.json()["addr_city"] == "São Paulo"
+
+    # 3. can_open_in_pessoas reflete permissão de leitura e ativação de pessoas_todas
+    disable_slice = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/slices/pessoas_todas/settings",
+        headers=owner_headers,
+        json={"is_enabled": False},
+    )
+    assert disable_slice.status_code == 200
+    v_disabled = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/me/address",
+        headers=viewer_headers,
+    )
+    assert v_disabled.status_code == 200
+    assert v_disabled.json()["can_open_in_pessoas"] is False
+
+    hide_viewer_view = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/slices/pessoas_todas/settings",
+        headers=owner_headers,
+        json={
+            "is_enabled": True,
+            "role_permissions": {
+                "viewer": {
+                    "view": False,
+                    "create": False,
+                    "edit": False,
+                    "delete": False,
+                    "manage": False,
+                }
+            },
+        },
+    )
+    assert hide_viewer_view.status_code == 200
+    v_hidden = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/me/address",
+        headers=viewer_headers,
+    )
+    assert v_hidden.json()["can_open_in_pessoas"] is False
+
+    # 4. Isolamento multi-tenant: owner adiciona workspace B com o mesmo usuário
+    ws_b = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Workspace Secundário B"},
+        headers=owner_headers,
+    )
+    assert ws_b.status_code == 201
+    ws_b_id = ws_b.json()["id"]
+    b_get = await client.get(
+        f"/api/v1/workspaces/{ws_b_id}/pessoas/me/address",
+        headers=owner_headers,
+    )
+    assert b_get.status_code == 200
+    assert b_get.json()["person_id"] != owner_person_id
+    assert b_get.json()["addr_street"] is None
+    assert other_ws_id != ws_b_id
+
+
 
