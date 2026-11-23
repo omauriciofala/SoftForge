@@ -9,6 +9,18 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from src.config import settings
 
+
+def assert_runtime_database(database_url: str, *, testing: bool = False) -> None:
+    """Runtime exige Postgres + Alembic; SQLite só é permitido em TESTING."""
+    if testing:
+        return
+    if "sqlite" in (database_url or "").strip().lower():
+        raise RuntimeError(
+            "DATABASE_URL=sqlite não é suportado em runtime. "
+            "Use o sandbox (bash deploy/local/sandbox.sh up) para Postgres 16 + Alembic. "
+            "Para testes rápidos, defina TESTING=1."
+        )
+
 # Convenção de nomenclatura de constraints padrão para Alembic e PostgreSQL
 POSTGRES_NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",

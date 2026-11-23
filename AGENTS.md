@@ -56,7 +56,9 @@
    - Todo recurso de negócio pertence a um `workspace_id` e exige `require_workspace_role(...)` nas rotas.
 5. **Acervo Persistente em `/var/repo/`:**
    - Arquivos binários, uploads, sessões de WhatsApp e backups residem em `/var/repo/dev-<dominio>/` (dev) e `/var/repo/<dominio>/` (prod).
-6. **Design System Canônico (`DESIGN.md` — Padrão Tabler e `/design-system`):**
+6. **Contrato de Banco (`Postgres + Alembic` em Runtime & Sandbox nos Testes):**
+   - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `deploy/local/sandbox.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
+7. **Design System Canônico (`DESIGN.md` — Padrão Tabler e `/design-system`):**
    - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) são a **Fonte Única da Verdade Visual** (Padrão Tabler: `<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
 
 ---

@@ -13,8 +13,9 @@ Uso: deploy/local/sandbox.sh <up|down|reset|seed|status> [--with-whatsapp]
 
 Comandos:
   up      Cria .env.sandbox (se ausente), sobe postgres, redis, api (dev reload),
-          worker e web (Vite HMR) no projeto `softforge-sandbox`, executa
-          `alembic upgrade heads` e roda `tools/scripts/seed_sandbox.py`.
+          worker e web (Vite HMR) no projeto `softforge-sandbox`, garante o banco
+          de teste dedicado (`softforge_sandbox_test` + extensão `vector`),
+          executa `alembic upgrade heads` e roda `tools/scripts/seed_sandbox.py`.
   down    Para apenas os containers `softforge-sandbox-*` com 'stop' (preserva volumes).
   reset   Remove containers E volumes exclusivos do projeto `softforge-sandbox` ('down -v').
           Nunca toca em volumes de staging ou produção.
@@ -43,6 +44,58 @@ read_env_var() {
     val="$(grep -E "^${key}=" "${ENV_FILE}" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r' || true)"
   fi
   printf '%s' "${val:-${fallback}}"
+}
+
+validate_test_database_config() {
+  local db test_db
+  db="$(read_env_var POSTGRES_DB softforge_sandbox)"
+  test_db="$(read_env_var SANDBOX_TEST_DB softforge_sandbox_test)"
+  if [[ -z "${test_db}" ]] || [[ ! "${test_db}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    echo "[sandbox] ERRO: SANDBOX_TEST_DB inválido ('${test_db}'). Use apenas letras, números e sublinhado." >&2
+    exit 1
+  fi
+  if [[ "${test_db}" == "${db}" ]]; then
+    echo "[sandbox] ERRO: SANDBOX_TEST_DB ('${test_db}') não pode ser igual a POSTGRES_DB ('${db}'), pois pytest executa drop_all no banco de teste." >&2
+    exit 1
+  fi
+}
+
+ensure_test_database() {
+  validate_test_database_config
+  local user db test_db exists
+  user="$(read_env_var POSTGRES_USER softforge_sandbox)"
+  db="$(read_env_var POSTGRES_DB softforge_sandbox)"
+  test_db="$(read_env_var SANDBOX_TEST_DB softforge_sandbox_test)"
+
+  echo "[sandbox] Aguardando softforge-sandbox-postgres para garantir banco de teste '${test_db}'..."
+  local pg_deadline=$((SECONDS + 60))
+  while (( SECONDS < pg_deadline )); do
+    if docker exec softforge-sandbox-postgres pg_isready -U "${user}" -d "${db}" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 1
+  done
+  if ! docker exec softforge-sandbox-postgres pg_isready -U "${user}" -d "${db}" >/dev/null 2>&1; then
+    echo "[sandbox] ERRO: softforge-sandbox-postgres não ficou pronto em 60s." >&2
+    exit 1
+  fi
+
+  exists="$(
+    docker exec -i softforge-sandbox-postgres \
+      psql -U "${user}" -d postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = '${test_db}'" | tr -d '[:space:]'
+  )"
+  if [[ "${exists}" != "1" ]]; then
+    echo "[sandbox] Criando banco de teste dedicado '${test_db}'..."
+    docker exec -i softforge-sandbox-postgres \
+      psql -U "${user}" -d postgres -v ON_ERROR_STOP=1 -c \
+      "CREATE DATABASE \"${test_db}\" OWNER \"${user}\";"
+  fi
+
+  docker exec -i softforge-sandbox-postgres \
+    psql -U "${user}" -d "${test_db}" -v ON_ERROR_STOP=1 -c \
+    "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
+  echo "[sandbox] Banco de teste '${test_db}' pronto com extensão vector."
 }
 
 compose_cmd() {
@@ -76,6 +129,7 @@ cmd_up() {
   done
 
   ensure_env_file
+  validate_test_database_config
   local api_port web_port
   api_port="$(read_env_var SANDBOX_API_PORT 3012)"
   web_port="$(read_env_var SANDBOX_WEB_PORT 5173)"
@@ -86,6 +140,8 @@ cmd_up() {
   if [[ -x "${LIMITS_SCRIPT}" ]]; then
     "${LIMITS_SCRIPT}" >/dev/null 2>&1 || true
   fi
+
+  ensure_test_database
 
   echo "[sandbox] Aguardando softforge-sandbox-api (http://127.0.0.1:${api_port}/health)..."
   local deadline=$((SECONDS + 90))

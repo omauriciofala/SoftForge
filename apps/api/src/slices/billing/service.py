@@ -69,7 +69,7 @@ def get_available_plans() -> list[PlanDefinitionResponse]:
 
 async def get_or_create_subscription(
     session: AsyncSession,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None = None,
     workspace_id: uuid.UUID | None = None,
     target_type: BillingTargetType = BillingTargetType.WORKSPACE,
 ) -> Subscription:
@@ -80,6 +80,8 @@ async def get_or_create_subscription(
             Subscription.status != SubscriptionStatus.CANCELED,
         )
     else:
+        if user_id is None:
+            raise ValueError("user_id é obrigatório para assinaturas pessoais")
         stmt = select(Subscription).where(
             Subscription.user_id == user_id,
             Subscription.target_type == BillingTargetType.PERSONAL,
