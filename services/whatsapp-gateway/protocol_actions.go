@@ -445,6 +445,339 @@ func (s *GatewayServer) handleUpdateGroupSubject(w http.ResponseWriter, r *http.
 	})
 }
 
+type CheckWhatsAppRequest struct {
+	Phones []string `json:"phones"`
+}
+
+type CreateGroupRequest struct {
+	Subject      string   `json:"subject"`
+	Participants []string `json:"participants"`
+}
+
+type AddGroupParticipantsRequest struct {
+	Participants []string `json:"participants"`
+}
+
+func normalizePhoneForWhatsAppCheck(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	digits := cleanPhoneNumber(trimmed)
+	if len(digits) < 8 || len(digits) > 15 {
+		return ""
+	}
+	if !strings.HasPrefix(trimmed, "+") && (len(digits) == 10 || len(digits) == 11) {
+		digits = "55" + digits
+	}
+	return "+" + digits
+}
+
+func formatGroupParticipantErrorReason(code int) string {
+	switch code {
+	case 403:
+		return "Configuração de privacidade do contato exige convite para entrar em grupos."
+	case 408:
+		return "Contato saiu recentemente do grupo e não pode ser readicionado agora."
+	case 409:
+		return "Contato já participa deste grupo."
+	default:
+		return fmt.Sprintf("Não foi possível adicionar o contato (código WhatsApp %d).", code)
+	}
+}
+
+func (s *GatewayServer) parseParticipantJIDs(rawParticipants []string) ([]types.JID, error) {
+	seen := make(map[string]struct{}, len(rawParticipants))
+	jids := make([]types.JID, 0, len(rawParticipants))
+	for _, raw := range rawParticipants {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.Contains(trimmed, "@") {
+			if plusNormalized := normalizePhoneForWhatsAppCheck(trimmed); plusNormalized != "" {
+				trimmed = strings.TrimPrefix(plusNormalized, "+")
+			}
+		}
+		target, err := s.parseRecipientTarget(trimmed)
+		if err != nil || target.User == "" || target.Server == types.GroupServer {
+			return nil, fmt.Errorf("participante inválido: %q", raw)
+		}
+		canonical := target.ToNonAD()
+		key := canonical.String()
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		jids = append(jids, canonical)
+	}
+	return jids, nil
+}
+
+// POST /api/sessions/{id}/check-whatsapp — Verifica silenciosamente se telefones possuem conta ativa no WhatsApp
+func (s *GatewayServer) handleCheckWhatsApp(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req CheckWhatsAppRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "Payload JSON inválido")
+		return
+	}
+	if len(req.Phones) == 0 || len(req.Phones) > 50 {
+		respondError(w, http.StatusBadRequest, "Informe entre 1 e 50 telefones para verificação")
+		return
+	}
+
+	seenQueries := make(map[string]struct{}, len(req.Phones))
+	queries := make([]string, 0, len(req.Phones))
+	for _, raw := range req.Phones {
+		q := normalizePhoneForWhatsAppCheck(raw)
+		if q == "" {
+			continue
+		}
+		if _, exists := seenQueries[q]; !exists {
+			seenQueries[q] = struct{}{}
+			queries = append(queries, q)
+		}
+	}
+	if len(queries) == 0 {
+		respondError(w, http.StatusBadRequest, "Nenhum telefone válido informado para verificação")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	checked, err := client.IsOnWhatsApp(ctx, queries)
+	if err != nil {
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao verificar números no WhatsApp: %v", err))
+		return
+	}
+
+	results := make([]map[string]any, 0, len(checked))
+	for _, item := range checked {
+		jidStr := ""
+		if item.IsIn && item.JID.User != "" && item.JID.Server != "" {
+			jidStr = item.JID.ToNonAD().String()
+		}
+		phoneDigits := strings.TrimPrefix(item.Query, "+")
+		if phoneDigits == "" && item.JID.User != "" {
+			phoneDigits = cleanPhoneNumber(item.JID.User)
+		}
+		results = append(results, map[string]any{
+			"query": item.Query,
+			"phone": phoneDigits,
+			"is_in": item.IsIn,
+			"jid":   jidStr,
+		})
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"results": results,
+	})
+}
+
+// POST /api/sessions/{id}/groups — Cria um novo grupo real no WhatsApp via CreateGroup
+func (s *GatewayServer) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	var req CreateGroupRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "Payload JSON inválido")
+		return
+	}
+
+	subject := strings.TrimSpace(req.Subject)
+	subjectRunes := len([]rune(subject))
+	if subjectRunes == 0 || subjectRunes > 100 {
+		respondError(w, http.StatusBadRequest, "O nome do grupo deve ter entre 1 e 100 caracteres")
+		return
+	}
+	if len(req.Participants) == 0 || len(req.Participants) > 50 {
+		respondError(w, http.StatusBadRequest, "Informe entre 1 e 50 participantes para criar o grupo")
+		return
+	}
+
+	participantJIDs, err := s.parseParticipantJIDs(req.Participants)
+	if err != nil || len(participantJIDs) == 0 {
+		respondError(w, http.StatusBadRequest, "Informe ao menos um participante válido para criar o grupo")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ownUser := ""
+	if client.Store != nil && client.Store.ID != nil {
+		ownUser = client.Store.ID.ToNonAD().User
+	}
+	if ownUser != "" {
+		filtered := make([]types.JID, 0, len(participantJIDs))
+		for _, p := range participantJIDs {
+			if p.User != ownUser {
+				filtered = append(filtered, p)
+			}
+		}
+		participantJIDs = filtered
+	}
+	if len(participantJIDs) == 0 {
+		respondError(w, http.StatusBadRequest, "Informe ao menos um contato externo para criar o grupo")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	gInfo, err := client.CreateGroup(ctx, whatsmeow.ReqCreateGroup{
+		Name:         subject,
+		Participants: participantJIDs,
+	})
+	if err != nil || gInfo == nil {
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao criar grupo no WhatsApp: %v", err))
+		return
+	}
+
+	finalSubject := strings.TrimSpace(gInfo.GroupName.Name)
+	if finalSubject == "" {
+		finalSubject = subject
+	}
+	pCount := len(gInfo.Participants)
+	if pCount == 0 {
+		pCount = len(participantJIDs) + 1
+	}
+	s.groupCache.Store(gInfo.JID.String(), groupMeta{
+		Subject:          finalSubject,
+		ParticipantCount: pCount,
+	})
+
+	participants := make([]map[string]any, 0, len(gInfo.Participants))
+	failed := make([]map[string]any, 0)
+	for _, p := range gInfo.Participants {
+		pJID := p.JID.ToNonAD()
+		phone := s.resolvePhoneFromJID(pJID)
+		if phone == "" && p.PhoneNumber.User != "" {
+			phone = cleanPhoneNumber(p.PhoneNumber.User)
+		}
+		if p.Error != 0 {
+			failed = append(failed, map[string]any{
+				"jid":    pJID.String(),
+				"phone":  phone,
+				"code":   p.Error,
+				"reason": formatGroupParticipantErrorReason(p.Error),
+			})
+			continue
+		}
+		participants = append(participants, map[string]any{
+			"jid":            pJID.String(),
+			"phone":          phone,
+			"is_admin":       p.IsAdmin,
+			"is_super_admin": p.IsSuperAdmin,
+		})
+	}
+
+	respondJSON(w, http.StatusCreated, map[string]any{
+		"jid":               gInfo.JID.String(),
+		"subject":           finalSubject,
+		"description":       gInfo.GroupTopic.Topic,
+		"participant_count": pCount,
+		"participants":      participants,
+		"failed":            failed,
+	})
+}
+
+// POST /api/sessions/{id}/groups/{group_jid}/participants — Adiciona participantes a um grupo no WhatsApp
+func (s *GatewayServer) handleAddGroupParticipants(w http.ResponseWriter, r *http.Request) {
+	instanceID := r.PathValue("id")
+	rawGroupJID, _ := url.PathUnescape(r.PathValue("group_jid"))
+	cleanGroup := strings.TrimSpace(rawGroupJID)
+	if cleanGroup == "" {
+		respondError(w, http.StatusBadRequest, "group_jid é obrigatório")
+		return
+	}
+	if !strings.Contains(cleanGroup, "@") {
+		cleanGroup = cleanGroup + "@g.us"
+	}
+	groupJID, err := types.ParseJID(cleanGroup)
+	if err != nil || groupJID.Server != types.GroupServer {
+		respondError(w, http.StatusBadRequest, "JID de grupo inválido")
+		return
+	}
+
+	var req AddGroupParticipantsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		respondError(w, http.StatusBadRequest, "Payload JSON inválido")
+		return
+	}
+	if len(req.Participants) == 0 || len(req.Participants) > 50 {
+		respondError(w, http.StatusBadRequest, "Informe entre 1 e 50 participantes para adicionar")
+		return
+	}
+
+	participantJIDs, err := s.parseParticipantJIDs(req.Participants)
+	if err != nil || len(participantJIDs) == 0 {
+		respondError(w, http.StatusBadRequest, "Nenhum participante válido informado")
+		return
+	}
+
+	client, err := s.requireAuthenticatedClient(instanceID)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	updatedParts, err := client.UpdateGroupParticipants(
+		ctx,
+		groupJID,
+		participantJIDs,
+		whatsmeow.ParticipantChangeAdd,
+	)
+	if err != nil {
+		lowerErr := strings.ToLower(err.Error())
+		if strings.Contains(lowerErr, "403") || strings.Contains(lowerErr, "forbidden") || strings.Contains(lowerErr, "not-authorized") {
+			respondError(w, http.StatusForbidden, "Sem permissão no WhatsApp para adicionar participantes neste grupo (apenas administradores).")
+			return
+		}
+		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao adicionar participantes no grupo: %v", err))
+		return
+	}
+
+	added := make([]string, 0, len(updatedParts))
+	failed := make([]map[string]any, 0)
+	for _, p := range updatedParts {
+		pJID := p.JID.ToNonAD()
+		phone := s.resolvePhoneFromJID(pJID)
+		if phone == "" && p.PhoneNumber.User != "" {
+			phone = cleanPhoneNumber(p.PhoneNumber.User)
+		}
+		if p.Error != 0 {
+			failed = append(failed, map[string]any{
+				"jid":    pJID.String(),
+				"phone":  phone,
+				"code":   p.Error,
+				"reason": formatGroupParticipantErrorReason(p.Error),
+			})
+			continue
+		}
+		if pJID.String() != "" {
+			added = append(added, pJID.String())
+		}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"jid":    groupJID.String(),
+		"added":  added,
+		"failed": failed,
+	})
+}
+
 type ReactionRequest struct {
 	To        string `json:"to"`
 	MessageID string `json:"message_id"`

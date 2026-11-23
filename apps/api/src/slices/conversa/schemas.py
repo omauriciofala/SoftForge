@@ -359,6 +359,52 @@ class ConversaGroupParticipantResponse(BaseModel):
     can_mention: bool = True
 
 
+class WhatsAppNumberCheckRequest(BaseModel):
+    phones: list[str] = Field(min_length=1, max_length=50)
+    instance_name: str | None = Field(default=None, max_length=100)
+
+
+class WhatsAppNumberCheckItem(BaseModel):
+    input: str
+    phone: str
+    is_registered: bool
+    jid: str | None = None
+
+
+class WhatsAppNumberCheckResponse(BaseModel):
+    instance_name: str
+    results: list[WhatsAppNumberCheckItem]
+
+
+class ConversaGroupParticipantInput(BaseModel):
+    phone: str = Field(min_length=6, max_length=40)
+    name: str | None = Field(default=None, max_length=160)
+
+
+class ConversaGroupWhatsAppCreate(BaseModel):
+    subject: str = Field(min_length=1, max_length=100)
+    participants: list[ConversaGroupParticipantInput] = Field(min_length=1, max_length=50)
+    instance_name: str | None = Field(default=None, max_length=100)
+
+
+class ConversaGroupAddParticipantsRequest(BaseModel):
+    participants: list[ConversaGroupParticipantInput] = Field(min_length=1, max_length=50)
+
+
+class ConversaGroupParticipantFailure(BaseModel):
+    phone: str | None = None
+    jid: str | None = None
+    name: str | None = None
+    code: int | None = None
+    reason: str
+
+
+class ConversaGroupAddParticipantsResponse(BaseModel):
+    added_jids: list[str]
+    failed: list[ConversaGroupParticipantFailure] = Field(default_factory=list)
+    participants: list[ConversaGroupParticipantResponse] = Field(default_factory=list)
+
+
 class ConversaGroupMessageCreate(BaseModel):
     sender_jid: str = Field(default="operator@softforge", max_length=140)
     sender_name: str | None = Field(default=None, max_length=160)

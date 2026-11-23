@@ -25,12 +25,15 @@ from src.slices.conversa.schemas import (
     ConversaContactUpdate,
     ConversaForwardMessagesRequest,
     ConversaForwardMessagesResponse,
+    ConversaGroupAddParticipantsRequest,
+    ConversaGroupAddParticipantsResponse,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
     ConversaGroupMessageResponse,
     ConversaGroupParticipantResponse,
     ConversaGroupResponse,
     ConversaGroupUpdate,
+    ConversaGroupWhatsAppCreate,
     ConversaInboundMessageIngest,
     ConversaLabRunResponse,
     ConversaLabSimulationRequest,
@@ -56,9 +59,13 @@ from src.slices.conversa.schemas import (
     ConversaThreadResponse,
     ConversaThreadUpdate,
     ConversaTranscribeAudioRequest,
+    WhatsAppNumberCheckRequest,
+    WhatsAppNumberCheckResponse,
 )
 from src.slices.conversa.service import (
+    add_group_participants,
     auto_resolve_inactive_conversations,
+    check_whatsapp_numbers,
     clear_inactivity_sweep_cache,
     create_booking,
     create_capi_event,
@@ -71,6 +78,7 @@ from src.slices.conversa.service import (
     create_social_interaction,
     create_social_post,
     create_template,
+    create_whatsapp_group,
     delete_booking,
     delete_channel,
     delete_contact,
@@ -689,6 +697,54 @@ async def get_group_participants_endpoint(
 ) -> list[ConversaGroupParticipantResponse]:
     _ = membership
     return await list_group_participants(session, workspace_id, group_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/whatsapp/check-numbers",
+    response_model=WhatsAppNumberCheckResponse,
+    summary="Verificar silenciosamente se contatos possuem WhatsApp ativo (IsOnWhatsApp)",
+)
+async def check_whatsapp_numbers_endpoint(
+    workspace_id: uuid.UUID,
+    req: WhatsAppNumberCheckRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> WhatsAppNumberCheckResponse:
+    _ = membership
+    return await check_whatsapp_numbers(session, workspace_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups/create-whatsapp",
+    response_model=ConversaGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar grupo real no WhatsApp validando participantes via IsOnWhatsApp",
+)
+async def create_whatsapp_group_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaGroupWhatsAppCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaGroupResponse:
+    _ = membership
+    item = await create_whatsapp_group(session, workspace_id, req)
+    return ConversaGroupResponse.model_validate(item)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/participants",
+    response_model=ConversaGroupAddParticipantsResponse,
+    summary="Adicionar participantes validados com WhatsApp a um grupo existente",
+)
+async def add_group_participants_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: ConversaGroupAddParticipantsRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaGroupAddParticipantsResponse:
+    _ = membership
+    return await add_group_participants(session, workspace_id, group_id, req)
 
 
 @router.get(
