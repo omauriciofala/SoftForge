@@ -19,10 +19,17 @@ export interface GroupMentionParticipant {
   phone?: string | null;
   display_name: string;
   person_name?: string | null;
+  person_profile_name?: string | null;
   is_admin?: boolean;
   is_super_admin?: boolean;
   is_me?: boolean;
   can_mention?: boolean;
+}
+
+export interface SelectedGroupMention {
+  label: string;
+  jid: string;
+  mention_token: string;
 }
 
 export interface ActiveMentionQuery {
@@ -125,11 +132,13 @@ export function filterMentionParticipants(
   return mentionable.filter((p) => {
     const hayName = normalizeSearchToken(p.display_name || "");
     const hayPerson = normalizeSearchToken(p.person_name || "");
+    const hayProfile = normalizeSearchToken(p.person_profile_name || "");
     const hayPhone = (p.phone || "").replace(/\D+/g, "");
     const hayToken = (p.mention_token || "").toLowerCase();
     return (
       hayName.includes(normQuery) ||
       (hayPerson && hayPerson.includes(normQuery)) ||
+      (hayProfile && hayProfile.includes(normQuery)) ||
       (digitsQuery.length > 0 && hayPhone.includes(digitsQuery)) ||
       hayToken.includes(normQuery)
     );
@@ -140,46 +149,135 @@ function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+export function pruneSelectedGroupMentions(
+  text: string,
+  selected: SelectedGroupMention[]
+): SelectedGroupMention[] {
+  if (!text || selected.length === 0) return [];
+  const countsByLabel = new Map<string, number>();
+  const totalMatchesByLabel = new Map<string, number>();
+  const kept: SelectedGroupMention[] = [];
+
+  for (const item of selected) {
+    const cleanLabel = (item.label || "").trim();
+    const norm = cleanLabel.toLowerCase();
+    if (!norm || !item.mention_token?.trim()) continue;
+    if (!totalMatchesByLabel.has(norm)) {
+      const regex = new RegExp(
+        `(^|[\\s([{"'])@${escapeRegExp(cleanLabel)}(?=$|[\\s.,!?;:\\)\\]}"'])`,
+        "gi"
+      );
+      let count = 0;
+      while (regex.exec(text) !== null) {
+        count += 1;
+      }
+      totalMatchesByLabel.set(norm, count);
+    }
+    const maxAllowed = totalMatchesByLabel.get(norm) || 0;
+    const used = countsByLabel.get(norm) || 0;
+    if (used < maxAllowed) {
+      countsByLabel.set(norm, used + 1);
+      kept.push(item);
+    }
+  }
+  return kept;
+}
+
 /**
  * Converte ocorrências visuais `@Nome do Participante` para `@<mention_token>` + `mentioned_jids`
  * exigidos pelo protocolo WhatsApp (`ContextInfo.MentionedJID`) no envio ao Gateway.
+ * Quando `selectedMentions` é informado pelo composer, preserva exatamente o participante
+ * selecionado mesmo em casos de empate de apelidos no grupo.
  */
 export function compileGroupMentionsForSend(
   text: string,
-  participants: GroupMentionParticipant[]
+  participants: GroupMentionParticipant[],
+  selectedMentions?: SelectedGroupMention[]
 ): { body: string; mentionedJids: string[] } {
-  if (!text || participants.length === 0) {
+  const mentionableParticipants = participants.filter(
+    (p) =>
+      p &&
+      p.can_mention !== false &&
+      !p.is_me &&
+      (p.display_name || "").trim() &&
+      (p.mention_token || "").trim()
+  );
+  const validSelected = (selectedMentions || []).filter(
+    (s) => s && (s.label || "").trim() && (s.mention_token || "").trim()
+  );
+
+  if (!text || (mentionableParticipants.length === 0 && validSelected.length === 0)) {
     return { body: text, mentionedJids: [] };
   }
 
-  const ordered = [...participants]
-    .filter(
-      (p) =>
-        p &&
-        p.can_mention !== false &&
-        !p.is_me &&
-        (p.display_name || "").trim() &&
-        (p.mention_token || "").trim()
-    )
-    .sort((a, b) => (b.display_name || "").trim().length - (a.display_name || "").trim().length);
+  const selectedQueues = new Map<string, SelectedGroupMention[]>();
+  for (const item of validSelected) {
+    const key = item.label.trim().toLowerCase();
+    const queue = selectedQueues.get(key) || [];
+    queue.push(item);
+    selectedQueues.set(key, queue);
+  }
 
-  if (ordered.length === 0) {
+  const participantByLabel = new Map<string, GroupMentionParticipant>();
+  for (const p of mentionableParticipants) {
+    const key = (p.display_name || "").trim().toLowerCase();
+    if (key && !participantByLabel.has(key)) {
+      participantByLabel.set(key, p);
+    }
+  }
+
+  const allLabelsMap = new Map<string, string>();
+  for (const p of mentionableParticipants) {
+    const lbl = (p.display_name || "").trim();
+    const key = lbl.toLowerCase();
+    if (lbl && !allLabelsMap.has(key)) {
+      allLabelsMap.set(key, lbl);
+    }
+  }
+  for (const s of validSelected) {
+    const lbl = s.label.trim();
+    const key = lbl.toLowerCase();
+    if (lbl && !allLabelsMap.has(key)) {
+      allLabelsMap.set(key, lbl);
+    }
+  }
+
+  const orderedLabels = Array.from(allLabelsMap.values()).sort(
+    (a, b) => b.length - a.length
+  );
+  if (orderedLabels.length === 0) {
     return { body: text, mentionedJids: [] };
   }
 
-  let compiled = text;
+  const pattern = orderedLabels.map((lbl) => escapeRegExp(lbl)).join("|");
+  const combinedRegex = new RegExp(
+    `(^|[\\s([{"'])@(${pattern})(?=$|[\\s.,!?;:\\)\\]}"'])`,
+    "gi"
+  );
+
   const jidSet = new Set<string>();
-
-  for (const p of ordered) {
-    const escapedName = escapeRegExp((p.display_name || "").trim());
-    const regex = new RegExp(`(^|[\\s([{"'])@${escapedName}(?=$|[\\s.,!?;:\\)\\]}"'])`, "gi");
-    compiled = compiled.replace(regex, (_match, prefix: string) => {
-      if ((p.jid || "").trim()) {
-        jidSet.add(p.jid.trim());
+  const compiled = text.replace(
+    combinedRegex,
+    (fullMatch: string, prefix: string, matchedLabel: string) => {
+      const key = matchedLabel.trim().toLowerCase();
+      const queue = selectedQueues.get(key);
+      if (queue && queue.length > 0) {
+        const chosen = queue.shift()!;
+        if ((chosen.jid || "").trim()) {
+          jidSet.add(chosen.jid.trim());
+        }
+        return `${prefix}@${chosen.mention_token.trim()}`;
       }
-      return `${prefix}@${(p.mention_token || "").trim()}`;
-    });
-  }
+      const fallback = participantByLabel.get(key);
+      if (fallback) {
+        if ((fallback.jid || "").trim()) {
+          jidSet.add(fallback.jid.trim());
+        }
+        return `${prefix}@${(fallback.mention_token || "").trim()}`;
+      }
+      return fullMatch;
+    }
+  );
 
   return {
     body: compiled,
@@ -187,7 +285,7 @@ export function compileGroupMentionsForSend(
   };
 }
 
-function buildParticipantLookup(
+export function buildParticipantLookup(
   participants: GroupMentionParticipant[]
 ): Map<string, GroupMentionParticipant> {
   const map = new Map<string, GroupMentionParticipant>();
@@ -208,6 +306,69 @@ function buildParticipantLookup(
     }
   }
   return map;
+}
+
+function matchParticipantByJidOrPhone(
+  lookup: Map<string, GroupMentionParticipant>,
+  jid?: string | null,
+  phone?: string | null
+): GroupMentionParticipant | undefined {
+  const jidToken = (jid || "").split("@")[0]?.split(":")[0]?.trim().toLowerCase() || "";
+  const phoneDigits = (phone || "").replace(/\D+/g, "");
+  const phoneVariants = [phoneDigits];
+  if (phoneDigits.length >= 10 && phoneDigits.length <= 11) {
+    phoneVariants.push(`55${phoneDigits}`);
+  } else if (phoneDigits.startsWith("55") && phoneDigits.length >= 12) {
+    phoneVariants.push(phoneDigits.slice(2));
+  }
+  for (const key of [jidToken, ...phoneVariants]) {
+    if (!key) continue;
+    const matched = lookup.get(key);
+    if (matched) return matched;
+  }
+  return undefined;
+}
+
+export function resolveGroupMessageSenderDisplayName(
+  msg: {
+    direction?: string;
+    sender_jid?: string | null;
+    sender_phone?: string | null;
+    sender_name?: string | null;
+  },
+  participantLookup: Map<string, GroupMentionParticipant>
+): string {
+  const fallback =
+    (msg.sender_name || "").trim() ||
+    (msg.direction === "outbound" ? "Você" : "Participante");
+  if (msg.direction === "outbound") {
+    return fallback;
+  }
+  const matched = matchParticipantByJidOrPhone(
+    participantLookup,
+    msg.sender_jid,
+    msg.sender_phone
+  );
+  if (matched && (matched.display_name || "").trim()) {
+    return matched.display_name.trim();
+  }
+  return fallback;
+}
+
+export function resolveGroupQuotedSenderDisplayName(
+  quotedParticipant: string | null | undefined,
+  quotedSenderName: string | null | undefined,
+  participantLookup: Map<string, GroupMentionParticipant>
+): string | null | undefined {
+  const cleanQuoted = (quotedParticipant || "").trim();
+  if (!cleanQuoted || cleanQuoted === "self") {
+    return quotedSenderName;
+  }
+  const matched = matchParticipantByJidOrPhone(participantLookup, cleanQuoted, null);
+  if (matched && (matched.display_name || "").trim()) {
+    return matched.display_name.trim();
+  }
+  return quotedSenderName;
 }
 
 /**
@@ -241,7 +402,14 @@ export function renderTextWithGroupMentions(
     if (prefix) {
       nodes.push(prefix);
     }
-    const tooltip = [matched.display_name, matched.phone].filter(Boolean).join(" · ");
+    const personDiff =
+      matched.person_name &&
+      matched.person_name.trim() !== matched.display_name.trim()
+        ? matched.person_name.trim()
+        : null;
+    const tooltip = [matched.display_name, personDiff, matched.phone]
+      .filter(Boolean)
+      .join(" · ");
     nodes.push(
       <span
         key={`mention-${chunkKey}`}
@@ -296,10 +464,11 @@ export const ChatMentionAutocompletePopover: React.FC<ChatMentionAutocompletePop
     >
       {participants.map((p, idx) => {
         const isActive = idx === activeIndex;
-        const secondary =
+        const personDiff =
           p.person_name && p.person_name.trim() !== p.display_name.trim()
-            ? p.person_name
-            : p.phone;
+            ? p.person_name.trim()
+            : null;
+        const secondary = [personDiff, p.phone].filter(Boolean).join(" · ");
 
         return (
           <button

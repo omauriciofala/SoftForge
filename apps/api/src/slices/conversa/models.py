@@ -118,6 +118,7 @@ class ConversaContact(Base):
 
     # Atributos transitórios preenchidos em lote pelo service para serialização O(1)
     person_name: str | None = None
+    person_profile_name: str | None = None
     person_code: int | None = None
     person_doc_num: str | None = None
 

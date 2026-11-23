@@ -29,7 +29,9 @@ import {
   detectActiveMentionQuery,
   filterMentionParticipants,
   type GroupMentionParticipant,
+  pruneSelectedGroupMentions,
   type QuotedReplyDraft,
+  type SelectedGroupMention,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
@@ -46,6 +48,7 @@ export interface QueuedChatAttachment {
   storedFileCode?: string;
   sizeBytes: number;
   caption: string;
+  captionMentions?: SelectedGroupMention[];
 }
 
 export function formatAttachmentSize(bytes: number): string {
@@ -290,7 +293,11 @@ export interface ChatAttachmentPreviewStageProps {
   replyTarget?: QuotedReplyDraft | null;
   onCancelReply?: () => void;
   onSelectIndex: (index: number) => void;
-  onUpdateCaption: (id: string, caption: string) => void;
+  onUpdateCaption: (
+    id: string,
+    caption: string,
+    captionMentions?: SelectedGroupMention[]
+  ) => void;
   onRemoveItem: (id: string) => void;
   onCancelAll: () => void;
   onAddLocalFiles: () => void;
@@ -364,12 +371,25 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
       const handleSelectCaptionMention = useCallback(
         (participant: GroupMentionParticipant) => {
           if (!activeItem || !activeMention) return;
-          const inserted = `@${participant.display_name} `;
+          const label = (participant.display_name || "").trim();
+          const inserted = `@${label} `;
           const curr = activeItem.caption || "";
           const nextCaption =
             curr.slice(0, activeMention.start) + inserted + curr.slice(activeMention.end);
           const nextCaret = activeMention.start + inserted.length;
-          onUpdateCaption(activeItem.id, nextCaption);
+          const baseMentions = activeItem.captionMentions || [];
+          const nextMentions =
+            label && participant.mention_token?.trim()
+              ? pruneSelectedGroupMentions(nextCaption, [
+                  ...baseMentions,
+                  {
+                    label,
+                    jid: (participant.jid || "").trim(),
+                    mention_token: participant.mention_token.trim(),
+                  },
+                ])
+              : pruneSelectedGroupMentions(nextCaption, baseMentions);
+          onUpdateCaption(activeItem.id, nextCaption, nextMentions);
           setCaretPos(nextCaret);
           setMentionIdx(0);
           setDismissedMentionStart(null);
@@ -613,9 +633,15 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
                   onChange={(e) => {
                     const nextVal = e.target.value;
                     const nextCaret = e.target.selectionStart ?? nextVal.length;
+                    const prevMentions = activeItem.captionMentions || [];
+                    const nextMentions = pruneSelectedGroupMentions(nextVal, prevMentions);
                     setDismissedMentionStart(null);
                     setCaretPos(nextCaret);
-                    onUpdateCaption(activeItem.id, nextVal);
+                    if (nextMentions.length > 0 || prevMentions.length > 0) {
+                      onUpdateCaption(activeItem.id, nextVal, nextMentions);
+                    } else {
+                      onUpdateCaption(activeItem.id, nextVal);
+                    }
                   }}
                   onClick={(e) => {
                     const el = e.currentTarget;
@@ -639,7 +665,7 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
                   <button
                     type="button"
                     onClick={() => {
-                      onUpdateCaption(activeItem.id, "");
+                      onUpdateCaption(activeItem.id, "", []);
                       setCaretPos(0);
                       setDismissedMentionStart(null);
                       captionRef.current?.focus();

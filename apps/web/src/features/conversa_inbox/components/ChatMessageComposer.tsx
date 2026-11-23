@@ -24,6 +24,8 @@ import {
   detectActiveMentionQuery,
   filterMentionParticipants,
   type GroupMentionParticipant,
+  pruneSelectedGroupMentions,
+  type SelectedGroupMention,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 
 export interface ChatMessageComposerHandle {
@@ -41,7 +43,7 @@ export interface ChatMessageComposerProps {
   mentionParticipants?: GroupMentionParticipant[];
   hasActiveReply?: boolean;
   onCancelReply?: () => void;
-  onSend: (text: string) => Promise<boolean>;
+  onSend: (text: string, selectedMentions?: SelectedGroupMention[]) => Promise<boolean>;
   onOpenLocalFilePicker: () => void;
   onOpenStoragePicker: () => void;
   onOpenContactStampPicker?: () => void;
@@ -55,6 +57,7 @@ export interface ChatMessageComposerProps {
  * desmontar temporariamente (ex.: palco de anexo, gravação PTT ou retorno à lista no mobile).
  */
 const sessionDraftsMap = new Map<string, string>();
+const sessionSelectedMentionsMap = new Map<string, SelectedGroupMention[]>();
 
 /** Consome e limpa o rascunho salvo de uma conversa (usado ao migrar texto para legenda de anexo). */
 export function consumeComposerDraft(entityKey: string): string {
@@ -63,11 +66,28 @@ export function consumeComposerDraft(entityKey: string): string {
   return val;
 }
 
+/** Consome e limpa as menções selecionadas salvas no rascunho da conversa. */
+export function consumeComposerSelectedMentions(entityKey: string): SelectedGroupMention[] {
+  const val = sessionSelectedMentionsMap.get(entityKey) || [];
+  sessionSelectedMentionsMap.delete(entityKey);
+  return val;
+}
+
 /** Restaura o rascunho de uma conversa caso a pré-visualização de anexo seja cancelada ou rejeitada. */
-export function restoreComposerDraft(entityKey: string, draft: string): void {
+export function restoreComposerDraft(
+  entityKey: string,
+  draft: string,
+  mentions?: SelectedGroupMention[]
+): void {
   if (!entityKey || !draft.trim()) return;
   if (!sessionDraftsMap.get(entityKey)) {
     sessionDraftsMap.set(entityKey, draft);
+    if (mentions && mentions.length > 0) {
+      const pruned = pruneSelectedGroupMentions(draft, mentions);
+      if (pruned.length > 0) {
+        sessionSelectedMentionsMap.set(entityKey, pruned);
+      }
+    }
   }
 }
 
@@ -131,11 +151,24 @@ export const ChatMessageComposer = React.memo(
       textRef.current = text;
       const caretPosRef = useRef<number>(caretPos);
       caretPosRef.current = caretPos;
+      const selectedMentionsRef = useRef<SelectedGroupMention[]>(
+        sessionSelectedMentionsMap.get(entityKey) || []
+      );
 
       // Restaura rascunho ao alternar entre conversas A <-> B ou ao fechar palco de anexo
       useEffect(() => {
         prevKeyRef.current = entityKey;
         const saved = sessionDraftsMap.get(entityKey) || "";
+        const savedMentions = pruneSelectedGroupMentions(
+          saved,
+          sessionSelectedMentionsMap.get(entityKey) || []
+        );
+        selectedMentionsRef.current = savedMentions;
+        if (savedMentions.length > 0) {
+          sessionSelectedMentionsMap.set(entityKey, savedMentions);
+        } else {
+          sessionSelectedMentionsMap.delete(entityKey);
+        }
         setText(saved);
         textRef.current = saved;
         setCaretPos(saved.length);
@@ -183,10 +216,18 @@ export const ChatMessageComposer = React.memo(
         (val: string) => {
           textRef.current = val;
           setText(val);
+          const nextMentions = pruneSelectedGroupMentions(val, selectedMentionsRef.current);
+          selectedMentionsRef.current = nextMentions;
           if (val) {
             sessionDraftsMap.set(entityKey, val);
+            if (nextMentions.length > 0) {
+              sessionSelectedMentionsMap.set(entityKey, nextMentions);
+            } else {
+              sessionSelectedMentionsMap.delete(entityKey);
+            }
           } else {
             sessionDraftsMap.delete(entityKey);
+            sessionSelectedMentionsMap.delete(entityKey);
           }
         },
         [entityKey]
@@ -259,10 +300,21 @@ export const ChatMessageComposer = React.memo(
       const handleSelectMention = useCallback(
         (participant: GroupMentionParticipant) => {
           if (!activeMention) return;
-          const inserted = `@${participant.display_name} `;
+          const label = (participant.display_name || "").trim();
+          const inserted = `@${label} `;
           const nextText =
             text.slice(0, activeMention.start) + inserted + text.slice(activeMention.end);
           const nextCaret = activeMention.start + inserted.length;
+          if (label && participant.mention_token?.trim()) {
+            selectedMentionsRef.current = [
+              ...selectedMentionsRef.current,
+              {
+                label,
+                jid: (participant.jid || "").trim(),
+                mention_token: participant.mention_token.trim(),
+              },
+            ];
+          }
           updateText(nextText);
           setCaretPos(nextCaret);
           setMentionIdx(0);
@@ -283,10 +335,16 @@ export const ChatMessageComposer = React.memo(
         if ((!trimmed && !hasPendingAttachment) || sending) return;
         setMoreMenuOpen(false);
         const targetKey = entityKey;
-        const ok = await onSend(trimmed);
+        const activeMentions = pruneSelectedGroupMentions(trimmed, selectedMentionsRef.current);
+        const ok =
+          activeMentions.length > 0
+            ? await onSend(trimmed, activeMentions)
+            : await onSend(trimmed);
         if (ok) {
           sessionDraftsMap.delete(targetKey);
+          sessionSelectedMentionsMap.delete(targetKey);
           if (prevKeyRef.current === targetKey) {
+            selectedMentionsRef.current = [];
             setText("");
             setCaretPos(0);
             setDismissedMentionStart(null);
