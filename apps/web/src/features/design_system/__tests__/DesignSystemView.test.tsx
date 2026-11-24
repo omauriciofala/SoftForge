@@ -214,4 +214,15 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/border-destructive/i)).toBeNull();
     expect(screen.queryByText(/Padrão Canônico Obrigatório/i)).toBeNull();
   });
+
+  it("preserva ListingFilters + DataTableCard e exibe demo interativa de PeriodListingFilters em /design/tabelas-grids", () => {
+    mockSegments = ["design", "tabelas-grids"];
+    render(<DesignSystemView />);
+
+    expect(screen.getByPlaceholderText("Filtrar...")).toBeInTheDocument();
+    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
+    expect(screen.getByTestId("period-selector-trigger")).toHaveTextContent("Outubro de 2026");
+    expect(screen.getByText("Total no período")).toBeInTheDocument();
+    expect(screen.getByText(/Exemplo de Uso — <PeriodListingFilters \/>/i)).toBeInTheDocument();
+  });
 });

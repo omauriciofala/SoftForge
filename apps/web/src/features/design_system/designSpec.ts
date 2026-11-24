@@ -77,7 +77,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
   - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** Todas as \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\` (exceto views de canvas imersivo \`customShellLayout: true\` como \`/inicio\`, onde o canvas de chat abre 100% limpo sem \`<PageHeader />\`).
   - **Anatomia Canônica Minimalista (Sem \`pretitle\` e Sem \`icon\` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight truncate\`) **sem repetir o ícone da Sidebar**, **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
   - **Modo Tela Cheia & Menu Kebab de Página (\`<PageFullscreenMenu />\` — Opt-In Interno à Página):** Desabilitado por padrão (\`enableFullscreen = false\`; retorna \`null\` sem opt-in). Deve ser posicionado **dentro do \`<CardHeader />\` / bloco da própria página** (nunca fora em \`ZONA 4.1\`), exibindo Menu Kebab \`28x28\` com **\`Tela Cheia\`** / **\`Restaurar\`** (\`IconArrowsMaximize\` / \`IconArrowsMinimize\`), **\`Copiar link\`**, **\`Abrir em nova aba\`** e slot opcional \`menuItems\`. Como a \`ZONA 4\` já opera em \`w-full max-w-none\`, quando o Modo Tela Cheia é ativado o shell oculta \`ZONA 1\`, \`ZONA 2\` (\`ZONA 2.1\` e \`ZONA 2.2\`) e \`ZONA 3\`, expandindo \`<main>\` *in-place* para \`100vw × 100vh\` (\`fixed inset-0 m-0 z-[45]\`, mantendo \`px-6\` e \`w-full max-w-none\`) sem desmontar a árvore React, exibindo botão rápido \`Restaurar\` ao lado do Kebab e saída via tecla \`Esc\`. (Por ora habilitado apenas em \`/design/wireframe\`.)
-- **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global + \`<ColumnSelector />\` (\`IconColumns\`, \`28x28px\`) à direita.
+- **Barra de Filtros (\`<ListingFilters />\` & \`<PeriodListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda (ou seletor de período + \`Mais filtros\` + chips + faixa de totalizadores em grids orientadas a data via \`<PeriodListingFilters />\`), e \`<ClearableInput />\` + \`<ColumnSelector />\` (\`IconColumns\`, \`28x28px\`) à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`, representada no cabeçalho por um ícone de raio pequeno (\`<IconBolt size={13} />\`) sem alterar a altura da linha de título.
   2. Zebra Striping suave automático (\`.sf-canonical-table\`) e destaque em **cor suave** (\`tr[data-row-active="true"]\`) aplicado automaticamente em toda a linha quando o menu Kebab da linha está aberto.
@@ -217,6 +217,25 @@ import { DataTableCard } from "@/components/ui/data-table-card";
     {/* 1ª Coluna fixa w-12 para Ações */}
   </table>
 </DataTableCard>`,
+  periodListingTemplate: `import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
+
+<PeriodListingFilters
+  period={period}
+  onPeriodChange={setPeriod}
+  searchValue={search}
+  onSearchChange={setSearch}
+  onSearchSubmit={() => setAppliedSearch(search)}
+  primaryFilterSlot={/* Select principal */}
+  moreFiltersContent={/* Filtros avançados no popover */}
+  hasMoreFiltersActive={hasMoreFilters}
+  onClearAllFilters={handleClearAll}
+  chips={activeChips}
+  totals={[
+    { key: "open", label: "Em aberto", value: 12 },
+    { key: "done", label: "Realizados", value: 34, valueClassName: "text-emerald-600" },
+    { key: "total", label: "Total no período", value: 46, highlight: true },
+  ]}
+/>`,
   pageFullscreenMenu: `import { ActionMenuItem } from "@/components/ui/action-menu";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
