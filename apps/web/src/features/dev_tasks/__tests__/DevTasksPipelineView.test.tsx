@@ -811,4 +811,97 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
     });
   });
+
+  it("aplica PeriodListingFilters em /ia/tarefas/todas com totalizadores de período, Mais filtros e coluna Data DD/MM/AAAA", async () => {
+    const octTask = {
+      id: "task-oct-1",
+      task_number: 251,
+      code: "OCT-111",
+      formatted_number: "OCT-111",
+      slice_name: "core",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Tarefa de Outubro",
+      instruction: "Escopo outubro",
+      description: "Escopo outubro",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "high",
+      status: "in_progress",
+      target_files: [],
+      acceptance_criteria: [],
+      verification_command: null,
+      verification_output: null,
+      git_branch: null,
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-10-15T10:00:00Z",
+      updated_at: "2026-10-15T10:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+    const novTask = {
+      ...octTask,
+      id: "task-nov-2",
+      task_number: 252,
+      code: "NOV-222",
+      formatted_number: "NOV-222",
+      title: "Tarefa de Novembro",
+      status: "completed",
+      priority: "low",
+      created_at: "2026-11-22T10:00:00Z",
+      updated_at: "2026-11-22T10:00:00Z",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [octTask, novTask], total: 2 } } as never;
+      }
+      if (url.includes("/projects")) {
+        return { data: { items: [] } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("OCT-111")).toBeInTheDocument();
+    expect(screen.getByText("NOV-222")).toBeInTheDocument();
+    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
+    expect(screen.getByText("Backlog")).toBeInTheDocument();
+    expect(screen.getByText("Total no período")).toBeInTheDocument();
+    expect(screen.getByText("15/10/2026")).toBeInTheDocument();
+    expect(screen.getByText("22/11/2026")).toBeInTheDocument();
+
+    // Selecionar mês específico no popover
+    fireEvent.click(screen.getByTestId("period-selector-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "Out" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("OCT-111")).toBeInTheDocument();
+      expect(screen.queryByText("NOV-222")).toBeNull();
+    });
+
+    // Restaurar todo o período e filtrar por prioridade em Mais filtros
+    fireEvent.click(screen.getByTestId("period-selector-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "Todo o período" }));
+    expect(await screen.findByText("NOV-222")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mais filtros" }));
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[selects.length - 1], { target: { value: "low" } });
+
+    await waitFor(() => {
+      expect(screen.queryByText("OCT-111")).toBeNull();
+      expect(screen.getByText("NOV-222")).toBeInTheDocument();
+    });
+  });
 });

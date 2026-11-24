@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
+import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
@@ -303,6 +304,10 @@ export const DesignSystemView: React.FC = () => {
   // Estados interativos do Playground de Listagem & Tabela Canônica
   const [tableTab, setTableTab] = useState("all");
   const [tableSearch, setTableSearch] = useState("");
+  const [periodDemo, setPeriodDemo] = useState("2026-10");
+  const [periodSearchDemo, setPeriodSearchDemo] = useState("");
+  const [periodCityDemo, setPeriodCityDemo] = useState("all");
+  const [periodStatusDemo, setPeriodStatusDemo] = useState("all");
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [showEmptyDemo, setShowEmptyDemo] = useState(false);
   const [demoModalOpen, setDemoModalOpen] = useState(false);
@@ -334,6 +339,55 @@ export const DesignSystemView: React.FC = () => {
       return true;
     });
   }, [tableTab, tableSearch, showEmptyDemo]);
+
+  const periodShowcaseRows = useMemo(() => {
+    const q = periodSearchDemo.trim().toLowerCase();
+    return SAMPLE_ROWS.filter((r) => {
+      if (periodDemo !== "all" && /^\d{4}-\d{2}$/.test(periodDemo)) {
+        const [, mm, yyyy] = r.date.split("/");
+        if (`${yyyy}-${mm}` !== periodDemo) return false;
+      } else if (/^\d{4}$/.test(periodDemo)) {
+        const [, , yyyy] = r.date.split("/");
+        if (yyyy !== periodDemo) return false;
+      }
+      if (periodCityDemo !== "all" && r.city !== periodCityDemo) return false;
+      if (periodStatusDemo !== "all" && r.status !== periodStatusDemo) return false;
+      if (q) {
+        return (
+          r.title.toLowerCase().includes(q) ||
+          r.protocol.toLowerCase().includes(q) ||
+          r.city.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [periodDemo, periodCityDemo, periodStatusDemo, periodSearchDemo]);
+
+  const periodDemoChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
+    if (periodCityDemo !== "all") {
+      chips.push({
+        key: "city",
+        label: `Cidade: ${periodCityDemo}`,
+        onClear: () => setPeriodCityDemo("all"),
+      });
+    }
+    if (periodStatusDemo !== "all") {
+      chips.push({
+        key: "status",
+        label: `Status: ${periodStatusDemo}`,
+        onClear: () => setPeriodStatusDemo("all"),
+      });
+    }
+    if (periodSearchDemo.trim()) {
+      chips.push({
+        key: "search",
+        label: `Pesquisa: "${periodSearchDemo.trim()}"`,
+        onClear: () => setPeriodSearchDemo(""),
+      });
+    }
+    return chips;
+  }, [periodCityDemo, periodStatusDemo, periodSearchDemo]);
 
   const currentPrimaryColor =
     activeTheme?.custom_primary_color ||
@@ -1281,6 +1335,98 @@ export const DesignSystemView: React.FC = () => {
                   </table>
                 )}
               </DataTableCard>
+
+              <div className="pt-2 space-y-3 border-t border-border">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-foreground">
+                    Bloco Canônico de Filtros por Período (&lt;PeriodListingFilters /&gt;)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Componente reutilizável para listagens orientadas a data com atalhos de período, chips removíveis, filtros avançados e faixa conectada de totalizadores.
+                  </p>
+                </div>
+
+                <PeriodListingFilters
+                  period={periodDemo}
+                  onPeriodChange={setPeriodDemo}
+                  searchValue={periodSearchDemo}
+                  onSearchChange={setPeriodSearchDemo}
+                  searchPlaceholder="Pesquisar protocolo ou descrição..."
+                  primaryFilterSlot={
+                    <div className="flex flex-col gap-1 min-w-[180px]">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        Cidade
+                      </label>
+                      <select
+                        value={periodCityDemo}
+                        onChange={(e) => setPeriodCityDemo(e.target.value)}
+                        className="h-9 px-3 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                      >
+                        <option value="all">Todas as cidades</option>
+                        <option value="Belo Horizonte">Belo Horizonte</option>
+                        <option value="São Paulo">São Paulo</option>
+                        <option value="Curitiba">Curitiba</option>
+                      </select>
+                    </div>
+                  }
+                  hasMoreFiltersActive={periodStatusDemo !== "all"}
+                  onClearAllFilters={() => {
+                    setPeriodCityDemo("all");
+                    setPeriodStatusDemo("all");
+                    setPeriodSearchDemo("");
+                  }}
+                  chips={periodDemoChips}
+                  moreFiltersContent={
+                    <div className="space-y-1">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        Status Operacional
+                      </label>
+                      <select
+                        value={periodStatusDemo}
+                        onChange={(e) => setPeriodStatusDemo(e.target.value)}
+                        className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                      >
+                        <option value="all">Todos</option>
+                        <option value="active">Ativo</option>
+                        <option value="pending">Pendente</option>
+                        <option value="critical">Crítico</option>
+                      </select>
+                    </div>
+                  }
+                  totals={[
+                    {
+                      key: "active",
+                      label: "Ativos",
+                      value: periodShowcaseRows.filter((r) => r.status === "active").length,
+                      valueClassName: "text-emerald-600 dark:text-emerald-400",
+                    },
+                    {
+                      key: "pending",
+                      label: "Pendentes",
+                      value: periodShowcaseRows.filter((r) => r.status === "pending").length,
+                      valueClassName: "text-amber-600 dark:text-amber-400",
+                    },
+                    {
+                      key: "critical",
+                      label: "Críticos",
+                      value: periodShowcaseRows.filter((r) => r.status === "critical").length,
+                      valueClassName: "text-rose-600 dark:text-rose-400",
+                    },
+                    {
+                      key: "period-total",
+                      label: "Total no período",
+                      value: periodShowcaseRows.length,
+                      highlight: true,
+                      tooltip: "Total de registros filtrados no período selecionado.",
+                    },
+                  ]}
+                />
+
+                <CodeSnippetBlock
+                  title="Exemplo de Uso — <PeriodListingFilters /> (Listagens com Período & Totalizadores)"
+                  code={CODE_SNIPPETS.periodListingTemplate}
+                />
+              </div>
             </div>
           )}
 

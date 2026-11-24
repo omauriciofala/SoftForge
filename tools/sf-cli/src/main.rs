@@ -846,9 +846,12 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                             rel, parent_folder
                         ));
                     }
-                    if !content.contains("<ColumnSelector") && !content.contains("<ListingFilters") {
+                    if !content.contains("<ColumnSelector")
+                        && !content.contains("<ListingFilters")
+                        && !content.contains("<PeriodListingFilters")
+                    {
                         violations.push(format!(
-                            "{}: View '{}' possui grade/tabela sem <ColumnSelector /> ou <ListingFilters /> para exibir e ordenar colunas (Regra Pétrea DESIGN.md Seção 6.4).",
+                            "{}: View '{}' possui grade/tabela sem <ColumnSelector />, <ListingFilters /> ou <PeriodListingFilters /> para exibir e ordenar colunas (Regra Pétrea DESIGN.md Seção 6.4).",
                             rel, parent_folder
                         ));
                     }
