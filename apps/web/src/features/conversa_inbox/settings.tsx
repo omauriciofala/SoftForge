@@ -115,11 +115,14 @@ const ChatAccessibilitySection: React.FC = () => {
 
 const ConversaGlobalAiSection: React.FC<{ ctx: SliceSettingsRenderContext }> = ({ ctx }) => {
   const [isEnabled, setIsEnabled] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setErrorText(null);
     AXIOS_INSTANCE.get<{ is_enabled?: boolean }>(
       `/api/v1/workspaces/${ctx.workspaceId}/conversa/agent/config`
     )
@@ -130,7 +133,14 @@ const ConversaGlobalAiSection: React.FC<{ ctx: SliceSettingsRenderContext }> = (
         }
       })
       .catch(() => {
-        // Mantém fallback ativo em caso de mock parcial ou falha transitória
+        if (!cancelled) {
+          setErrorText("Não foi possível carregar a configuração de IA Geral.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
       });
 
     const unsubscribe = subscribeConversaAgentConfigUpdated((next) => {
@@ -186,7 +196,7 @@ const ConversaGlobalAiSection: React.FC<{ ctx: SliceSettingsRenderContext }> = (
           </div>
           <Switch
             checked={isEnabled}
-            disabled={saving}
+            disabled={loading || saving}
             onCheckedChange={handleToggleGlobalAi}
             aria-label="Alternar IA Geral na Caixa de Entrada"
           />

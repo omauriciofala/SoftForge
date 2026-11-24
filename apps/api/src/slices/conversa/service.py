@@ -13,6 +13,7 @@ from typing import cast as typing_cast
 
 import httpx
 from sqlalchemy import String, cast, exists, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -4615,7 +4616,14 @@ async def get_or_create_agent_config(
         external_bot_enabled=False,
     )
     session.add(cfg)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = (await session.execute(stmt)).scalar_one_or_none()
+        if existing is not None:
+            return existing
+        raise
     await session.refresh(cfg)
     return cfg
 
@@ -4846,8 +4854,14 @@ async def get_results_summary(
     resolved_threads_count = sum(
         1 for t in real_threads if t.status in ("resolved", "closed") or t.closed_at is not None
     )
-    agent_cfg = await get_or_create_agent_config(session, workspace_id)
-    if agent_cfg.is_enabled:
+    agent_is_enabled = (
+        await session.execute(
+            select(ConversaAgentConfig.is_enabled).where(
+                ConversaAgentConfig.workspace_id == workspace_id
+            )
+        )
+    ).scalar_one_or_none()
+    if agent_is_enabled is None or agent_is_enabled:
         ai_active_count = sum(1 for t in real_threads if not t.ai_paused)
         ai_active_pct = (
             round((ai_active_count / len(real_threads)) * 100.0, 1)
