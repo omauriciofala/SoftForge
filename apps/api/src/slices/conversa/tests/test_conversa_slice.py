@@ -3936,6 +3936,169 @@ async def test_conversa_results_summary_read_only_and_agent_config_integrity_ret
     assert resolved_cfg.is_enabled is False
 
 
+@pytest.mark.asyncio
+async def test_conversa_group_open_direct_chat_flow_and_rbac(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Clique no remetente do grupo resolve contato/@lid, cria contato orgânico + vínculo Pessoa e respeita RBAC."""
+    from src.slices.conversa.models import ConversaContact, ConversaWhatsAppGroup, ConversaWhatsAppGroupMessage
+    from src.slices.pessoas.models import PessoasPerson
+
+    ws_id, headers = await _setup_workspace(client, prefix="grp-direct")
+    ws_uuid = uuid.UUID(ws_id)
+
+    grp = ConversaWhatsAppGroup(
+        workspace_id=ws_uuid,
+        group_jid="120363888777666@g.us",
+        instance_name="mol-grp",
+        subject="Grupo Projeto Alpha",
+        participant_count=3,
+        is_monitored=True,
+    )
+    db_session.add(grp)
+    await db_session.flush()
+
+    # 1. Contato já existente vinculado por @lid e conversa aberta prévia
+    lid_contact = ConversaContact(
+        workspace_id=ws_uuid,
+        channel="whatsapp",
+        wa_identity="5531999110001",
+        phone="5531999110001",
+        wa_user_id="1234567890123@lid",
+        name="Maria LID",
+        name_source="manual",
+        source="manual",
+    )
+    db_session.add(lid_contact)
+    await db_session.flush()
+
+    # Mensagem histórica do remetente @lid para aparecer no fallback de participants
+    db_session.add(
+        ConversaWhatsAppGroupMessage(
+            workspace_id=ws_uuid,
+            group_id=grp.id,
+            sender_jid="1234567890123@lid",
+            sender_name="Maria LID",
+            sender_phone=None,
+            direction="inbound",
+            message_type="text",
+            body="Bom dia equipe!",
+        )
+    )
+
+    # Pessoa ativa no workspace cujo WhatsApp coincide com participante ainda sem ConversaContact
+    person = PessoasPerson(
+        workspace_id=ws_uuid,
+        code=501,
+        name="Carlos Construtor",
+        profile_name="Carlos",
+        ct_whatsapp_phone="31988887777",
+        is_contact=False,
+    )
+    db_session.add(person)
+    await db_session.commit()
+
+    # list_group_participants deve expor contact_id para o participante @lid já cadastrado
+    parts_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/participants",
+        headers=headers,
+    )
+    assert parts_res.status_code == 200
+    parts = parts_res.json()
+    lid_part = next(p for p in parts if p["jid"] == "1234567890123@lid")
+    assert lid_part["contact_id"] == str(lid_contact.id)
+
+    # 2. Cria thread aberta inicial para Maria LID e valida reutilização via open-direct-chat
+    t_lid = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads",
+        json={"contact_id": str(lid_contact.id), "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert t_lid.status_code == 201
+    existing_thread_id = t_lid.json()["id"]
+
+    open_lid_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/open-direct-chat",
+        json={"sender_jid": "1234567890123@lid", "sender_name": "Maria LID"},
+        headers=headers,
+    )
+    assert open_lid_res.status_code == 200
+    assert open_lid_res.json()["id"] == existing_thread_id
+    assert open_lid_res.json()["contact_id"] == str(lid_contact.id)
+
+    # 3. Participante com telefone não cadastrado cria ConversaContact orgânico + vincula Pessoa + abre thread 1:1
+    open_new_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/open-direct-chat",
+        json={
+            "sender_jid": "5531988887777@s.whatsapp.net",
+            "sender_phone": "5531988887777",
+            "sender_name": "Carlos",
+        },
+        headers=headers,
+    )
+    assert open_new_res.status_code == 200
+    new_thread = open_new_res.json()
+    assert new_thread["status"] == "open"
+    assert new_thread["contact_person_id"] == str(person.id)
+
+    # 2ª chamada ao mesmo participante reutiliza a mesma thread 1:1
+    open_new_again = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/open-direct-chat",
+        json={
+            "sender_jid": "5531988887777@s.whatsapp.net",
+            "sender_phone": "5531988887777",
+            "sender_name": "Carlos",
+        },
+        headers=headers,
+    )
+    assert open_new_again.status_code == 200
+    assert open_new_again.json()["id"] == new_thread["id"]
+
+    await db_session.refresh(person)
+    assert person.is_contact is True
+    assert str(person.whatsapp_contact_id) == new_thread["contact_id"]
+
+    # 4. @lid puro sem telefone nem contato -> HTTP 400
+    lid_unknown_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/open-direct-chat",
+        json={"sender_jid": "999888777666@lid", "sender_name": "Sem Telefone"},
+        headers=headers,
+    )
+    assert lid_unknown_res.status_code == 400
+
+    # 5. RBAC viewer -> 403 e isolamento multi-tenant -> 404
+    viewer_email = f"viewer_grp_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": viewer_email, "password": "Password123!", "full_name": "Viewer Grp"},
+    )
+    v_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": viewer_email, "password": "Password123!"},
+    )
+    viewer_headers = {"Authorization": f"Bearer {v_login.json()['access_token']}"}
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/members",
+        json={"email": viewer_email, "role": "viewer"},
+        headers=headers,
+    )
+    res_viewer = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/open-direct-chat",
+        json={"sender_jid": "5531988887777@s.whatsapp.net"},
+        headers=viewer_headers,
+    )
+    assert res_viewer.status_code == 403
+
+    other_ws_id, other_headers = await _setup_workspace(client, prefix="grp-other")
+    res_other_ws = await client.post(
+        f"/api/v1/workspaces/{other_ws_id}/conversa/groups/{grp.id}/open-direct-chat",
+        json={"sender_jid": "5531988887777@s.whatsapp.net"},
+        headers=other_headers,
+    )
+    assert res_other_ws.status_code == 404
+
+
 
 
 

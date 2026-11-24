@@ -30,6 +30,7 @@ from src.slices.conversa.schemas import (
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
     ConversaGroupMessageResponse,
+    ConversaGroupOpenDirectChatRequest,
     ConversaGroupParticipantResponse,
     ConversaGroupResponse,
     ConversaGroupUpdate,
@@ -107,6 +108,7 @@ from src.slices.conversa.service import (
     list_thread_messages,
     list_threads,
     move_lead_stage,
+    open_direct_chat_from_group,
     patch_contact_ficha,
     reply_to_social_interaction,
     run_lab_simulation,
@@ -745,6 +747,23 @@ async def add_group_participants_endpoint(
 ) -> ConversaGroupAddParticipantsResponse:
     _ = membership
     return await add_group_participants(session, workspace_id, group_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/open-direct-chat",
+    response_model=ConversaThreadResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Abrir ou reutilizar conversa 1:1 com remetente de um grupo de WhatsApp",
+)
+async def open_group_sender_direct_chat_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: ConversaGroupOpenDirectChatRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaThreadResponse:
+    _ = membership
+    return await open_direct_chat_from_group(session, workspace_id, group_id, req)
 
 
 @router.get(

@@ -58,8 +58,10 @@ import {
   buildParticipantLookup,
   ChatBubbleHoverMenu,
   ChatBubbleQuotedCard,
+  type ClickableGroupSenderTarget,
   type GroupMentionParticipant,
   type QuotedReplyDraft,
+  resolveClickableGroupSenderTarget,
   resolveGroupMessageSenderDisplayName,
   resolveGroupQuotedSenderDisplayName,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
@@ -353,6 +355,9 @@ interface GroupMessageTimelineProps {
   transcriptionErrorsById: Record<string, string>;
   onTranscribeMessage: (messageId: string, force?: boolean) => void;
   onConfigureProviders: () => void;
+  canStartDirectChat: boolean;
+  openingDirectChatKey: string | null;
+  onOpenSenderDirectChat: (target: ClickableGroupSenderTarget) => void;
 }
 
 const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
@@ -377,6 +382,9 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     transcriptionErrorsById,
     onTranscribeMessage,
     onConfigureProviders,
+    canStartDirectChat,
+    openingDirectChatKey,
+    onOpenSenderDirectChat,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
     const registerAudioHandle = useCallback(
@@ -479,6 +487,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
             const studioChildren = entry.messages.filter(
               (child) => child.stored_file_id && !child.media_deleted
             );
+            const albumDirectTarget = resolveClickableGroupSenderTarget(
+              primary,
+              participantLookup,
+              canStartDirectChat
+            );
             const albumUnregisteredContacts =
               contactCards && entry.sharedCaption
                 ? extractMessageContacts(entry.sharedCaption).filter(
@@ -518,7 +531,19 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       isOutbound={isOutbound}
                     />
                     <div className="font-semibold text-[11px] opacity-85 pr-5">
-                      {resolveGroupMessageSenderDisplayName(primary, participantLookup)}
+                      {albumDirectTarget ? (
+                        <button
+                          type="button"
+                          disabled={openingDirectChatKey !== null}
+                          onClick={() => onOpenSenderDirectChat(albumDirectTarget)}
+                          title={`Conversar com ${albumDirectTarget.displayName}`}
+                          className="inline-flex items-center gap-1 text-left font-semibold hover:underline focus-visible:outline-none focus-visible:underline cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          <span>{albumDirectTarget.displayName}</span>
+                        </button>
+                      ) : (
+                        resolveGroupMessageSenderDisplayName(primary, participantLookup)
+                      )}
                     </div>
                     {(primary.quoted_message_id || primary.quoted_text) && (
                       <ChatBubbleQuotedCard
@@ -683,9 +708,30 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
                 />
-                <div className="font-semibold text-[11px] opacity-85 pr-5">
-                  {resolveGroupMessageSenderDisplayName(m, participantLookup)}
-                </div>
+                {(() => {
+                  const directTarget = resolveClickableGroupSenderTarget(
+                    m,
+                    participantLookup,
+                    canStartDirectChat
+                  );
+                  return (
+                    <div className="font-semibold text-[11px] opacity-85 pr-5">
+                      {directTarget ? (
+                        <button
+                          type="button"
+                          disabled={openingDirectChatKey !== null}
+                          onClick={() => onOpenSenderDirectChat(directTarget)}
+                          title={`Conversar com ${directTarget.displayName}`}
+                          className="inline-flex items-center gap-1 text-left font-semibold hover:underline focus-visible:outline-none focus-visible:underline cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          <span>{directTarget.displayName}</span>
+                        </button>
+                      ) : (
+                        resolveGroupMessageSenderDisplayName(m, participantLookup)
+                      )}
+                    </div>
+                  );
+                })()}
                 {(m.quoted_message_id || m.quoted_text) && (
                   <ChatBubbleQuotedCard
                     quotedSenderName={resolveGroupQuotedSenderDisplayName(
@@ -1027,6 +1073,8 @@ export const ConversaGroupsView: React.FC = () => {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
+  const [openingDirectChatKey, setOpeningDirectChatKey] = useState<string | null>(null);
+  const [directChatError, setDirectChatError] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -1202,6 +1250,7 @@ export const ConversaGroupsView: React.FC = () => {
     setDrawerAddParticipants([]);
     setAddParticipantsError(null);
     setAddParticipantsNotice(null);
+    setDirectChatError(null);
     setParticipants([]);
     setVisibleMessageCount(MESSAGE_WINDOW_STEP);
     messagesSigRef.current = "";
@@ -1523,6 +1572,40 @@ export const ConversaGroupsView: React.FC = () => {
 
   const { directory: contactDirectory, upsertSavedContact, refreshDirectory } =
     useChatContactDirectory(activeWorkspace?.id, hasDetectedContacts);
+
+  const canStartDirectChat = Boolean(
+    activeWorkspace && activeWorkspace.role !== "viewer"
+  );
+
+  const handleOpenSenderDirectChat = useCallback(
+    async (target: ClickableGroupSenderTarget) => {
+      if (!activeWorkspace || !activeGroup || openingDirectChatKey !== null) return;
+      setOpeningDirectChatKey(target.key);
+      setDirectChatError(null);
+      try {
+        const res = await AXIOS_INSTANCE.post<{ id: string }>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/open-direct-chat`,
+          {
+            contact_id: target.contactId,
+            sender_jid: target.senderJid,
+            sender_phone: target.senderPhone,
+            sender_name: target.displayName,
+          }
+        );
+        if (res.data?.id) {
+          navigate(`/crm/inbox?thread=${res.data.id}`);
+        }
+      } catch (err) {
+        console.error("Erro ao abrir conversa direta a partir do grupo:", err);
+        setDirectChatError(
+          `Não foi possível abrir a conversa direta com ${target.displayName}.`
+        );
+      } finally {
+        setOpeningDirectChatKey(null);
+      }
+    },
+    [activeWorkspace, activeGroup, openingDirectChatKey, navigate]
+  );
 
   const handleOpenContactConversation = useCallback(
     async (resolved: ResolvedMessageContact) => {
@@ -2241,9 +2324,29 @@ export const ConversaGroupsView: React.FC = () => {
                   transcriptionErrorsById={transcriptionErrorsById}
                   onTranscribeMessage={handleTranscribeMessage}
                   onConfigureProviders={handleConfigureProviders}
+                  canStartDirectChat={canStartDirectChat}
+                  openingDirectChatKey={openingDirectChatKey}
+                  onOpenSenderDirectChat={(target) => void handleOpenSenderDirectChat(target)}
                 />
                 <div ref={messagesEndRef} />
               </div>
+
+              {directChatError && (
+                <div
+                  role="alert"
+                  className="mx-4 mb-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive flex items-center justify-between gap-2"
+                >
+                  <span>{directChatError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDirectChatError(null)}
+                    className="text-destructive/80 hover:text-destructive"
+                    aria-label="Dispensar alerta de conversa direta"
+                  >
+                    <IconX size={13} />
+                  </button>
+                </div>
+              )}
 
               <ChatConversationComposer
                 ref={composerRef}

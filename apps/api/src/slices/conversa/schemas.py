@@ -348,6 +348,7 @@ class ConversaGroupResponse(BaseModel):
 
 class ConversaGroupParticipantResponse(BaseModel):
     jid: str
+    contact_id: uuid.UUID | None = None
     mention_token: str
     lid_token: str | None = None
     phone: str | None = None
@@ -463,6 +464,13 @@ class ConversaGroupMessageResponse(BaseModel):
     transcription_error: str | None = None
     transcribed_at: datetime | None = None
     created_at: datetime
+
+
+class ConversaGroupOpenDirectChatRequest(BaseModel):
+    contact_id: uuid.UUID | None = None
+    sender_jid: str | None = Field(default=None, max_length=140)
+    sender_phone: str | None = Field(default=None, max_length=40)
+    sender_name: str | None = Field(default=None, max_length=160)
 
 
 # =========================================================================
