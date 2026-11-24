@@ -14,7 +14,10 @@ from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.security import get_password_hash
 from src.slices.auth.models import User
-from src.slices.dev_tasks.interview import evaluate_dev_task_readiness
+from src.slices.dev_tasks.interview import (
+    build_interview_bootstrap_prompt,
+    evaluate_dev_task_readiness,
+)
 from src.slices.dev_tasks.models import (
     TASK_CODE_ALPHABET,
     DevTask,
@@ -30,6 +33,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskCreate,
     DevTaskExecuteRequest,
     DevTaskExecuteResponse,
+    DevTaskInterviewTerminalRequest,
+    DevTaskInterviewTerminalResponse,
     DevTaskNoteCreate,
     DevTaskPlan,
     DevTaskPromoteRelease,
@@ -1785,6 +1790,97 @@ async def execute_dev_task(
         session_id=spawned.id,
         agent_profile=req.agent_profile,
         agent_route=f"/ia/{req.agent_profile}?session={spawned.id}",
+        cwd=resolved_cwd,
+        prompt_preview=prompt[:240],
+    )
+
+
+async def start_interview_terminal_session(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    req: DevTaskInterviewTerminalRequest,
+    *,
+    user_id: uuid.UUID,
+    user_email: str,
+) -> DevTaskInterviewTerminalResponse:
+    """Dispara sessão PTY efêmera (sem marcador safety-gate) para entrevista /grill-me."""
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    normalized_status = normalize_dev_task_status(task.status) or task.status
+    if normalized_status != DevTaskStatus.INTERVIEW.value:
+        raise AppException(
+            message=(
+                f"O terminal de entrevista opera exclusivamente no estágio '2. Entrevista' "
+                f"(status atual: '{task.status}')."
+            ),
+            status_code=400,
+        )
+
+    project_dev_path: str | None = None
+    project_prod_path: str | None = None
+    if task.project_id is not None:
+        try:
+            from src.slices.projects.models import Project
+
+            proj_row = (
+                await session.execute(
+                    select(Project.dev_path, Project.prod_path).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id == task.project_id,
+                    )
+                )
+            ).first()
+            if proj_row:
+                project_dev_path, project_prod_path = proj_row[0], proj_row[1]
+        except ImportError:
+            pass
+
+    resolved_cwd = resolve_dev_cwd_for_task(
+        task.domain_target,
+        None,
+        project_dev_path=project_dev_path,
+        project_prod_path=project_prod_path,
+    )
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+    prompt = build_interview_bootstrap_prompt(
+        task,
+        agent_profile=req.agent_profile,
+        cwd=resolved_cwd,
+    )
+
+    spawned = await spawn_agent_session_for_task(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+        profile=req.agent_profile,
+        task_code=code,
+        cwd=resolved_cwd,
+        initial_prompt=prompt,
+        skip_permissions=True,
+        active_task_marker=None,
+        ephemeral=True,
+        cols=req.cols,
+        rows=req.rows,
+    )
+
+    note = DevTaskNote(
+        task_id=task.id,
+        author=user_email or "Operador",
+        note_type=DevTaskNoteType.PROGRESS.value,
+        content=(
+            f"Entrevista TUI efêmera iniciada via /ia/tarefas/entrevista: "
+            f"agente={req.agent_profile}, cwd={resolved_cwd}, session_id={spawned.id}."
+        ),
+    )
+    session.add(note)
+    await session.flush()
+    await session.refresh(task)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+
+    return DevTaskInterviewTerminalResponse(
+        task=DevTaskResponse.model_validate(task),
+        session_id=spawned.id,
+        agent_profile=req.agent_profile,
         cwd=resolved_cwd,
         prompt_preview=prompt[:240],
     )

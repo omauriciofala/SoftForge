@@ -868,6 +868,58 @@ async def test_terminal_ephemeral_sessions_isolation_promote_and_close(
     )
 
 
+@pytest.mark.asyncio
+async def test_get_terminal_session_transcript_strips_ansi_and_tui_borders(
+    test_workspace: dict,
+) -> None:
+    import uuid as uuid_lib
+
+    from fastapi import HTTPException
+
+    from src.slices.terminal import service as term_service
+
+    ws_id = uuid_lib.UUID(test_workspace["id"])
+    raw_sample = (
+        "\x1b[36m╭──────────────╮\x1b[0m\r\n"
+        "\x1b[1mEntrevista WT6-ABC\x1b[0m\r\n"
+        "───────────────\r\n"
+        "Decisão: Manter 3 abas no modal.\r\n"
+        "Arquivo afetado: `apps/web/src/features/dev_tasks/InterviewWorkspaceModal.tsx`\r\n"
+    ).encode()
+
+    fake_sess = term_service.local_pty_manager.spawn(
+        workspace_id=str(ws_id),
+        user_id=str(uuid_lib.uuid4()),
+        user_email="owner@softforge.com",
+        profile="container_shell",
+        title="transcript-test",
+        cwd="/app",
+        cols=100,
+        rows=30,
+    )
+    try:
+        fake_sess.buffer.append(raw_sample)
+        cleaned = await term_service.get_terminal_session_transcript(
+            workspace_id=ws_id,
+            session_id=fake_sess.session_id,
+        )
+        assert "\x1b[" not in cleaned
+        assert "───────────────" not in cleaned
+        assert "Entrevista WT6-ABC" in cleaned
+        assert "Decisão: Manter 3 abas no modal." in cleaned
+        assert "InterviewWorkspaceModal.tsx" in cleaned
+
+        with pytest.raises(HTTPException) as exc_info:
+            await term_service.get_terminal_session_transcript(
+                workspace_id=ws_id,
+                session_id="inexistente-999",
+            )
+        assert exc_info.value.status_code == 404
+    finally:
+        term_service.local_pty_manager.close(fake_sess)
+
+
+
 
 
 
