@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def _setup_workspace(client: AsyncClient, prefix: str = "conversa") -> tuple[str, dict[str, str]]:
@@ -3856,6 +3858,82 @@ async def test_criar_grupo_whatsapp_adicionar_participantes_e_verificacao_silenc
         headers=headers,
     )
     assert add_forbidden.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_conversa_results_summary_read_only_and_agent_config_integrity_retry(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /conversa/results/summary não insere em conversa_agent_configs e get_or_create trata IntegrityError."""
+    from sqlalchemy.exc import IntegrityError
+
+    from src.slices.conversa.models import ConversaAgentConfig
+    from src.slices.conversa.service import get_or_create_agent_config
+
+    ws_id = test_workspace["id"]
+    ws_uuid = uuid.UUID(ws_id)
+
+    summary_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/results/summary",
+        headers=auth_headers,
+    )
+    assert summary_res.status_code == 200
+    assert summary_res.json()["ai_active_pct"] == 100.0
+
+    existing_cfg = (
+        await db_session.execute(
+            select(ConversaAgentConfig).where(ConversaAgentConfig.workspace_id == ws_uuid)
+        )
+    ).scalar_one_or_none()
+    assert existing_cfg is None
+
+    # Simula condição de corrida em que outra transação insere primeiro entre SELECT e COMMIT
+    seeded_cfg = ConversaAgentConfig(
+        workspace_id=ws_uuid,
+        agent_name="Concorrente IA",
+        is_enabled=False,
+        model_provider="openai",
+        model_name="gpt-4o-mini",
+        system_prompt="Prompt concorrente",
+        qualification_fields=["interesse"],
+        handoff_keywords=["humano"],
+        coalesce_window_ms=2500,
+        external_bot_enabled=False,
+    )
+    db_session.add(seeded_cfg)
+    await db_session.commit()
+
+    orig_execute = db_session.execute
+    orig_commit = db_session.commit
+    state = {"calls": 0, "raised": False}
+
+    class _EmptyResult:
+        def scalar_one_or_none(self) -> None:
+            return None
+
+    async def _racing_execute(stmt: Any, *args: Any, **kwargs: Any) -> Any:
+        state["calls"] += 1
+        if state["calls"] == 1:
+            return _EmptyResult()
+        return await orig_execute(stmt, *args, **kwargs)
+
+    async def _racing_commit() -> None:
+        if not state["raised"]:
+            state["raised"] = True
+            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+        await orig_commit()
+
+    monkeypatch.setattr(db_session, "execute", _racing_execute)
+    monkeypatch.setattr(db_session, "commit", _racing_commit)
+
+    resolved_cfg = await get_or_create_agent_config(db_session, ws_uuid)
+    assert resolved_cfg.id == seeded_cfg.id
+    assert resolved_cfg.agent_name == "Concorrente IA"
+    assert resolved_cfg.is_enabled is False
 
 
 

@@ -401,7 +401,7 @@ function renderFormattedBlocks(
         <div
           key={`${keySeed}-cblk-${blockKey++}`}
           className={cn(
-            "my-1.5 rounded-lg border overflow-hidden text-xs font-mono",
+            "my-1.5 rounded-lg border overflow-hidden font-mono",
             isOutbound
               ? "border-primary/20 bg-background/85 dark:bg-background/50 text-foreground"
               : "border-border bg-muted/50 text-foreground"
