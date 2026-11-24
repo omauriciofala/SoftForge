@@ -1,9 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { WebglAddon } from "@xterm/addon-webgl";
-import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
 import {
   IconBolt,
   IconBrandOpenai,
@@ -37,6 +32,10 @@ import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import {
+  EmbeddedTerminalPane,
+  type EmbeddedTerminalPaneHandle,
+} from "./components/EmbeddedTerminalPane";
 import { TerminalManagementSections } from "./components/TerminalManagementSections";
 import {
   CloseSessionConfirmModal,
@@ -44,7 +43,6 @@ import {
 } from "./components/TerminalModals";
 import { getDefaultTerminalCwd } from "./settings";
 import {
-  ACTIVE_SPINNER_RE,
   SNIPPET_CATEGORY_LABELS,
   type PendingCloseSessionInfo,
   type TerminalActivityState,
@@ -54,9 +52,6 @@ import {
   type TerminalSessionItem,
   type TerminalSnippetCategory,
   type TerminalSnippetItem,
-  decodeBase64Utf8,
-  detectWaitingForInteraction,
-  encodeUtf8Base64,
   extractTabNumber,
   extractTaskCode,
   formatAgentTabTooltip,
@@ -78,8 +73,6 @@ import {
   isOpenDevTaskStatus,
   normalizeSessionsSequentialTitles,
   resolveActiveTerminalSlice,
-  resolveXtermThemeFromDom,
-  stripAnsiForActivity,
 } from "./terminalUtils";
 
 // customShellLayout: true (definido em ./meta.ts)
@@ -161,13 +154,8 @@ export const TerminalView: React.FC = () => {
   // Filtro de busca na aba Perfis & Diretórios
   const [cwdSearch, setCwdSearch] = useState<string>("");
 
-  // Refs do xterm.js e WebSocket
-  const terminalHostRef = useRef<HTMLDivElement | null>(null);
-  const xtermRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectCounterRef = useRef<number>(0);
-  const [reconnectTrigger, setReconnectTrigger] = useState<number>(0);
+  // Ref imperativa para o painel @xterm/xterm embutido
+  const terminalPaneRef = useRef<EmbeddedTerminalPaneHandle | null>(null);
 
   // Estado operacional dinâmico das bolinhas de cada aba:
   // "idle" (Verde = liberado), "working" (Amarelo = trabalhando), "waiting_input" (Vermelho = aguardando interação)
@@ -596,8 +584,9 @@ export const TerminalView: React.FC = () => {
         typeof window !== "undefined"
           ? Math.max(20, Math.min(100, Math.floor((window.innerHeight - 175) / 19)))
           : 34;
-      const cols = xtermRef.current?.cols || estimatedCols;
-      const rows = xtermRef.current?.rows || estimatedRows;
+      const dims = terminalPaneRef.current?.getDimensions();
+      const cols = dims?.cols || estimatedCols;
+      const rows = dims?.rows || estimatedRows;
 
       setIsSpawning(true);
       setErrorMessage(null);
@@ -945,518 +934,71 @@ export const TerminalView: React.FC = () => {
     [workspaceId]
   );
 
-  // Inicializa instância do @xterm/xterm e conecta o WebSocket da aba ativa quando em uma fatia com emulador
-  useEffect(() => {
-    const container = terminalHostRef.current;
-    if (!isEmulatorSlice || !container || !workspaceId || !activeSessionId) {
-      setWsStatus("disconnected");
-      return;
-    }
+  const handlePaneSessionMeta = useCallback((updatedSession: TerminalSessionItem) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === updatedSession.id
+          ? isAgentSessionProfile(updatedSession.profile)
+            ? {
+                ...updatedSession,
+                title:
+                  extractTaskCode(updatedSession.task_code) ||
+                  extractTaskCode(updatedSession.title) ||
+                  s.title,
+              }
+            : {
+                ...updatedSession,
+                title:
+                  extractTabNumber(updatedSession.title) !== null
+                    ? formatTabNumber(extractTabNumber(updatedSession.title)!)
+                    : s.title,
+              }
+          : s
+      )
+    );
+  }, []);
 
-    const imeCompositionGuard = (e: KeyboardEvent) => {
-      if (e.keyCode === 229 || e.key === "Process") {
-        e.stopPropagation();
-      }
-    };
-    container.addEventListener("keydown", imeCompositionGuard, true);
+  const handlePaneExit = useCallback((sid: string, exitCode: number) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sid ? { ...s, is_alive: false, exit_code: exitCode } : s
+      )
+    );
+  }, []);
 
-    const initialTheme = resolveXtermThemeFromDom();
-    container.style.backgroundColor = initialTheme.background;
-
-    const term = new Terminal({
-      cursorBlink: true,
-      cursorStyle: "block",
-      fontFamily:
-        "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Menlo', 'Consolas', monospace",
-      fontSize: 13.5,
-      lineHeight: 1.22,
-      scrollback: 10000,
-      minimumContrastRatio: 1.2,
-      allowProposedApi: true,
-      macOptionIsMeta: true,
-      macOptionClickForcesSelection: true,
-      rightClickSelectsWord: true,
-      theme: initialTheme,
-    });
-
-    const themeMutationObserver = new MutationObserver(() => {
-      try {
-        const nextTheme = resolveXtermThemeFromDom();
-        container.style.backgroundColor = nextTheme.background;
-        term.options.theme = nextTheme;
-      } catch {
-        // Ignora
-      }
-    });
-    themeMutationObserver.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style"],
-    });
-
-    const fitAddon = new FitAddon();
-    const webLinksAddon = new WebLinksAddon();
-    term.loadAddon(fitAddon);
-    term.loadAddon(webLinksAddon);
-    term.open(container);
-
-    if (term.textarea) {
-      term.textarea.setAttribute("autocomplete", "off");
-      term.textarea.setAttribute("autocorrect", "off");
-      term.textarea.setAttribute("autocapitalize", "off");
-      term.textarea.setAttribute("spellcheck", "false");
-    }
-
-    try {
-      const webglAddon = new WebglAddon();
-      webglAddon.onContextLoss(() => {
-        webglAddon.dispose();
-      });
-      term.loadAddon(webglAddon);
-    } catch {
-      // Fallback automático para renderer Canvas/DOM
-    }
-
-    try {
-      fitAddon.fit();
-    } catch {
-      // Ignora caso container ainda com dimensão 0
-    }
-
-    xtermRef.current = term;
-    fitAddonRef.current = fitAddon;
-
-    let lastSentCols = term.cols || 120;
-    let lastSentRows = term.rows || 34;
-
-    const token = localStorage.getItem("softforge_access_token") || "";
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const host = window.location.host;
-    const query = new URLSearchParams({
-      cols: String(lastSentCols),
-      rows: String(lastSentRows),
-    });
-    if (token) {
-      query.set("token", token);
-    }
-
-    const wsUrl = `${protocol}//${host}/api/v1/workspaces/${workspaceId}/terminal/sessions/${activeSessionId}/ws?${query.toString()}`;
-    setWsStatus("connecting");
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-
-    let outputSettleTimer: number | null = null;
-    let currentSessionProfile: TerminalProfileType =
-      getDefaultProfileForSlice(activeSlice);
-
-    const scheduleOutputSettleCheck = (delayMs = 950) => {
-      if (outputSettleTimer !== null) {
-        window.clearTimeout(outputSettleTimer);
-      }
-      outputSettleTimer = window.setTimeout(() => {
-        outputSettleTimer = null;
-        const meta = getOrInitActivityMeta(activeSessionId);
-        const elapsedSinceOutput = Date.now() - meta.lastOutputAt;
-        if (detectWaitingForInteraction(meta.tailSinceEnter, currentSessionProfile)) {
-          meta.latchedWaiting = true;
-          updateSessionActivityState(activeSessionId, "waiting_input");
-          return;
-        }
-        if (
-          ACTIVE_SPINNER_RE.test(meta.tailSinceEnter.slice(-400)) &&
-          elapsedSinceOutput < 8000
-        ) {
-          updateSessionActivityState(activeSessionId, "working");
-          scheduleOutputSettleCheck(1100);
-          return;
-        }
-        meta.latchedWaiting = false;
-        updateSessionActivityState(activeSessionId, "idle");
-      }, delayMs);
-    };
-
-    const sendInputOverWs = (text: string) => {
-      if (!text || ws.readyState !== WebSocket.OPEN) return;
-      const meta = getOrInitActivityMeta(activeSessionId);
-      meta.wasWorkingInBackground = false;
-      if (text.includes("\r") || text.includes("\n")) {
-        meta.lastEnterAt = Date.now();
-        meta.tailSinceEnter = "";
-        meta.latchedWaiting = false;
-        updateSessionActivityState(activeSessionId, "working");
-        scheduleOutputSettleCheck(2200);
-      } else if (meta.latchedWaiting) {
-        meta.latchedWaiting = false;
-        updateSessionActivityState(activeSessionId, "working");
-        scheduleOutputSettleCheck(1400);
-      }
-      ws.send(
-        JSON.stringify({
-          type: "input",
-          data_b64: encodeUtf8Base64(text),
-        })
-      );
-    };
-
-    term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
-      if (event.type !== "keydown") return true;
-      const isCtrlOrCmd = event.ctrlKey || event.metaKey;
-      if (isCtrlOrCmd && event.shiftKey && event.code === "KeyC") {
-        const sel = term.getSelection();
-        if (sel) {
-          void navigator.clipboard.writeText(sel);
-          term.clearSelection();
-        }
-        return false;
-      }
-      if (event.ctrlKey && !event.shiftKey && !event.altKey && event.key === "Backspace") {
-        event.preventDefault();
-        sendInputOverWs("\x17");
-        return false;
-      }
-      return true;
-    });
-
-    ws.onopen = () => {
-      reconnectCounterRef.current = 0;
-      setWsStatus("connected");
-      try {
-        fitAddon.fit();
-        const nextCols = term.cols || 120;
-        const nextRows = term.rows || 34;
-        if (nextCols !== lastSentCols || nextRows !== lastSentRows) {
-          lastSentCols = nextCols;
-          lastSentRows = nextRows;
-          ws.send(
-            JSON.stringify({
-              type: "resize",
-              cols: nextCols,
-              rows: nextRows,
-            })
-          );
-        }
-      } catch {
-        // Ignora
-      }
-      term.focus();
-    };
-
-    let isReplaying = false;
-    let sessionExitedNormally = false;
-    let isEffectDisposed = false;
-    let autoReconnectTimer: number | null = null;
-    // eslint-disable-next-line no-control-regex
-    const REPLAY_QUERY_RE = /\x1b\[>0?q|\x1b\]1[01];\?(?:\x07|\x1b\\)|\x1b\]7501;\?(?:\x07|\x1b\\)|\x1b\[\?\d+\$p|\x1b\[0?c|\x1b\[\?u|\x1b\[6n|\x1b\[\?2026[hl]/g;
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data as string) as {
-          type: string;
-          data?: string;
-          data_b64?: string;
-          exit_code?: number;
-          message?: string;
-          session?: TerminalSessionItem;
-        };
-        if (msg.type === "replay") {
-          term.clear();
-          const rawReplay = msg.data_b64
-            ? new TextDecoder("utf-8").decode(decodeBase64Utf8(msg.data_b64))
-            : msg.data || "";
-          if (rawReplay) {
-            const sanitizedReplay = rawReplay.replace(REPLAY_QUERY_RE, "");
-            isReplaying = true;
-            term.write(sanitizedReplay, () => {
-              isReplaying = false;
-              term.scrollToBottom();
-            });
-          }
-          if (msg.session) {
-            const updatedSession = msg.session;
-            currentSessionProfile = updatedSession.profile;
-            setSessions((prev) =>
-              prev.map((s) =>
-                s.id === updatedSession.id
-                  ? isAgentSessionProfile(updatedSession.profile)
-                    ? {
-                        ...updatedSession,
-                        title:
-                          extractTaskCode(updatedSession.task_code) ||
-                          extractTaskCode(updatedSession.title) ||
-                          s.title,
-                      }
-                    : {
-                        ...updatedSession,
-                        title:
-                          extractTabNumber(updatedSession.title) !== null
-                            ? formatTabNumber(extractTabNumber(updatedSession.title)!)
-                            : s.title,
-                      }
-                  : s
-              )
-            );
-          }
-          const replayClean = stripAnsiForActivity(rawReplay);
-          const meta = getOrInitActivityMeta(activeSessionId);
-          meta.wasWorkingInBackground = false;
-          meta.tailSinceEnter = replayClean.slice(-1400);
-          if (detectWaitingForInteraction(meta.tailSinceEnter, currentSessionProfile)) {
-            meta.latchedWaiting = true;
-            updateSessionActivityState(activeSessionId, "waiting_input");
-          } else {
-            meta.latchedWaiting = false;
-            updateSessionActivityState(activeSessionId, "idle");
-          }
-        } else if (msg.type === "output") {
-          let decodedChunk = "";
-          if (msg.data_b64) {
-            const bytes = decodeBase64Utf8(msg.data_b64);
-            term.write(bytes);
-            decodedChunk = new TextDecoder("utf-8").decode(bytes);
-          } else if (msg.data) {
-            term.write(msg.data);
-            decodedChunk = msg.data;
-          }
-          const cleanChunk = stripAnsiForActivity(decodedChunk);
-          if (cleanChunk.trim().length > 0) {
-            const meta = getOrInitActivityMeta(activeSessionId);
-            meta.lastOutputAt = Date.now();
-            meta.tailSinceEnter = (meta.tailSinceEnter + "\n" + cleanChunk).slice(
-              -1800
-            );
-            updateSessionActivityState(activeSessionId, "working");
-            scheduleOutputSettleCheck(950);
-          }
-        } else if (msg.type === "exit") {
-          sessionExitedNormally = true;
-          term.writeln(
-            `\r\n\x1b[33m[Processo encerrado com código ${msg.exit_code ?? 0}]\x1b[0m`
-          );
-          setSessions((prev) =>
-            prev.map((s) =>
-              s.id === activeSessionId
-                ? { ...s, is_alive: false, exit_code: msg.exit_code ?? 0 }
-                : s
-            )
-          );
-        } else if (msg.type === "error") {
-          term.writeln(`\r\n\x1b[31m[Erro: ${msg.message || "Falha no canal PTY"}]\x1b[0m`);
-        }
-      } catch {
-        // Ignora frames malformados
-      }
-    };
-
-    ws.onclose = () => {
-      setWsStatus("disconnected");
-      if (!isEffectDisposed && !sessionExitedNormally) {
-        reconnectCounterRef.current += 1;
-        const delayMs = Math.min(5000, 1200 * reconnectCounterRef.current);
-        autoReconnectTimer = window.setTimeout(() => {
-          autoReconnectTimer = null;
-          if (isEffectDisposed || sessionExitedNormally) return;
-          void (async () => {
-            await refreshAccessTokenSilently();
-            if (!isEffectDisposed && !sessionExitedNormally) {
-              setReconnectTrigger((n) => n + 1);
-            }
-          })();
-        }, delayMs);
-      }
-    };
-
-    ws.onerror = () => {
-      setWsStatus("disconnected");
-    };
-
-    // eslint-disable-next-line no-control-regex
-    const SGR_MOUSE_RE = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/;
-    // eslint-disable-next-line no-control-regex
-    const TERM_PROBE_REPLY_RE = /^(?:\x1b\[\?[\d;]+c|\x1b\[\?\d+;\d+\$y|\x1b\]1[01];rgb:[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP>\|[^\x1b]*\x1b\\)+$/;
-    let lastOnDataText = "";
-    let lastOnDataAt = 0;
-
-    const dataDisposable = term.onData((data) => {
-      if (SGR_MOUSE_RE.test(data) || TERM_PROBE_REPLY_RE.test(data)) {
-        return;
-      }
-      if (isReplaying && data.startsWith("\x1b")) {
-        return;
-      }
-      lastOnDataText = data;
-      lastOnDataAt = performance.now();
-      sendInputOverWs(data);
-    });
-
-    const textarea = term.textarea;
-    let compositionTimer: number | null = null;
-    const onCompositionEnd = (e: CompositionEvent) => {
-      const committed = e.data;
-      if (!committed) return;
-      compositionTimer = window.setTimeout(() => {
-        compositionTimer = null;
-        const recentlySent =
-          lastOnDataText === committed && performance.now() - lastOnDataAt < 80;
-        if (!recentlySent) {
-          sendInputOverWs(committed);
-          if (textarea) {
-            textarea.value = "";
-          }
-        }
-      }, 0);
-    };
-    textarea?.addEventListener("compositionend", onCompositionEnd);
-
-    const resizeDisposable = term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN && (cols !== lastSentCols || rows !== lastSentRows)) {
-        lastSentCols = cols;
-        lastSentRows = rows;
-        ws.send(JSON.stringify({ type: "resize", cols, rows }));
-      }
-    });
-
-    let resizeRaf: number | null = null;
-    const resizeObserver = new ResizeObserver(() => {
-      if (resizeRaf !== null) {
-        window.cancelAnimationFrame(resizeRaf);
-      }
-      resizeRaf = window.requestAnimationFrame(() => {
-        resizeRaf = null;
-        try {
-          fitAddon.fit();
-        } catch {
-          // Ignora
-        }
-      });
-    });
-    resizeObserver.observe(container);
-
-    const onWindowFocus = () => {
-      const active = document.activeElement;
-      if (
-        !active ||
-        active === document.body ||
-        active === document.documentElement ||
-        container.contains(active)
-      ) {
-        term.focus();
-      }
-    };
-    window.addEventListener("focus", onWindowFocus);
-
-    const pingTimer = window.setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "ping" }));
-      }
-    }, 20000);
-
-    return () => {
-      isEffectDisposed = true;
-      window.clearInterval(pingTimer);
-      window.removeEventListener("focus", onWindowFocus);
-      if (autoReconnectTimer !== null) {
-        window.clearTimeout(autoReconnectTimer);
-      }
-      if (resizeRaf !== null) {
-        window.cancelAnimationFrame(resizeRaf);
-      }
-      if (compositionTimer !== null) {
-        window.clearTimeout(compositionTimer);
-      }
-      if (outputSettleTimer !== null) {
-        window.clearTimeout(outputSettleTimer);
-      }
-      textarea?.removeEventListener("compositionend", onCompositionEnd);
-      container.removeEventListener("keydown", imeCompositionGuard, true);
-      themeMutationObserver.disconnect();
-      resizeObserver.disconnect();
-      dataDisposable.dispose();
-      resizeDisposable.dispose();
-      try {
-        ws.close();
-      } catch {
-        // Ignora
-      }
-      term.dispose();
-      xtermRef.current = null;
-      fitAddonRef.current = null;
-      wsRef.current = null;
-    };
-  }, [
-    isEmulatorSlice,
-    workspaceId,
-    activeSessionId,
-    reconnectTrigger,
-    activeSlice,
-    getOrInitActivityMeta,
-    updateSessionActivityState,
-  ]);
-
-  const sendRawInput = useCallback(
-    (raw: string) => {
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        if (activeSessionId) {
-          const meta = getOrInitActivityMeta(activeSessionId);
-          meta.wasWorkingInBackground = false;
-          if (raw.includes("\r") || raw.includes("\n")) {
-            meta.lastEnterAt = Date.now();
-            meta.tailSinceEnter = "";
-            meta.latchedWaiting = false;
-            updateSessionActivityState(activeSessionId, "working");
-          } else if (meta.latchedWaiting) {
-            meta.latchedWaiting = false;
-            updateSessionActivityState(activeSessionId, "working");
-          }
-        }
-        ws.send(
-          JSON.stringify({
-            type: "input",
-            data_b64: encodeUtf8Base64(raw),
-          })
-        );
-        xtermRef.current?.focus();
-      }
+  const handlePaneActivityChange = useCallback(
+    (sid: string, state: TerminalActivityState) => {
+      updateSessionActivityState(sid, state);
     },
-    [activeSessionId, getOrInitActivityMeta, updateSessionActivityState]
+    [updateSessionActivityState]
   );
 
+  const sendRawInput = useCallback((raw: string) => {
+    terminalPaneRef.current?.sendRawInput(raw);
+  }, []);
+
   const handleCopySelection = useCallback(async () => {
-    const sel = xtermRef.current?.getSelection() || "";
-    if (!sel) return;
-    try {
-      await navigator.clipboard.writeText(sel);
+    const ok = await terminalPaneRef.current?.copySelection();
+    if (ok) {
       setCopiedFeedback(true);
       window.setTimeout(() => setCopiedFeedback(false), 1800);
-      xtermRef.current?.focus();
-    } catch {
-      // Ignora
     }
   }, []);
 
   const handlePasteClipboard = useCallback(async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        sendRawInput(text);
-        setPastedFeedback(true);
-        window.setTimeout(() => setPastedFeedback(false), 1800);
-      }
-      xtermRef.current?.focus();
-    } catch {
-      // Ignora
+    const ok = await terminalPaneRef.current?.pasteClipboard();
+    if (ok) {
+      setPastedFeedback(true);
+      window.setTimeout(() => setPastedFeedback(false), 1800);
     }
-  }, [sendRawInput]);
+  }, []);
 
   const toggleFullscreen = useCallback(() => {
     setIsFullscreen((prev) => {
       const next = !prev;
       window.requestAnimationFrame(() => {
-        try {
-          fitAddonRef.current?.fit();
-        } catch {
-          // Ignora
-        }
-        xtermRef.current?.focus();
+        terminalPaneRef.current?.fit();
+        terminalPaneRef.current?.focus();
       });
       return next;
     });
@@ -1645,8 +1187,7 @@ export const TerminalView: React.FC = () => {
   // Executa ou insere um Comando Rápido diretamente no Agente/Console aberto em tela sem sair da tela
   const handleExecuteSnippetInActiveScreen = useCallback(
     async (snippet: TerminalSnippetItem, executeImmediately: boolean) => {
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN && activeSession?.is_alive) {
+      if (wsStatus === "connected" && activeSession?.is_alive && terminalPaneRef.current) {
         const textToSend = executeImmediately
           ? snippet.command.endsWith("\r") || snippet.command.endsWith("\n")
             ? snippet.command
@@ -1655,17 +1196,17 @@ export const TerminalView: React.FC = () => {
         sendRawInput(textToSend);
         setIsQuickCommandsOpen(false);
         window.requestAnimationFrame(() => {
-          xtermRef.current?.focus();
+          terminalPaneRef.current?.focus();
         });
         return;
       }
       await handleTriggerSnippet(snippet, executeImmediately);
       setIsQuickCommandsOpen(false);
       window.requestAnimationFrame(() => {
-        xtermRef.current?.focus();
+        terminalPaneRef.current?.focus();
       });
     },
-    [activeSession, sendRawInput, handleTriggerSnippet]
+    [wsStatus, activeSession, sendRawInput, handleTriggerSnippet]
   );
 
   const filteredCwds = useMemo(() => {
@@ -1891,7 +1432,7 @@ export const TerminalView: React.FC = () => {
                   acknowledgeTabSelection(sess.id);
                   setActiveSessionId(sess.id);
                   window.requestAnimationFrame(() => {
-                    xtermRef.current?.focus();
+                    terminalPaneRef.current?.focus();
                   });
                 }}
                 onKeyDown={(e) => {
@@ -1900,7 +1441,7 @@ export const TerminalView: React.FC = () => {
                     acknowledgeTabSelection(sess.id);
                     setActiveSessionId(sess.id);
                     window.requestAnimationFrame(() => {
-                      xtermRef.current?.focus();
+                      terminalPaneRef.current?.focus();
                     });
                   }
                 }}
@@ -2035,7 +1576,7 @@ export const TerminalView: React.FC = () => {
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => setReconnectTrigger((n) => n + 1)}
+                onClick={() => terminalPaneRef.current?.reconnect()}
                 className="h-7 w-7 p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="Reconectar sessão"
                 aria-label="Reconectar sessão"
@@ -2147,18 +1688,19 @@ export const TerminalView: React.FC = () => {
 
       {/* Área Principal + Painel de Execução Rápida em Tela */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
-        {activeSession ? (
-          <div
-            className="relative flex-1 min-h-0 overflow-hidden bg-background p-2"
-            onClick={() => {
-              if (!xtermRef.current?.hasSelection()) {
-                xtermRef.current?.focus();
-              }
-            }}
-          >
-            <div
-              ref={terminalHostRef}
-              className="h-full w-full overflow-hidden rounded-lg border border-border bg-card p-1.5 shadow-inner"
+        {activeSession && workspaceId ? (
+          <div className="relative flex-1 min-h-0 overflow-hidden bg-background p-2">
+            <EmbeddedTerminalPane
+              ref={terminalPaneRef}
+              workspaceId={workspaceId}
+              sessionId={activeSession.id}
+              profile={activeSession.profile}
+              active={isEmulatorSlice}
+              onStatusChange={setWsStatus}
+              onActivityChange={handlePaneActivityChange}
+              onSessionMeta={handlePaneSessionMeta}
+              onExit={handlePaneExit}
+              containerClassName="overflow-hidden rounded-lg border border-border bg-card shadow-inner"
             />
           </div>
         ) : (
