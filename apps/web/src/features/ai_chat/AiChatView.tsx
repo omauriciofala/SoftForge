@@ -7,11 +7,8 @@ import {
   IconCpu,
   IconEdit,
   IconMessagePlus,
-  IconPlayerStop,
   IconRefresh,
-  IconRobot,
   IconSearch,
-  IconSend,
   IconSettings,
   IconSparkles,
   IconTemplate,
@@ -20,6 +17,15 @@ import {
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { ChatComposer, type ChatComposerHandle } from "@/components/ui/chat-composer";
+import {
+  ChatDateDivider,
+  ChatFeed,
+  ChatFeedBubble,
+  type ChatFeedHandle,
+  buildFirstMessageIdByDayMap,
+  getMessageLocalDayKey,
+} from "@/components/ui/chat-feed";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
@@ -113,7 +119,8 @@ export const AiChatView: React.FC = () => {
   const [chatError, setChatError] = useState<string | null>(null);
   const [lastSources, setLastSources] = useState<string[]>([]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<ChatComposerHandle>(null);
+  const chatFeedRef = useRef<ChatFeedHandle>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const streamingTextRef = useRef("");
 
@@ -472,7 +479,7 @@ export const AiChatView: React.FC = () => {
     abortControllerRef.current?.abort();
   };
 
-  const handleSendMessage = async (customPrompt?: string) => {
+  const handleSendMessage = async (customPrompt?: string, clearComposer = false) => {
     if (!wsId || isSending) return;
     const textToSend = (customPrompt ?? messageInput).trim();
     if (!textToSend) return;
@@ -487,7 +494,7 @@ export const AiChatView: React.FC = () => {
     setStreamingText("");
     streamingTextRef.current = "";
     setStreamingMetaLabel(null);
-    if (!customPrompt) {
+    if (!customPrompt || clearComposer) {
       setMessageInput("");
     }
 
@@ -723,12 +730,21 @@ export const AiChatView: React.FC = () => {
     return renderPromptTemplateLocally(selectedPrompt.content, promptVarValues);
   }, [selectedPrompt, promptVarValues]);
 
+  const firstMessageIdByDay = useMemo(
+    () => buildFirstMessageIdByDayMap(activeConversation?.messages || []),
+    [activeConversation?.messages]
+  );
+
+  const hasInitAlert = !isLoadingInitial && Boolean(initError);
+  const hasUnconfiguredCta =
+    !isLoadingInitial && !initError && settings !== null && !isReadyToChat;
+
   return (
-    <div className="flex-1 flex min-w-0">
+    <div className="flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background">
       {/* Sub-Sidebar Esquerda Fixa e Minimalista: Nova Conversa + Busca + Histórico */}
       <aside
         aria-label="Histórico de conversas de IA"
-        className="w-60 sticky top-[var(--sf-shell-top-offset,48px)] h-[calc(100vh-var(--sf-shell-top-offset,48px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
+        className="w-60 h-full border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
       >
         <div className="flex-1 flex flex-col min-h-0">
           <div className="p-2.5 border-b border-border bg-card/40 space-y-2 shrink-0">
@@ -837,344 +853,308 @@ export const AiChatView: React.FC = () => {
         </div>
       </aside>
 
-      {/* Canvas Principal Limpo */}
-      <main className="relative flex-1 px-6 pt-4 pb-6 bg-background min-w-0">
-        <div className="max-w-4xl mx-auto space-y-4">
-          {/* Barra Superior de Contexto: Assistente + Modelo do Catálogo + Engrenagem Owner */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-border/70">
-            <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
-              {assistants.length > 0 && (
-                <div className="w-56 min-w-0" data-testid="ai-chat-assistant-selector">
-                  <SearchableSelect
-                    options={assistantOptions}
-                    value={selectedAssistantId}
-                    onChange={handleAssistantChange}
-                    placeholder="Selecionar Assistente..."
-                    clearable={false}
-                  />
-                </div>
-              )}
-
-              <div className="w-64 min-w-0" data-testid="ai-chat-model-selector">
+      {/* Canvas Principal Travado: Header fixo + Feed rolável + Composer docked */}
+      <main className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-background">
+        {/* Barra Superior Fixa de Contexto: Assistente + Modelo do Catálogo + Engrenagem */}
+        <header className="h-14 border-b border-border bg-card px-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
+            {assistants.length > 0 && (
+              <div className="w-56 min-w-0" data-testid="ai-chat-assistant-selector">
                 <SearchableSelect
-                  options={modelOptions}
-                  value={selectedModelKey}
-                  onChange={(val) => setSelectedModelKey(val || ROUTE_DEFAULT_MODEL_VALUE)}
-                  placeholder="Modelo..."
+                  options={assistantOptions}
+                  value={selectedAssistantId}
+                  onChange={handleAssistantChange}
+                  placeholder="Selecionar Assistente..."
                   clearable={false}
                 />
               </div>
-            </div>
-
-            {activeWorkspace?.role === "owner" && (
-              <button
-                type="button"
-                onClick={() => setIsSliceDrawerOpen(true)}
-                title="Configurações do Slice: Assistente IA (Exclusivo Owner)"
-                aria-label="Configurações do Slice Assistente IA"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-              >
-                <IconSettings size={16} stroke={1.8} />
-              </button>
             )}
+
+            <div className="w-64 min-w-0" data-testid="ai-chat-model-selector">
+              <SearchableSelect
+                options={modelOptions}
+                value={selectedModelKey}
+                onChange={(val) => setSelectedModelKey(val || ROUTE_DEFAULT_MODEL_VALUE)}
+                placeholder="Modelo..."
+                clearable={false}
+              />
+            </div>
           </div>
 
-          {/* Alerta de falha ao verificar configurações sem mascarar como "não configurado" */}
-          {!isLoadingInitial && initError && (
-            <Card
-              data-testid="ai-chat-init-error"
-              className="border-destructive/40 bg-destructive/10 shadow-xs"
-            >
-              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-destructive">
-                    Falha ao inicializar o Chat de IA
-                  </p>
-                  <p className="text-xs text-destructive/90">{initError}</p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void loadWorkspaceAiData()}
-                  className="gap-1.5 shrink-0"
-                >
-                  <IconRefresh size={14} />
-                  Tentar novamente
-                </Button>
-              </CardContent>
-            </Card>
-          )}
+          <button
+            type="button"
+            onClick={() => setIsSliceDrawerOpen(true)}
+            title={
+              activeWorkspace?.role === "owner"
+                ? "Configurações do Slice: Assistente IA (Exclusivo Owner)"
+                : "Acessibilidade do Chat"
+            }
+            aria-label="Configurações do Slice Assistente IA"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+          >
+            <IconSettings size={16} stroke={1.8} />
+          </button>
+        </header>
 
-          {/* CTA de Provedor não configurado — direciona para /ia/provedores sem modal duplicado */}
-          {!isLoadingInitial && !initError && settings !== null && !isReadyToChat && (
-            <Card
-              data-testid="ai-chat-unconfigured-cta"
-              className="border-primary/40 bg-primary/5 shadow-xs"
-            >
-              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <p className="text-sm font-semibold text-foreground flex items-center gap-2">
-                    <IconCpu size={16} className="text-primary shrink-0" />
-                    Configure um Provedor de IA para ativar o Chat
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    As credenciais e modelos deste Workspace são centralizados no Catálogo de
-                    Provedores do Agêntico (OpenRouter, Groq, OpenAI, Gemini ou Anthropic).
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => navigate("/ia/provedores")}
-                  className="gap-1.5 shrink-0"
+        {(hasInitAlert || hasUnconfiguredCta) && (
+          <div className="px-4 pt-3 shrink-0 bg-muted/10">
+            <div className="max-w-4xl mx-auto space-y-3">
+              {hasInitAlert && initError && (
+                <Card
+                  data-testid="ai-chat-init-error"
+                  className="border-destructive/40 bg-destructive/10 shadow-xs"
                 >
-                  <IconCpu size={15} />
-                  Configurar Provedores de IA
-                  <IconArrowRight size={14} />
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Container Principal do Chat de IA */}
-          <Card className="border-border shadow-xs">
-            <CardContent className="p-5 space-y-6">
-              {(!activeConversation || activeConversation.messages.length === 0) &&
-                !streamingText && (
-                  <div className="py-6 space-y-6">
-                    <div className="text-center max-w-xl mx-auto space-y-2">
-                      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary border border-primary/20 shadow-2xs">
-                        <IconSparkles size={24} stroke={1.8} />
-                      </div>
-                      <h2 className="text-lg font-bold tracking-tight text-foreground">
-                        Como posso acelerar sua produtividade hoje?
-                      </h2>
-                      <p className="text-xs text-muted-foreground">
-                        Escolha um ponto de partida, carregue um template da Biblioteca de Prompts
-                        ou digite sua instrução abaixo.
+                  <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-destructive">
+                        Falha ao inicializar o Chat de IA
                       </p>
+                      <p className="text-xs text-destructive/90">{initError}</p>
                     </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {STARTER_PROMPTS.map((item) => (
-                        <button
-                          key={item.title}
-                          type="button"
-                          onClick={() => handleSendMessage(item.prompt)}
-                          disabled={isSending}
-                          className="group text-left rounded-xl border border-border bg-card hover:bg-muted/50 hover:border-primary/40 p-3.5 transition-all space-y-1 shadow-2xs"
-                        >
-                          <p className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
-                            {item.title}
-                          </p>
-                          <p className="text-[11px] text-muted-foreground leading-relaxed">
-                            {item.description}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-              {/* Mensagens da Conversa Ativa */}
-              {((activeConversation && activeConversation.messages.length > 0) ||
-                streamingText ||
-                isSending) && (
-                <div className="space-y-4">
-                  {activeConversation?.messages.map((msg) => {
-                    const isUser = msg.role === "user";
-                    return (
-                      <div
-                        key={msg.id}
-                        className={cn("flex gap-3", isUser ? "justify-end" : "justify-start")}
-                      >
-                        {!isUser && (
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20 mt-0.5">
-                            <IconRobot size={17} stroke={1.8} />
-                          </div>
-                        )}
-
-                        <div
-                          className={cn(
-                            "max-w-3xl rounded-2xl px-4 py-3 text-sm space-y-2 shadow-2xs",
-                            isUser
-                              ? "bg-primary text-primary-foreground rounded-tr-xs"
-                              : "bg-muted/40 border border-border text-foreground rounded-tl-xs"
-                          )}
-                        >
-                          <MarkdownRenderer
-                            content={msg.content}
-                            variant={isUser ? "inverted" : "default"}
-                          />
-
-                          {!isUser && (
-                            <div className="pt-1.5 border-t border-border/60 flex items-center justify-between gap-4 text-[10px] text-muted-foreground">
-                              <span className="font-mono">
-                                {providerDisplayName(msg.provider)} · {msg.model || "IA"}
-                                {typeof msg.latency_ms === "number" ? ` · ${msg.latency_ms}ms` : ""}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyMessage(msg)}
-                                className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
-                                title="Copiar resposta"
-                              >
-                                {copiedMsgId === msg.id ? (
-                                  <>
-                                    <IconCheck size={12} className="text-primary" />
-                                    Copiado
-                                  </>
-                                ) : (
-                                  <>
-                                    <IconCopy size={12} />
-                                    Copiar
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {/* Bolha progressiva durante streaming SSE */}
-                  {isSending && (
-                    <div className="flex gap-3 justify-start" data-testid="ai-chat-streaming-bubble">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20 mt-0.5">
-                        <IconRobot size={17} stroke={1.8} />
-                      </div>
-                      <div className="max-w-3xl rounded-2xl rounded-tl-xs px-4 py-3 text-sm bg-muted/40 border border-border text-foreground space-y-2 shadow-2xs min-w-[200px]">
-                        {streamingText ? (
-                          <MarkdownRenderer content={streamingText} variant="default" />
-                        ) : (
-                          <span className="text-xs text-muted-foreground animate-pulse">
-                            Gerando resposta com{" "}
-                            {streamingMetaLabel || settings?.effective_model || "IA"}...
-                          </span>
-                        )}
-                        <div className="pt-1 border-t border-border/50 text-[10px] text-muted-foreground font-mono">
-                          {streamingMetaLabel || "Conectando stream SSE..."}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Fontes RAG consultadas */}
-              {lastSources.length > 0 && (
-                <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
-                  <IconBrain size={14} className="text-primary shrink-0" />
-                  <span className="whitespace-pre-wrap break-words">
-                    Contexto da Base de Conhecimento utilizado:{" "}
-                    <strong className="text-foreground">{lastSources.join(", ")}</strong>
-                  </span>
-                </div>
-              )}
-
-              {/* Erro de Envio / Conexão */}
-              {chatError && (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive flex flex-wrap items-center justify-between gap-3">
-                  <span className="whitespace-pre-wrap break-words">{chatError}</span>
-                  <div className="flex items-center gap-2 shrink-0">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       onClick={() => void loadWorkspaceAiData()}
-                      className="h-7 text-xs gap-1"
+                      className="gap-1.5 shrink-0"
                     >
-                      <IconRefresh size={13} />
+                      <IconRefresh size={14} />
                       Tentar novamente
                     </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => navigate("/ia/provedores")}
-                      className="h-7 text-xs"
-                    >
-                      Abrir Provedores
-                    </Button>
-                  </div>
-                </div>
+                  </CardContent>
+                </Card>
               )}
 
-              {/* Composer */}
-              <div className="rounded-xl border border-border bg-background p-3 shadow-2xs space-y-2.5 focus-within:ring-1 focus-within:ring-primary">
-                <textarea
-                  ref={composerRef}
-                  rows={3}
-                  value={messageInput}
-                  onChange={(e) => setMessageInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void handleSendMessage();
-                    }
-                  }}
-                  placeholder="Digite sua pergunta, comando ou use um template da Biblioteca de Prompts... (Enter para enviar, Shift+Enter para nova linha)"
-                  disabled={isSending}
-                  className="w-full resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/60">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Switch
-                      checked={useKnowledgeRag}
-                      onCheckedChange={setUseKnowledgeRag}
-                      label="Consultar Base de Conhecimento (RAG)"
-                    />
+              {hasUnconfiguredCta && (
+                <Card
+                  data-testid="ai-chat-unconfigured-cta"
+                  className="border-primary/40 bg-primary/5 shadow-xs"
+                >
+                  <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-foreground flex items-center gap-2">
+                        <IconCpu size={16} className="text-primary shrink-0" />
+                        Configure um Provedor de IA para ativar o Chat
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        As credenciais e modelos deste Workspace são centralizados no Catálogo de
+                        Provedores do Agêntico (OpenRouter, Groq, OpenAI, Gemini ou Anthropic).
+                      </p>
+                    </div>
                     <Button
                       type="button"
-                      variant="outline"
                       size="sm"
-                      data-testid="ai-chat-open-prompts-btn"
-                      onClick={() => {
-                        setSelectedPrompt(null);
-                        setPromptVarValues({});
-                        setIsPromptModalOpen(true);
-                      }}
-                      className="h-7 text-xs gap-1.5"
+                      onClick={() => navigate("/ia/provedores")}
+                      className="gap-1.5 shrink-0"
                     >
-                      <IconTemplate size={14} />
-                      Prompts
+                      <IconCpu size={15} />
+                      Configurar Provedores de IA
+                      <IconArrowRight size={14} />
                     </Button>
-                  </div>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          </div>
+        )}
 
-                  <div className="flex items-center gap-2">
-                    {isSending ? (
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        size="sm"
-                        data-testid="ai-chat-stop-btn"
-                        onClick={handleStopGeneration}
-                        className="gap-1.5"
-                      >
-                        <IconPlayerStop size={15} />
-                        Parar
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={!messageInput.trim()}
-                        onClick={() => handleSendMessage()}
-                        className="gap-1.5"
-                      >
-                        <IconSend size={15} stroke={1.9} />
-                        Enviar Mensagem
-                      </Button>
-                    )}
-                  </div>
+        {/* Feed Rolável Full-Width sobre bg-muted/10 sem Card */}
+        <ChatFeed
+          ref={chatFeedRef}
+          scrollKey={activeConversation?.id || "__new__"}
+          followTrigger={`${activeConversation?.messages?.length || 0}:${streamingText.length}:${isSending ? 1 : 0}:${lastSources.length}`}
+          isEmpty={
+            (!activeConversation || activeConversation.messages.length === 0) &&
+            !streamingText &&
+            !isSending
+          }
+          emptyState={
+            <div className="max-w-3xl mx-auto py-8 space-y-6">
+              <div className="text-center max-w-xl mx-auto space-y-2">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary border border-primary/20 shadow-2xs">
+                  <IconSparkles size={24} stroke={1.8} />
                 </div>
+                <h2 className="text-lg font-bold tracking-tight text-foreground">
+                  Como posso acelerar sua produtividade hoje?
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Escolha um ponto de partida, carregue um template da Biblioteca de Prompts ou
+                  digite sua instrução abaixo.
+                </p>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {STARTER_PROMPTS.map((item) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onClick={() => handleSendMessage(item.prompt)}
+                    disabled={isSending}
+                    className="group text-left rounded-xl border border-border bg-card hover:bg-muted/50 hover:border-primary/40 p-3.5 transition-all space-y-1 shadow-2xs"
+                  >
+                    <p className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                      {item.title}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      {item.description}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          }
+        >
+          <div className="max-w-4xl mx-auto w-full space-y-3">
+            {activeConversation?.messages.map((msg, idx, list) => {
+              const isUser = msg.role === "user";
+              const dayKey = getMessageLocalDayKey(msg.created_at);
+              const prevDayKey =
+                idx > 0 ? getMessageLocalDayKey(list[idx - 1].created_at) : "";
+              const showDateDivider = Boolean(dayKey && dayKey !== prevDayKey);
+
+              return (
+                <React.Fragment key={msg.id}>
+                  {showDateDivider && <ChatDateDivider isoDate={msg.created_at} />}
+                  <ChatFeedBubble
+                    messageId={msg.id}
+                    surface={isUser ? "outbound" : "inbound"}
+                    timestamp={msg.created_at}
+                    firstDayMessageId={dayKey ? firstMessageIdByDay.get(dayKey) : undefined}
+                    onJumpToFirstOfDay={(id) => chatFeedRef.current?.jumpToMessage(id)}
+                    footerLeft={
+                      !isUser ? (
+                        <>
+                          <span className="font-mono">
+                            {providerDisplayName(msg.provider)} · {msg.model || "IA"}
+                            {typeof msg.latency_ms === "number" ? ` · ${msg.latency_ms}ms` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyMessage(msg)}
+                            className="inline-flex items-center gap-1 hover:text-foreground transition-colors"
+                            title="Copiar resposta"
+                          >
+                            {copiedMsgId === msg.id ? (
+                              <>
+                                <IconCheck size={12} className="text-primary" />
+                                <span>Copiado</span>
+                              </>
+                            ) : (
+                              <>
+                                <IconCopy size={12} />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                        </>
+                      ) : undefined
+                    }
+                  >
+                    <MarkdownRenderer content={msg.content} variant="default" />
+                  </ChatFeedBubble>
+                </React.Fragment>
+              );
+            })}
+
+            {isSending && (
+              <ChatFeedBubble
+                surface="inbound"
+                testId="ai-chat-streaming-bubble"
+                className="min-w-[200px]"
+                footerLeft={
+                  <span className="font-mono">
+                    {streamingMetaLabel || "Conectando stream SSE..."}
+                  </span>
+                }
+              >
+                {streamingText ? (
+                  <MarkdownRenderer content={streamingText} variant="default" />
+                ) : (
+                  <span className="text-xs text-muted-foreground animate-pulse">
+                    Gerando resposta com {streamingMetaLabel || settings?.effective_model || "IA"}...
+                  </span>
+                )}
+              </ChatFeedBubble>
+            )}
+
+            {lastSources.length > 0 && (
+              <div className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground flex items-center gap-2">
+                <IconBrain size={14} className="text-primary shrink-0" />
+                <span className="whitespace-pre-wrap break-words">
+                  Contexto da Base de Conhecimento utilizado:{" "}
+                  <strong className="text-foreground">{lastSources.join(", ")}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+        </ChatFeed>
+
+        {chatError && (
+          <div className="border-t border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive shrink-0">
+            <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <span className="whitespace-pre-wrap break-words">{chatError}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadWorkspaceAiData()}
+                  className="h-7 text-xs gap-1"
+                >
+                  <IconRefresh size={13} />
+                  Tentar novamente
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => navigate("/ia/provedores")}
+                  className="h-7 text-xs"
+                >
+                  Abrir Provedores
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Composer Docked Auto-Expansível */}
+        <ChatComposer
+          ref={composerRef}
+          entityKey={activeConversation?.id || "__new__"}
+          value={messageInput}
+          onChange={setMessageInput}
+          onSend={(text) => handleSendMessage(text, true)}
+          isSending={isSending}
+          onStop={handleStopGeneration}
+          stopTestId="ai-chat-stop-btn"
+          sendLabel="Enviar Mensagem"
+          placeholder="Digite sua pergunta, comando ou use um template da Biblioteca de Prompts... (Enter para enviar, Shift+Enter para nova linha)"
+          leftSlot={
+            <>
+              <Switch
+                checked={useKnowledgeRag}
+                onCheckedChange={setUseKnowledgeRag}
+                label="Consultar Base de Conhecimento (RAG)"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="ai-chat-open-prompts-btn"
+                onClick={() => {
+                  setSelectedPrompt(null);
+                  setPromptVarValues({});
+                  setIsPromptModalOpen(true);
+                }}
+                className="h-7 text-xs gap-1.5"
+              >
+                <IconTemplate size={14} />
+                Prompts
+              </Button>
+            </>
+          }
+        />
       </main>
 
       {/* Modal da Biblioteca de Prompts (/ai-prompts) com preenchimento de {{variáveis}} */}
@@ -1335,15 +1315,13 @@ export const AiChatView: React.FC = () => {
         )}
       </Modal>
 
-      {activeWorkspace?.role === "owner" && (
-        <SliceSettingsDrawer
-          open={isSliceDrawerOpen}
-          onClose={() => setIsSliceDrawerOpen(false)}
-          sliceId="ai_chat"
-          sliceLabel="Assistente IA"
-          sliceSlug="home/chat"
-        />
-      )}
+      <SliceSettingsDrawer
+        open={isSliceDrawerOpen}
+        onClose={() => setIsSliceDrawerOpen(false)}
+        sliceId="ai_chat"
+        sliceLabel="Assistente IA"
+        sliceSlug="home/chat"
+      />
     </div>
   );
 };

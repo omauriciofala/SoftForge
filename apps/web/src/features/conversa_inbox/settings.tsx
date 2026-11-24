@@ -1,12 +1,6 @@
 import React, { useEffect, useState } from "react";
-import {
-  IconAccessible,
-  IconMinus,
-  IconPlus,
-  IconRobot,
-  IconRotateClockwise,
-} from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
+import { IconRobot } from "@tabler/icons-react";
+import { ChatFontAccessibilityControl } from "@/components/ui/chat-feed";
 import { Switch } from "@/components/ui/switch";
 import type {
   SliceSettingsContribution,
@@ -14,104 +8,9 @@ import type {
 } from "@/features/settings-registry";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import {
-  DEFAULT_CHAT_FONT_SIZE,
-  decreaseChatFontSize,
   emitConversaAgentConfigUpdated,
-  increaseChatFontSize,
-  MAX_CHAT_FONT_SIZE,
-  MIN_CHAT_FONT_SIZE,
-  resetChatFontSize,
   subscribeConversaAgentConfigUpdated,
-  useChatFontSize,
 } from "./chatAccessibility";
-
-const ChatAccessibilitySection: React.FC = () => {
-  const fontSize = useChatFontSize();
-  const isDefault = fontSize === DEFAULT_CHAT_FONT_SIZE;
-
-  return (
-    <div className="space-y-2" data-testid="drawer-accessibility-section">
-      <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
-        <IconAccessible size={13} className="text-primary" />
-        <span>Acessibilidade</span>
-      </div>
-
-      <div className="rounded-lg border border-border bg-background p-3 space-y-2.5 shadow-2xs">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="font-semibold text-foreground">Tamanho da fonte do chat</div>
-            <p className="text-[11px] text-muted-foreground">
-              Preferência pessoal para mensagens em Inbox e Grupos.
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="chat-font-reset-btn"
-            disabled={isDefault}
-            onClick={() => resetChatFontSize()}
-            title="Restaurar tamanho padrão (13px)"
-            className="h-6 px-2 text-[11px] gap-1 shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <IconRotateClockwise size={12} />
-            <span>Restaurar</span>
-          </Button>
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center rounded-md border border-border bg-muted/20 p-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="chat-font-decrease-btn"
-              aria-label="Diminuir tamanho da fonte do chat"
-              disabled={fontSize <= MIN_CHAT_FONT_SIZE}
-              onClick={() => decreaseChatFontSize()}
-              className="h-7 px-2 text-xs gap-0.5"
-            >
-              <span className="font-semibold">A</span>
-              <IconMinus size={11} />
-            </Button>
-
-            <span
-              data-testid="chat-font-size-value"
-              className="min-w-[52px] text-center font-mono text-xs font-semibold tabular-nums text-foreground px-1.5"
-            >
-              {fontSize}px
-            </span>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="chat-font-increase-btn"
-              aria-label="Aumentar tamanho da fonte do chat"
-              disabled={fontSize >= MAX_CHAT_FONT_SIZE}
-              onClick={() => increaseChatFontSize()}
-              className="h-7 px-2 text-xs gap-0.5"
-            >
-              <span className="font-semibold">A</span>
-              <IconPlus size={11} />
-            </Button>
-          </div>
-
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {MIN_CHAT_FONT_SIZE}px – {MAX_CHAT_FONT_SIZE}px
-          </span>
-        </div>
-
-        <div
-          className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-1.5 text-foreground leading-relaxed"
-          style={{ fontSize: `${fontSize}px` }}
-        >
-          Exemplo de mensagem no chat.
-        </div>
-      </div>
-    </div>
-  );
-};
 
 const ConversaGlobalAiSection: React.FC<{ ctx: SliceSettingsRenderContext }> = ({ ctx }) => {
   const [isEnabled, setIsEnabled] = useState(true);
@@ -215,7 +114,9 @@ const ConversaGlobalAiSection: React.FC<{ ctx: SliceSettingsRenderContext }> = (
 export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
     sliceIds: ["conversa_inbox", "conversa_groups"],
-    renderTopBlocks: () => <ChatAccessibilitySection />,
+    renderTopBlocks: () => (
+      <ChatFontAccessibilityControl description="Preferência pessoal para mensagens em Inbox e Grupos." />
+    ),
   },
   {
     sliceIds: ["conversa_inbox"],

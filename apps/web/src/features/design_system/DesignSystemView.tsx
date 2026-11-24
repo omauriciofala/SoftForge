@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChatComposer } from "@/components/ui/chat-composer";
+import {
+  ChatDateDivider,
+  ChatFeed,
+  ChatFeedBubble,
+  ChatFontAccessibilityControl,
+  type ChatFeedHandle,
+  buildFirstMessageIdByDayMap,
+  getMessageLocalDayKey,
+} from "@/components/ui/chat-feed";
 import { Input } from "@/components/ui/input";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
@@ -313,6 +323,53 @@ export const DesignSystemView: React.FC = () => {
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoFullscreenModalOpen, setDemoFullscreenModalOpen] = useState(false);
   const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
+
+  const demoChatFeedRef = useRef<ChatFeedHandle>(null);
+  const [demoChatMessages, setDemoChatMessages] = useState<
+    Array<{
+      id: string;
+      role: "user" | "assistant";
+      content: string;
+      created_at: string;
+      meta?: string;
+    }>
+  >(() => {
+    const now = Date.now();
+    return [
+      {
+        id: "demo-chat-1",
+        role: "user",
+        content: "Quais padrões garantem contraste e fluidez no feed de chat?",
+        created_at: new Date(now - 86_400_000).toISOString(),
+      },
+      {
+        id: "demo-chat-2",
+        role: "assistant",
+        content:
+          "Bolhas do usuário em **pastel suave** (`bg-primary/10`), assistente em `bg-card`, divisor diário e carimbo clicável.",
+        created_at: new Date(now - 86_340_000).toISOString(),
+        meta: "OpenRouter · gpt-4o-mini · 120ms",
+      },
+      {
+        id: "demo-chat-3",
+        role: "user",
+        content: "E como funciona a rolagem durante o streaming?",
+        created_at: new Date(now - 300_000).toISOString(),
+      },
+      {
+        id: "demo-chat-4",
+        role: "assistant",
+        content:
+          "O `<ChatFeed />` acompanha o fundo automaticamente e exibe o botão flutuante **Ir para o final** ao rolar para cima.",
+        created_at: new Date(now - 240_000).toISOString(),
+        meta: "OpenRouter · gpt-4o-mini · 95ms",
+      },
+    ];
+  });
+  const demoChatFirstByDay = useMemo(
+    () => buildFirstMessageIdByDayMap(demoChatMessages),
+    [demoChatMessages]
+  );
 
   const filteredIcons = useMemo(() => {
     const q = iconQuery.trim().toLowerCase();
@@ -1551,6 +1608,108 @@ export const DesignSystemView: React.FC = () => {
                   </tbody>
                 </table>
               </Modal>
+            </div>
+          )}
+
+          {/* 10.5. SEÇÃO: FEED DE CHAT & MENSAGENS */}
+          {activeSection.id === "feed-chat" && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+                <div className="lg:col-span-2 flex flex-col h-[440px] rounded-lg border border-border overflow-hidden bg-background shadow-2xs">
+                  <div className="h-12 border-b border-border bg-card px-4 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-xs font-semibold text-foreground">
+                      Demonstração (&lt;ChatFeed /&gt; + &lt;ChatComposer /&gt;)
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const nowIso = new Date().toISOString();
+                        setDemoChatMessages((prev) => [
+                          ...prev,
+                          {
+                            id: `demo-chat-sim-${prev.length + 1}`,
+                            role: "assistant",
+                            content: "Nova resposta adicionada respeitando a escala `--sf-chat-font-size`.",
+                            created_at: nowIso,
+                            meta: "OpenRouter · gpt-4o-mini · 80ms",
+                          },
+                        ]);
+                      }}
+                      className="h-7 text-xs"
+                    >
+                      Simular Resposta
+                    </Button>
+                  </div>
+
+                  <ChatFeed
+                    ref={demoChatFeedRef}
+                    scrollKey="design-system-demo"
+                    followTrigger={demoChatMessages.length}
+                  >
+                    {demoChatMessages.map((msg, idx) => {
+                      const isUser = msg.role === "user";
+                      const dayKey = getMessageLocalDayKey(msg.created_at);
+                      const prevDayKey =
+                        idx > 0
+                          ? getMessageLocalDayKey(demoChatMessages[idx - 1].created_at)
+                          : "";
+                      const showDateDivider = Boolean(dayKey && dayKey !== prevDayKey);
+
+                      return (
+                        <React.Fragment key={msg.id}>
+                          {showDateDivider && <ChatDateDivider isoDate={msg.created_at} />}
+                          <ChatFeedBubble
+                            messageId={msg.id}
+                            surface={isUser ? "outbound" : "inbound"}
+                            timestamp={msg.created_at}
+                            firstDayMessageId={
+                              dayKey ? demoChatFirstByDay.get(dayKey) : undefined
+                            }
+                            onJumpToFirstOfDay={(id) =>
+                              demoChatFeedRef.current?.jumpToMessage(id)
+                            }
+                            footerLeft={
+                              msg.meta ? (
+                                <span className="font-mono">{msg.meta}</span>
+                              ) : undefined
+                            }
+                          >
+                            <MarkdownRenderer content={msg.content} variant="default" />
+                          </ChatFeedBubble>
+                        </React.Fragment>
+                      );
+                    })}
+                  </ChatFeed>
+
+                  <ChatComposer
+                    entityKey="design-system-demo"
+                    placeholder="Escreva uma mensagem de teste... (Enter envia, Shift+Enter quebra linha)"
+                    onSend={(text) => {
+                      const nowIso = new Date().toISOString();
+                      setDemoChatMessages((prev) => [
+                        ...prev,
+                        {
+                          id: `demo-chat-user-${prev.length + 1}`,
+                          role: "user",
+                          content: text,
+                          created_at: nowIso,
+                        },
+                      ]);
+                    }}
+                  />
+                </div>
+
+                <div className="rounded-lg border border-border bg-card p-3.5">
+                  <ChatFontAccessibilityControl description="Ajuste compartilhado entre Chat IA, Inbox e Grupos." />
+                </div>
+              </div>
+
+              <CodeSnippetBlock
+                title="Exemplo de Uso — <ChatFeed /> + <ChatComposer />"
+                code={CODE_SNIPPETS.chatFeedTemplate}
+              />
             </div>
           )}
 

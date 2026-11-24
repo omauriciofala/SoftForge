@@ -81,7 +81,7 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code, inverted }) => {
           )}
         </button>
       </div>
-      <pre className="p-3 text-xs font-mono whitespace-pre-wrap break-words leading-relaxed">
+      <pre className="p-3 text-[0.9em] font-mono whitespace-pre-wrap break-words leading-relaxed">
         <code>{code}</code>
       </pre>
     </div>
@@ -402,7 +402,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           <blockquote
             key={k}
             className={cn(
-              "my-2 border-l-2 pl-3 py-1 text-xs sm:text-sm italic rounded-r-md space-y-1",
+              "my-2 border-l-2 pl-3 py-1 text-[0.95em] italic rounded-r-md space-y-1",
               inverted
                 ? "border-primary-foreground/60 bg-white/10 text-primary-foreground/90"
                 : "border-primary bg-primary/5 text-muted-foreground"
@@ -563,7 +563,9 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
     <div
       className={cn(
         "space-y-2 break-words",
-        size === "sm" ? "text-xs" : "text-sm",
+        size === "sm"
+          ? "text-[length:var(--sf-chat-font-size,0.75rem)]"
+          : "text-[length:var(--sf-chat-font-size,0.875rem)]",
         inverted ? "text-primary-foreground" : "text-foreground",
         className
       )}

@@ -1,14 +1,8 @@
 /**
  * Classes canônicas das bolhas e elementos internos do chat do App Conversa.
- * Mantém as mensagens de saída do operador em tom pastel suave compatível com White-Labeling
- * (bg-primary/10 + borda sutil + texto escuro), preservando contraste em claro e escuro.
+ * Re-exporta `getChatBubbleSurfaceClass` de `@/components/ui/chat-feed`.
  */
-
-export function getChatBubbleSurfaceClass(isOutbound: boolean): string {
-  return isOutbound
-    ? "bg-primary/10 dark:bg-primary/20 border border-primary/25 dark:border-primary/35 text-foreground rounded-tr-xs"
-    : "bg-card border border-border text-foreground rounded-tl-xs";
-}
+export { getChatBubbleSurfaceClass } from "@/components/ui/chat-feed";
 
 export function getChatStorageChipClass(isOutbound: boolean): string {
   return isOutbound

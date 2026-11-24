@@ -1087,7 +1087,9 @@ class LocalPtyManager:
         if not sess.closed and changed:
             try:
                 _set_winsize(sess.master_fd, rows, cols)
-                os.killpg(os.getpgid(sess.pid), signal.SIGWINCH)
+                pgid = os.getpgid(sess.pid)
+                if pgid > 1 and pgid != os.getpgrp():
+                    os.killpg(pgid, signal.SIGWINCH)
             except OSError:
                 pass
 
@@ -1106,8 +1108,11 @@ class LocalPtyManager:
             pass
         try:
             pgid = os.getpgid(sess.pid)
-            os.killpg(pgid, signal.SIGHUP)
-            os.killpg(pgid, signal.SIGTERM)
+            if pgid > 1 and pgid != os.getpgrp():
+                os.killpg(pgid, signal.SIGHUP)
+                os.killpg(pgid, signal.SIGTERM)
+            elif sess.pid > 0:
+                os.kill(sess.pid, signal.SIGTERM)
         except OSError:
             pass
         try:

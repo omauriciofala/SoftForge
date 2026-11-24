@@ -50,6 +50,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Alternador Booleano (\`<Switch />\`):** Switch moderno acessível (\`role="switch"\`, \`aria-checked\`) com suporte a rótulo e descrição lateral.
 - **Anexos, Imagens e Paste (\`<EntityAttachments />\` / \`AttachmentModal\`):** Suporte nativo a colagem da área de transferência (\`Ctrl+V\`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado.
 - **Janelas Modais & Modal de Tela Cheia (\`<Modal />\` — \`@/components/ui/modal\`):** Renderizado via React Portal (\`createPortal(..., document.body)\`) com bloqueio de scroll de fundo, fechamento via tecla \`Esc\` e tamanhos \`sm | md | lg | xl | full\`. O modo \`size="full"\` expande por toda a área do navegador (\`100vw × 100vh\`) com botão opcional de Restaurar/Maximizar no cabeçalho, \`subHeader\` fixo e \`footer\` fixo, ideal para conferências amplas (como Lançar Contagem em \`/app/suprimentos/inventario\`) mantendo nomes extensos de materiais em uma única linha sem quebra.
+- **Feed de Chat & Composer Docked (\`<ChatFeed />\` + \`<ChatComposer />\` — \`/design/feed-chat\`):** Obrigatório para fluxos de chat (proibido encaixotar feed em \`<Card>\` ou usar \`<textarea>\` avulsa). Usa viewport travado (\`isFixedViewportApp\`), feed \`bg-muted/10\` com bolha do usuário pastel (\`bg-primary/10\` + \`MarkdownRenderer variant="default"\`), bolha do assistente em \`bg-card\` sem avatar repetido, \`<ChatDateDivider />\`, carimbo clicável \`DD/MM/AA - HH:MM\`, auto-scroll inteligente com botão \`"Ir para o final"\`, \`<ChatComposer />\` auto-expansível com rascunho por \`entityKey\` e acessibilidade \`--sf-chat-font-size\` (\`11px–20px\`) via \`<ChatFontAccessibilityControl />\`.
 
 ---
 
@@ -258,4 +259,26 @@ import { IconDownload } from "@tabler/icons-react";
     </div>
   </CardHeader>
 </Card>`,
+  chatFeedTemplate: `import { ChatComposer } from "@/components/ui/chat-composer";
+import { ChatDateDivider, ChatFeed, ChatFeedBubble } from "@/components/ui/chat-feed";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
+
+<div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+  <ChatFeed scrollKey={convId} followTrigger={messages.length}>
+    <ChatDateDivider isoDate={msg.created_at} />
+    <ChatFeedBubble surface="outbound" messageId={msg.id} timestamp={msg.created_at}>
+      <MarkdownRenderer content={msg.content} variant="default" />
+    </ChatFeedBubble>
+    <ChatFeedBubble surface="inbound" messageId={reply.id} timestamp={reply.created_at}>
+      <MarkdownRenderer content={reply.content} variant="default" />
+    </ChatFeedBubble>
+  </ChatFeed>
+
+  <ChatComposer
+    entityKey={convId}
+    onSend={(text) => handleSend(text)}
+    isSending={isSending}
+    onStop={handleStop}
+  />
+</div>`,
 };
