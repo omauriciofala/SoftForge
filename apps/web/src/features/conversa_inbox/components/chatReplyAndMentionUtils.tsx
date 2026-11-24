@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 
 export interface GroupMentionParticipant {
   jid: string;
+  contact_id?: string | null;
   mention_token: string;
   lid_token?: string | null;
   phone?: string | null;
@@ -369,6 +370,91 @@ export function resolveGroupQuotedSenderDisplayName(
     return matched.display_name.trim();
   }
   return quotedSenderName;
+}
+
+export interface ClickableGroupSenderTarget {
+  key: string;
+  contactId: string | null;
+  senderJid: string | null;
+  senderPhone: string | null;
+  displayName: string;
+}
+
+export function resolveClickableGroupSenderTarget(
+  msg: {
+    direction?: string;
+    sender_jid?: string | null;
+    sender_phone?: string | null;
+    sender_name?: string | null;
+  },
+  participantLookup: Map<string, GroupMentionParticipant>,
+  canStartDirectChat: boolean
+): ClickableGroupSenderTarget | null {
+  if (!canStartDirectChat || msg.direction === "outbound") {
+    return null;
+  }
+
+  const rawJid = (msg.sender_jid || "").trim();
+  const rawJidLow = rawJid.toLowerCase();
+  const jidUserToken = (rawJid.split("@")[0]?.split(":")[0] || "").trim();
+  const jidTokenLow = jidUserToken.toLowerCase();
+
+  if (
+    jidTokenLow === "operator" ||
+    jidTokenLow === "system" ||
+    jidTokenLow === "unknown"
+  ) {
+    return null;
+  }
+
+  const matched = matchParticipantByJidOrPhone(
+    participantLookup,
+    msg.sender_jid,
+    msg.sender_phone
+  );
+  if (matched?.is_me) {
+    return null;
+  }
+
+  const contactId = matched?.contact_id || null;
+  const msgPhoneDigits = (msg.sender_phone || "").replace(/\D+/g, "");
+  const matchedPhoneDigits = (matched?.phone || "").replace(/\D+/g, "");
+  const jidDigits =
+    !rawJidLow.endsWith("@lid") && !rawJidLow.endsWith("@g.us")
+      ? jidUserToken.replace(/\D+/g, "")
+      : "";
+  const matchedJidLow = (matched?.jid || "").trim().toLowerCase();
+  const matchedTokenDigits =
+    matched && !matchedJidLow.endsWith("@lid") && !matchedJidLow.endsWith("@g.us")
+      ? (matched.mention_token || "").replace(/\D+/g, "")
+      : "";
+
+  const resolvedPhone =
+    msgPhoneDigits.length >= 8
+      ? msgPhoneDigits
+      : matchedPhoneDigits.length >= 8
+        ? matchedPhoneDigits
+        : jidDigits.length >= 8
+          ? jidDigits
+          : matchedTokenDigits.length >= 8
+            ? matchedTokenDigits
+            : null;
+
+  if (!contactId && !resolvedPhone) {
+    return null;
+  }
+
+  const displayName = resolveGroupMessageSenderDisplayName(msg, participantLookup);
+  const senderJid = rawJid || matched?.jid || null;
+  const key = contactId || resolvedPhone || senderJid || displayName;
+
+  return {
+    key,
+    contactId,
+    senderJid,
+    senderPhone: resolvedPhone,
+    displayName,
+  };
 }
 
 /**
