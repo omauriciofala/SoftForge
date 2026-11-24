@@ -218,6 +218,9 @@ class WhatsAppMessage(Base):
     )  # "inbound" ou "outbound"
     to_phone: Mapped[str] = mapped_column(String(80), nullable=False)
     from_phone: Mapped[str] = mapped_column(String(80), nullable=False)
+    sender_jid: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
+    sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    context_ref: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     media_type: Mapped[str | None] = mapped_column(
         String(20),
