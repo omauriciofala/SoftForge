@@ -567,7 +567,7 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
   const author = (quotedSenderName || "").trim() || "Mensagem respondida";
   const snippet = (quotedText || "").trim() || "[mensagem]";
   const sharedClass = cn(
-    "w-full text-left rounded-lg border-l-4 px-2.5 py-1.5 text-[11px] transition-colors",
+    "w-full text-left rounded-lg border-l-4 px-2.5 py-1.5 text-[length:calc(var(--sf-chat-font-size,13px)*0.88)] transition-colors",
     isOutbound
       ? "bg-background/80 dark:bg-background/50 border-l-primary text-foreground"
       : "bg-muted/70 border-l-primary text-foreground",

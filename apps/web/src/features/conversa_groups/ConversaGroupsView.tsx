@@ -72,6 +72,7 @@ import {
   ChatFormattedBody,
   type ChatBodyContactCardsConfig,
 } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import { useChatFontSize } from "@/features/conversa_inbox/chatAccessibility";
 import { ChatInsertContactModal } from "@/features/conversa_inbox/components/ChatInsertContactModal";
 import {
   type DetectedMessageContact,
@@ -992,6 +993,7 @@ export const ConversaGroupsView: React.FC = () => {
     }>
   >([]);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
+  const chatFontSize = useChatFontSize();
 
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
@@ -2062,19 +2064,25 @@ export const ConversaGroupsView: React.FC = () => {
       >
         {!activeGroup ? (
           <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
-            {activeWorkspace.role === "owner" && (
-              <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title="Painel de Operações: Grupos (Exclusivo Owner)"
-                  aria-label="Painel de Operações de Grupos"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.8} />
-                </button>
-              </div>
-            )}
+            <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsSliceDrawerOpen(true)}
+                title={
+                  activeWorkspace.role === "owner"
+                    ? "Painel de Operações: Grupos (Exclusivo Owner)"
+                    : "Acessibilidade e Configurações de Grupos"
+                }
+                aria-label={
+                  activeWorkspace.role === "owner"
+                    ? "Painel de Operações de Grupos"
+                    : "Acessibilidade e Configurações de Grupos"
+                }
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+              >
+                <IconSettings size={16} stroke={1.8} />
+              </button>
+            </div>
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconUsersGroup className="h-6 w-6" />
             </div>
@@ -2173,17 +2181,23 @@ export const ConversaGroupsView: React.FC = () => {
                   <span className="hidden md:inline">Ficha</span>
                 </Button>
 
-                {activeWorkspace.role === "owner" && (
-                  <button
-                    type="button"
-                    onClick={() => setIsSliceDrawerOpen(true)}
-                    title="Painel de Operações: Grupos (Exclusivo Owner)"
-                    aria-label="Painel de Operações de Grupos"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                  >
-                    <IconSettings size={16} stroke={1.8} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title={
+                    activeWorkspace.role === "owner"
+                      ? "Painel de Operações: Grupos (Exclusivo Owner)"
+                      : "Acessibilidade e Configurações de Grupos"
+                  }
+                  aria-label={
+                    activeWorkspace.role === "owner"
+                      ? "Painel de Operações de Grupos"
+                      : "Acessibilidade e Configurações de Grupos"
+                  }
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+                >
+                  <IconSettings size={16} stroke={1.8} />
+                </button>
               </div>
             </header>
 
@@ -2202,6 +2216,8 @@ export const ConversaGroupsView: React.FC = () => {
             <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
               <div
                 ref={messagesContainerRef}
+                data-chat-font-size={chatFontSize}
+                style={{ "--sf-chat-font-size": `${chatFontSize}px` } as React.CSSProperties}
                 className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
               >
                 <GroupMessageTimeline
@@ -2789,15 +2805,13 @@ export const ConversaGroupsView: React.FC = () => {
         }}
       />
 
-      {activeWorkspace.role === "owner" && (
-        <SliceSettingsDrawer
-          open={isSliceDrawerOpen}
-          onClose={() => setIsSliceDrawerOpen(false)}
-          sliceId="conversa_groups"
-          sliceLabel="Grupos de WhatsApp"
-          sliceSlug="crm/grupos"
-        />
-      )}
+      <SliceSettingsDrawer
+        open={isSliceDrawerOpen}
+        onClose={() => setIsSliceDrawerOpen(false)}
+        sliceId="conversa_groups"
+        sliceLabel="Grupos de WhatsApp"
+        sliceSlug="crm/grupos"
+      />
     </div>
   );
 };

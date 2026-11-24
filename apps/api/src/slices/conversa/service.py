@@ -4846,12 +4846,17 @@ async def get_results_summary(
     resolved_threads_count = sum(
         1 for t in real_threads if t.status in ("resolved", "closed") or t.closed_at is not None
     )
-    ai_active_count = sum(1 for t in real_threads if not t.ai_paused)
-    ai_active_pct = (
-        round((ai_active_count / len(real_threads)) * 100.0, 1)
-        if real_threads
-        else 100.0
-    )
+    agent_cfg = await get_or_create_agent_config(session, workspace_id)
+    if agent_cfg.is_enabled:
+        ai_active_count = sum(1 for t in real_threads if not t.ai_paused)
+        ai_active_pct = (
+            round((ai_active_count / len(real_threads)) * 100.0, 1)
+            if real_threads
+            else 100.0
+        )
+    else:
+        ai_active_count = 0
+        ai_active_pct = 0.0
 
     lab_runs = await list_lab_runs(session, workspace_id)
     avg_lab_judge_score = (

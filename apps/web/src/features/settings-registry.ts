@@ -38,6 +38,7 @@ export interface SliceSettingsRenderContext {
   workspaceId: string;
   workspaceName: string;
   workspaceSlug: string;
+  userRole: "owner" | "admin" | "member" | "viewer";
   customParams: Record<string, any>;
   setCustomParams: React.Dispatch<React.SetStateAction<Record<string, any>>>;
   saving: boolean;
