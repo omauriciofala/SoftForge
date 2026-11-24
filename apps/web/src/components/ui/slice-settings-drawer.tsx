@@ -80,6 +80,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const open = openProp ?? isOpen ?? false;
   const { activeWorkspace } = useWorkspaces();
   const { navigate } = useRouter();
+  const isOwner = activeWorkspace?.role === "owner";
 
   const resolvedSettings = useMemo(() => resolveSliceSettings(sliceId), [sliceId]);
 
@@ -99,7 +100,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
   const [auxInputs, setAuxInputs] = useState<Record<string, string>>({});
 
   const loadSettings = useCallback(async () => {
-    if (!activeWorkspace || !sliceId) return;
+    if (!activeWorkspace || !sliceId || !isOwner) return;
     setLoading(true);
     setFeedback(null);
     try {
@@ -137,7 +138,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [activeWorkspace, sliceId, resolvedSettings]);
+  }, [activeWorkspace, sliceId, isOwner, resolvedSettings]);
 
   useEffect(() => {
     if (open) {
@@ -266,6 +267,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     workspaceId: activeWorkspace.id,
     workspaceName: activeWorkspace.name,
     workspaceSlug: resolvedWorkspaceSlug,
+    userRole: activeWorkspace.role,
     customParams,
     setCustomParams,
     saving,
@@ -299,7 +301,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
     resolvedSettings.auxiliaryLists.length > 0 ||
     Boolean(customSlot);
   const hasUpperDrawerBlocks =
-    resolvedSettings.topBlockRenderers.length > 0 || hasAuxSection;
+    resolvedSettings.topBlockRenderers.length > 0 || (isOwner && hasAuxSection);
 
   return (
     <>
@@ -327,17 +329,19 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
 
               <div className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={loadSettings}
-                  disabled={loading}
-                  className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
-                  title="Atualizar dados do módulo"
-                >
-                  <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
-                </Button>
+                {isOwner && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={loadSettings}
+                    disabled={loading}
+                    className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                    title="Atualizar dados do módulo"
+                  >
+                    <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
@@ -359,7 +363,9 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Acesse os cadastros auxiliares e atalhos operacionais deste módulo.
+              {isOwner
+                ? "Acesse os cadastros auxiliares e atalhos operacionais deste módulo."
+                : "Ajuste suas preferências de acessibilidade e controles disponíveis."}
             </p>
           </div>
 
@@ -387,7 +393,7 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               <React.Fragment key={idx}>{renderTop(renderContext)}</React.Fragment>
             ))}
 
-            {hasAuxSection && (
+            {isOwner && hasAuxSection && (
               <div className="space-y-2">
                 <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
                   <IconListDetails size={13} className="text-primary" />
@@ -498,39 +504,41 @@ export const SliceSettingsDrawer: React.FC<SliceSettingsDrawerProps> = ({
               </div>
             )}
 
-            <div className={hasUpperDrawerBlocks ? "space-y-2 pt-2 border-t border-border/70" : "space-y-2"}>
-              <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
-                <IconExternalLink size={13} className="text-primary" />
-                <span>Links & Módulos Relacionados</span>
-              </div>
+            {isOwner && (
+              <div className={hasUpperDrawerBlocks ? "space-y-2 pt-2 border-t border-border/70" : "space-y-2"}>
+                <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+                  <IconExternalLink size={13} className="text-primary" />
+                  <span>Links & Módulos Relacionados</span>
+                </div>
 
-              <div className="space-y-1.5">
-                {relatedLinks.map((lnk) => (
-                  <button
-                    key={lnk.href + lnk.title}
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      navigate(lnk.href);
-                    }}
-                    className="w-full text-left rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/50 hover:border-primary/40 px-3 py-2.5 transition-all flex items-center justify-between gap-2.5 group"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                        {lnk.title}
+                <div className="space-y-1.5">
+                  {relatedLinks.map((lnk) => (
+                    <button
+                      key={lnk.href + lnk.title}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        navigate(lnk.href);
+                      }}
+                      className="w-full text-left rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/50 hover:border-primary/40 px-3 py-2.5 transition-all flex items-center justify-between gap-2.5 group"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                          {lnk.title}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {lnk.description}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        {lnk.description}
-                      </div>
-                    </div>
-                    <IconArrowRight
-                      size={14}
-                      className="text-muted-foreground group-hover:text-primary shrink-0"
-                    />
-                  </button>
-                ))}
+                      <IconArrowRight
+                        size={14}
+                        className="text-muted-foreground group-hover:text-primary shrink-0"
+                      />
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="px-4 py-2.5 border-t border-border bg-muted/20 flex items-center justify-between text-[11px] text-muted-foreground shrink-0">

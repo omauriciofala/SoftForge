@@ -419,7 +419,7 @@ function renderFormattedBlocks(
               {lang}
             </div>
           ) : null}
-          <pre className="p-2.5 whitespace-pre-wrap break-words leading-relaxed text-[12px]">
+          <pre className="p-2.5 whitespace-pre-wrap break-words leading-relaxed text-[0.92em]">
             <code>{codeLines.join("\n")}</code>
           </pre>
         </div>
@@ -449,10 +449,10 @@ function renderFormattedBlocks(
       const k = `${keySeed}-h-${blockKey++}`;
       const levelClass =
         level === 1
-          ? "text-sm font-bold tracking-tight"
+          ? "text-[1.08em] font-bold tracking-tight"
           : level === 2
-            ? "text-[13.5px] font-bold tracking-tight"
-            : "text-[13px] font-bold";
+            ? "text-[1.04em] font-bold tracking-tight"
+            : "text-[1em] font-bold";
       elements.push(
         <div key={k} className={cn("leading-snug break-words", levelClass)}>
           {parseInlineChatFormatting(headingMatch[2], isOutbound, participants, k)}
@@ -486,7 +486,7 @@ function renderFormattedBlocks(
               : "border-border bg-background"
           )}
         >
-          <table className="w-full text-left border-collapse text-[11px]">
+          <table className="w-full text-left border-collapse text-[0.88em]">
             <thead>
               <tr
                 className={cn(
@@ -547,7 +547,7 @@ function renderFormattedBlocks(
         <blockquote
           key={k}
           className={cn(
-            "my-1 border-l-2 pl-2.5 py-0.5 rounded-r text-[12.5px] leading-relaxed",
+            "my-1 border-l-2 pl-2.5 py-0.5 rounded-r text-[0.96em] leading-relaxed",
             isOutbound
               ? "border-primary bg-background/75 dark:bg-background/45 text-foreground/90"
               : "border-primary bg-muted/60 text-foreground/90"
@@ -634,7 +634,7 @@ function renderFormattedBlocks(
         <ol key={k} className="my-0.5 space-y-0.5">
           {items.map((item, idx) => (
             <li key={`${k}-${idx}`} className="flex items-start gap-1.5 leading-relaxed">
-              <span className="font-mono text-[11px] font-bold shrink-0 mt-0.5 text-primary">
+              <span className="font-mono text-[0.88em] font-bold shrink-0 mt-0.5 text-primary">
                 {item.num}.
               </span>
               <span className="min-w-0 flex-1 break-words">
@@ -766,7 +766,7 @@ export const ChatFormattedBody: React.FC<ChatFormattedBodyProps> = ({
   }, [text, isOutbound, participants, contactCards]);
 
   return (
-    <div className={cn("space-y-1.5 text-[13px] break-words", className)}>
+    <div className={cn("space-y-1.5 text-[length:var(--sf-chat-font-size,13px)] break-words", className)}>
       {contentNodes}
     </div>
   );
