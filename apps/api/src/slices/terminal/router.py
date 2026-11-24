@@ -17,6 +17,8 @@ from src.core.security import decode_token
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.terminal.schemas import (
+    TerminalAgentSettingsResponse,
+    TerminalAgentSettingsUpdateRequest,
     TerminalCatalogResponse,
     TerminalResizeRequest,
     TerminalSessionCreateRequest,
@@ -33,12 +35,15 @@ from src.slices.terminal.service import (
     create_terminal_session,
     create_terminal_snippet,
     delete_terminal_snippet,
+    get_terminal_agent_settings,
     get_terminal_catalog,
     list_terminal_sessions,
     list_terminal_snippets,
+    promote_terminal_session,
     resize_terminal_session,
     send_terminal_session_input,
     stream_terminal_websocket,
+    update_terminal_agent_settings,
     update_terminal_snippet,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -174,6 +179,56 @@ async def delete_session(
         db=session,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/sessions/{session_id}/promote",
+    response_model=TerminalSessionResponse,
+    summary="Promover sessão efêmera do drawer global para o Console /ia/<agente>",
+)
+async def promote_session(
+    workspace_id: uuid.UUID,
+    session_id: str,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TerminalSessionResponse:
+    return await promote_terminal_session(
+        workspace_id=workspace_id,
+        session_id=session_id,
+        db=session,
+    )
+
+
+@router.get(
+    "/agent-settings",
+    response_model=TerminalAgentSettingsResponse,
+    summary="Listar visibilidade por workspace dos agentes do drawer Terminal de Agentes",
+)
+async def get_agent_settings(
+    workspace_id: uuid.UUID,
+    _current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TerminalAgentSettingsResponse:
+    return await get_terminal_agent_settings(session, workspace_id)
+
+
+@router.put(
+    "/agent-settings",
+    response_model=TerminalAgentSettingsResponse,
+    summary="Atualizar habilitação dos agentes no drawer Terminal de Agentes (mínimo 1)",
+)
+async def put_agent_settings(
+    workspace_id: uuid.UUID,
+    req: TerminalAgentSettingsUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> TerminalAgentSettingsResponse:
+    return await update_terminal_agent_settings(
+        session, workspace_id, current_user.id, req
+    )
 
 
 @router.get(

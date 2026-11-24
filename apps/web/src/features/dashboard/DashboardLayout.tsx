@@ -71,6 +71,7 @@ import {
   IconLogout,
   IconMoon,
   IconPlus,
+  IconRobotFace,
   IconSun,
   IconUpload,
   IconUserEdit,
@@ -81,6 +82,19 @@ const LazyAttachmentModal = React.lazy(() =>
     default: m.AttachmentModal,
   }))
 );
+
+const agentTerminalDrawerModules = import.meta.glob<{
+  AgentTerminalDrawer: React.ComponentType<{ open: boolean; onClose: () => void }>;
+}>("../terminal/components/AgentTerminalDrawer.tsx");
+
+const LazyAgentTerminalDrawer =
+  Object.keys(agentTerminalDrawerModules).length > 0
+    ? React.lazy(() =>
+        Object.values(agentTerminalDrawerModules)[0]().then((m) => ({
+          default: m.AgentTerminalDrawer,
+        }))
+      )
+    : null;
 
 const STORAGE_PRIMARY_COLLAPSED_KEY = "softforge_primary_sidebar_collapsed";
 
@@ -433,6 +447,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const [newWsName, setNewWsName] = useState("");
   const [isQuickShareOpen, setIsQuickShareOpen] = useState(false);
   const [hasOpenedQuickShare, setHasOpenedQuickShare] = useState(false);
+  const [isAgentDrawerOpen, setIsAgentDrawerOpen] = useState(false);
+  const [hasOpenedAgentDrawer, setHasOpenedAgentDrawer] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem(STORAGE_PRIMARY_COLLAPSED_KEY) === "1";
@@ -1536,6 +1552,33 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
               }
             />
 
+            {/* Terminal de Agentes — Drawer TUI Global (apenas Owner / Admin) */}
+            {LazyAgentTerminalDrawer &&
+              activeWorkspace &&
+              (activeWorkspace.role === "owner" || activeWorkspace.role === "admin") && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="topbar-agent-terminal-btn"
+                  onClick={() => {
+                    setHasOpenedAgentDrawer(true);
+                    setIsAgentDrawerOpen((prev) => !prev);
+                  }}
+                  title="Terminal de Agentes"
+                  aria-label="Terminal de Agentes"
+                  className={`h-8 w-8 p-0 bg-transparent ${
+                    isAgentDrawerOpen
+                      ? "text-primary bg-primary/10"
+                      : isDevEnv
+                        ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                        : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <IconRobotFace size={18} stroke={1.6} />
+                </Button>
+              )}
+
             {/* Alternador Claro / Escuro */}
             <Button
               variant="ghost"
@@ -1671,6 +1714,18 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           />
         </React.Suspense>
       )}
+
+      {LazyAgentTerminalDrawer &&
+        activeWorkspace &&
+        (activeWorkspace.role === "owner" || activeWorkspace.role === "admin") &&
+        (hasOpenedAgentDrawer || isAgentDrawerOpen) && (
+          <React.Suspense fallback={null}>
+            <LazyAgentTerminalDrawer
+              open={isAgentDrawerOpen}
+              onClose={() => setIsAgentDrawerOpen(false)}
+            />
+          </React.Suspense>
+        )}
     </div>
   );
 };
