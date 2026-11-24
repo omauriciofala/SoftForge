@@ -25,6 +25,11 @@
     --ring: 215 25% 27%;
     --radius: 0.375rem;
     --sf-font-scale: 1;
+    /* Tipografia por região — sobrescrita pelo tema do workspace (--sf-*) */
+    --sf-font-family: "Inter", system-ui, -apple-system, sans-serif;
+    --sf-font-family-menu: var(--sf-font-family);
+    --sf-font-family-heading: var(--sf-font-family);
+    --sf-font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
   .dark {
@@ -56,6 +61,29 @@
   }
   body {
     @apply bg-background text-foreground;
+    font-family: var(--sf-font-family);
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--sf-font-family-heading);
+  }
+  nav,
+  aside,
+  [role="navigation"],
+  [role="menu"],
+  [role="menubar"],
+  [role="tablist"] {
+    font-family: var(--sf-font-family-menu);
+  }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--sf-font-family-mono);
   }
   label {
     @apply text-xs font-normal text-muted-foreground;

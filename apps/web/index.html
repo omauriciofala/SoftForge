@@ -41,6 +41,10 @@
             root.style.setProperty("--sf-radius", d.border_radius);
             root.style.setProperty("--radius", d.border_radius);
           }
+          if (d.font_family) root.style.setProperty("--sf-font-family", d.font_family);
+          if (d.font_family_menu) root.style.setProperty("--sf-font-family-menu", d.font_family_menu);
+          if (d.font_family_heading) root.style.setProperty("--sf-font-family-heading", d.font_family_heading);
+          if (d.font_family_mono) root.style.setProperty("--sf-font-family-mono", d.font_family_mono);
         } catch (e) {}
       })();
     </script>
