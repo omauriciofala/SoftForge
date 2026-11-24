@@ -166,6 +166,8 @@ class WhatsAppMessageSendRequest(BaseModel):
     quoted_text: str | None = None
     mentioned_jids: list[str] = Field(default_factory=list)
     mention_all: bool = False
+    sender_name: str | None = None
+    context_ref: str | None = None
 
 
 class WhatsAppMediaSendRequest(BaseModel):
@@ -208,6 +210,8 @@ class WhatsAppMediaSendRequest(BaseModel):
     quoted_text: str | None = None
     mentioned_jids: list[str] = Field(default_factory=list)
     mention_all: bool = False
+    sender_name: str | None = None
+    context_ref: str | None = None
 
 
 class WhatsAppMessageResponse(BaseModel):
@@ -222,6 +226,9 @@ class WhatsAppMessageResponse(BaseModel):
     direction: str
     to_phone: str
     from_phone: str
+    sender_jid: str | None = None
+    sender_name: str | None = None
+    context_ref: str | None = None
     content: str
     media_type: str | None = "text"
     media_url: str | None = None

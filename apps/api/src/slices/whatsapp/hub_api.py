@@ -293,6 +293,8 @@ class HubSendTextRequest(BaseModel):
     mentioned_jids: list[str] = Field(default_factory=list)
     mentionAll: bool = False
     mention_all: bool = False
+    sender_name: str | None = None
+    context_ref: str | None = None
 
 
 class HubSendMediaRequest(BaseModel):
@@ -313,6 +315,15 @@ class HubSendMediaRequest(BaseModel):
     mentioned_jids: list[str] = Field(default_factory=list)
     mentionAll: bool = False
     mention_all: bool = False
+    sender_name: str | None = None
+    context_ref: str | None = None
+
+
+class HubLinkContextRequest(BaseModel):
+    message_ids: list[uuid.UUID] = Field(default_factory=list)
+    external_ids: list[str] = Field(default_factory=list)
+    chat_jid: str | None = None
+    context_ref: str | None = None
 
 
 class HubReactionRequest(BaseModel):
@@ -561,6 +572,8 @@ async def hub_send_text(
             quoted_text=q_txt,
             mentioned_jids=mentions,
             mention_all=bool(req.mentionAll or req.mention_all),
+            sender_name=req.sender_name,
+            context_ref=req.context_ref,
         ),
     )
     ext_id = msg.external_id or str(msg.id)
@@ -624,6 +637,8 @@ async def hub_send_media(
             quoted_text=q_txt,
             mentioned_jids=mentions,
             mention_all=bool(req.mentionAll or req.mention_all),
+            sender_name=req.sender_name,
+            context_ref=req.context_ref,
         ),
         sender_user_id=None,
     )
@@ -1497,6 +1512,7 @@ async def hub_data_messages(
     chat_jid: str | None = None,
     conversation_id: uuid.UUID | None = None,
     conversation_code: str | None = None,
+    context_ref: str | None = None,
     media_type: str | None = None,
     direction: str | None = None,
     since: datetime | None = None,
@@ -1514,13 +1530,20 @@ async def hub_data_messages(
     if conversation_id is not None:
         stmt = stmt.where(WhatsAppMessage.conversation_id == conversation_id)
 
-    target_filter = chat_jid or phone
+    if context_ref and context_ref.strip():
+        stmt = stmt.where(WhatsAppMessage.context_ref == context_ref.strip())
+
+    target_filter = (chat_jid or phone or "").strip()
     if target_filter:
-        _, norm_key, _ = normalize_whatsapp_target(target_filter)
+        _, norm_key, is_group_target = normalize_whatsapp_target(target_filter)
+        candidates = {target_filter, norm_key}
+        if is_group_target and not target_filter.endswith("@g.us"):
+            candidates.add(f"{norm_key}@g.us")
+        candidates.discard("")
         stmt = stmt.where(
             or_(
-                WhatsAppMessage.to_phone == norm_key,
-                WhatsAppMessage.from_phone == norm_key,
+                WhatsAppMessage.to_phone.in_(candidates),
+                WhatsAppMessage.from_phone.in_(candidates),
             )
         )
     if conversation_code and conversation_code.strip():
@@ -1614,6 +1637,9 @@ async def hub_data_messages(
                 "direction": m.direction,
                 "from_phone": m.from_phone,
                 "to_phone": m.to_phone,
+                "sender_jid": m.sender_jid,
+                "sender_name": m.sender_name,
+                "context_ref": m.context_ref,
                 "content": m.content,
                 "caption": eff_caption or None,
                 "media_type": m.media_type,
@@ -1639,6 +1665,63 @@ async def hub_data_messages(
         )
 
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@hub_router.post(
+    "/data/messages/link-context",
+    summary="Vincula ou desvincula mensagens do WhatsApp a um contexto externo (ex.: protocolo CH...)",
+)
+async def hub_data_messages_link_context(
+    req: HubLinkContextRequest,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    if auth.auth_kind == "workspace_key":
+        _check_workspace_key_scope(auth.scopes, write=True)
+
+    stmt = select(WhatsAppMessage).where(WhatsAppMessage.workspace_id == auth.workspace_id)
+    if auth.instance is not None:
+        stmt = stmt.where(WhatsAppMessage.instance_id == auth.instance.id)
+
+    has_selector = False
+    if req.message_ids:
+        stmt = stmt.where(WhatsAppMessage.id.in_(req.message_ids))
+        has_selector = True
+    if req.external_ids:
+        stmt = stmt.where(WhatsAppMessage.external_id.in_(req.external_ids))
+        has_selector = True
+    if req.chat_jid and req.chat_jid.strip():
+        raw_t = req.chat_jid.strip()
+        _, norm_t, is_grp = normalize_whatsapp_target(raw_t)
+        cands = {raw_t, norm_t}
+        if is_grp and not raw_t.endswith("@g.us"):
+            cands.add(f"{norm_t}@g.us")
+        cands.discard("")
+        stmt = stmt.where(
+            or_(
+                WhatsAppMessage.to_phone.in_(cands),
+                WhatsAppMessage.from_phone.in_(cands),
+            )
+        )
+        has_selector = True
+
+    if not has_selector:
+        raise AppException(
+            message="Informe 'message_ids', 'external_ids' ou 'chat_jid' para vincular ao contexto.",
+            status_code=400,
+        )
+
+    rows = list((await session.execute(stmt)).scalars().all())
+    new_ctx = req.context_ref.strip() if req.context_ref and req.context_ref.strip() else None
+    for row in rows:
+        row.context_ref = new_ctx
+        session.add(row)
+    await session.flush()
+
+    return {
+        "updated": len(rows),
+        "context_ref": new_ctx,
+    }
 
 
 @hub_router.get(
