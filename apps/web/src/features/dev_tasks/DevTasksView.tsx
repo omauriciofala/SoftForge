@@ -842,6 +842,20 @@ export const DevTasksView: React.FC = () => {
     }
   };
 
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || projectFilter || sliceFilter || typeFilter
+  );
+
+  const clearInlineFilters = () => {
+    setProjectFilter("");
+    setSliceFilter("");
+    setTypeFilter("");
+    setSearchQuery("");
+    if (new URLSearchParams(search).has("project")) {
+      navigate(pathname, { replace: true });
+    }
+  };
+
   const resetFilters = () => {
     setProjectFilter("");
     setSliceFilter("");
@@ -951,16 +965,19 @@ export const DevTasksView: React.FC = () => {
                 searchPlaceholder="Buscar tipo..."
               />
             </div>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearInlineFilters}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0"
+              >
+                <IconX size={13} />
+                <span>Limpar</span>
+              </Button>
+            )}
           </div>
-        }
-        kebabMenu={
-          <ActionMenu align="right" title="Ações dos filtros">
-            <ActionMenuItem
-              icon={<IconX size={14} />}
-              label="Limpar"
-              onClick={resetFilters}
-            />
-          </ActionMenu>
         }
       />
 
