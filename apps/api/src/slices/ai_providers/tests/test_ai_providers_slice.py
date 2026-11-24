@@ -557,3 +557,107 @@ async def test_openrouter_transcription_multipart_fallback_on_415(
     assert res.text == "Transcrição via fallback multipart."
     assert res.audio_seconds == pytest.approx(2.5)
     assert res.estimated_cost_usd == pytest.approx(0.0001)
+
+
+@pytest.mark.asyncio
+async def test_ai_providers_catalog_filters_by_capability_and_lists_active_connections(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+) -> None:
+    ws_id = test_workspace["id"]
+
+    or_conn = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+            headers=auth_headers,
+            json={
+                "name": "OpenRouter Chat",
+                "provider_slug": "openrouter",
+                "api_key": "sk-demo-or-cat-1111",
+                "is_active": True,
+            },
+        )
+    ).json()
+    groq_conn = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+            headers=auth_headers,
+            json={
+                "name": "Groq Áudio e Chat",
+                "provider_slug": "groq",
+                "api_key": "sk-demo-groq-cat-2222",
+                "is_active": True,
+            },
+        )
+    ).json()
+    inactive_conn = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+            headers=auth_headers,
+            json={
+                "name": "OpenAI Inativa",
+                "provider_slug": "openai",
+                "api_key": "sk-demo-inactive-3333",
+                "is_active": False,
+            },
+        )
+    ).json()
+
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections/{or_conn['id']}/sync-models",
+        headers=auth_headers,
+    )
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections/{groq_conn['id']}/sync-models",
+        headers=auth_headers,
+    )
+    emb_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/models",
+        headers=auth_headers,
+        json={
+            "connection_id": or_conn["id"],
+            "model_id": "openai/text-embedding-3-small",
+            "display_name": "Text Embedding 3 Small",
+            "capabilities_json": ["embeddings"],
+            "is_enabled": True,
+        },
+    )
+    assert emb_res.status_code == 201
+
+    viewer_headers, viewer_email = await _register_user_headers(client, "viewer_cat")
+    add_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/members",
+        headers=auth_headers,
+        json={"email": viewer_email, "role": "viewer"},
+    )
+    assert add_res.status_code in (200, 201)
+
+    chat_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/catalog?capability=chat",
+        headers=viewer_headers,
+    )
+    assert chat_res.status_code == 200
+    assert "sk-demo" not in chat_res.text
+    assert "encv1:" not in chat_res.text
+
+    chat_data = chat_res.json()
+    conn_ids = {c["id"] for c in chat_data["connections"]}
+    assert or_conn["id"] in conn_ids
+    assert groq_conn["id"] in conn_ids
+    assert inactive_conn["id"] not in conn_ids
+
+    chat_model_ids = {m["model_id"] for m in chat_data["models"]}
+    assert len(chat_model_ids) >= 1
+    assert all("chat" in m["capabilities"] for m in chat_data["models"])
+    assert "whisper-large-v3-turbo" not in chat_model_ids
+    assert "openai/text-embedding-3-small" not in chat_model_ids
+
+    audio_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/catalog?capability=audio_transcription",
+        headers=auth_headers,
+    )
+    assert audio_res.status_code == 200
+    audio_model_ids = {m["model_id"] for m in audio_res.json()["models"]}
+    assert "whisper-large-v3-turbo" in audio_model_ids
+    assert "openai/text-embedding-3-small" not in audio_model_ids

@@ -157,9 +157,17 @@ export interface AiCapabilityStatusItem {
   has_fallback: boolean;
 }
 
+export interface AiCatalogConnectionItem {
+  id: string;
+  name: string;
+  provider_slug: string;
+  is_active: boolean;
+}
+
 export interface AiCatalogResponse {
   workspace_id: string;
   capabilities: AiCapabilityStatusItem[];
+  connections?: AiCatalogConnectionItem[];
   models: AiCatalogModelItem[];
 }
 
@@ -310,9 +318,13 @@ export async function getAiUsageSummary(wsId: string): Promise<AiUsageSummary> {
   return data;
 }
 
-export async function getAiCatalog(wsId: string): Promise<AiCatalogResponse> {
+export async function getAiCatalog(
+  wsId: string,
+  capability?: AiCapability
+): Promise<AiCatalogResponse> {
   const { data } = await AXIOS_INSTANCE.get<AiCatalogResponse>(
-    `/api/v1/workspaces/${wsId}/ai-providers/catalog`
+    `/api/v1/workspaces/${wsId}/ai-providers/catalog`,
+    capability ? { params: { capability } } : undefined
   );
   return data;
 }

@@ -343,3 +343,88 @@ async def test_ai_chat_dev_task_linked_conversation_and_context_curation(
     )
     assert msg_res.status_code == 200
     assert msg_res.json()["conversation"]["dev_task_id"] == task_id
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_assistant_linked_connection_without_global_chat_route(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+) -> None:
+    """Sem rota global `chat`, Assistente padrão com conexão+modelo vinculados ativa o chat."""
+    ws_id = test_workspace["id"]
+
+    conn_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+        headers=auth_headers,
+        json={
+            "name": "OpenRouter Assistente",
+            "provider_slug": "openrouter",
+            "api_key": "sk-demo-openrouter-asst-9988",
+            "is_active": True,
+        },
+    )
+    assert conn_res.status_code == 201
+    conn_id = conn_res.json()["id"]
+
+    sync_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections/{conn_id}/sync-models",
+        headers=auth_headers,
+    )
+    assert sync_res.status_code == 200
+    first_model_id = sync_res.json()["models"][0]["model_id"]
+
+    asst_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-assistants",
+        headers=auth_headers,
+        json={
+            "name": "Assistente Direto",
+            "system_prompt": "Responda objetivamente.",
+            "provider_connection_id": conn_id,
+            "model_override": first_model_id,
+            "is_default": True,
+            "is_active": True,
+        },
+    )
+    assert asst_res.status_code == 201
+    asst_id = asst_res.json()["id"]
+
+    settings_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/settings",
+        headers=auth_headers,
+    )
+    assert settings_res.status_code == 200
+    settings_data = settings_res.json()
+    assert settings_data["active_source"] == "catalog"
+    assert settings_data["catalog_configured"] is True
+    assert settings_data["active_connection_id"] == conn_id
+    assert settings_data["effective_provider"] == "openrouter"
+    assert settings_data["effective_model"] == first_model_id
+
+    convs_list_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations",
+        headers=auth_headers,
+    )
+    assert convs_list_res.status_code == 200
+
+    conv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations",
+        headers=auth_headers,
+        json={"title": "Conversa Assistente", "assistant_id": asst_id},
+    )
+    assert conv_res.status_code == 201
+    conv_id = conv_res.json()["id"]
+
+    msg_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations/{conv_id}/messages",
+        headers=auth_headers,
+        json={
+            "content": "Validando vínculo direto no Assistente.",
+            "use_knowledge_rag": False,
+        },
+    )
+    assert msg_res.status_code == 200
+    msg_data = msg_res.json()
+    assert msg_data["active_source"] == "catalog"
+    assert msg_data["assistant_message"]["provider"] == "openrouter"
+    assert msg_data["assistant_message"]["model"] == first_model_id
